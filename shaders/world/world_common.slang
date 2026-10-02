@@ -142,7 +142,7 @@ public struct Payload {
     public float  hitT;        // >= 0 on hit, < 0 on miss.
     public half3  motionPrev;  // per-vertex world displacement since last frame.
     public half3  f0;          // specular F0.
-    public uint   flags;       // bits 0..7 material/lighting metadata; bits 8..15 POM direct-light visibility.
+    public uint   flags;       // bits 0..7 metadata; 8..15 POM visibility; 16..23 local ripple rain exposure.
     public uint   roughMetal;  // packHalf2x16(roughness, metalness)
     public uint   emissionSss; // packHalf2x16(emission, sss)
     public uint   iorTransmission; // packHalf2x16(IOR, transmission factor)
@@ -154,6 +154,10 @@ public static const uint PAYLOAD_SHOW_CELESTIAL = 4u;
 // RIS-sampled, so raygen gates its direct-hit emission on diffuse continuation rays (no double count).
 public static const uint PAYLOAD_EMITTER_IN_LIST = 128u;
 public static const uint PAYLOAD_PARALLAX_SHADOW_SHIFT = 8u;
+public static const uint PAYLOAD_RAIN_EXPOSURE_SHIFT = 16u;
+public float payloadRainExposure(uint flags) {
+    return float((flags >> PAYLOAD_RAIN_EXPOSURE_SHIFT) & 255u) * (1.0 / 255.0);
+}
 // Set by world.rchit on any dielectric hit (water or glass/ice): true when the incoming ray travels
 // against the prim's outward face normal (entering the volume), false when it exits. Derived from face
 // orientation rather than toggled, so a stray or missing face cannot corrupt the medium for the rest of

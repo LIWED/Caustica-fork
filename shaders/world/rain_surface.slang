@@ -33,17 +33,110 @@ public float rainPuddle(float3 hitPos, float3 geometricNormal, float wetness, fl
     return max(initial, lerp(wet * patch, wet, smoothstep(0.85, 1.0, wet)));
 }
 
-public float3 rainRipple(float2 worldXZ, float time, float strength) {
-    float2 cell = floor(worldXZ * 0.75);
-    int2 icell = int2(cell);
-    float2 center = (cell + 0.25 + 0.5 * float2(
-            rainHash(icell), rainHash(icell + int2(19, 47)))) / 0.75;
-    float2 delta = worldXZ - center;
+static const float RAIN_IMPACT_CELL_SIZE = 0.8;
+static const float RAIN_IMPACT_PERIOD = 1.25;
+static const float RAIN_IMPACT_LIFETIME = 0.72;
+static const float RAIN_IMPACT_SPEED = 0.55;
+static const float RAIN_IMPACT_WIDTH = 0.038;
+static const float RAIN_IMPACT_MAX_SLOPE = 0.085;
+
+float rainImpactHash(int2 cell, int eventIndex, uint lane) {
+    // Match the water anchor's 4096m period without wrapping the local centres.
+    // Neighbour cells therefore remain continuous across the period boundary.
+    cell = (cell % 5120 + 5120) % 5120;
+    eventIndex = (eventIndex % 2880 + 2880) % 2880; // the pushed seconds wrap at one hour
+    uint seed = asuint(cell.x) * 1664525u ^ asuint(cell.y) * 1013904223u
+            ^ asuint(eventIndex) * 2246822519u ^ lane * 3266489917u;
+    return float(pcg(seed) >> 8u) * (1.0 / 16777216.0);
+}
+
+public float2 rainImpactDomain(float2 rebasedXZ, float2 worldAnchor) {
+    // Reduce the integer terrain anchor before adding fractional hit coordinates.
+    // Full-world float addition would erase small rings near the world border.
+    return rebasedXZ + (worldAnchor - floor(worldAnchor * (1.0 / 4096.0)) * 4096.0);
+}
+
+float2 rainImpactCenter(int2 cell, int eventIndex) {
+    return (float2(cell) + float2(rainImpactHash(cell, eventIndex, 1u),
+            rainImpactHash(cell, eventIndex, 2u))) * RAIN_IMPACT_CELL_SIZE;
+}
+
+float rainImpactStart(int2 cell, int eventIndex) {
+    return float(eventIndex) * RAIN_IMPACT_PERIOD
+            + rainImpactHash(cell, eventIndex, 3u) * (0.55 * RAIN_IMPACT_PERIOD);
+}
+
+// Derivative of an original compact radial height bump (1-q*q)^3. Its two slopes
+// form one clear ring; both slopes are zero at its edges. A short birth ramp and
+// slower death ramp keep each outward-moving impact continuous in time.
+float rainImpactSlope(float radius, float age, float footprint) {
+    if (age <= 0.0 || age >= RAIN_IMPACT_LIFETIME) return 0.0;
+    float lod = 1.0 - smoothstep(0.025, 0.13, max(footprint, 0.0));
+    if (lod <= 0.0) return 0.0;
+    float width = max(RAIN_IMPACT_WIDTH, max(footprint, 0.0) * 0.8);
+    float q = (radius - age * RAIN_IMPACT_SPEED) / width;
+    if (abs(q) >= 1.0) return 0.0;
+    float life = smoothstep(0.0, 0.08, age)
+            * (1.0 - smoothstep(0.40, RAIN_IMPACT_LIFETIME, age));
+    float band = 1.0 - q * q;
+    return 6.0 * q * band * band * (0.0020 / width)
+            * life * lod * (RAIN_IMPACT_WIDTH / width);
+}
+
+float2 rainImpactOffset(float2 worldXZ, int2 cell, int eventIndex,
+                      float time, float rain, float footprint) {
+    float age = time - rainImpactStart(cell, eventIndex);
+    if (age <= 0.0 || age >= RAIN_IMPACT_LIFETIME) return float2(0.0);
+    // Weather changes affect the probability/amplitude, never the event phase or
+    // world centre. Soft probability edges avoid instant normal jumps in light rain.
+    float probability = rainImpactHash(cell, eventIndex, 4u);
+    float active = smoothstep(probability - 0.06, probability + 0.06, rain);
+    if (active <= 0.0) return float2(0.0);
+    float2 delta = worldXZ - rainImpactCenter(cell, eventIndex);
     float radius = length(delta);
-    float phase = radius * 22.0 - time * 12.0 + rainHash(icell + int2(83, 17)) * 6.2831853;
-    float slope = cos(phase) * exp(-radius * 6.0) * (0.025 * strength);
-    float2 horizontal = delta / max(radius, 0.001) * slope;
+    return delta / max(radius, 0.001)
+            * (rainImpactSlope(radius, age, footprint) * active);
+}
+
+public float3 rainRipple(float2 worldXZ, float time, float rain,
+                        float coverage = 1.0, float footprint = 0.0) {
+    rain = saturate(rain);
+    coverage = saturate(coverage);
+    if (rain <= 0.0 || coverage <= 0.0 || footprint >= 0.13) return float3(0.0);
+    // Keep centre/age arithmetic in the same bounded coordinates for the full
+    // terrain anchor and the water anchor. Hash wrapping also covers neighbours
+    // just outside this canonical range, preserving the field at either edge.
+    worldXZ -= floor((worldXZ + 2048.0) * (1.0 / 4096.0)) * 4096.0;
+    time -= floor(time * (1.0 / 3600.0)) * 3600.0;
+    int2 cell = int2(floor(worldXZ / RAIN_IMPACT_CELL_SIZE));
+    int eventIndex = int(floor(time / RAIN_IMPACT_PERIOD));
+    float2 horizontal = float2(0.0);
+    // Every ring fits inside its own cell plus its eight neighbours. Check both
+    // epochs because a late impact can remain alive across the next epoch boundary.
+    for (int z = -1; z <= 1; z++) {
+        for (int x = -1; x <= 1; x++) {
+            int2 neighbor = cell + int2(x, z);
+            horizontal += rainImpactOffset(worldXZ, neighbor, eventIndex,
+                    time, rain, footprint);
+            horizontal += rainImpactOffset(worldXZ, neighbor, eventIndex - 1,
+                    time, rain, footprint);
+        }
+    }
+    horizontal *= sqrt(rain) * coverage;
+    float slope = length(horizontal);
+    if (slope > RAIN_IMPACT_MAX_SLOPE) horizontal *= RAIN_IMPACT_MAX_SLOPE / slope;
     return float3(horizontal.x, 0.0, horizontal.y);
+}
+
+// Closest-hit carries the perturbed unit normal. Recover its unit base by solving
+// |scale*n-offset|=1, then apply the previous impact field for reflection history.
+// A single exposure byte suffices; no additional normal lane is needed in Payload.
+public float3 rainPreviousNormal(float3 currentNormal, float3 currentOffset, float3 previousOffset) {
+    float3 n = normalize(currentNormal);
+    float projected = dot(n, currentOffset);
+    float scale = projected + sqrt(max(0.0, projected * projected
+            + 1.0 - dot(currentOffset, currentOffset)));
+    return normalize(scale * n - currentOffset + previousOffset);
 }
 
 // Narrow, broken rivulets slide down exposed upright faces while rain is falling. The positive

@@ -77,6 +77,10 @@ public final class RtFramePresenter {
     private long presentNsInWindow;
 
     private RtFramePresenter() {
+        if(RtFgPresentDiagnostics.DUPLICATE) {
+            CausticaMod.LOGGER.info("FG DIAGNOSTIC: generated presentation slots show the current real backbuffer; "
+                    + "NGX evaluation and extra presents still run. This package tests content versus presentation cadence.");
+        }
     }
 
     /** Whether FG extra-present should run this frame (enabled, available, in a world). */
@@ -120,9 +124,13 @@ public final class RtFramePresenter {
                 } else {
                     interpFallbackInWindow++;
                 }
-                long blitSrc = interp != null ? interp.image : srcImage;
-                int copyW = Math.min(swapW, interp != null ? interp.width : srcW);
-                int copyH = Math.min(swapH, interp != null ? interp.height : srcH);
+                // Evaluate above even in the diagnostic: skipping it would also change GPU workload
+                // and timing. Only replace the generated slot's image, preserving acquire/present flow.
+                RtFgPresentDiagnostics.Source selected=RtFgPresentDiagnostics.select(RtFgPresentDiagnostics.DUPLICATE,
+                        srcImage,srcW,srcH,interp!=null?interp.image:0L,interp!=null?interp.width:0,
+                        interp!=null?interp.height:0,swapW,swapH);
+                long blitSrc=selected.image();
+                int copyW=selected.width(),copyH=selected.height();
 
                 long acquireSem = acquireSemaphores[acquireCursor];
                 acquireCursor = (acquireCursor + 1) % acquireSemaphores.length;

@@ -91,7 +91,7 @@ public final class RtDlssFg {
         probed = true;
         lib = l;
         if (!l.hasDlssg()) {
-            CausticaMod.LOGGER.warn("DLSS-FG: loaded ngxshim.dll has no DLSSG ABI — rebuild the shim "
+            CausticaMod.LOGGER.warn("DLSS-FG: loaded ngxshim.dll is missing the current DLSSG/jitter ABI — rebuild the shim "
                     + "(cmake --build native/ngx_shim/build --config Release)");
             return;
         }
@@ -157,7 +157,8 @@ public final class RtDlssFg {
      * (premultiplied combined overlay: RT world overlays, hand/screen effects and GUI) help the driver avoid
      * ghosting/smearing screen-fixed content in the generated frame; both are optional — pass 0 handles
      * (view/image/format) to skip, same as {@code outputReal}. Matrices are jitter-free (NGX left-multiply
-     * layout); pass {@code null} to leave one out. Returns false on failure.
+     * layout); pass {@code null} to leave one out. Jitter is the guide image displacement in clip space,
+     * not the RR pixel offset. Returns false on failure.
      */
     public boolean evaluate(long cmd,
             long backbufferView, long backbufferImage, int backbufferFormat,
@@ -169,6 +170,7 @@ public final class RtDlssFg {
             int width, int height, int mvecDepthWidth, int mvecDepthHeight,
             int multiFrameCount, int multiFrameIndex, float mvScaleX, float mvScaleY,
             boolean depthInverted, boolean colorBuffersHDR, boolean cameraMotionIncluded, boolean reset,
+            float jitterClipX, float jitterClipY,
             Matrix4fc cameraViewToClip, Matrix4fc clipToCameraView,
             Matrix4fc clipToPrevClip, Matrix4fc prevClipToClip) {
         if (!isReady()) {
@@ -179,6 +181,7 @@ public final class RtDlssFg {
             MemorySegment clipToView = matrixSegment(arena, clipToCameraView);
             MemorySegment clipToPrev = matrixSegment(arena, clipToPrevClip);
             MemorySegment prevToClip = matrixSegment(arena, prevClipToClip);
+            lib.setDlssgJitter(feature, jitterClipX, jitterClipY);
             int rc = lib.evaluateDlssg(cmd, feature,
                     backbufferView, backbufferImage, backbufferFormat,
                     depthView, depthImage, depthFormat,

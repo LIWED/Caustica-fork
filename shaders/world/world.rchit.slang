@@ -36,6 +36,13 @@ void payloadSetDielectric(inout Payload payload, uint material, bool entering) {
     if (entering) payload.flags |= PAYLOAD_DIELECTRIC_ENTERING;
 }
 
+float terrainRainExposure(TerrainPrim pr, float3 bary) {
+    if ((pr.flags & TERRAIN_PRIM_RAIN_BIOME) == 0u) return 0.0;
+    float3 corners = float3(float(pr.aux0 & 255u), float((pr.aux0 >> 8u) & 255u),
+            float((pr.aux0 >> 16u) & 255u)) * (1.0 / 255.0);
+    return saturate(dot(bary, corners));
+}
+
 uint materialEmissionSource(MaterialHeader header, float emission) {
     if (emission <= 0.0) return EMISSION_SOURCE_NONE;
     if ((header.features & MATERIAL_FEATURE_SPEC) != 0u) return EMISSION_SOURCE_LAB_PBR;
@@ -309,7 +316,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         float3 particleColor = rainSplash
                 ? float3(0.50, 0.50, 0.50)
                 : (pr.flags & WEATHER_RAIN_FLAG) != 0u
-                ? float3(0.43, 0.44, 0.45)
+                ? float3(0.34, 0.35, 0.36)
                 : (pr.flags & WEATHER_SNOW_FLAG) != 0u
                 ? float3(0.43, 0.45, 0.47)
                 : srgbToLinear(entityAlbedoTex[NonUniformResourceIndex(pslot)].SampleLevel(puv, particleLod).rgb);
@@ -486,6 +493,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     payload.hitT = RayTCurrent();
     payload.motionPrev = half3(0.0h, 0.0h, 0.0h); // static terrain: camera-only motion vector
     uint material = materialHeader.model == MATERIAL_WATER ? MATERIAL_WATER : MATERIAL_OPAQUE;
+    float rippleExposure = material == MATERIAL_WATER ? terrainRainExposure(pr, bary) : 0.0;
 
     // normal.w packs the 0..1 block-light level plus a +2 offset flag for non-SOLID (cutout /
     // translucent) render layers, set at extraction so the hit can opt SOLID terrain out of SSS below.
@@ -505,9 +513,8 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         ConstPtr<WorldPush> weatherPush = ConstPtr<WorldPush>(pc.worldPushAddr);
         // Three packed corner samples are interpolated using the hit barycentrics. Neighboring
         // blocks share corner exposure, so the wet film fades across shelter edges without sky rays.
-        float3 rainExposure = float3(float(pr.aux0 & 255u), float((pr.aux0 >> 8u) & 255u),
-                float((pr.aux0 >> 16u) & 255u)) * (1.0 / 255.0);
-        float exposure = saturate(dot(bary, rainExposure));
+        // Match the compact payload exposure used when reconstructing puddle reflection history.
+        float exposure = round(terrainRainExposure(pr, bary) * 255.0) * (1.0 / 255.0);
         // Upright faces collect a thinner film than the horizontal ground; only top faces may
         // form puddles. CUTOUT overlays from solid blocks use the same exposure as their base.
         float faceWetness = lerp(0.65, 1.0, smoothstep(0.0, 0.85, pr.normal.y));
@@ -516,6 +523,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         if (wet > 0.001 || rain > 0.02) {
             float3 hitPos = WorldRayOrigin() + WorldRayDirection() * RayTCurrent();
             float puddle = rainPuddle(hitPos, pr.normal.xyz, wet, rain, weatherPush[0].cloudAnchor.xy);
+            if (puddle > 0.0 && rain > 0.0) rippleExposure = exposure;
             float dryRoughness = surface.roughness;
             // Thin wet film darkens porous ground and smooths its microfacets everywhere, while
             // deeper patches flatten the normal enough to reflect the environment as water.
@@ -525,8 +533,10 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             surface.roughness = lerp(surface.roughness, min(surface.roughness, 0.004), puddle);
             surface.f0 = lerp(surface.f0, float3(0.025, 0.025, 0.025), max(wet, puddle));
             n = normalize(lerp(n, pr.normal.xyz, puddle * 0.9));
-            n = normalize(n + rainRipple(hitPos.xz + weatherPush[0].cloudAnchor.xy,
-                    weatherPush[0].weather.w, puddle * weatherPush[0].weather.x));
+            float rippleFootprint = rayConeHitWidth(rayCone)
+                    / max(abs(vdir.y), 0.2);
+            n = normalize(n + rainRipple(rainImpactDomain(hitPos.xz, weatherPush[0].cloudAnchor.xy),
+                    weatherPush[0].waterParams.w, rain, puddle, rippleFootprint));
             float runoff = rainRunoff(hitPos, pr.normal.xyz, weatherPush[0].cloudAnchor.xy,
                     weatherPush[0].weather.w, rain);
             if (runoff > 0.001) {
@@ -548,6 +558,8 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     payloadSetPacked(payload, material, surface.roughness, surface.metalness,
             surface.emission, surface.sss, materialHeader.params.z, materialHeader.params.w,
             materialEmissionSource(materialHeader, surface.emission));
+    // Packed fields reset flags; attach water/puddle exposure after packing.
+    payload.flags |= uint(round(rippleExposure * 255.0)) << PAYLOAD_RAIN_EXPOSURE_SHIFT;
     payload.flags = (payload.flags & ~(255u << PAYLOAD_PARALLAX_SHADOW_SHIFT))
             | (uint(round(saturate(parallaxShadow) * 255.0)) << PAYLOAD_PARALLAX_SHADOW_SHIFT);
     payloadSetDielectric(payload, material, entering);

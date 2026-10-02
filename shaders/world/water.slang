@@ -15,6 +15,7 @@
 
 import world_common;
 import world_core;
+import rain_surface;
 
 public static const float WATER_WAVE_STRENGTH = 0.3;  // slope scale (higher = choppier glints / more broken reflections)
 public static const float WAVE_SPEED = 0.8;           // global time scale; dispersion keeps relative speeds physical
@@ -242,6 +243,50 @@ public float3 applyWaterWaves(float3 nGeo, float2 worldXZ, float t, float footpr
     if (abs(nGeo.y) < 0.5) return nGeo;
     float2 grad = waterSurfaceGrad(worldXZ, t, footprint, strength);
     return waterNormalFromGrad(nGeo, grad);
+}
+
+// Rain adds only the short surface-normal role. Refraction's low-pass spectrum and
+// physical caustics retain their established wave field, even when impact rings
+// are visible with the ordinary water-wave strength set to zero.
+public float2 waterRainGrad(float2 worldXZ, float t, float footprint, float rain, float exposure) {
+    return -rainRipple(worldXZ, t, saturate(rain) * saturate(exposure), 1.0, footprint).xz;
+}
+
+public float2 waterSurfaceGradWithRain(float2 p, float t, float footprint, float strength,
+                                    float rain, float exposure) {
+    if (rain <= 0.0 || exposure <= 0.0) return waterSurfaceGrad(p, t, footprint, strength);
+    float2 waveGrad = strength > 0.0 ? waterSurfaceGrad(p, t, footprint, strength) : float2(0.0);
+    return waterBoundRoleGrad(waveGrad + waterRainGrad(p, t, footprint, rain, exposure),
+            1.0, WATER_SURFACE_MAX_SLOPE);
+}
+
+public void waterSurfaceGradTemporalWithRain(float2 p, float currentT, float previousT,
+        float footprint, float strength, float rain, float exposure,
+        out float2 currentGrad, out float2 previousGrad) {
+    if (rain <= 0.0 || exposure <= 0.0) {
+        waterSurfaceGradTemporal(p, currentT, previousT, footprint, strength, currentGrad, previousGrad);
+        return;
+    }
+    if (strength > 0.0) {
+        waterSurfaceGradTemporal(p, currentT, previousT, footprint, strength, currentGrad, previousGrad);
+    } else {
+        currentGrad = float2(0.0);
+        previousGrad = float2(0.0);
+    }
+    // Compact impacts change too quickly for the swell spectrum's derivative rewind.
+    // Evaluate both event ages exactly for reflection motion and reconstruction guides.
+    currentGrad = waterBoundRoleGrad(currentGrad
+            + waterRainGrad(p, currentT, footprint, rain, exposure), 1.0, WATER_SURFACE_MAX_SLOPE);
+    previousGrad = waterBoundRoleGrad(previousGrad
+            + waterRainGrad(p, previousT, footprint, rain, exposure), 1.0, WATER_SURFACE_MAX_SLOPE);
+}
+
+public float3 applyWaterWaves(float3 nGeo, float2 worldXZ, float t, float footprint,
+                            float strength, float rain, float exposure) {
+    if (rain <= 0.0 || exposure <= 0.0) return applyWaterWaves(nGeo, worldXZ, t, footprint, strength);
+    if (abs(nGeo.y) < 0.5) return nGeo;
+    return waterNormalFromGrad(nGeo,
+            waterSurfaceGradWithRain(worldXZ, t, footprint, strength, rain, exposure));
 }
 
 // ---- Water caustics. Sunlight refracting through the waved surface converges/diverges before it

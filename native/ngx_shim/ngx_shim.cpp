@@ -64,6 +64,8 @@ struct DlssFeature {
     NVSDK_NGX_Handle* handle;
     NVSDK_NGX_Parameter* params;
     bool ownsParams; // false when params is the shared capability block (DLSS-RR), so release leaves it
+    float jitterX; // DLSSG guide displacement in clip space, separate from jitter-free matrices
+    float jitterY;
 };
 
 static NVSDK_NGX_Resource_VK makeImageResource(VkImageView view, VkImage image, int format,
@@ -550,7 +552,19 @@ NGX_SHIM_EXPORT void* ngxshim_create_dlssg(VkCommandBuffer cmd,
     feature->handle = handle;
     feature->params = params;
     feature->ownsParams = false; // shared capability block, freed at shutdown
+    feature->jitterX = 0.0f;
+    feature->jitterY = 0.0f;
     return feature;
+}
+
+// Keep the existing evaluate ABI compatible with older callers. The render thread sets the current
+// guide jitter immediately before each evaluation; a new feature starts with zero jitter.
+NGX_SHIM_EXPORT void ngxshim_set_dlssg_jitter(void* feature, float jitterX, float jitterY) {
+    DlssFeature* f = (DlssFeature*) feature;
+    if (f) {
+        f->jitterX = jitterX;
+        f->jitterY = jitterY;
+    }
 }
 
 // Records a DLSS Frame Generation evaluation: generate one interpolated frame (index multiFrameIndex of
@@ -606,6 +620,8 @@ NGX_SHIM_EXPORT int ngxshim_evaluate_dlssg(VkCommandBuffer cmd, void* feature,
     opt.multiFrameIndex = multiFrameIndex;
     opt.mvecScale[0] = mvecScaleX;
     opt.mvecScale[1] = mvecScaleY;
+    opt.jitterOffset[0] = f->jitterX;
+    opt.jitterOffset[1] = f->jitterY;
     opt.depthInverted = depthInverted != 0;
     opt.colorBuffersHDR = colorBuffersHDR != 0;
     opt.cameraMotionIncluded = cameraMotionIncluded != 0;

@@ -50,7 +50,7 @@ public abstract class LevelRendererMixin {
             return;
         }
 
-        RtEntities.INSTANCE.captureWeather(this.levelRenderState.weatherRenderState);
+        RtEntities.INSTANCE.captureWeather(this.levelRenderState.weatherRenderState,cameraState.pos);
         VanillaRenderController.INSTANCE.markWorldSkipped();
 		ci.cancel();
 	}

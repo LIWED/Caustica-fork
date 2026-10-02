@@ -189,6 +189,8 @@ final class RtTerrainMesher {
         capture.cur = mesh;
         capture.view = region;
         fluidCapture.cur = mesh;
+        fluidCapture.view = region;
+        fluidCapture.pos = m;
         for (int lx = 0; lx < 16; lx++) {
             for (int ly = 0; ly < 16; ly++) {
                 for (int lz = 0; lz < 16; lz++) {
@@ -727,12 +729,16 @@ final class RtTerrainMesher {
      */
     private static final class FluidCapture implements VertexConsumer, FluidRenderer.Output {
         SectionMesh cur;     // set before each section
+        BlockAndTintGetter view;
+        BlockPos pos;        // section's mutable block position, valid during synchronous fluid emission
         RtMaterialRegistry.Snapshot materials;
         float emission;      // set per fluid block (lava = 1, water = 0)
         boolean water;       // set per fluid block: true for water (dielectric), false for lava
         private int n;
         private final float[] qx = new float[4], qy = new float[4], qz = new float[4], qu = new float[4], qv = new float[4];
         private final int[] qc = new int[4]; // per-vertex packed ARGB (vanilla bakes the biome water tint here)
+        private final int[] rainSkyScratch = new int[9];
+        private final float[] rainCornerScratch = new float[4], rainExposure = new float[4];
 
         /** Reset per-job assembly state (a mid-quad meshing throw could leave a partial quad buffered). */
         void reset() {
@@ -789,6 +795,19 @@ final class RtTerrainMesher {
                 nz /= len;
             }
             int materialId = water ? materials.waterId() : materials.lavaId();
+            int rainFlags = 0;
+            if (water && ny >= 0.5f && view instanceof RtSectionSnapshots.Region region
+                    && region.rainBiomeAt(pos)) {
+                region.rainExposureCorners(pos, rainSkyScratch, rainCornerScratch);
+                for (int i = 0; i < 4; i++) {
+                    rainExposure[i] = RtRainExposure.at(rainCornerScratch,
+                            qx[i] - (pos.getX() & 15), qz[i] - (pos.getZ() & 15));
+                }
+                if (rainExposure[0] > 0.0f || rainExposure[1] > 0.0f
+                        || rainExposure[2] > 0.0f || rainExposure[3] > 0.0f) {
+                    rainFlags = 2; // TerrainPrim.flags: rain-eligible biome, bit 1
+                }
+            }
             // Biome water tint: vanilla's FluidRenderer bakes BiomeColors.getAverageWaterColor into the
             // per-vertex colour, so the average of the quad's four colours is this water body's tint. The
             // path tracer turns it into a per-channel Beer–Lambert extinction (ocean blue vs swamp green).
@@ -816,8 +835,11 @@ final class RtTerrainMesher {
                 prim.add(tb);
                 prim.add(0f);
                 prim.add(Float.intBitsToFloat(materialId));
-                prim.add(0f);
-                prim.add(0f);
+                prim.add(Float.intBitsToFloat(rainFlags));
+                int packedRain = rainFlags == 0 ? 0 : (t == 0
+                        ? RtRainExposure.packTriangle(rainExposure[0], rainExposure[1], rainExposure[2])
+                        : RtRainExposure.packTriangle(rainExposure[0], rainExposure[2], rainExposure[3]));
+                prim.add(Float.intBitsToFloat(packedRain));
                 prim.add(0f);
                 g.ommSprites.add(null);
             }

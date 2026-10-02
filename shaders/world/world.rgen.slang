@@ -161,7 +161,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             float waterFootprint = rayConeWidth / max(abs(dot(-rd, geometricNormal)), 0.2);
             if (isWater) {
                 n = applyWaterWaves(geometricNormal, waterDomain,
-                        worldPush.waterParams.w, waterFootprint, waterWaveStrength);
+                        worldPush.waterParams.w, waterFootprint, waterWaveStrength,
+                        worldPush.weather.x, payloadRainExposure(payload.flags));
             }
 
             // The medium this face opens into, and the one it returns to on the way out — which is what

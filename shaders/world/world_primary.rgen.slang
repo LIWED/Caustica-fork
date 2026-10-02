@@ -24,6 +24,7 @@ import water_volume;
 import air_volume;
 import cloud_volume;
 import guides;
+import rain_surface;
 
 public PathSegment tracePrimary(PathSegment seg,
                                 DevicePtr<PackedPathSegment> queue,
@@ -119,7 +120,24 @@ public PathSegment tracePrimary(PathSegment seg,
                     float3 v = -rd;
                     gv_albedo = diffAlb;
                     gv_rough = rough;
-                    gv_spec = makeSpecSurface(gv_hitCamRel, n, float3(payload.motionPrev), rough,
+                    float3 previousNormal = n;
+                    float exposure = payloadRainExposure(payload.flags);
+                    if (exposure > 0.0 && worldPush.weather.x > 0.0) {
+                        float rain = worldPush.weather.x * exposure;
+                        float wet = worldPush.waterTuning.z * exposure;
+                        float puddle = rainPuddle(hitPos, float3(0, 1, 0), wet, rain, worldPush.cloudAnchor.xy);
+                        float2 cone = unpackHalf2(payload.rayCone);
+                        float footprint = max(cone.x + cone.y * max(payload.hitT, 0.0), RAY_CONE_MIN_WIDTH)
+                                / max(abs(v.y), 0.2);
+                        float2 rainDomain = rainImpactDomain(hitPos.xz, worldPush.cloudAnchor.xy);
+                        float3 currentOffset = rainRipple(rainDomain, worldPush.waterParams.w,
+                                rain, puddle, footprint);
+                        float3 previousOffset = rainRipple(rainDomain, worldPush.waterAnchor.z,
+                                rain, puddle, footprint);
+                        previousNormal = rainPreviousNormal(n, currentOffset, previousOffset);
+                    }
+                    gv_spec = makeSpecSurface(gv_hitCamRel, n, previousNormal, n,
+                                              float3(payload.motionPrev), rough,
                                               rrSpecularAlbedo(payload.f0, rough, dot(n, v)));
                 }
             }
@@ -158,14 +176,16 @@ public PathSegment tracePrimary(PathSegment seg,
             if (bounce == 0 && abs(geometricNormal.y) >= 0.5) {
                 float2 currentGrad;
                 float2 previousGrad;
-                waterSurfaceGradTemporal(waterDomain, worldPush.waterParams.w,
+                waterSurfaceGradTemporalWithRain(waterDomain, worldPush.waterParams.w,
                         worldPush.waterAnchor.z, waterFootprint, waterWaveStrength,
+                        worldPush.weather.x, payloadRainExposure(payload.flags),
                         currentGrad, previousGrad);
                 n = waterNormalFromGrad(geometricNormal, currentGrad);
                 previousNormal = waterNormalFromGrad(geometricNormal, previousGrad);
             } else {
                 n = applyWaterWaves(geometricNormal, waterDomain,
-                        worldPush.waterParams.w, waterFootprint, waterWaveStrength);
+                        worldPush.waterParams.w, waterFootprint, waterWaveStrength,
+                        worldPush.weather.x, payloadRainExposure(payload.flags));
                 previousNormal = n;
             }
             float2 currentRefractionGrad;

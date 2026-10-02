@@ -275,6 +275,8 @@ public final class RtComposite {
     private int fgInterpFormat = Integer.MIN_VALUE;
     private boolean fgReset = true;
     private final RtFgCamera fgCamera = new RtFgCamera();
+    private float fgGuideJitterX;
+    private float fgGuideJitterY;
     // Guide buffers (first-hit attributes for DLSS-RR): normal+roughness, albedo, depth, motion,
     // specular albedo, and reflection motion.
     private RtImage gNormal;
@@ -430,6 +432,13 @@ public final class RtComposite {
      */
     public Matrix4fc currentViewProjection() {
         return mvCurProjView;
+    }
+
+    /** Angular support of one actual trace pixel, including NGX's chosen internal resolution. */
+    public float renderPixelAngle() {
+        float x=Math.abs(frameProjection.m00()), y=Math.abs(frameProjection.m11());
+        return renderW>0 && renderH>0 && x>1e-6f && y>1e-6f
+                ? Math.max(2f/(x*renderW),2f/(y*renderH)) : 0f;
     }
 
     /**
@@ -886,6 +895,10 @@ public final class RtComposite {
                 jitterX = CausticaJitter.INSTANCE.jitterPixelsX() * jitterSignX();
                 jitterY = CausticaJitter.INSTANCE.jitterPixelsY() * jitterSignY();
             }
+            // Snapshot the exact guides' sampling displacement, including zero for no-RR/debug frames.
+            // FG uses clip-space units; RR below keeps its existing render-pixel convention.
+            fgGuideJitterX = RtFgCamera.clipJitter(jitterX, renderW);
+            fgGuideJitterY = RtFgCamera.clipJitter(jitterY, renderH);
 
             boolean rrDone = false;
             // Select the next BDA ring slot; the generated WorldPushData serializer fills it once all
@@ -1994,6 +2007,7 @@ public final class RtComposite {
                 swapW, swapH, renderW, renderH, count, index, 1.0f, 1.0f,
                 true /* depthInverted (reversed-Z) */, hdrBackbuffer /* colorBuffersHDR */,
                 true /* cameraMotionIncluded (in mvecs) */, fgReset,
+                fgGuideJitterX, fgGuideJitterY,
                 fgCamera.viewToClip, fgCamera.clipToView, fgCamera.clipToPrev, fgCamera.prevToClip);
         if (VK10.vkEndCommandBuffer(cmd) != VK10.VK_SUCCESS) {
             throw new IllegalStateException("vkEndCommandBuffer(fg interpolate) failed");

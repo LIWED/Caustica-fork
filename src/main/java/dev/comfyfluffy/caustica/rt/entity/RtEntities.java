@@ -29,6 +29,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -207,6 +208,7 @@ public final class RtEntities {
     private final FloatArrayList weatherDisp = new FloatArrayList();
     private float previousWeatherTimeSeconds = Float.NaN;
     private long previousWeatherFrameId = -1L;
+    private RtWeatherSnapshot.View previousWeatherView;
     private IdentityHashMap<Particle, ParticlePrev> particlePrev = new IdentityHashMap<>();
     private IdentityHashMap<Particle, ParticlePrev> particleCur = new IdentityHashMap<>();
     private final float[] particleCenterScratch = new float[3];
@@ -216,6 +218,13 @@ public final class RtEntities {
     public void captureWeather(net.minecraft.client.renderer.state.level.WeatherRenderState state) {
         float timeSeconds = (System.nanoTime() - WEATHER_TIME_ORIGIN_NANOS) * 1.0e-9f;
         weatherSnapshot = RtWeatherSnapshot.capture(state, RtComposite.frameCounter(), timeSeconds);
+    }
+
+    public void captureWeather(net.minecraft.client.renderer.state.level.WeatherRenderState state,Vec3 camera) {
+        float timeSeconds=(System.nanoTime()-WEATHER_TIME_ORIGIN_NANOS)*1e-9f;
+        RtWeatherSnapshot base=RtWeatherSnapshot.capture(state,RtComposite.frameCounter(),timeSeconds);
+        weatherSnapshot=RtRainField.capture(base,Minecraft.getInstance().level,
+                new RtWeatherSnapshot.View(camera.x,camera.y,camera.z));
     }
 
     /** Previous frame's particle center (rebase-space) + that frame's rebase origin, for the MV diff. */
@@ -656,7 +665,7 @@ public final class RtEntities {
                 }
             }
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("entity.weather")) {
-                captureWeatherMesh(ctx, build, weather, rbx, rby, rbz, camX, camZ);
+                captureWeatherMesh(ctx, build, weather, rbx, rby, rbz, camX, camY, camZ);
             }
         } catch (RuntimeException | Error t) {
             // A partially recorded frame may already have installed unbuilt BLAS into persistent slots.
@@ -1066,9 +1075,9 @@ public final class RtEntities {
                 -1, PARTICLE_BIT, PARTICLE_MASK, IDENTITY); // one combined mesh, per-particle MV
     }
 
-    /** Convert the immutable vanilla snapshot into one primary-only crossed-quad mesh and transient BLAS. */
+    /** Capture 3D rain ribbons and the established snow quads in one primary-only mesh/transient BLAS. */
     private void captureWeatherMesh(RtContext ctx, FrameBuild build, RtWeatherSnapshot snapshot,
-                                    int rbx, int rby, int rbz, double cameraX, double cameraZ) {
+                                    int rbx, int rby, int rbz, double cameraX, double cameraY, double cameraZ) {
         float previousTime = previousWeatherFrameId + 1L == snapshot.frameId()
                 && Float.isFinite(previousWeatherTimeSeconds)
                 && snapshot.timeSeconds() - previousWeatherTimeSeconds <= 0.1f
@@ -1076,11 +1085,17 @@ public final class RtEntities {
                 ? previousWeatherTimeSeconds : snapshot.timeSeconds();
         previousWeatherTimeSeconds = snapshot.timeSeconds();
         previousWeatherFrameId = snapshot.frameId();
-        RtWeatherSnapshot.Mesh weather = snapshot.mesh(rbx, rby, rbz, cameraX, cameraZ, previousTime);
+        RtWeatherSnapshot.View view = new RtWeatherSnapshot.View(cameraX,cameraY,cameraZ,
+                RtComposite.INSTANCE.renderPixelAngle());
+        Frustum rainFrustum=new Frustum(cameraState.viewRotationMatrix,cameraState.projectionMatrix);
+        rainFrustum.prepare(cameraX,cameraY,cameraZ);
+        RtWeatherSnapshot.Mesh weather = snapshot.mesh(rbx, rby, rbz, view,
+                previousTime == snapshot.timeSeconds() ? view : previousWeatherView,previousTime,
+                (x,y,z,a,b,c) -> rainFrustum.isVisible(new AABB(x,y,z,a,b,c)));
+        previousWeatherView = view;
         if (weather.quads().isEmpty()) {
             return;
         }
-        boolean snowPresent = !snapshot.snowColumns().isEmpty();
         weatherDisp.clear();
         capture.reset(weather.quads().size() * 4);
         capture.currentAlphaBucket = RtAccel.ENTITY_BUCKET_ANY_HIT;
@@ -1090,6 +1105,10 @@ public final class RtEntities {
         for (RtWeatherSnapshot.Quad quad : weather.quads()) {
             if (quad.kind() != currentKind) {
                 currentKind = quad.kind();
+                // Rain streaks use texture cutout, so their guides do not randomly switch between
+                // rain and the background each frame. Snow keeps its existing stochastic coverage.
+                capture.currentMaterialId = RtMaterialRegistry.INSTANCE.entityFallbackId(
+                        currentKind != RtWeatherSnapshot.Kind.RAIN);
                 capture.currentFlags = WEATHER_ALPHA_FLAG
                         | (currentKind == RtWeatherSnapshot.Kind.RAIN ? WEATHER_RAIN_FLAG : WEATHER_SNOW_FLAG);
                 textureSlot = RtEntityTextures.INSTANCE.slotForTexture(
@@ -1110,17 +1129,15 @@ public final class RtEntities {
                         | (light << 16) | (light << 8) | light;
                 capture.addVertex(vertex.x(), vertex.y(), vertex.z(), color, vertex.u(), vertex.v(),
                         0, 0, 0.0f, 0.0f, 0.0f);
-                if (snowPresent) {
-                    weatherDisp.add(vertex.motionX());
-                    weatherDisp.add(0.0f);
-                    weatherDisp.add(vertex.motionZ());
-                    weatherDisp.add(0.0f);
-                }
+                weatherDisp.add(vertex.motionX());
+                weatherDisp.add(vertex.motionY());
+                weatherDisp.add(vertex.motionZ());
+                weatherDisp.add(0.0f);
             }
         }
         if (!capture.isEmpty()) {
             build.logicalCount += snapshot.rainColumns().size() + snapshot.snowColumns().size();
-            Motion motion = snowPresent ? new Motion(uploadDisp(ctx, build, weatherDisp), 0f, 0f, 0f) : NO_MOTION;
+            Motion motion = new Motion(uploadDisp(ctx, build, weatherDisp), 0f, 0f, 0f);
             appendCapture(ctx, build, motion, -1,
                     PARTICLE_BIT, PARTICLE_MASK, IDENTITY);
             RtFrameStats.FRAME.count("weatherColumnsCaptured",
@@ -2094,6 +2111,7 @@ public final class RtEntities {
         weatherDisp.clear();
         previousWeatherTimeSeconds = Float.NaN;
         previousWeatherFrameId = -1L;
+        previousWeatherView = null;
         glowBatches.clear();
         nameTagBatches.clear();
         resetPoseStack(blockEntityPoseStack);

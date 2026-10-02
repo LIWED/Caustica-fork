@@ -13,6 +13,7 @@
 // crossing; radiance cutout paths do not touch either field.
 import world_common;
 import math;
+import rain_streak;
 
 [[vk::push_constant]] WorldPushConstants pc;
 
@@ -66,7 +67,9 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         float2 uv = bary.x * uvs[i0] + bary.y * uvs[i1] + bary.z * uvs[i2];
         Prim epr = ConstPtr<Prim>(g.primAddr)[pid];
         int texSlot = int(epr.tint.w + 0.5);
-        float4 texel = entityAlbedoTex[NonUniformResourceIndex(texSlot)].SampleLevel(uv, 0.0);
+        bool rain = (epr.flags & WEATHER_RAIN_FLAG) != 0u;
+        float4 texel = rain ? float4(1.0, 1.0, 1.0, rainStreakAlpha(uv))
+                : entityAlbedoTex[NonUniformResourceIndex(texSlot)].SampleLevel(uv, 0.0);
         MaterialHeader materialHeader = ConstPtr<MaterialHeader>(pc.materialTableAddr)[epr.materialId];
         bool stochasticAlpha = (materialHeader.features & MATERIAL_FEATURE_STOCHASTIC_ALPHA) != 0u;
         static const uint WEATHER_ALPHA_FLAG = 1u << 30u;

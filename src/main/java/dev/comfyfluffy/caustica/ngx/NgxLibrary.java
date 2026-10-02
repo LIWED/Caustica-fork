@@ -33,6 +33,7 @@ public final class NgxLibrary {
 	private final MethodHandle dlssgAvailable;
 	private final MethodHandle dlssgMultiFrameCountMax;
 	private final MethodHandle createDlssg;
+	private final MethodHandle setDlssgJitter;
 	private final MethodHandle evaluateDlssg;
 	private final MethodHandle release;
 	private final MethodHandle shutdown;
@@ -104,6 +105,8 @@ public final class NgxLibrary {
 		this.createDlssg = optionalHandle(lookup, "ngxshim_create_dlssg",
 				FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
 						ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+		this.setDlssgJitter = optionalHandle(lookup, "ngxshim_set_dlssg_jitter",
+				FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
 		// int ngxshim_evaluate_dlssg(cmd, feature, [backbuffer/depth/mvec/hudless/ui/outInterp/outReal: view,img,fmt]*7,
 		//   w,h, mvecDepthW, mvecDepthH, mfCount, mfIndex, mvScaleX, mvScaleY, depthInv, hdr, camMotion, reset, 4 matrices)
 		this.evaluateDlssg = optionalHandle(lookup, "ngxshim_evaluate_dlssg",
@@ -282,9 +285,9 @@ public final class NgxLibrary {
 		}
 	}
 
-	/** Whether the loaded shim exposes the DLSSG ABI at all (false for a stale shim built before FG). */
+	/** A stale shim still supports RR, but must be rebuilt before using jitter-aware FG. */
 	public boolean hasDlssg() {
-		return dlssgAvailable != null && createDlssg != null && evaluateDlssg != null;
+		return dlssgAvailable != null && createDlssg != null && evaluateDlssg != null && setDlssgJitter != null;
 	}
 
 	public boolean dlssgAvailable() {
@@ -316,6 +319,17 @@ public final class NgxLibrary {
 					nativeBackbufferFormat);
 		} catch (Throwable t) {
 			throw new RuntimeException("ngxshim_create_dlssg failed", t);
+		}
+	}
+
+	public void setDlssgJitter(MemorySegment feature, float jitterClipX, float jitterClipY) {
+		if (setDlssgJitter == null) {
+			throw new IllegalStateException("ngxshim missing DLSSG jitter ABI — rebuild the shim");
+		}
+		try {
+			this.setDlssgJitter.invokeExact(feature, jitterClipX, jitterClipY);
+		} catch (Throwable t) {
+			throw new RuntimeException("ngxshim_set_dlssg_jitter failed", t);
 		}
 	}
 

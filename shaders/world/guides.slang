@@ -224,7 +224,8 @@ public void resolveTransmissionGuide(float3 surfacePos, float3 transmittedDir,
         if (isWater) {
             interfaceNormal = applyWaterWaves(geometricNormal,
                     interfacePos.xz + worldPush.waterAnchor.xy,
-                    worldPush.waterParams.w, waterFootprint, waterWaveStrength);
+                    worldPush.waterParams.w, waterFootprint, waterWaveStrength,
+                    worldPush.weather.x, payloadRainExposure(payload.flags));
         }
 
         float transmission = clamp(payloadTransmission(), 0.0, 1.0);
