@@ -1,0 +1,45 @@
+> Task :buildSrc:compileJava NO-SOURCE
+> Task :buildSrc:compileGroovy UP-TO-DATE
+> Task :buildSrc:processResources NO-SOURCE
+> Task :buildSrc:classes UP-TO-DATE
+> Task :buildSrc:jar UP-TO-DATE
+
+> Configure project :
+Fabric Loom: 1.17.21
+
+> Task :generateShaderRecords
+
+> Task :compileJava
+注: F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\src\main\java\dev\comfyfluffy\caustica\rt\entity\RtEntityCollector.java使用或覆盖了已过时的 API。
+注: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+
+> Task :bundleNgxNatives
+
+> Task :compileShaders
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\shaders\display\display.comp
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\shaders\display\exposure_hist.comp
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\shaders\display\exposure_resolve.comp
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\shaders\display\hdr_ui_composite.comp
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\shaders\display\sdr_present.comp
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\shaders\overlay\block_outline.frag
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\shaders\overlay\block_outline.vert
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\shaders\overlay\entity_glow.frag
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\shaders\overlay\entity_glow.vert
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\shaders\overlay\entity_glow_composite.frag
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\shaders\overlay\name_tag.frag
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\shaders\overlay\name_tag.vert
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\shaders\overlay\overlay_fullscreen_triangle.vert
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\shaders\overlay\overlay_passthrough_composite.frag
+
+> Task :processResources
+> Task :classes
+> Task :compileTestJava
+> Task :processTestResources NO-SOURCE
+> Task :testClasses
+> Task :test
+
+[Incubating] Problems report is available at: file:///F:/mygit/test/Caustica_n/Caustica-pom-relief-publish/build/reports/problems/problems-report.html
+
+BUILD SUCCESSFUL in 30s
+9 actionable tasks: 7 executed, 2 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.5.0/userguide/configuration_cache_enabling.html

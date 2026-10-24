@@ -1,0 +1,20 @@
+[
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.entity.RtRainCoverageTest",
+    "tests": "3",
+    "failures": "0",
+    "stdout": "36 sky/view/time cases: minimum rain population per central quadrant=13\n"
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.entity.RtRainDistanceTest",
+    "tests": "5",
+    "failures": "0",
+    "stdout": "Expanded rain: 9142 ribbons total, 2032 beyond30m before frustum culling\n"
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.entity.RtWeatherCaptureTest",
+    "tests": "9",
+    "failures": "0",
+    "stdout": ""
+  }
+]

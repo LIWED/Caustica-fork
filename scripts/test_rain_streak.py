@@ -56,3 +56,23 @@ assert wrap_error < 1e-6 and repeat_error == 0, "Stable UV phase must not change
 assert 0.35 < coverage < 0.75, "Each already narrow ribbon must retain a visible, soft silhouette"
 assert 0.003 <= width_metres <= 0.010, "Broader support must not stretch individual streaks"
 assert changed == 0, "Drop arrangement varies in 3D geometry; the silhouette must retain stable UVs"
+
+dispatch.end[0] = 4096
+blend = library.rainLayerBlendTests
+blend.argtypes, blend.restype = entry.argtypes, None
+blend(ctypes.byref(dispatch), None, ctypes.byref(globals_))
+for i, v in enumerate(values[:4096]):
+    coverage = i / 4095
+    alpha = 0.15 * (1 - max(1 - coverage, 0.0001))
+    expected = [a * alpha + b * (1 - alpha) for a, b in zip((0.7, 0.6, 0.5), (0.2, 0.4, 0.8))]
+    assert all(math.isfinite(c) for c in (v.x, v.y, v.z, v.w))
+    assert max(abs(a - b) for a, b in zip((v.x, v.y, v.z), expected)) < 2e-6
+    assert v.w >= 0.849999, "Rain replaced rather than preserved the background"
+order = library.rainLayerOrderTests
+order.argtypes, order.restype = entry.argtypes, None
+order(ctypes.byref(dispatch), None, ctypes.byref(globals_))
+assert max(v.x for v in values[:4096]) < 1e-6, "Any-hit order changes transparent rain"
+assert min(v.y for v in values[:4096]) >= 0.849999, "Dense rain became an opaque curtain"
+assert max(v.z for v in values[:4096]) == 0, "Empty rain changed the scene"
+assert min(v.w for v in values[:4096]) > 0, "Rain colour ignored the day/night lighting inputs"
+print("PASS: transparent rain preserves >=85% background, bounded dense overlap, order independence, empty identity and environment colour")

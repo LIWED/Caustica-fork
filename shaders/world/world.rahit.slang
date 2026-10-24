@@ -56,6 +56,11 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
 
     uint instanceKind = InstanceID() & (ENTITY_BIT | PARTICLE_BIT);
+    bool rainQuery = (payload.flags & PAYLOAD_RAIN_QUERY) != 0u;
+    if (rainQuery && instanceKind != PARTICLE_BIT) {
+        IgnoreHit();
+        return;
+    }
     if (instanceKind != 0u) {
         EntityGeom g = ConstPtr<EntityGeom>(pc.entityTableAddr)[InstanceID() & IDX_MASK];
         pid += g.triBase[GeometryIndex()];
@@ -66,10 +71,37 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         uint i2 = indices[3u * pid + 2u];
         float2 uv = bary.x * uvs[i0] + bary.y * uvs[i1] + bary.z * uvs[i2];
         Prim epr = ConstPtr<Prim>(g.primAddr)[pid];
+        if ((epr.flags & ENTITY_LIGHTNING_FLAG) != 0u) {
+            // Light itself does not block shadow/visibility rays. No texture lookup is valid here.
+            if ((RayFlags() & RAY_FLAG_SKIP_CLOSEST_HIT_SHADER) != 0u) IgnoreHit();
+            return;
+        }
         int texSlot = int(epr.tint.w + 0.5);
         bool rain = (epr.flags & WEATHER_RAIN_FLAG) != 0u;
-        float4 texel = rain ? float4(1.0, 1.0, 1.0, rainStreakAlpha(uv))
-                : entityAlbedoTex[NonUniformResourceIndex(texSlot)].SampleLevel(uv, 0.0);
+        if (rainQuery && !rain) {
+            IgnoreHit();
+            return;
+        }
+        if (rain) {
+            if (rainQuery) {
+                WorldPush weatherPush = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
+                float coverage = rainStreakAlpha(uv) * saturate(asfloat(epr.aux0));
+                float3 color = rainLayerColor(weatherPush.weatherColor.xyz,
+                        weatherPush.lightRadiance.xyz, epr.tint.rgb);
+                float4 layer = rainLayerAccumulate(float4(asfloat(payload.roughMetal),
+                        asfloat(payload.emissionSss), asfloat(payload.iorTransmission), payload.hitT),
+                        color, coverage);
+                payload.roughMetal = asuint(layer.x);
+                payload.emissionSss = asuint(layer.y);
+                payload.iorTransmission = asuint(layer.z);
+                payload.hitT = layer.w;
+            }
+            // Background and guides always continue through rain. Only the bounded auxiliary
+            // query collects its coverage; snow and ordinary particles keep their material path.
+            IgnoreHit();
+            return;
+        }
+        float4 texel = entityAlbedoTex[NonUniformResourceIndex(texSlot)].SampleLevel(uv, 0.0);
         MaterialHeader materialHeader = ConstPtr<MaterialHeader>(pc.materialTableAddr)[epr.materialId];
         bool stochasticAlpha = (materialHeader.features & MATERIAL_FEATURE_STOCHASTIC_ALPHA) != 0u;
         static const uint WEATHER_ALPHA_FLAG = 1u << 30u;

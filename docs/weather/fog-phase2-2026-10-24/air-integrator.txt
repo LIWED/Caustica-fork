@@ -1,0 +1,2 @@
+Production Slang air density: 1091 cases passed; max optical-depth error 0.00002756
+Production air integrator: 16 gate/budget cases passed; maximum 4 scene visibility calls

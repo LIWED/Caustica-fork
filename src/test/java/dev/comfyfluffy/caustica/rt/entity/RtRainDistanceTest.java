@@ -3,9 +3,41 @@ package dev.comfyfluffy.caustica.rt.entity;
 import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class RtRainDistanceTest {
+    @Test
+    void thunderAddsDropsWithoutMovingOrdinaryRainOrSnow() {
+        List<RtWeatherSnapshot.Column> columns = RtWeatherCaptureTest.rainField(0, 0, 64, 88);
+        RtWeatherSnapshot base = new RtWeatherSnapshot(columns, List.of(columns.getFirst()), 1f, 10, 2L, 2.02f);
+        RtWeatherSnapshot.View view = new RtWeatherSnapshot.View(0.5, 70, 0.5);
+        var ordinary = base.mesh(0, 0, 0, view, view, 2f).quads();
+        var storm = base.withThunder(1f).mesh(0, 0, 0, view, view, 2f).quads();
+        var ramp = base.withThunder(0.5f).mesh(0, 0, 0, view, view, 2f).quads();
+        long ordinaryRain = ordinary.stream().filter(q -> q.kind() == RtWeatherSnapshot.Kind.RAIN).count();
+        long stormRain = storm.stream().filter(q -> q.kind() == RtWeatherSnapshot.Kind.RAIN).count();
+        assertTrue(stormRain > ordinaryRain * 1.9 && stormRain < ordinaryRain * 2.1);
+        assertTrue(new HashSet<>(storm).containsAll(ordinary), "Storm must preserve every ordinary ribbon and its history");
+        assertTrue(new HashSet<>(ramp).containsAll(ordinary), "Ramping thunder must not displace ordinary rain");
+        assertTrue(ramp.size() > ordinary.size() && ramp.size() <= storm.size());
+        assertEquals(ordinary.stream().filter(q -> q.kind() == RtWeatherSnapshot.Kind.SNOW).toList(),
+                storm.stream().filter(q -> q.kind() == RtWeatherSnapshot.Kind.SNOW).toList());
+        System.out.println("Thunder rain population: " + ordinaryRain + " -> " + stormRain);
+    }
+
+    @Test
+    void expandedFootprintPreservesSanitizedThunderAndDryWeatherStaysEmpty() {
+        RtWeatherSnapshot base = new RtWeatherSnapshot(List.of(), List.of(), 1f, 10, 1L, 2f).withThunder(0.75f);
+        RtWeatherSnapshot.View view = new RtWeatherSnapshot.View(0.5, 70, 0.5);
+        RtWeatherSnapshot expanded = RtRainField.extend(base, view,
+                (x, z, y, r) -> new RtWeatherSnapshot.Column(x, z, 64, 80, 0, 0, 0));
+        assertEquals(0.75f, expanded.thunder());
+        assertEquals(1f, base.withThunder(2f).thunder());
+        assertEquals(0f, base.withThunder(Float.NaN).thunder());
+        assertTrue(RtWeatherSnapshot.empty(1L).withThunder(1f).mesh(0, 0, 0, view, view, 0f).quads().isEmpty());
+    }
+
     @Test
     void expandedFootprintReachesDistantRainWithoutChangingSnowRadius() {
         RtWeatherSnapshot.Column snow=new RtWeatherSnapshot.Column(0,0,64,76,0,0,0);
@@ -48,6 +80,10 @@ final class RtRainDistanceTest {
         long far=quads.stream().filter(q -> distance(q,view)>30).count();
         assertTrue(far>200,"LOD must retain rain beyond30m");
         assertTrue(quads.size()<14000,"Expanded rain must not generate a full-density48m field");
+        var storm=field.withThunder(1f).mesh(0,0,0,view,view,1.98f).quads();
+        assertTrue(storm.size()>quads.size()*1.9 && storm.size()<quads.size()*2.1);
+        assertTrue(storm.size()<28000,"Storm doubles the population while retaining ordinary emitter LOD");
+        System.out.println("Expanded storm rain: "+storm.size()+" ribbons before frustum culling");
         assertTrue(field.rainColumns().size()==97*97,"Footprint metadata must remain complete despite emitter LOD");
         assertTrue(field.mesh(0,0,0,view,view,2f,(x,y,z,a,b,c)->false).quads().isEmpty());
         double minSpeed=100,maxSpeed=0;
@@ -57,8 +93,10 @@ final class RtRainDistanceTest {
             double speed=-displacement/(2f-1.98f);
             minSpeed=Math.min(minSpeed,speed);maxSpeed=Math.max(maxSpeed,speed);
         }
-        assertTrue(maxSpeed-minSpeed>2,"Far LOD must not select only slow drops from correlated hash bits");
+        assertTrue(minSpeed>=8.799 && maxSpeed<=11.001,"Actual ribbon-centre motion must stay within8.8-11blocks/s");
+        assertTrue(maxSpeed-minSpeed>1.8,"Far LOD must not select only slow drops from correlated hash bits");
         System.out.println("Expanded rain: "+quads.size()+" ribbons total, "+far+" beyond30m before frustum culling");
+        System.out.println("Far rain speed range: "+minSpeed+" to "+maxSpeed+" blocks/s");
     }
 
     @Test

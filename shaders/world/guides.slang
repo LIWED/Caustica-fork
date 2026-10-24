@@ -158,7 +158,8 @@ public void setTransmissionGuide(float3 hitCamRel, float3 previousHitCamRel,
 public void resolveTransmissionGuide(float3 surfacePos, float3 transmittedDir,
                               float3 previousTransmittedDir,
                               float3 surfaceBiasNormal, MediumStack medium, float rayBias,
-                              float rayConeWidth, float rayConeSpread, float3 guideFilter) {
+                              float rayConeWidth, float rayConeSpread, float3 guideFilter,
+                              bool firstPerson = false) {
     if (dot(transmittedDir, transmittedDir) <= 0.0) return;
 
     float3 direction = normalize(transmittedDir);
@@ -172,7 +173,7 @@ public void resolveTransmissionGuide(float3 surfacePos, float3 transmittedDir,
     // The camera interface consumed bounce 0; the remaining configured bounce budget is the natural
     // cap for deterministic guide crossings too.
     for (uint crossing = 0u; crossing < worldPush.maxBounces; ++crossing) {
-        traceGuide(CULL_PRIMARY, ro, RAY_TMIN, direction, 10000.0,
+        traceGuide(CULL_PRIMARY | (firstPerson ? CULL_FIRST_PERSON : 0u), ro, RAY_TMIN, direction, 10000.0,
                 rayConeWidth, rayConeSpread);
         float segmentDistance = payload.hitT > 0.0 ? payload.hitT : 10000.0;
         if (any(medium.current.extinction > 0.0)) {

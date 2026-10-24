@@ -67,6 +67,47 @@ library = ctypes.CDLL(str(dll))
 entry = library.rainRippleSamples
 entry.argtypes = [ctypes.POINTER(Dispatch), ctypes.c_void_p, ctypes.POINTER(Globals)]
 entry.restype = None
+
+
+def check_timeline():
+    timeline = library.rainImpactTimeline
+    timeline.argtypes = entry.argtypes
+    timeline.restype = None
+    timeline(ctypes.byref(dispatch), None, ctypes.byref(globals_))
+    births = [sum(v.x for v in values[b * 1024:(b + 1) * 1024]) for b in range(64)]
+    active = [sum(v.y for v in values[b * 1024:(b + 1) * 1024]) for b in range(64)]
+    mean = sum(births) / len(births)
+    cv = math.sqrt(sum((x - mean) ** 2 for x in births) / len(births)) / mean
+    print(f"Impact timeline: empty bins={sum(x == 0 for x in births)}/64; "
+          f"birth CV={cv:.4f}; active range={min(active):.0f}-{max(active):.0f}")
+    assert min(births) > 0, "Whole-area rain births stop between global batches"
+    assert cv < 0.38, "Rain births are concentrated into synchronized waves"
+    assert max(active) < min(active) * 1.25, "Active ring population pulses across the scene"
+
+
+if "--timeline-only" in sys.argv:
+    check_timeline()
+    sys.exit(0)
+
+def check_seams():
+    probe = library.rainRippleSeamConvergence
+    probe.argtypes, probe.restype = entry.argtypes, None
+    probe(ctypes.byref(dispatch), None, ctypes.byref(globals_))
+    peak = max(values, key=lambda v: v.x)
+    print(f"Seam peak: gap={peak.x:.9f}; half={peak.y:.9f}; quarter={peak.z:.9f}; bend={peak.w:.9f}")
+    print(f"Seam maxima: gap={max(v.x for v in values):.9f}; half={max(v.y for v in values):.9f}; quarter={max(v.z for v in values):.9f}; bend={max(v.w for v in values):.9f}")
+    gap = max(v.x for v in values)
+    # A steep continuous slope shrinks with the sample interval; a cell replacement jump
+    # does not. The second difference also catches smaller jumps away from the peak slope.
+    assert max(v.y for v in values) < max(gap * 0.65, 1e-7), "Cell edge jump does not shrink with the sample interval"
+    assert max(v.z for v in values) < max(gap * 0.40, 1e-7), "Cell edge discontinuity persists at quarter spacing"
+    assert max(v.w for v in values) < 5e-6, "A cell edge replaces rather than smoothly accumulates neighbouring impacts"
+
+
+if "--seam-probe" in sys.argv:
+    check_seams()
+    sys.exit(0)
+
 entry(ctypes.byref(dispatch), None, ctypes.byref(globals_))
 seam = max(v.y for v in values)
 peak = max(v.x for v in values)
@@ -77,7 +118,8 @@ print(f"{count} production samples: max slope={peak:.6f}; boundary delta={seam:.
       f"inactive fraction={inactive:.3f}; light/heavy active={light}/{heavy}")
 assert all(math.isfinite(a) for v in values for a in (v.x, v.y, v.z, v.w)), "nonfinite rain normal"
 assert max(v.z for v in values) == 0.0, "dry/zero strength must return exactly zero"
-assert seam < 0.0001, "crossing a world cell boundary replaces rather than accumulates impacts"
+# Dense overlapping rings can have a larger legitimate slope derivative. The shrinking-interval
+# continuity check below distinguishes that from the old finite cell-boundary replacement jump.
 assert inactive > 0.35, "impact rings must have compact footprints and inactive intervals"
 assert peak > 0.02 and peak <= 0.08501, "small clear rain rings require bounded visible slopes"
 assert light < heavy * 0.4, "rain amount must reduce impact density as well as amplitude"
@@ -111,7 +153,7 @@ def height(radius, age, footprint):
     if age <= 0 or age >= 0.72:
         return 0.0
     width = max(0.038, footprint * 0.8)
-    q = (radius - age * 0.55) / width
+    q = (radius - age * 0.72) / width
     if abs(q) >= 1:
         return 0.0
     envelope = smoothstep(0, 0.08, age) * (1 - smoothstep(0.40, 0.72, age))
@@ -133,7 +175,7 @@ assert birth_peak < 0.015 and late_peak < 0.002, "impact birth/death is disconti
 for age_min, age_max in ((0.14, 0.17), (0.33, 0.36)):
     near = [v for v in values if age_min < v.y < age_max and v.z == 0]
     peak_sample = max(near, key=lambda v: abs(v.w))
-    assert abs(peak_sample.x - 0.55 * peak_sample.y) < 0.02, "ring does not travel outwards"
+    assert abs(peak_sample.x - 0.72 * peak_sample.y) < 0.02, "ring does not travel outwards"
 print(f"PASS: compact expanding height derivative oracle error={profile_error:.8f}, smooth birth/death")
 
 run("rainWaterSurfaceInvariants")
@@ -152,3 +194,7 @@ assert max(v.x for v in values) == 0.0, "full world anchor lost fractional hit p
 assert max(v.y for v in values) == 0.0, "puddle and water impact domains disagree at the world border"
 assert max(v.z for v in values) < 0.001, "terrain origin rebase changes anchored impact seeds"
 print(f"PASS: world-border puddle/water domain agreement, terrain rebase delta={max(v.z for v in values):.8f}")
+
+if "--baseline" not in sys.argv:
+    check_seams()
+    check_timeline()

@@ -357,6 +357,25 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         if (dot(n, vdir) < 0.0) {
             n = -n;
         }
+        if ((pr.flags & ENTITY_LIGHTNING_FLAG) != 0u) {
+            payload.albedo = half3(max(pr.tint.rgb, float3(0.0)));
+            payload.normal = half3(n);
+            payload.hitT = RayTCurrent();
+            payload.motionPrev = half3(g.rigidDisp.xyz);
+            if (g.dispAddr != 0) {
+                ConstPtr<uint> lightningIndices = ConstPtr<uint>(g.idxAddr);
+                ConstPtr<float4> lightningDisp = ConstPtr<float4>(g.dispAddr);
+                uint l0 = lightningIndices[3u * pid], l1 = lightningIndices[3u * pid + 1u];
+                uint l2 = lightningIndices[3u * pid + 2u];
+                float3 b = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
+                payload.motionPrev = half3(b.x * lightningDisp[l0].xyz + b.y * lightningDisp[l1].xyz
+                        + b.z * lightningDisp[l2].xyz);
+            }
+            payload.f0 = half3(0.0h);
+            payloadSetPacked(payload, MATERIAL_OPAQUE, 1.0, 0.0, max(pr.normal.w, 0.0), 0.0,
+                    1.0, 0.0, EMISSION_SOURCE_UNIFORM);
+            return;
+        }
         // Interpolate the captured entity-texture UV (same scheme as terrain) and sample the bindless
         // per-type texture; tint.rgb is the model colour multiplier (white for most, tinted for sheep/…).
         ConstPtr<uint> eidxBuf = ConstPtr<uint>(g.idxAddr);
@@ -401,6 +420,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         payloadSetPacked(payload, material, surface.roughness, surface.metalness,
                 emission, sss, header.params.z, header.params.w,
                 materialEmissionSource(header, emission));
+        if ((pr.flags & ENTITY_PRIM_FIRST_PERSON) != 0u) payload.flags |= PAYLOAD_FIRST_PERSON;
         payloadSetDielectric(payload, material, entering);
         return;
     }

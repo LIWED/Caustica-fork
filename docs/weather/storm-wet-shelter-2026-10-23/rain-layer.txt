@@ -1,0 +1,2 @@
+1048576 production samples: mask coverage=58.4620%; maximum core width=0.00819 m; V-wrap error=0.00000000; repeat error=0.00000000; different-column samples=0
+PASS: transparent rain preserves >=85% background, bounded dense overlap, order independence, empty identity and environment colour

@@ -249,7 +249,8 @@ public float3 applyWaterWaves(float3 nGeo, float2 worldXZ, float t, float footpr
 // physical caustics retain their established wave field, even when impact rings
 // are visible with the ordinary water-wave strength set to zero.
 public float2 waterRainGrad(float2 worldXZ, float t, float footprint, float rain, float exposure) {
-    return -rainRipple(worldXZ, t, saturate(rain) * saturate(exposure), 1.0, footprint).xz;
+    // A clear water surface needs more normal contrast than a flat puddle over opaque ground.
+    return -1.35 * rainRipple(worldXZ, t, saturate(rain) * saturate(exposure), 1.0, footprint).xz;
 }
 
 public float2 waterSurfaceGradWithRain(float2 p, float t, float footprint, float strength,

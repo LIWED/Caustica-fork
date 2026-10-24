@@ -1,0 +1,13 @@
+{
+  "jar": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-layered-fog-test.jar",
+  "sha256": "71df11971b3a9d138f4c3b6aa1b998cf61e7f8e34e88b9503ee05d3d81627c63",
+  "disabled": [
+    {
+      "from": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-storm-lightning-test.jar",
+      "to": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-storm-lightning-test.jar.disabled"
+    }
+  ],
+  "config_sha256": "EA13AF2456ACE8A10AD66E42A28F6D7D60CE3B6E0EF3F4CEC55D3B75A517AE0F",
+  "other_mods_unchanged": true,
+  "enabled_caustica": 1
+}

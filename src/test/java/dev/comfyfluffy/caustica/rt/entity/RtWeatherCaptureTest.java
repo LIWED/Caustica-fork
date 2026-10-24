@@ -94,9 +94,10 @@ final class RtWeatherCaptureTest {
     void fallingFeaturesAndBillboardRotationHaveExactPreviousVertexPositions() {
         List<RtWeatherSnapshot.Column> columns = rainField(0, 0, 64, 76);
         RtWeatherSnapshot.View beforeView = new RtWeatherSnapshot.View(0.5, 70, 0.5);
+        for (float thunder : new float[]{0f, 1f})
         for (RtWeatherSnapshot.View view : List.of(beforeView, new RtWeatherSnapshot.View(0.7, 71, 0.65))) {
-            RtWeatherSnapshot before = new RtWeatherSnapshot(columns, List.of(), 1f, 5, 1L, 2f);
-            RtWeatherSnapshot after = new RtWeatherSnapshot(columns, List.of(), 1f, 5, 2L, 2.02f);
+            RtWeatherSnapshot before = new RtWeatherSnapshot(columns, List.of(), 1f, 5, 1L, 2f).withThunder(thunder);
+            RtWeatherSnapshot after = new RtWeatherSnapshot(columns, List.of(), 1f, 5, 2L, 2.02f).withThunder(thunder);
             List<RtWeatherSnapshot.Quad> old = before.mesh(0, 0, 0, beforeView, beforeView, 2f).quads();
             Map<Long,List<RtWeatherSnapshot.Quad>> byUv = new HashMap<>();
             for (RtWeatherSnapshot.Quad q : old) byUv.computeIfAbsent(uvKey(q), key -> new ArrayList<>()).add(q);

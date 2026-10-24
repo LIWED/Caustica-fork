@@ -65,6 +65,8 @@ import dev.comfyfluffy.caustica.rt.pipeline.RtSdrPresentPipeline;
 import dev.comfyfluffy.caustica.rt.pipeline.RtExposure;
 import dev.comfyfluffy.caustica.rt.pipeline.RtPipeline;
 import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
+import dev.comfyfluffy.caustica.rt.terrain.RtFogExposure;
+import dev.comfyfluffy.caustica.rt.terrain.RtFogExposureField;
 
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
@@ -254,6 +256,8 @@ public final class RtComposite {
 
     private static final class PushSlot {
         final RtBuffer buffer;
+        RtBuffer fogBuffer;
+        RtFogExposureField.Field fogField;
         final RtGpuExecutor.TrackedGraphicsUse graphicsUse = new RtGpuExecutor.TrackedGraphicsUse();
 
         PushSlot(RtBuffer buffer) {
@@ -325,6 +329,7 @@ public final class RtComposite {
     private final Matrix4f frameProjection = new Matrix4f();
     private final Matrix4f frameViewRotation = new Matrix4f();
     private final RtSurfaceWetness surfaceWetness = new RtSurfaceWetness();
+    private final RtAirFog airFog = new RtAirFog();
     private double camX;
     private double camY;
     private double camZ;
@@ -507,6 +512,7 @@ public final class RtComposite {
             return false;
         }
         if (RtTerrain.currentOrNull() == null || !frameCaptured || Minecraft.getInstance().level == null) {
+            if (Minecraft.getInstance().level == null) RtFogExposure.INSTANCE.clear();
             // No world this frame (incl. after quitting to the title — terrain residency + frameCaptured can
             // linger until an explicit invalidate, which would otherwise present a stale/empty HDR image as a
             // black menu background). Skip RT so the present path falls back to vanilla SDR / the PQ SDR
@@ -993,22 +999,53 @@ public final class RtComposite {
             Float4 cloudAnchor = new Float4(terrain.blockX, terrain.blockZ,
                     CausticaConfig.Rt.Composite.CLOUD_COVERAGE.value(),
                     CausticaConfig.Rt.Composite.CLOUD_SPEED.value());
-            // Air fog density = strength x base x weather x time of day, every factor a setting so the
-            // haze can be shaped in-game. Java knows rain, thunder and the sun height, so the whole
-            // product is computed here and the shader just consumes a density. cloudTuning.z carries the
-            // dimensionless scale (the product before the base coefficient), which the light shafts key
-            // their brightness off so fog and beams stay one medium. 0.0008 is the reference density at
-            // base = strength = 1.
-            float fogSunHeight = Math.max(sky.sunDir().y(), 0.0f);
-            float fogLowSun = 1.0f - smoothstep(0.05f, 0.45f, fogSunHeight);
-            float fogWeather = 1.0f
-                    + sky.weather().x() * CausticaConfig.Rt.Composite.AIR_FOG_RAIN.value()
-                    + sky.weather().y() * CausticaConfig.Rt.Composite.AIR_FOG_THUNDER.value();
-            float fogTime = Mth.lerp(fogLowSun, CausticaConfig.Rt.Composite.AIR_FOG_NOON.value(),
-                    CausticaConfig.Rt.Composite.AIR_FOG_MORNING.value());
-            float fogScale = fogWeather * fogTime;
-            Float4 airVolume = new Float4(0.0008f * CausticaConfig.Rt.Composite.AIR_FOG_BASE.value()
-                    * airFogStrength() * fogScale, 0.004f, 64.0f - terrain.blockY, 512.0f);
+            // One CPU profile drives ambient extinction and directional shafts, including both user
+            // density multipliers. The low layer is analytic too; it needs no raymarch or extra images.
+            var fogLevel = Minecraft.getInstance().level;
+            RtAirFog.Profile fog = airFog.update(fogLevel, fogLevel != null ? fogLevel.getGameTime() : 0L,
+                    sky.sunDir().x(), sky.sunDir().y(), sky.weather().x(), sky.weather().y(),
+                    new RtAirFog.Settings(airFogStrength(), CausticaConfig.Rt.Composite.AIR_FOG_BASE.value(),
+                            CausticaConfig.Rt.Composite.AIR_FOG_VISIBILITY.value(),
+                            CausticaConfig.Rt.Composite.AIR_FOG_MORNING.value(),
+                            CausticaConfig.Rt.Composite.AIR_FOG_NOON.value(),
+                            CausticaConfig.Rt.Composite.AIR_FOG_EVENING.value(),
+                            CausticaConfig.Rt.Composite.AIR_FOG_NIGHT.value(),
+                            CausticaConfig.Rt.Composite.AIR_FOG_RAIN.value(),
+                            CausticaConfig.Rt.Composite.AIR_FOG_THUNDER.value(),
+                            CausticaConfig.Rt.Composite.AIR_FOG_LOW_LAYER.value(),
+                            CausticaConfig.Rt.Composite.AIR_FOG_LAYER_STRENGTH.value()));
+            Float4 airVolume = new Float4(fog.baseDensity(), 0.004f, 64.0f - terrain.blockY, 512.0f);
+            Float4 airLayer = new Float4(fog.layerDensity(),
+                    1.0f / CausticaConfig.Rt.Composite.AIR_FOG_LAYER_THICKNESS.value(),
+                    CausticaConfig.Rt.Composite.AIR_FOG_LAYER_HEIGHT.value() - terrain.blockY, 0.0f);
+            float patchAmount = CausticaConfig.Rt.Composite.AIR_FOG_PATCHES.value()
+                    ? CausticaConfig.Rt.Composite.AIR_FOG_PATCH_STRENGTH.value() : 0.0f;
+            double fogSeconds = fogLevel == null ? 0.0 : ((double) fogLevel.getGameTime()
+                    + Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false)) / 20.0;
+            Float4[] fogWaves = RtFogNoise.waves(fogSeconds, CausticaConfig.Rt.Composite.AIR_FOG_PATCH_SCALE.value(),
+                    CausticaConfig.Rt.Composite.AIR_FOG_PATCH_SPEED.value(), terrain.blockX, terrain.blockY, terrain.blockZ);
+            boolean fogMediumActive = (flags & 192) != 0 && fog.baseDensity() + fog.layerDensity() > 0.0f;
+            var fogField = RtFogExposure.INSTANCE.update(fogLevel, Mth.floor(camX), Mth.floor(camY), Mth.floor(camZ),
+                    fogLevel != null ? fogLevel.getGameTime() : 0L,
+                    fogMediumActive && CausticaConfig.Rt.Composite.AIR_FOG_SHELTER.value());
+            if (fogField != null && selectedPushSlot.fogField != fogField) {
+                // The existing slot wait above guards this host write as well as WorldPush: no buffer
+                // is rewritten while a prior frame can read it, and unchanged generations upload once.
+                if (selectedPushSlot.fogBuffer == null) {
+                    selectedPushSlot.fogBuffer = ctx.createBuffer(RtFogExposureField.CAPACITY,
+                            VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, "rt local fog " + pushSlot);
+                }
+                MemoryUtil.memByteBuffer(selectedPushSlot.fogBuffer.mapped, RtFogExposureField.CAPACITY)
+                        .put(fogField.packed());
+                selectedPushSlot.fogBuffer.flush(0L, fogField.packed().length);
+                selectedPushSlot.fogField = fogField;
+            }
+            long fogFieldAddress = fogField == null ? 0L : selectedPushSlot.fogBuffer.deviceAddress;
+            Float4 fogFieldOrigin = fogField == null ? new Float4(0, 0, 0, 0)
+                    : new Float4(fogField.x() - terrain.blockX, fogField.y() - terrain.blockY,
+                            fogField.z() - terrain.blockZ, 0);
+            Int4 fogFieldDims = fogField == null ? new Int4(0, 0, 0, 0)
+                    : new Int4(fogField.sizeX(), fogField.sizeY(), fogField.sizeZ(), 0);
             new WorldPushData(
                     frameInvViewProj,
                     new Float3((float) (camX - terrain.blockX), (float) (camY - terrain.blockY),
@@ -1031,7 +1068,7 @@ public final class RtComposite {
                     sky.weatherColor(),
                     cloudAnchor,
                     new Float4(CausticaConfig.Rt.Composite.CLOUD_LAYERS.value(),
-                            CausticaConfig.Rt.Composite.CLOUD_SAMPLES.value(), fogScale, 0.0f),
+                            CausticaConfig.Rt.Composite.CLOUD_SAMPLES.value(), fog.effectiveScale(), 0.0f),
                     airVolume,
                     waterParams,
                     waterAnchor,
@@ -1042,13 +1079,21 @@ public final class RtComposite {
                     // RIS emitter NEE: candidate count (0 = emitter NEE off; the shader also requires
                     // lightCount > 0, so an empty buffer degrades to legacy gather). The light buffer
                     // device addresses themselves are pc.light*Addr — every 64-bit address lives in the
-                    // push-constant block now, not here.
+                    // push-constant block; the optional cold fog-field address stays with its parameters.
                     new Float4(terrain.lightRebaseOffsetX(), terrain.lightRebaseOffsetY(),
                             terrain.lightRebaseOffsetZ(), terrain.lightInvGlobalPowerSum()),
                     new Float4(terrain.lightGridOriginX(), terrain.lightGridOriginY(), terrain.lightGridOriginZ(), 16f),
                     new Int4(terrain.lightGridDimX(), terrain.lightGridDimY(), terrain.lightGridDimZ(), 0),
                     terrain.lightCount(),
-                    CausticaConfig.Rt.Lights.RIS_CANDIDATES.value()
+                    CausticaConfig.Rt.Lights.RIS_CANDIDATES.value(),
+                    airLayer,
+                    fogWaves[0], fogWaves[1], fogWaves[2],
+                    new Float4(patchAmount, CausticaConfig.Rt.Composite.SUNSET_HALO.value(), 0, 0),
+                    fogFieldAddress, fogFieldOrigin, fogFieldDims,
+                    new Float4(dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().x,
+                            dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().y,
+                            dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().z,
+                            dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().w)
             ).write(push);
             pushBuf.flush(0L, WORLD_PUSH_SIZE);
             // Upload any entity textures registered this frame into the bindless set before the trace.
@@ -1129,7 +1174,12 @@ public final class RtComposite {
             // regardless of SPP, keeping exposure consistent.
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "exposure");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.exposure")) {
-                exposure.record(ctx, cmd, stack, rrOutput);
+                float maxAutoEv = CausticaConfig.Rt.Exposure.maxEv();
+                if (level != null && level.dimensionType().hasSkyLight()) {
+                    maxAutoEv = RtNightLighting.exposureCeiling(CausticaConfig.Rt.Exposure.minEv(),
+                            maxAutoEv, sky.sunDir().y());
+                }
+                exposure.record(ctx, cmd, stack, rrOutput, maxAutoEv);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // exposure image visible to the display mapper
 
@@ -1185,6 +1235,7 @@ public final class RtComposite {
             throw new IllegalStateException("vkEndCommandBuffer(rt composite) failed");
         }
         encoder.execute(cmd); // deferred into the frame's submission — correct for per-frame work
+        dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.submitted();
         // Do not attach a merely reserved token: failed recording may never signal it. Once execute succeeds,
         // every owner in this frame's manifest is protected through the final overlay consumer.
         RtEntities.INSTANCE.markGraphicsUse(frameEntities, graphicsUse);
@@ -1307,7 +1358,7 @@ public final class RtComposite {
             atmosphereTransmittance(moonX, moonY, moonZ, trans);
             float moonStrength = smoothstep(0.04f, 0.22f, -sunY);
             float litFraction = 1.0f - Math.abs(moonPhase - 4.0f) / 4.0f; // 0 new .. 1 full
-            float moonPeak = 0.20f * (0.15f + 0.85f * litFraction);
+            float moonPeak = 0.13f * (0.15f + 0.85f * litFraction);
             lx = moonX; ly = moonY; lz = moonZ;
             rr = 0.30f * moonPeak * moonStrength * trans[0];
             rg = 0.36f * moonPeak * moonStrength * trans[1];
@@ -1428,6 +1479,7 @@ public final class RtComposite {
     }
 
     public void destroy() {
+        RtFogExposure.INSTANCE.clear();
         // Teardown runs after the device is idle (CLIENT_STOPPING waits), so the TLAS ring's slots are no
         // longer in flight and can be freed immediately.
         tlasRing.destroy();
@@ -1513,6 +1565,7 @@ public final class RtComposite {
             for (PushSlot slot : pushRing) {
                 if (slot != null) {
                     slot.buffer.destroy();
+                    if (slot.fogBuffer != null) slot.fogBuffer.destroy();
                 }
             }
             pushRing = null;

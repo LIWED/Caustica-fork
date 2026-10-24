@@ -52,8 +52,12 @@ public final class RtVideoOptions {
                 waterWaves(), waterWaveStrength(), waterFog(), waterFogStrength(), waterTransparency(),
             }),
             new Section("caustica.options.rt.group.atmosphere", new OptionInstance<?>[] {
-                airFog(), airFogStrength(), airFogBase(), airFogRain(), airFogThunder(), airFogMorning(),
-                airFogNoon(), volumetricLight(), volumetricAbsorption(),
+                airFog(), airFogStrength(), airFogVisibility(), airFogBase(),
+                airFogMorning(), airFogNoon(), airFogEvening(), airFogNight(), airFogRain(), airFogThunder(),
+                airFogLowLayer(), airFogLayerStrength(), airFogLayerHeight(), airFogLayerThickness(),
+                airFogPatches(), airFogPatchStrength(), airFogPatchScale(), airFogPatchSpeed(),
+                airFogShelter(), sunsetHalo(),
+                volumetricLight(), volumetricAbsorption(),
             }),
             new Section("caustica.options.rt.group.clouds", new OptionInstance<?>[] {
                 planarClouds(), cloudQuality(), cloudLayers(), cloudSamples(), cloudCoverage(),
@@ -291,9 +295,7 @@ public final class RtVideoOptions {
     }
 
     /**
-     * Percent-labelled option over one of the fog factor settings. Density is fog strength x base x
-     * weather x time of day; these expose the last three plus the base scale so the haze can be shaped
-     * in-game instead of by editing constants and rebuilding.
+     * Percent-labelled option over one of the fog factors shared by the CPU air profile.
      */
     private static OptionInstance<Integer> fogFactor(String key, FloatSetting setting, int maxPercent) {
         return new OptionInstance<>(
@@ -323,6 +325,69 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Integer> airFogNoon() {
         return fogFactor("airFogNoon", CausticaConfig.Rt.Composite.AIR_FOG_NOON, 150);
+    }
+
+    private static OptionInstance<Integer> airFogEvening() {
+        return fogFactor("airFogEvening", CausticaConfig.Rt.Composite.AIR_FOG_EVENING, 300);
+    }
+
+    private static OptionInstance<Integer> airFogNight() {
+        return fogFactor("airFogNight", CausticaConfig.Rt.Composite.AIR_FOG_NIGHT, 300);
+    }
+
+    private static OptionInstance<Integer> airFogVisibility() {
+        return fogBlocks("airFogVisibility", CausticaConfig.Rt.Composite.AIR_FOG_VISIBILITY, 64, 4096);
+    }
+
+    private static OptionInstance<Boolean> airFogLowLayer() {
+        return bool("caustica.options.rt.airFogLowLayer", CausticaConfig.Rt.Composite.AIR_FOG_LOW_LAYER);
+    }
+
+    private static OptionInstance<Integer> airFogLayerStrength() {
+        return fogFactor("airFogLayerStrength", CausticaConfig.Rt.Composite.AIR_FOG_LAYER_STRENGTH, 200);
+    }
+
+    private static OptionInstance<Integer> airFogLayerHeight() {
+        return fogBlocks("airFogLayerHeight", CausticaConfig.Rt.Composite.AIR_FOG_LAYER_HEIGHT, -64, 320);
+    }
+
+    private static OptionInstance<Integer> airFogLayerThickness() {
+        return fogBlocks("airFogLayerThickness", CausticaConfig.Rt.Composite.AIR_FOG_LAYER_THICKNESS, 2, 128);
+    }
+
+    private static OptionInstance<Integer> fogBlocks(String key, IntSetting setting, int min, int max) {
+        return new OptionInstance<>(
+            "caustica.options.rt." + key,
+            OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt." + key + ".tooltip")),
+            (caption, blocks) -> Options.genericValueLabel(caption,
+                    Component.translatable("caustica.options.rt.fogBlocks", blocks)),
+            new OptionInstance.IntRange(min, max),
+            Math.clamp(setting.value(), min, max),
+            setting::set);
+    }
+
+    private static OptionInstance<Boolean> airFogPatches() {
+        return bool("caustica.options.rt.airFogPatches", CausticaConfig.Rt.Composite.AIR_FOG_PATCHES);
+    }
+
+    private static OptionInstance<Integer> airFogPatchStrength() {
+        return fogFactor("airFogPatchStrength", CausticaConfig.Rt.Composite.AIR_FOG_PATCH_STRENGTH, 100);
+    }
+
+    private static OptionInstance<Integer> airFogPatchScale() {
+        return fogBlocks("airFogPatchScale", CausticaConfig.Rt.Composite.AIR_FOG_PATCH_SCALE, 16, 128);
+    }
+
+    private static OptionInstance<Integer> airFogPatchSpeed() {
+        return fogFactor("airFogPatchSpeed", CausticaConfig.Rt.Composite.AIR_FOG_PATCH_SPEED, 200);
+    }
+
+    private static OptionInstance<Boolean> airFogShelter() {
+        return bool("caustica.options.rt.airFogShelter", CausticaConfig.Rt.Composite.AIR_FOG_SHELTER);
+    }
+
+    private static OptionInstance<Integer> sunsetHalo() {
+        return fogFactor("sunsetHalo", CausticaConfig.Rt.Composite.SUNSET_HALO, 200);
     }
 
     private static OptionInstance<Boolean> volumetricLight() {

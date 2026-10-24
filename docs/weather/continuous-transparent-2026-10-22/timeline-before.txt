@@ -1,0 +1,7 @@
+Impact timeline: empty bins=28/64; birth CV=0.9289; active range=501-1024
+Traceback (most recent call last):
+  File "scripts\test_rain_ripple.py", line 89, in <module>
+    check_timeline()
+  File "scripts\test_rain_ripple.py", line 83, in check_timeline
+    assert min(births) > 0, "Whole-area rain births stop between global batches"
+AssertionError: Whole-area rain births stop between global batches

@@ -5,14 +5,19 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vulkan.VulkanDevice;
+import com.mojang.blaze3d.vertex.PoseStack;
 import dev.comfyfluffy.caustica.client.VanillaRenderController;
 import dev.comfyfluffy.caustica.client.WorldRenderScaler;
 import dev.comfyfluffy.caustica.rt.RtComposite;
 import dev.comfyfluffy.caustica.rt.RtReflex;
 import dev.comfyfluffy.caustica.rt.RtUiOverlay;
+import dev.comfyfluffy.caustica.rt.entity.RtFirstPerson;
 import dev.comfyfluffy.caustica.rt.overlay.RtWorldOverlay;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.ItemInHandRenderer;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
@@ -44,6 +49,7 @@ public abstract class GameRendererMixin {
 	@Inject(method = "render(Lnet/minecraft/client/DeltaTracker;Z)V", at = @At("HEAD"))
 	private void caustica$beginOverlayFrame(DeltaTracker deltaTracker, boolean advanceGameTime, CallbackInfo ci) {
 		RtUiOverlay.beginFrame();
+		RtFirstPerson.INSTANCE.beginFrame();
 		// Clear the stale HDR-present flag every frame: composite() only runs while a level renders, so on
 		// menu frames it would otherwise stay true from the last world frame and present a black HDR image.
 		RtComposite.INSTANCE.beginFrame();
@@ -71,14 +77,16 @@ public abstract class GameRendererMixin {
 		WorldRenderScaler.INSTANCE.begin(this.mainRenderTarget);
 	}
 
-	// Redirect the held-item/hand render into the combined UI overlay. SDR and HDR then feed DLSS-FG the same
-	// shape: hudless excludes the screen-fixed hand, while pUI carries hand + screen effects + GUI overlays.
-	// try/finally guarantees the output overrides are cleared even if the hand render throws.
+	// Successful RT hands already have HDR materials, depth and object motion in the world image.
+	// Otherwise retain the original hand in the shared UI resource, including exception cleanup.
 	@WrapOperation(method = "renderLevel(Lnet/minecraft/client/DeltaTracker;)V",
 			at = @At(value = "INVOKE",
 					target = "Lnet/minecraft/client/renderer/GameRenderer;renderItemInHand(Lnet/minecraft/client/renderer/state/level/CameraRenderState;FLorg/joml/Matrix4fc;)V"))
 	private void caustica$redirectHandToOverlay(GameRenderer self, CameraRenderState cameraState, float deltaPartialTick,
 			Matrix4fc modelViewMatrix, Operation<Void> original) {
+		if (RtFirstPerson.INSTANCE.renderedThisFrame()) {
+			return;
+		}
 		boolean redirect = RtUiOverlay.enabled();
 		if (redirect) {
 			RtUiOverlay.beginOutputRedirect(this.mainRenderTarget);
@@ -90,6 +98,31 @@ public abstract class GameRendererMixin {
 				RtUiOverlay.endOutputRedirect();
 			}
 		}
+	}
+
+	// Reuse vanilla's exact hand submission before the RT TLAS build; capture does not rasterize.
+	@WrapOperation(method = "renderItemInHand",
+			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/ItemInHandRenderer;submitHandsWithItems(FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/player/LocalPlayer;I)V"))
+	private void caustica$captureFirstPerson(ItemInHandRenderer self, float partial, PoseStack pose,
+			SubmitNodeCollector nodes, LocalPlayer player, int light, Operation<Void> original) {
+		RtFirstPerson hand = RtFirstPerson.INSTANCE;
+		if (!hand.capturing()) {
+			original.call(self, partial, pose, nodes, player, light);
+			return;
+		}
+		try {
+			original.call(self, partial, hand.pose(pose), hand.collector(), player, light);
+		} catch (Throwable failure) {
+			// Let vanilla pop its model-view stack before the capture owner chooses fallback.
+			hand.submissionFailed(failure);
+		}
+	}
+
+	@WrapOperation(method = "renderItemInHand",
+			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher;renderAllFeatures(Lnet/minecraft/client/renderer/SubmitNodeStorage;)V"))
+	private void caustica$skipCapturedHandDraw(FeatureRenderDispatcher self, SubmitNodeStorage nodes,
+			Operation<Void> original) {
+		if (!RtFirstPerson.INSTANCE.capturing()) original.call(self, nodes);
 	}
 
 	// Redirect the screen-effect flush (fire, underwater, view-blocking-block overlays submitted by

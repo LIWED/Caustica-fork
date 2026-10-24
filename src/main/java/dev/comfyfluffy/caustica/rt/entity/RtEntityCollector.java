@@ -84,6 +84,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private static final float[] ZERO_UV = new float[4];
 
     private RtEntityCapture capture;
+    private BlockState itemState;
+    private boolean unsupportedGeometry;
     private boolean profileDynamicEntity;
     private final RtEntityCapture parityCapture = new RtEntityCapture();
     private final RtCuboidEmitter cuboidEmitter = new RtCuboidEmitter();
@@ -120,7 +122,9 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     public void begin(RtEntityCapture capture, boolean profileDynamicEntity) {
         this.capture = capture;
         this.profileDynamicEntity = capture != null && profileDynamicEntity;
+        this.itemState = null;
         if (capture != null) {
+            unsupportedGeometry = false;
             this.outlineColor = 0;
             this.pendingOrder = 0;
         }
@@ -130,6 +134,15 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     public int outlineColor() {
         return outlineColor;
     }
+
+    /** Scoped to the actual first-person ItemStack, including equipment transitions and both hands. */
+    public BlockState itemState(BlockState state) {
+        BlockState previous = itemState;
+        itemState = state;
+        return previous;
+    }
+
+    public boolean hasUnsupportedGeometry() { return unsupportedGeometry; }
 
     /** Release model/resource-pack-owned CPU caches after reload or RT shutdown. */
     public void clearCaches() {
@@ -319,10 +332,15 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         // authoritative semantic available here; glass-model roughness/IOR are profile-independent.
         boolean transmissive = q.materialInfo().layer() == ChunkSectionLayer.TRANSLUCENT;
         capture.currentAlphaBucket = alphaBucket(q.materialInfo().layer(), false);
-        setSpriteMaterial(sprite, transmissive ? RtMaterials.Profile.GLASS : RtMaterials.Profile.DEFAULT,
-                transmissive, false);
+        if (itemState != null) {
+            setBlockSpriteMaterial(sprite, itemState, transmissive, false);
+        } else {
+            setSpriteMaterial(sprite, transmissive ? RtMaterials.Profile.GLASS : RtMaterials.Profile.DEFAULT,
+                    transmissive, false);
+        }
         capture.currentOrder = 0; // baked-quad paths never stack decal layers
-        capture.addBakedQuad(pose, q, tintColor(q.materialInfo().tintIndex(), tintLayers));
+        capture.addBakedQuad(pose, q, tintColor(q.materialInfo().tintIndex(), tintLayers),
+                itemState != null ? itemState.getLightEmission() / 15f : 0f);
     }
 
     /** Resolve block-atlas geometry through the same immutable material snapshot as terrain. */
@@ -755,6 +773,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         if (capture == null) {
             return;
         }
+        if (foilType != ItemStackRenderState.FoilType.NONE) unsupportedGeometry = true;
         addQuads(poseStack.last().pose(), quads, tintLayers);
         addMeshQuads(poseStack, mesh, tintLayers, true);
     }
@@ -780,6 +799,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private void addMeshQuad(Matrix4f pose, QuadView quad, int[] tintLayers, boolean itemMesh,
                              BlockAndTintGetter view, BlockPos pos, BlockState state,
                              float offsetX, float offsetY, float offsetZ) {
+        if (itemMesh && state == null) state = itemState;
         TextureAtlasSprite sprite = Minecraft.getInstance().getAtlasManager()
                 .getAtlasOrThrow(quad.atlas().getId()).spriteFinder().find(quad);
         capture.currentTexSlot = RtEntityTextures.INSTANCE.slotForAtlas(quad.atlas().getTextureLocation());
@@ -847,6 +867,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         if (capture == null) {
             return;
         }
+        if (foilType != ItemStackRenderState.FoilType.NONE) unsupportedGeometry = true;
         addQuads(poseStack.last().pose(), quads, tintLayers);
     }
 
@@ -856,10 +877,16 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         if (capture == null) {
             return;
         }
+        // Vanilla lightning has vertex colour but no Sampler0. Do not resolve it to atlas slot0.
+        if (renderType == RenderTypes.lightning()) {
+            captureLightning(poseStack, customGeometryRenderer);
+            return;
+        }
         PrimitiveTopology topology = primitiveTopology(renderType);
         boolean lines = topology == PrimitiveTopology.LINES || topology == PrimitiveTopology.DEBUG_LINES
                 || renderType == RenderTypes.lines() || renderType == RenderTypes.linesTranslucent();
         if (!lines && topology != PrimitiveTopology.QUADS) {
+            unsupportedGeometry = true;
             return;
         }
 
@@ -885,6 +912,33 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             customGeometryRenderer.render(poseStack.last(), customQuadVertexConsumer);
             customQuadVertexConsumer.finish();
             capture.requireCompleteQuads("custom geometry " + renderType);
+        }
+    }
+
+    private void captureLightning(PoseStack poseStack, SubmitNodeCollector.CustomGeometryRenderer renderer) {
+        int previousFlags = capture.currentFlags, previousTexture = capture.currentTexSlot;
+        int previousMaterial = capture.currentMaterialId, previousBucket = capture.currentAlphaBucket;
+        int previousOrder = capture.currentOrder;
+        float previousAux = capture.currentAux0;
+        capture.currentOrder = pendingOrder;
+        pendingOrder = 0;
+        capture.clearUvRemap();
+        try {
+            capture.currentFlags = previousFlags | RtEntityCapture.LIGHTNING_FLAG;
+            capture.currentTexSlot = 0; // Explicitly untextured; the dedicated shader branch never samples it.
+            capture.currentMaterialId = RtMaterialRegistry.INSTANCE.entityFallbackId(false);
+            capture.currentAlphaBucket = RtAccel.ENTITY_BUCKET_ANY_HIT;
+            customQuadVertexConsumer.begin();
+            renderer.render(poseStack.last(), customQuadVertexConsumer);
+            customQuadVertexConsumer.finish();
+            capture.requireCompleteQuads("lightning");
+        } finally {
+            capture.currentFlags = previousFlags;
+            capture.currentTexSlot = previousTexture;
+            capture.currentMaterialId = previousMaterial;
+            capture.currentAlphaBucket = previousBucket;
+            capture.currentOrder = previousOrder;
+            capture.currentAux0 = previousAux;
         }
     }
 

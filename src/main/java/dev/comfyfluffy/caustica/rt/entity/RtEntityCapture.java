@@ -21,6 +21,7 @@ import org.joml.Vector3fc;
  */
 public final class RtEntityCapture implements VertexConsumer {
     private static final int DEFAULT_VERTEX_CAPACITY = 1024;
+    static final int LIGHTNING_FLAG = 1 << 26;
     // Same magnitude as RtTerrain.QuadCapture.OFFSET (2e-4 blocks) — proven large enough to break a BVH
     // depth tie without a visible gap at terrain/entity scale.
     private static final float ORDER_OFFSET = 2.0e-4f;
@@ -292,6 +293,10 @@ public final class RtEntityCapture implements VertexConsumer {
      * one. They sample the block atlas (the capture's {@code currentTexSlot} = 0, the bindless fallback).
      */
     public void addBakedQuad(Matrix4f pose, BakedQuad quad, int color) {
+        addBakedQuad(pose, quad, color, 0f);
+    }
+
+    public void addBakedQuad(Matrix4f pose, BakedQuad quad, int color, float emission) {
         for (int i = 0; i < 4; i++) {
             Vector3fc p = quad.position(i);
             pose.transformPosition(p.x(), p.y(), p.z(), scratch);
@@ -302,7 +307,7 @@ public final class RtEntityCapture implements VertexConsumer {
             qnx[n] = 0f; qny[n] = 0f; qnz[n] = 0f; // no authored normal → emitQuad falls back to geometric
             qcol[n] = color;
             if (++n == 4) {
-                emitQuad();
+                appendQuad(qx, qy, qz, null, qu, qv, qnx[0], qny[0], qnz[0], qcol[0], false, emission);
                 n = 0;
             }
         }
@@ -394,6 +399,9 @@ public final class RtEntityCapture implements VertexConsumer {
         float tr = ((c >> 16) & 0xFF) * (1f / 255f);
         float tg = ((c >> 8) & 0xFF) * (1f / 255f);
         float tb = (c & 0xFF) * (1f / 255f);
+        boolean lightning = (currentFlags & LIGHTNING_FLAG) != 0;
+        float vertexAlpha = ((c >>> 24) & 0xFF) * (1f / 255f);
+        if (lightning) emission = 12.0f * vertexAlpha;
         for (int t = 0; t < 2; t++) { // one {normal+emission, tint, mat} record per triangle
             prim.add(nx);
             prim.add(ny);
@@ -405,7 +413,7 @@ public final class RtEntityCapture implements VertexConsumer {
             prim.add((float) currentTexSlot); // tint.w = bindless texture slot
             prim.add(Float.intBitsToFloat(currentMaterialId));
             prim.add(Float.intBitsToFloat(currentFlags));
-            prim.add(currentAux0);
+            prim.add(lightning ? vertexAlpha : currentAux0);
             prim.add(0f); // aux1
             alphaBuckets.add(currentAlphaBucket);
         }

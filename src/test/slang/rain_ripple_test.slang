@@ -1,6 +1,47 @@
 // Execute the checked-out impact field, without a GPU or a copied math implementation.
 RWStructuredBuffer<float4> results;
 
+// Observe the actual production event births across a whole area and one complete period.
+// A global empty interval makes rain rings arrive as a visible wave even with per-cell hashes.
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void rainImpactTimeline(uint3 tid : SV_DispatchThreadID) {
+    uint i = tid.x;
+    int2 cell = int2(int(i % 32u) - 16, int((i / 32u) % 32u) - 16);
+    uint bin = i / 1024u;
+    float begin = (12.0 + float(bin) / 64.0) * RAIN_IMPACT_PERIOD;
+    float end = begin + RAIN_IMPACT_PERIOD / 64.0;
+    float middle = (begin + end) * 0.5;
+    float birth = rainImpactStart(cell, 12);
+    float currentAge = middle - birth;
+    float previousAge = middle - rainImpactStart(cell, 11);
+    float born = birth >= begin && birth < end ? 1.0 : 0.0;
+    float alive = (currentAge > 0.0 && currentAge < RAIN_IMPACT_LIFETIME ? 1.0 : 0.0)
+            + (previousAge > 0.0 && previousAge < RAIN_IMPACT_LIFETIME ? 1.0 : 0.0);
+    results[i] = float4(born, alive, 0, 0);
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void rainRippleSeamConvergence(uint3 tid : SV_DispatchThreadID) {
+    uint i = tid.x;
+    float2 p = float2(float(i % 128u) * 0.137 - 8.5,
+                      float((i / 128u) % 128u) * 0.193 - 11.0);
+    float t = float(i / 16384u) * 0.191 + 12.7;
+    float edge = float(int(i % 21u) - 10) * ((i & 1u) == 0u ? 0.8 : RAIN_IMPACT_CELL_SIZE);
+    float2 centre = float2(edge, p.y);
+    float gap = length(rainRipple(centre - float2(0.000005, 0), t, 1.0)
+                     - rainRipple(centre + float2(0.000005, 0), t, 1.0));
+    float halfGap = length(rainRipple(centre - float2(0.0000025, 0), t, 1.0)
+                         - rainRipple(centre + float2(0.0000025, 0), t, 1.0));
+    float quarterGap = length(rainRipple(centre - float2(0.00000125, 0), t, 1.0)
+                            - rainRipple(centre + float2(0.00000125, 0), t, 1.0));
+    float halfBend = length(rainRipple(centre - float2(0.0000025, 0), t, 1.0)
+                         + rainRipple(centre + float2(0.0000025, 0), t, 1.0)
+                         - 2.0 * rainRipple(centre, t, 1.0));
+    results[i] = float4(gap, halfGap, quarterGap, halfBend);
+}
+
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void rainRippleSamples(uint3 tid : SV_DispatchThreadID) {
@@ -8,9 +49,9 @@ void rainRippleSamples(uint3 tid : SV_DispatchThreadID) {
     float2 p = float2(float(i % 128u) * 0.137 - 8.5,
                       float((i / 128u) % 128u) * 0.193 - 11.0);
     float t = float(i / 16384u) * 0.191 + 12.7;
-    // Both the old and new cell scales are checked. Crossing a cell boundary must not
+    // Both the previous and current cell scales are checked. Crossing a cell boundary must not
     // replace the entire impact field with a different cell's unrelated normal.
-    float edge = float(int(i % 21u) - 10) * ((i & 1u) == 0u ? (4.0 / 3.0) : 0.8);
+    float edge = float(int(i % 21u) - 10) * ((i & 1u) == 0u ? 0.8 : RAIN_IMPACT_CELL_SIZE);
     float2 edgePos = float2(edge, p.y);
     float3 a = rainRipple(edgePos - float2(0.000005, 0), t, 1.0);
     float3 b = rainRipple(edgePos + float2(0.000005, 0), t, 1.0);

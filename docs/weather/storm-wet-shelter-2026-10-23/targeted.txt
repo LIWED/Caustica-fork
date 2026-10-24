@@ -1,0 +1,30 @@
+Starting a Gradle Daemon, 2 incompatible and 1 stopped Daemons could not be reused, use --status for details
+> Task :buildSrc:compileJava NO-SOURCE
+> Task :buildSrc:compileGroovy UP-TO-DATE
+> Task :buildSrc:processResources NO-SOURCE
+> Task :buildSrc:classes UP-TO-DATE
+> Task :buildSrc:jar UP-TO-DATE
+
+> Configure project :
+Fabric Loom: 1.17.21
+
+> Task :generateShaderRecords UP-TO-DATE
+
+注: F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\src\main\java\dev\comfyfluffy\caustica\rt\RtComposite.java使用或覆盖了已过时的 API。
+注: 有关详细信息, 请使用 -Xlint:deprecation 重新编译。
+> Task :compileJava
+
+> Task :bundleNgxNatives
+> Task :compileShaders UP-TO-DATE
+> Task :processResources UP-TO-DATE
+> Task :classes
+> Task :compileTestJava
+> Task :processTestResources NO-SOURCE
+> Task :testClasses
+> Task :test
+
+[Incubating] Problems report is available at: file:///F:/mygit/test/Caustica_n/Caustica-pom-relief-publish/build/reports/problems/problems-report.html
+
+BUILD SUCCESSFUL in 23s
+9 actionable tasks: 4 executed, 5 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.5.0/userguide/configuration_cache_enabling.html

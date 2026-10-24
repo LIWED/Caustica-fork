@@ -569,9 +569,8 @@ public final class CausticaConfig {
                     bool("caustica.rt.airFog", "composite.air-fog", true);
             public static final FloatSetting AIR_FOG_STRENGTH =
                     clampedFloat("caustica.rt.airFogStrength", "composite.air-fog-strength", 1.0f, 0.0f, 2.0f);
-            // Fog density = strength x base x weather x time of day. These expose the factors that used
-            // to be constants in the shader, so the shape of the haze is tunable in-game rather than by
-            // editing and rebuilding.
+            // Far haze = visibility extinction x strength x base x weather x time. The low layer uses
+            // the same reference extinction and overall multipliers, with its own weather/time shape.
             public static final FloatSetting AIR_FOG_BASE =
                     clampedFloat("caustica.rt.airFogBase", "composite.air-fog-base", 1.0f, 0.0f, 4.0f);
             public static final FloatSetting AIR_FOG_RAIN =
@@ -582,6 +581,32 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.airFogMorning", "composite.air-fog-morning", 1.0f, 0.0f, 3.0f);
             public static final FloatSetting AIR_FOG_NOON =
                     clampedFloat("caustica.rt.airFogNoon", "composite.air-fog-noon", 0.18f, 0.0f, 1.5f);
+            public static final FloatSetting AIR_FOG_EVENING =
+                    clampedFloat("caustica.rt.airFogEvening", "composite.air-fog-evening", 0.65f, 0.0f, 3.0f);
+            public static final FloatSetting AIR_FOG_NIGHT =
+                    clampedFloat("caustica.rt.airFogNight", "composite.air-fog-night", 0.45f, 0.0f, 3.0f);
+            public static final IntSetting AIR_FOG_VISIBILITY =
+                    clampedInt("caustica.rt.airFogVisibility", "composite.air-fog-visibility", 768, 64, 4096);
+            public static final BooleanSetting AIR_FOG_LOW_LAYER =
+                    bool("caustica.rt.airFogLowLayer", "composite.air-fog-low-layer", true);
+            public static final FloatSetting AIR_FOG_LAYER_STRENGTH =
+                    clampedFloat("caustica.rt.airFogLayerStrength", "composite.air-fog-layer-strength", 1.0f, 0.0f, 2.0f);
+            public static final IntSetting AIR_FOG_LAYER_HEIGHT =
+                    clampedInt("caustica.rt.airFogLayerHeight", "composite.air-fog-layer-height", 64, -64, 320);
+            public static final IntSetting AIR_FOG_LAYER_THICKNESS =
+                    clampedInt("caustica.rt.airFogLayerThickness", "composite.air-fog-layer-thickness", 16, 2, 128);
+            public static final BooleanSetting AIR_FOG_PATCHES =
+                    bool("caustica.rt.airFogPatches", "composite.air-fog-patches", true);
+            public static final FloatSetting AIR_FOG_PATCH_STRENGTH =
+                    clampedFloat("caustica.rt.airFogPatchStrength", "composite.air-fog-patch-strength", 0.55f, 0.0f, 1.0f);
+            public static final IntSetting AIR_FOG_PATCH_SCALE =
+                    clampedInt("caustica.rt.airFogPatchScale", "composite.air-fog-patch-scale", 48, 16, 128);
+            public static final FloatSetting AIR_FOG_PATCH_SPEED =
+                    clampedFloat("caustica.rt.airFogPatchSpeed", "composite.air-fog-patch-speed", 1.0f, 0.0f, 2.0f);
+            public static final BooleanSetting AIR_FOG_SHELTER =
+                    bool("caustica.rt.airFogShelter", "composite.air-fog-shelter", true);
+            public static final FloatSetting SUNSET_HALO =
+                    clampedFloat("caustica.rt.sunsetHalo", "composite.sunset-halo", 1.0f, 0.0f, 2.0f);
             public static final BooleanSetting VOLUMETRIC_LIGHT =
                     bool("caustica.rt.volumetricLight", "composite.volumetric-light", true);
             public static final FloatSetting VOLUMETRIC_ABSORPTION =

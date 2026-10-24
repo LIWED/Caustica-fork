@@ -1,5 +1,26 @@
 # Caustica 项目状态
 
+- 2026-10-24手持/缩窗：恢复被版本回退撤下的camera-only手持光追与配套数值修正；修正同帧UI目标resize后沿用旧清空标志的问题。构建和部署成功：`caustica-0.5-hand-rt-restore-test.jar`。当前雾/夕阳保留；手持待复测，小窗口持续错乱最终原因尚未确认，RR对照等用户饭后继续。详见 [本轮记录](first-person/2026-10-24/README.md)。
+
+- 2026-10-24第二批：用户认可第一批“还不错”。新增可开关流动雾团、连续且隔墙独立的局部室内抑雾，并增强夕阳红晕；静止遮蔽场复用，移动/编辑/区块变化才后台重建。构建和部署成功：`caustica-0.5-fog-patches-shelter-sunset-test.jar`；实际观感与FPS待验收。详见 [第二批雾功能](weather/fog-phase2-2026-10-24.md)。
+
+- 2026-10-24追加：实现第一批分层雾，统一雾/光柱密度，新增能见度及独立低空层，区分晨/昏/夜并平滑雨雾变化。构建和部署成功：`caustica-0.5-layered-fog-test.jar`；画面与FPS待实机确认。详见 [第一批分层雾](weather/layered-fog-2026-10-24.md)。
+
+- 2026-10-24：完成当前雾气与ITRP Alpha0.8.15源码对照，记录WG-023的新反馈及雾/光柱浓度联动遗漏。建议先统一密度、分离远雾与低空雾层，再扩展晨雨变化、雾团和室内边界；目前仅研究，未改渲染代码或更换测试包。详见 [雾气改进建议](research/fog-improvement-options-2026-10-23.md)。
+
+- 2026-10-23追加：完整雷暴雨丝调整为普通雨约两倍（增加100%）；闪电按原版无贴图顶点色接入专用自发光路径，避免误采图集。构建和部署成功：`caustica-0.5-storm-lightning-test.jar`；闪电实机颜色/亮度与暴雨FPS待确认。详见 `weather/storm-lightning-2026-10-23.md`。
+
+- 2026-10-23：雷暴增加约50%雨丝且保留普通雨群位置；修正屋檐/一格台阶旁露天面湿润度被稀释，湿地沿开放通路向遮挡下渐退一格，墙/门/玻璃阻断延伸。构建和部署成功：`caustica-0.5-storm-wet-shelter-test.jar`；原场景观感与FPS待确认。详见 `weather/storm-wet-shelter-2026-10-23.md`。
+- 用户认可上一透明雨候选整体观感（“还不错”），本轮保留其透明混合、雨环节律及夜间调整。
+
+- 2026-10-22追加：修正雨环出生时间集中导致的全局空窗；参考ITRP设计独立实现低透明度雨，保留背景RR guides并使用环境光色。构建和部署成功：`caustica-0.5-continuous-transparent-rain-test.jar`；连续性/雨感及FPS待实机确认。详见 `weather/continuous-transparent-rain-2026-10-22.md`。
+
+- 2026-10-22：雨丝再提速10%，共用地面/水面雨环加密并加快传播，增强水面雨环反射，降低夜间环境照明及自动曝光上限。构建和部署成功：`caustica-0.5-rain-ripples-night-test.jar`；观感与FPS待实机确认。详见 `weather/rain-ripples-night-2026-10-22.md`。
+- ITRP源码对照发现独立低透明度雨遮罩与当前cutout/RR路径存在关键差别；透明雨层作为后续视觉优化，研究见 `research/itrp-rain-system-2026-10-22.md`，不把本次调速当作突兀感已解决。
+
+- 2026-10-21：按用户要求切换至 `d4d7b6c`，当前分支 `codex/caustica-0.5-rain-streaks`；此前正式0.5上的未提交修改已归档保留。
+- 三维雨丝落速调整为8–10格/秒，数量增加约33%。构建和部署成功：`caustica-0.5-rain-streak-speed-density-test.jar`；雨天观感、拖影和实际帧率待确认。详见 `weather/rain-streak-speed-density-2026-10-21.md`。
+
 ## 当前底座
 
 - 分支性质：非官方 Caustica 分支（0.5）

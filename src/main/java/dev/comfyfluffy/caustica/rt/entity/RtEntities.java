@@ -93,7 +93,7 @@ public final class RtEntities {
     private static final int MASK_SECONDARY = 0x01;
     private static final int MASK_PRIMARY = 0x02;
     /** Default mask: visible to every ray (terrain and ordinary entities use this). */
-    private static final int MASK_ALL = 0xFF;
+    private static final int MASK_ALL = MASK_PRIMARY | MASK_SECONDARY;
     /** Particles are primary-ray-only: visible/lit by the camera path, invisible to shadows/GI/reflections. */
     public static final int PARTICLE_MASK = MASK_PRIMARY;
     private static final int WEATHER_ALPHA_FLAG = 1 << 30;
@@ -195,6 +195,8 @@ public final class RtEntities {
     // Reusable capture pipeline (single-threaded on the render thread).
     private final RtEntityCollector collector = new RtEntityCollector();
     private final RtEntityCapture capture = new RtEntityCapture();
+    private EntityPrev firstPersonPrevious;
+    private int firstPersonTopology;
     private final PoseStack entityPoseStack = new PoseStack();
     private final PoseStack blockEntityPoseStack = new PoseStack();
     private CameraRenderState cameraState;
@@ -217,14 +219,20 @@ public final class RtEntities {
     /** Capture only after the renderer has decided to cancel vanilla world rendering. */
     public void captureWeather(net.minecraft.client.renderer.state.level.WeatherRenderState state) {
         float timeSeconds = (System.nanoTime() - WEATHER_TIME_ORIGIN_NANOS) * 1.0e-9f;
-        weatherSnapshot = RtWeatherSnapshot.capture(state, RtComposite.frameCounter(), timeSeconds);
+        weatherSnapshot = RtWeatherSnapshot.capture(state, RtComposite.frameCounter(), timeSeconds).withThunder(weatherThunder());
     }
 
     public void captureWeather(net.minecraft.client.renderer.state.level.WeatherRenderState state,Vec3 camera) {
         float timeSeconds=(System.nanoTime()-WEATHER_TIME_ORIGIN_NANOS)*1e-9f;
-        RtWeatherSnapshot base=RtWeatherSnapshot.capture(state,RtComposite.frameCounter(),timeSeconds);
+        RtWeatherSnapshot base=RtWeatherSnapshot.capture(state,RtComposite.frameCounter(),timeSeconds).withThunder(weatherThunder());
         weatherSnapshot=RtRainField.capture(base,Minecraft.getInstance().level,
                 new RtWeatherSnapshot.View(camera.x,camera.y,camera.z));
+    }
+
+    private static float weatherThunder() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.level == null ? 0.0f
+                : mc.level.getThunderLevel(mc.getDeltaTracker().getGameTimeDeltaPartialTick(false));
     }
 
     /** Previous frame's particle center (rebase-space) + that frame's rebase origin, for the MV diff. */
@@ -640,7 +648,7 @@ public final class RtEntities {
                                     double camX, double camY, double camZ, Matrix4f projection, Matrix4f viewRotation) {
         boolean dynamicEnabled = enabled();
         RtWeatherSnapshot weather = weatherSnapshot;
-        if (!dynamicEnabled && weather.isEmpty()) {
+        if (!dynamicEnabled && weather.isEmpty() && !Minecraft.getInstance().options.getCameraType().isFirstPerson()) {
             return new FrameEntities(base, List.of(), List.of(), 0L, null);
         }
         Minecraft mc = Minecraft.getInstance();
@@ -653,6 +661,7 @@ public final class RtEntities {
 
         FrameBuild build = new FrameBuild(base, ctx.gpuExecutor());
         try {
+            captureFirstPerson(ctx, build, mc, projection, viewRotation, rbx, rby, rbz, camX, camY, camZ);
             if (dynamicEnabled) {
                 try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("entity.capture")) {
                     captureEntities(ctx, build, mc, level, partial, rbx, rby, rbz);
@@ -690,6 +699,31 @@ public final class RtEntities {
         }
         return new FrameEntities(base, build.instances, build.blas, build.geomTableAddr,
                 new FrameUse(build.lists, build.table));
+    }
+
+    private void captureFirstPerson(RtContext ctx, FrameBuild build, Minecraft mc,
+                                    Matrix4f projection, Matrix4f view, int rbx, int rby, int rbz,
+                                    double camX, double camY, double camZ) {
+        if (!RtFirstPerson.INSTANCE.capture(mc, capture, collector, projection, view)) {
+            firstPersonPrevious = null;
+            return;
+        }
+        int topology = 1;
+        for (int i = 0; i < capture.idx.size(); i++) topology = 31 * topology + capture.idx.getInt(i);
+        for (int i = 8; i < capture.prim.size(); i += 12)
+            topology = 31 * topology + Float.floatToRawIntBits(capture.prim.getFloat(i));
+        if (topology != firstPersonTopology) firstPersonPrevious = null;
+        float x = (float) camX, y = (float) camY, z = (float) camZ;
+        Motion motion = uploadVertexMotion(ctx, build, capture.verts, firstPersonPrevious, x, y, z);
+        firstPersonPrevious = storeEntityPrev(firstPersonPrevious, capture.verts, x, y, z);
+        firstPersonTopology = topology;
+        // A reserved ring owner avoids per-frame BLAS allocations; camera-only visibility prevents
+        // a second pair of hands appearing on the full player body in world reflections/shadows.
+        if (!appendRigidReuse(ctx, build, motion, RtFirstPerson.ENTITY_ID, RtFirstPerson.MASK,
+                (float) (camX - rbx), (float) (camY - rby), (float) (camZ - rbz))) {
+            appendCapture(ctx, build, motion, RtFirstPerson.ENTITY_ID, ENTITY_BIT, RtFirstPerson.MASK,
+                    translationTransform((float) (camX - rbx), (float) (camY - rby), (float) (camZ - rbz)));
+        }
     }
 
     /** Associate every resource returned for a successfully enqueued frame with its graphics completion. */
@@ -1105,8 +1139,8 @@ public final class RtEntities {
         for (RtWeatherSnapshot.Quad quad : weather.quads()) {
             if (quad.kind() != currentKind) {
                 currentKind = quad.kind();
-                // Rain streaks use texture cutout, so their guides do not randomly switch between
-                // rain and the background each frame. Snow keeps its existing stochastic coverage.
+                // Rain has deterministic soft coverage for the auxiliary transparent-rain query;
+                // background guides pass through it. Snow keeps its stochastic material path.
                 capture.currentMaterialId = RtMaterialRegistry.INSTANCE.entityFallbackId(
                         currentKind != RtWeatherSnapshot.Kind.RAIN);
                 capture.currentFlags = WEATHER_ALPHA_FLAG
@@ -1386,7 +1420,7 @@ public final class RtEntities {
         // Block-local mesh placed by a translate-only instance transform (blockPos − rebase), like terrain.
         float[] xform = {1, 0, 0, e.bx - rbx, 0, 1, 0, e.by - rby, 0, 0, 1, e.bz - rbz};
         build.instances.add(new RtAccel.Instance(xform, e.accel.deviceAddress,
-                ENTITY_BIT | (build.count & 0x7FFFFF), 0xFF, RtAccel.SBT_ENTITY_OFFSET));
+                ENTITY_BIT | (build.count & 0x7FFFFF), MASK_ALL, RtAccel.SBT_ENTITY_OFFSET));
         build.count++;
         build.lists.usedBlockEntities.add(e);
         build.logicalCount++;
@@ -1653,7 +1687,7 @@ public final class RtEntities {
     private void appendCapture(RtContext ctx, FrameBuild build, Motion motion, int entityId, int instanceBit, int mask,
                                float[] instanceTransform) {
         beginBuildIfNeeded(ctx, build);
-        if (entityId >= 0) {
+        if (entityId >= 0 || entityId == RtFirstPerson.ENTITY_ID) {
             appendPackedEntity(ctx, build, motion, entityId, instanceBit, mask, instanceTransform);
             return;
         }
@@ -2050,7 +2084,7 @@ public final class RtEntities {
     }
 
     private void ensureResources(RtContext ctx) {
-        int requiredCapacity = Math.max(1, maxEntities() + 1); // one combined weather mesh is independent
+        int requiredCapacity = Math.max(1, maxEntities() + 2); // independent weather mesh and viewmodel
         if (tableRing != null && tableCapacity >= requiredCapacity) {
             return;
         }
@@ -2104,6 +2138,8 @@ public final class RtEntities {
             tableCapacity = 0;
         }
         prevVerts.clear();
+        firstPersonPrevious = null;
+        firstPersonTopology = 0;
         curVerts.clear();
         particlePrev.clear();
         particleCur.clear();

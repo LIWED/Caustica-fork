@@ -2,6 +2,7 @@ package dev.comfyfluffy.caustica.rt.terrain;
 
 import dev.comfyfluffy.caustica.rt.RtFrameStats;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.core.BlockPos;
@@ -16,7 +17,9 @@ import net.minecraft.world.level.chunk.EmptyLevelChunk;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.DebugLevelSource;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.biome.Biome;
@@ -116,6 +119,8 @@ final class RtSectionSnapshots {
         private final CardinalLighting cardinalLighting;
         private final LevelLightEngine lightEngine;
         private final boolean debug;
+        // Per build-region only: roof edits never leave a cross-frame rain-height cache behind.
+        private final Long2IntOpenHashMap rainHeights = new Long2IntOpenHashMap();
 
         Region(ClientLevel level, int minSectionX, int minSectionY, int minSectionZ, Object[] sections) {
             this.level = level;
@@ -196,13 +201,25 @@ final class RtSectionSnapshots {
 
         void rainExposureCorners(BlockPos pos, int[] sky, float[] out) {
             BlockPos.MutableBlockPos sample = new BlockPos.MutableBlockPos();
-            for (int z = 0; z < 3; z++) {
-                for (int x = 0; x < 3; x++) {
-                    sample.set(pos.getX() + x - 1, pos.getY() + 1, pos.getZ() + z - 1);
-                    sky[x + z * 3] = level.canSeeSky(sample) ? 1 : 0;
-                }
+            RtRainExposure.groundCorners(pos.getY() + 1, sky, out,
+                    (dx, dz) -> rainHeightAt(pos.getX() + dx, pos.getZ() + dz),
+                    (dx, y, dz) -> {
+                        sample.set(pos.getX() + dx, y, pos.getZ() + dz);
+                        return getBlockState(sample).getCollisionShape(this, sample);
+                    });
+        }
+
+        private int rainHeightAt(int x, int z) {
+            long key = ((long) x << 32) | (z & 0xffffffffL);
+            int height = rainHeights.getOrDefault(key, Integer.MIN_VALUE);
+            if (height == Integer.MIN_VALUE) {
+                // Sky light passes through glass; the precipitation height still blocks the rain.
+                LevelChunk chunk = level.getChunkSource().getChunk(x >> 4, z >> 4, ChunkStatus.FULL, false);
+                height = chunk == null ? Integer.MAX_VALUE
+                        : chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, x & 15, z & 15) + 1;
+                rainHeights.put(key, height);
             }
-            RtRainExposure.corners(sky, out);
+            return height;
         }
 
         float rainExposureBeyondBlock(BlockPos pos, float localX, float localZ, int[] sky, float[] corners) {
@@ -215,18 +232,15 @@ final class RtSectionSnapshots {
         }
 
         void rainSideSamples(BlockPos pos, float nx, float nz, int[] sky) {
-            BlockPos.MutableBlockPos sample = new BlockPos.MutableBlockPos();
             if (Math.abs(nx) >= Math.abs(nz)) {
                 int outsideX = pos.getX() + (nx > 0.0f ? 1 : -1);
                 for (int i = 0; i < 3; i++) {
-                    sample.set(outsideX, pos.getY(), pos.getZ() + i - 1);
-                    sky[i] = level.canSeeSky(sample) ? 1 : 0;
+                    sky[i] = rainHeightAt(outsideX, pos.getZ() + i - 1) <= pos.getY() ? 1 : 0;
                 }
             } else {
                 int outsideZ = pos.getZ() + (nz > 0.0f ? 1 : -1);
                 for (int i = 0; i < 3; i++) {
-                    sample.set(pos.getX() + i - 1, pos.getY(), outsideZ);
-                    sky[i] = level.canSeeSky(sample) ? 1 : 0;
+                    sky[i] = rainHeightAt(pos.getX() + i - 1, outsideZ) <= pos.getY() ? 1 : 0;
                 }
             }
         }

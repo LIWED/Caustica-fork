@@ -75,6 +75,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
     // remains active with its full configured candidate count at every hit. Pass A's primary/interface
     // prefix is outside this SSS quality budget.
     int indirectDepth = 0;
+    bool firstPerson = seg.firstPerson;
     for (int bounce = seg.bounce; bounce <= maxBounces; bounce++) {
         // Radiance SBT records run any-hit only for true alpha cutout. Translucent/water go straight to
         // closest-hit for dielectric handling. Geometry is double-sided; the chit flips the normal.
@@ -84,12 +85,23 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         // SER lifetime phase: keep paths that are not roulette-eligible, paths that may terminate via
         // roulette, and paths guaranteed to end at the bounce cap in separate coherence groups.
         uint pathPhaseHint = bounce >= maxBounces ? 2u : (bounce >= rrStart ? 1u : 0u);
-        traceRadianceReordered(bounce == 0 ? CULL_PRIMARY : CULL_SECONDARY, ro, 0.0, rd, 10000.0,
-                               showCelestial, rayConeWidth, rayConeSpread, pathPhaseHint);
+        if (bounce == 0) {
+            if (!traceFirstPerson(ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread))
+                traceRadianceReordered(CULL_PRIMARY, ro, 0.0, rd, 10000.0,
+                        showCelestial, rayConeWidth, rayConeSpread, pathPhaseHint);
+        } else {
+            traceRadianceReordered(CULL_SECONDARY | (firstPerson ? CULL_FIRST_PERSON : 0u), ro, 0.0, rd, 10000.0,
+                    showCelestial, rayConeWidth, rayConeSpread, pathPhaseHint);
+        }
 #else
-        traceRadiance(bounce == 0 ? CULL_PRIMARY : CULL_SECONDARY, ro, 0.0, rd, 10000.0,
-                      showCelestial, rayConeWidth, rayConeSpread);
+        if (bounce == 0) {
+            traceCameraRadiance(ro, 0.0, rd, 10000.0, showCelestial, rayConeWidth, rayConeSpread);
+        } else {
+            traceRadiance(CULL_SECONDARY | (firstPerson ? CULL_FIRST_PERSON : 0u), ro, 0.0, rd, 10000.0,
+                    showCelestial, rayConeWidth, rayConeSpread);
+        }
 #endif
+        if (bounce == 0) firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
 
         float segmentDistance = payload.hitT < 0.0 ? 10000.0 : payload.hitT;
         bool skipConsumedCameraSegment = airVolumeConsumed && bounce == 0;
@@ -126,7 +138,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         // to every hit reached while inside a volume dielectric (its own exit face, or whatever content
         // lies within it), shifting the transmitted radiance with distance. Air's extinction is zero, so
         // the ordinary case costs one comparison.
-        float3 n = payload.normal; // oriented toward the incoming ray by the closest-hit
+        float3 n = normalize(float3(payload.normal)); // recover unit length after half-normal storage
         float3 hitPos = ro + rd * payload.hitT;
         rayConeWidth = max(rayConeWidth + rayConeSpread * max(payload.hitT, 0.0), RAY_CONE_MIN_WIDTH);
         uint material = payloadMaterial();
@@ -319,16 +331,9 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 vis *= waterCaustic(p, causticLightDir, causticDepth, waterWaveStrength);
             }
             if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
-                float3 brdf = diffAlb * INV_PI; // Lambertian diffuse (f = albedo/PI)
-                float3 h = normalize(lightDir + v);
-                float ndh = max(0.0, dot(n, h));
-                float ndv = max(1.0e-4, dot(n, v));
-                float vdh = max(0.0, dot(v, h));
-                float D = ggxD(ndh, rough);
-                float G = ggxG1(ndv, rough) * ggxG1(ndl, rough); // separable Smith masking
-                float3 F = fresnelSchlick(vdh, F0);
-                brdf += (D * G) * F / (4.0 * ndv * ndl); // Cook–Torrance specular
-                L += throughput * brdf * worldPush.lightRadiance.xyz * ndl * vis;
+                float3 brdfCos = directSurfaceBrdfCosine(n, v, lightDir, diffAlb, F0, rough, !exactSpecular);
+                float3 solarContribution = throughput * brdfCos * worldPush.lightRadiance.xyz * vis;
+                L += solarContribution;
             }
         }
 

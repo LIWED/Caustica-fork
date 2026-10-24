@@ -1,0 +1,14 @@
+{
+  "otherModsChanged": false,
+  "timestamp": "2026-10-22T20:10:01.4494335+08:00",
+  "sha256": "D01EC1B21AB43AFDDCBBD26DF8EF535E7C46E1DBF99224272F1D9740B327DB28",
+  "previous": [
+    {
+      "sha256": "95CD27191B3056877BEAA56572D2AC85CD3BF14A285433DF4D0180E3DB289F12",
+      "disabled": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-rain-streak-speed-density-test.jar.disabled",
+      "from": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-rain-streak-speed-density-test.jar"
+    }
+  ],
+  "package": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-rain-ripples-night-test.jar",
+  "configsChanged": false
+}

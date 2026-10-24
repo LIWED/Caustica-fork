@@ -1,0 +1,1 @@
+Impact timeline: empty bins=0/64; birth CV=0.2234; active range=718-766

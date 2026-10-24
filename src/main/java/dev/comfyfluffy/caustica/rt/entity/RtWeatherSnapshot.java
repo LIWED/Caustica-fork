@@ -9,7 +9,7 @@ import java.util.Map;
 
 /** Immutable render-thread handoff for vanilla's mutable per-frame weather column state. */
 public record RtWeatherSnapshot(List<Column> rainColumns, List<Column> snowColumns,
-                                float intensity, int radius, long frameId, float timeSeconds, int rainRadius) {
+                                float intensity, int radius, long frameId, float timeSeconds, int rainRadius, float thunder) {
     public enum Kind { RAIN, SNOW }
     public record Column(int x, int z, int bottomY, int topY, float uOffset, float vOffset, int lightCoords) {}
     public record Vertex(float x, float y, float z, float u, float v, float alpha, int lightCoords,
@@ -34,6 +34,12 @@ public record RtWeatherSnapshot(List<Column> rainColumns, List<Column> snowColum
         intensity = Math.max(0f, Math.min(1f, intensity));
         radius = Math.max(0, radius);
         rainRadius = Math.max(radius,rainRadius);
+        thunder = Float.isFinite(thunder) ? Math.clamp(thunder, 0.0f, 1.0f) : 0.0f;
+    }
+
+    public RtWeatherSnapshot(List<Column> rainColumns,List<Column> snowColumns,
+                             float intensity,int radius,long frameId,float timeSeconds,int rainRadius) {
+        this(rainColumns,snowColumns,intensity,radius,frameId,timeSeconds,rainRadius,0.0f);
     }
 
     public RtWeatherSnapshot(List<Column> rainColumns,List<Column> snowColumns,
@@ -42,7 +48,11 @@ public record RtWeatherSnapshot(List<Column> rainColumns, List<Column> snowColum
     }
 
     public RtWeatherSnapshot withRainField(List<Column> columns,int range) {
-        return new RtWeatherSnapshot(columns,snowColumns,intensity,radius,frameId,timeSeconds,range);
+        return new RtWeatherSnapshot(columns,snowColumns,intensity,radius,frameId,timeSeconds,range,thunder);
+    }
+
+    public RtWeatherSnapshot withThunder(float amount) {
+        return new RtWeatherSnapshot(rainColumns,snowColumns,intensity,radius,frameId,timeSeconds,rainRadius,amount);
     }
 
     public RtWeatherSnapshot(List<Column> rainColumns, List<Column> snowColumns,
@@ -116,7 +126,8 @@ public record RtWeatherSnapshot(List<Column> rainColumns, List<Column> snowColum
     private static int rainHash(Column c) {
         return mix(c.x() * 0x1f123bb5) ^ mix(c.z() * 0x5f356495 + 0x68bc21eb);
     }
-    private static float rainSpeed(Column c) { return 7f + ((rainHash(c) >>> 16) & 65535) * (3f / 65535f); }
+    // Ten percent faster visual fall speed; geometry and history share this world-stable clock.
+    private static float rainSpeed(Column c) { return 8.8f + ((rainHash(c) >>> 16) & 65535) * (2.2f / 65535f); }
     private record Wind(float x, float z) {}
     private static Wind wind(Column c, float time) {
         int h = rainHash(c);
@@ -126,7 +137,8 @@ public record RtWeatherSnapshot(List<Column> rainColumns, List<Column> snowColum
                 -0.06f + 0.028f * (float) Math.cos(b) + 0.014f * (float) Math.cos(time * 0.19f + a));
     }
 
-    private static final double DROP_SPACING = 2.5;
+    // One third more independent drops; keep the silhouette width and opacity unchanged.
+    private static final double DROP_SPACING = 1.875;
     private static float smooth(float edge0,float edge1,float x) {
         float t=Math.max(0f,Math.min(1f,(x-edge0)/(edge1-edge0)));
         return t*t*(3f-2f*t);
@@ -174,18 +186,29 @@ public record RtWeatherSnapshot(List<Column> rainColumns, List<Column> snowColum
 
     private void appendRain(List<Quad> out, Column c, Map<Long, Column> footprint,
                             int rbx, int rby, int rbz, View eye, View previousEye, float previousTime,RainVisibility visibility) {
+        appendRainPopulation(out, c, footprint, rbx, rby, rbz, eye, previousEye, previousTime, visibility, 0, 1.0f);
+        if (thunder > 0.0f) {
+            appendRainPopulation(out, c, footprint, rbx, rby, rbz, eye, previousEye, previousTime, visibility, 1, thunder);
+        }
+    }
+
+    private void appendRainPopulation(List<Quad> out, Column c, Map<Long, Column> footprint,
+                            int rbx, int rby, int rbz, View eye, View previousEye, float previousTime,
+                            RainVisibility visibility, int population, float populationWeight) {
         float lod=emitterWeight(c,eye);
         if(lod<=0f) return;
         float speed = rainSpeed(c);
         double travel = (double) timeSeconds * speed;
-        long first = (long) Math.floor((c.bottomY() + travel) / DROP_SPACING) - 1;
-        long last = (long) Math.ceil((c.topY() + travel) / DROP_SPACING);
+        // Two fixed world populations avoid moving existing drops when the storm ramps up/down.
+        double spacing = DROP_SPACING;
+        long first = (long) Math.floor((c.bottomY() + travel) / spacing) - 1;
+        long last = (long) Math.ceil((c.topY() + travel) / spacing);
         float elapsed = timeSeconds - previousTime;
         boolean history = elapsed > 0f && elapsed <= 0.1f;
         Wind currentWind = wind(c, timeSeconds), previousWind = history ? wind(c, previousTime) : currentWind;
         for (long id = first; id <= last; id++) {
-            int h = mix(rainHash(c) ^ (int) id * 0x9e3779b9);
-            double baseY = id * DROP_SPACING + (h & 65535) / 65536.0 * DROP_SPACING;
+            int h = mix(rainHash(c) ^ (int) id * 0x9e3779b9 ^ (population == 0 ? 0 : 0x3c6ef372));
+            double baseY = id * spacing + (h & 65535) / 65536.0 * spacing;
             double y = baseY - travel;
             if (y < c.bottomY() || y > c.topY()) continue;
             double baseX = c.x() + 0.08 + ((h >>> 16) & 255) / 255.0 * 0.84;
@@ -195,9 +218,9 @@ public record RtWeatherSnapshot(List<Column> rainColumns, List<Column> snowColum
             Column target = footprint.get(columnKey((int) Math.floor(x), (int) Math.floor(z)));
             if (target == null || y < target.bottomY() || y > target.topY()) continue;
             // Preserve the accepted near opacity; distance support, not brightness, keeps far rain visible.
-            float alpha=distanceAlpha(0.92f,0.58f,x,z,eye.x(),eye.z(),radius)*lod;
+            float alpha=distanceAlpha(0.92f,0.58f,x,z,eye.x(),eye.z(),radius)*lod*populationWeight;
             if(rainRadius>radius) alpha*=1f-smooth(rainRadius*.8f,rainRadius,(float)Math.hypot(x-eye.x(),z-eye.z()));
-            // The rain mask never exceeds one and any-hit cuts at0.1. Such geometry cannot contribute.
+            // Cull negligible faded support on the CPU to bound the far/transition mesh cost.
             if(alpha<.1f) continue;
             float physicalWidth = 0.0045f + ((h >>> 5) & 255) * (0.001f / 255f);
             float width=ribbonWidth(physicalWidth,x,y,z,eye);

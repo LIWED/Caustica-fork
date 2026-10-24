@@ -1,0 +1,7 @@
+{
+  "normal_primary_trace": "OpTraceRayKHR %34071 %uint_0 %uint_2 %uint_0 %uint_1 %uint_0 %30875 %float_0 %30879 %float_10000 %p_0",
+  "auxiliary_rain_trace": "OpTraceRayKHR %34476 %uint_72 %uint_2 %uint_0 %uint_1 %uint_0 %30875 %float_0 %30879 %34430 %p_0",
+  "background_payload_fields_loaded_before_query": 10,
+  "ray_flags_72": "CULL_OPAQUE|SKIP_CLOSEST_HIT_SHADER",
+  "ABI": "Payload structure fields unchanged; rain state uses local query payload; original background fields cached by compiled SPIR-V"
+}

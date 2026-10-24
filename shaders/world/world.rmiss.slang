@@ -10,6 +10,7 @@
 // added on every miss (any bounce): stars aren't a NEE light, so they never double-count.
 import world_common;
 import cloud_volume;
+import sunset_halo;
 
 [[vk::push_constant]] WorldPushConstants pc;
 
@@ -37,8 +38,8 @@ static const float WEATHER_MIN_TRANSMITTANCE = 0.10;
 static const float SUN_DISC_HALF_ANGLE  = 0.29146; // atan(30/100), vanilla sun size
 static const float MOON_DISC_HALF_ANGLE = 0.19740; // atan(20/100), vanilla moon size
 // Faint night-sky ambient so the night isn't pure black where the atmosphere in-scatter falls to zero.
-static const float3 NIGHT_ZENITH  = float3(0.004, 0.008, 0.022) / 5.0;
-static const float3 NIGHT_HORIZON = float3(0.015, 0.022, 0.045) / 5.0;
+static const float3 NIGHT_ZENITH  = float3(0.004, 0.008, 0.022) * (0.65 / 5.0);
+static const float3 NIGHT_HORIZON = float3(0.015, 0.022, 0.045) * (0.65 / 5.0);
 
 // ---- Physically-based atmosphere (Nishita / O'Neil single scattering + ozone absorption). A view ray
 // is marched through the atmospheric shell; at each step the transmittance toward the sun is integrated
@@ -258,6 +259,7 @@ WeatherCloudResult weatherCloud(WorldPush worldPush, float3 rayOrigin, float3 di
 
 [shader("miss")]
 void main(inout Payload payload) {
+    if ((payload.flags & PAYLOAD_RAIN_QUERY) != 0u) return;
     WorldPush worldPush = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
     float3 dir = normalize(WorldRayDirection());
     float day = worldPush.sunDir.w;
@@ -290,6 +292,7 @@ void main(inout Payload payload) {
     // Luminance-preserving vibrance on the in-scatter only (see SKY_SATURATION).
     float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
     col = max(lerp(float3(lum, lum, lum), col, SKY_SATURATION), float3(0.0, 0.0, 0.0));
+    col = sunsetHaloTint(col, dir, sd, worldPush.fogFeatures.y);
     float up = clamp(dir.y, 0.0, 1.0);
     float3 nightAmbient = lerp(NIGHT_HORIZON, NIGHT_ZENITH, up);
     col += nightAmbient * (1.0 - day);

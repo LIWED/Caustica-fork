@@ -5,9 +5,11 @@
 
 import world_common;
 import world_core;
+import rain_streak;
 
 public static const uint CULL_SECONDARY = 0x01u;
 public static const uint CULL_PRIMARY = 0x02u;
+public static const uint CULL_FIRST_PERSON = 0x04u;
 public static const uint TERRAIN_BUCKETS = 4u;
 public static const uint SBT_RADIANCE = 0u;
 public static const uint SBT_SHADOW = TERRAIN_BUCKETS;
@@ -61,6 +63,20 @@ public void traceRadiance(uint cullMask, float3 ro, float tmin, float3 rd, float
             makeRay(ro, tmin, rd, tmax), payload);
 }
 
+// The background has already established the visibility limit. This local payload leaves its
+// material/depth/normal/motion intact, and the miss shader preserves the accumulated rain result.
+public float4 traceRainLayer(float3 ro, float3 rd, float backgroundDistance) {
+    float limit = min(backgroundDistance, 128.0);
+    if (limit <= 0.0) return float4(0.0, 0.0, 0.0, 1.0);
+    Payload rainPayload = makeRadiancePayload(PAYLOAD_RAIN_QUERY, 0u);
+    rainPayload.hitT = 0.0;
+    TraceRay(topLevelAS, RAY_FLAG_CULL_OPAQUE | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
+            CULL_PRIMARY, SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_RADIANCE,
+            makeRay(ro, 0.0, rd, limit), rainPayload);
+    return rainLayerResolve(float4(asfloat(rainPayload.roughMetal),
+            asfloat(rainPayload.emissionSss), asfloat(rainPayload.iorTransmission), rainPayload.hitT));
+}
+
 // Auxiliary RR probes deliberately use ordinary TraceRay. They are one-off, incoherent rays whose
 // result is consumed immediately, so paying a reorder barrier and carrying guide state across it only
 // adds latency. The dedicated miss record also avoids the atmosphere march: guides need hit-vs-miss,
@@ -70,6 +86,35 @@ public void traceGuide(uint cullMask, float3 ro, float tmin, float3 rd, float tm
     payload = makeRadiancePayload(0u, packHalf2(float2(rayConeWidth, rayConeSpread)));
     TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask, SBT_RADIANCE, SBT_STRIDE_BUCKET,
             MISS_GUIDE, makeRay(ro, tmin, rd, tmax), payload);
+}
+
+// Camera-only geometry gets vanilla's foreground priority, then the SAME physical closest-hit path.
+// Outside its conservative screen rectangle ordinary world rays pay no second TLAS traversal.
+public bool firstPersonPixel() {
+    float2 size = float2(DispatchRaysDimensions().xy);
+    float2 uv = (float2(DispatchRaysIndex().xy) + 0.5) / size;
+    float2 margin = (2.0 + abs(worldPush.jitter)) / size;
+    float4 bounds = worldPush.firstPersonBounds;
+    return bounds.x <= bounds.z && all(uv >= bounds.xy - margin) && all(uv <= bounds.zw + margin);
+}
+
+public bool traceFirstPerson(float3 ro, float tmin, float3 rd, float tmax,
+                            float rayConeWidth, float rayConeSpread) {
+    if (!firstPersonPixel()) return false;
+    traceGuide(CULL_FIRST_PERSON, ro, tmin, rd, tmax, rayConeWidth, rayConeSpread);
+    return payload.hitT >= 0.0;
+}
+
+public void traceCameraGuide(float3 ro, float tmin, float3 rd, float tmax,
+                            float rayConeWidth, float rayConeSpread) {
+    if (!traceFirstPerson(ro, tmin, rd, tmax, rayConeWidth, rayConeSpread))
+        traceGuide(CULL_PRIMARY, ro, tmin, rd, tmax, rayConeWidth, rayConeSpread);
+}
+
+public void traceCameraRadiance(float3 ro, float tmin, float3 rd, float tmax,
+                               bool showCelestial, float rayConeWidth, float rayConeSpread) {
+    if (!traceFirstPerson(ro, tmin, rd, tmax, rayConeWidth, rayConeSpread))
+        traceRadiance(CULL_PRIMARY, ro, tmin, rd, tmax, showCelestial, rayConeWidth, rayConeSpread);
 }
 
 public Payload makeShadowPayload() {

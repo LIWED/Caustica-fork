@@ -1,0 +1,23 @@
+{
+  "world-chit": {
+    "entry": "%407",
+    "blocks_checked": 4,
+    "endings": [
+      "OpReturn"
+    ],
+    "texture_operations": 0,
+    "flag": "1<<26",
+    "claim": "Compiled lightning control flow returns without image query/sample operations."
+  },
+  "world-anyhit": {
+    "entry": "%235",
+    "blocks_checked": 4,
+    "endings": [
+      "OpIgnoreIntersectionKHR",
+      "OpReturn"
+    ],
+    "texture_operations": 0,
+    "flag": "1<<26",
+    "claim": "Compiled lightning control flow returns without image query/sample operations."
+  }
+}

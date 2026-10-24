@@ -1,0 +1,13 @@
+{
+  "jar": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-fog-patches-shelter-sunset-test.jar",
+  "sha256": "5b082f2e7d399ba32c97453a62c26b9897406cd5f5ae500562faa9919f66aa1f",
+  "disabled": [
+    {
+      "from": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-layered-fog-test.jar",
+      "to": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-layered-fog-test.jar.disabled"
+    }
+  ],
+  "config_sha256": "911CBC1A30AC84A50C48A569102BD6D31576A9A96D6B1588CB22F476FDDA2704",
+  "other_mods_unchanged": true,
+  "enabled_caustica": 1
+}

@@ -1,0 +1,10 @@
+65536 production samples: max slope=0.085000; boundary delta=0.000136; inactive fraction=0.800; light/heavy active=2786/13038
+PASS: finite bounded normals, exact dry zero, spatial continuity, compact impacts, rain density
+4096m/3600s period delta=0.002746; larger-neighbour oracle error=0.000000
+PASS: compact expanding height derivative oracle error=0.00000020, smooth birth/death
+PASS: dry/sheltered wave preservation, exact previous impact phase, side faces, rain without water waves
+PASS: previous puddle normal reconstructs the unit base and evaluates the previous impact phase
+PASS: world-border puddle/water domain agreement, terrain rebase delta=0.00036805
+Seam peak: gap=0.000136231; half=0.000068290; quarter=0.000041023; bend=0.000000067
+Seam maxima: gap=0.000136231; half=0.000068290; quarter=0.000041023; bend=0.000003712
+Impact timeline: empty bins=0/64; birth CV=0.2234; active range=718-766

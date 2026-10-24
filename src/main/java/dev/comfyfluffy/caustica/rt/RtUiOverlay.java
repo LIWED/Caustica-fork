@@ -215,8 +215,12 @@ public final class RtUiOverlay {
     private static TextureTarget ensureSized(RenderTarget main) {
         if (overlay == null) {
             overlay = new TextureTarget("caustica UI overlay", main.width, main.height, true, GpuFormat.RGBA8_UNORM);
+            overlayClearedThisFrame = false;
         } else if (overlay.width != main.width || overlay.height != main.height) {
             overlay.resize(main.width, main.height);
+            // The latch belongs to the old backing image, not merely to this frame. A second
+            // contributor preparing another size must clear the replacement before sampling it.
+            overlayClearedThisFrame = false;
         }
         return overlay;
     }

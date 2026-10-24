@@ -1,0 +1,11 @@
+{
+  "SettingsModified": false,
+  "Enabled": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-rain-speed-density-test.jar",
+  "SHA256": "6eb60b58e617ae818a0aead3a307f02e4342fa7be2ff59d1a575982eb21308c7",
+  "Disabled": [
+    {
+      "Disabled": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5.jar.disabled",
+      "Original": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5.jar"
+    }
+  ]
+}

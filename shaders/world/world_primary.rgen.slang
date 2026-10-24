@@ -52,10 +52,18 @@ public PathSegment tracePrimary(PathSegment seg,
         PathSegment terminal = makePathSegment(ro, rd, throughput, medium,
                                                rayConeWidth, rayConeSpread, seed, bounce,
                                                showCelestial);
-        traceRadiance(CULL_PRIMARY, ro, 0.0, rd, 10000.0,
+        traceCameraRadiance(ro, 0.0, rd, 10000.0,
                       showCelestial, rayConeWidth, rayConeSpread);
+        bool firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
+        terminal.firstPerson = firstPerson;
 
         float segmentDistance = payload.hitT < 0.0 ? 10000.0 : max(payload.hitT, 0.0);
+        if (worldPush.weather.x > 0.0 && mediumIsAir(medium.current)) {
+            float4 rain = traceRainLayer(ro, rd, segmentDistance);
+            prefixRadiance += throughput * rain.xyz;
+            throughput *= rain.w;
+            terminal.throughput = throughput;
+        }
         if (mediumIsAir(medium.current)) {
             uint airSeed = seed ^ pixelIndex * 2246822519u ^ uint(bounce) * 3266489917u
                     ^ worldPush.frameIndex * 668265263u;
@@ -94,7 +102,7 @@ public PathSegment tracePrimary(PathSegment seg,
             return terminal;
         }
 
-        float3 n = payload.normal;
+        float3 n = normalize(float3(payload.normal));
         float3 hitPos = ro + rd * payload.hitT;
         uint material = payloadMaterial();
         if (material != MATERIAL_WATER && material != MATERIAL_DIELECTRIC) {
@@ -231,7 +239,7 @@ public PathSegment tracePrimary(PathSegment seg,
                 }
                 resolveTransmissionGuide(hitPos, transmittedDir, previousTransmittedDir, geometricNormal,
                         guideMedium, transmitBias, rayConeWidth, rayConeSpread,
-                        float3(1.0, 1.0, 1.0));
+                        float3(1.0, 1.0, 1.0), firstPerson);
             }
         }
 
@@ -251,7 +259,7 @@ public PathSegment tracePrimary(PathSegment seg,
                     offsetSurfaceOrigin(hitPos, geometricNormal, deferredDir, transmitBias),
                     deferredDir, throughput * (1.0 - F), transmittedMedium,
                     rayConeWidth, rayConeSpread, seed, bounce + 1,
-                    true);
+                    true, firstPerson);
             PackedPathSegment packedDeferred = packPathSegment(deferred, PATH_NO_NEXT);
             packedDeferred.pathFlags |= PATH_AIR_VOLUME_CONSUMED;
             queue[splitRecord] = packedDeferred;
@@ -261,7 +269,7 @@ public PathSegment tracePrimary(PathSegment seg,
                     offsetSurfaceOrigin(hitPos, geometricNormal, reflectedDir, SURF_BIAS),
                     reflectedDir, throughput * F, medium,
                     rayConeWidth, rayConeSpread, seed ^ 0xa511e9b3u, bounce + 1,
-                    true);
+                    true, firstPerson);
             return reflected;
         }
 
@@ -273,7 +281,7 @@ public PathSegment tracePrimary(PathSegment seg,
                     offsetSurfaceOrigin(hitPos, geometricNormal, reflectedDir, SURF_BIAS),
                     reflectedDir, throughput * F, medium,
                     rayConeWidth, rayConeSpread, seed, bounce + 1,
-                    true);
+                    true, firstPerson);
         } else {
             float3 deferredDir = normalize(transmittedDir);
             if (entering) {
@@ -285,7 +293,7 @@ public PathSegment tracePrimary(PathSegment seg,
                     offsetSurfaceOrigin(hitPos, geometricNormal, deferredDir, transmitBias),
                     deferredDir, throughput * (1.0 - F), medium,
                     rayConeWidth, rayConeSpread, seed, bounce + 1,
-                    true);
+                    true, firstPerson);
         }
         return continuation;
     }

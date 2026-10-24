@@ -1,0 +1,13 @@
+T  Syncing CodeGraph
+|
+Scanning files...
+Parsing code...
+Resolving refs...
+Linking dynamic dispatch...
+|
+*  Synced 20 changed files
+|
+•  Added: 8, Modified: 12 - 1,187 nodes in 2.0s
+|
+—  Done
+

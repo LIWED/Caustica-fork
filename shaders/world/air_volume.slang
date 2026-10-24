@@ -7,6 +7,28 @@ import world_core;
 import math;
 import trace;
 import cloud_volume;
+import air_density;
+import air_field;
+
+struct FogDeviceReader : IAirFieldReader {
+    uint64_t address;
+    uint load(uint index) { return ConstPtr<uint>(address)[index]; }
+};
+
+float airSceneOpticalDepth(float3 ro, float3 rd, float distance) {
+    AirFogMedium medium;
+    medium.haze = worldPush.airVolume;
+    medium.layer = worldPush.airLayer;
+    medium.wave0 = worldPush.fogWave0;
+    medium.wave1 = worldPush.fogWave1;
+    medium.wave2 = worldPush.fogWave2;
+    medium.patchAmount = worldPush.fogFeatures.x;
+    if (worldPush.fogExposureAddr == 0) return airMediumOpticalDepth(ro, rd, distance, medium);
+    FogDeviceReader reader;
+    reader.address = worldPush.fogExposureAddr;
+    return airFieldOpticalDepth(reader, worldPush.fogExposureOrigin.xyz, worldPush.fogExposureDims.xyz,
+            ro, rd, distance, medium);
+}
 
 public struct AirVolumeResult {
     public float3 transmittance;
@@ -17,31 +39,7 @@ public static const uint AIR_VOLUME_SLICE_COUNT = 4u;
 public static const float AIR_VOLUME_MIE_G = 0.68;
 public static const float AIR_VOLUME_AMBIENT = 0.55;
 public static const float AIR_VOLUME_DIRECTIONAL = 0.80;
-public static const float AIR_VOLUME_SHAFT_DENSITY = 0.0015;
 public static const float AIR_VOLUME_SHAFT_DISTANCE = 96.0;
-
-// Slang has no expm1 intrinsic. Preserve precision for nearly horizontal rays with the local series,
-// then use exp(x)-1 once cancellation is no longer significant.
-public float airExpm1(float x) {
-    if (abs(x) < 1.0e-3) {
-        return x * (1.0 + x * (0.5 + x / 6.0));
-    }
-    return exp(x) - 1.0;
-}
-
-public float heightOpticalDepth(float3 ro, float3 rd, float distance,
-                                float baseDensity, float heightFalloff,
-                                float baseHeight) {
-    float densityAtOrigin = baseDensity
-            * exp(clamp(-heightFalloff * (ro.y - baseHeight), -12.0, 12.0));
-    float slope = heightFalloff * rd.y;
-    // Select the horizontal limit by the dimensionless exponent, not by slope alone. A slope-only
-    // threshold creates a visible band because its error grows with the (up to 512-block) segment.
-    float integral = abs(slope * distance) < 1.0e-4
-            ? densityAtOrigin * distance
-            : densityAtOrigin * (-airExpm1(-slope * distance)) / slope;
-    return clamp(integral, 0.0, 32.0);
-}
 
 public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, bool sampleShafts, uint seed) {
     AirVolumeResult result;
@@ -61,17 +59,14 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
         return result;
     }
     float safeDistance = min(distance, worldPush.airVolume.w);
-    // Density is assembled on the CPU (fog strength x base x weather x time of day) so every factor is a
-    // user-facing setting; this pass consumes the result. cloudTuning.z carries the same product without
-    // the base coefficient, which is what the shafts scale their brightness by so fog and beams stay one
-    // medium instead of two independent knobs.
+    // Both effects integrate exactly the same CPU-assembled medium, including the low layer.
     float densityScale = max(worldPush.cloudTuning.z, 0.0);
     float baseDensity = max(worldPush.airVolume.x, 0.0);
-    float heightFalloff = max(worldPush.airVolume.y, 0.0);
+    float layerDensity = max(worldPush.airLayer.x, 0.0);
+    if (baseDensity + layerDensity <= 0.0) return result;
     float3 fogColor = max(worldPush.weatherColor.xyz, 0.0);
-    if (fogEnabled && baseDensity > 0.0) {
-        float opticalDepth = heightOpticalDepth(
-                ro, rd, safeDistance, baseDensity, heightFalloff, worldPush.airVolume.z);
+    if (fogEnabled) {
+        float opticalDepth = airSceneOpticalDepth(ro, rd, safeDistance);
         float transmittance = exp(-opticalDepth);
         result.transmittance = float3(transmittance, transmittance, transmittance);
         float ambientLightningLift = 1.0 + 0.35 * clamp(worldPush.weather.z, 0.0, 1.0);
@@ -107,8 +102,8 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     // dimmer — that is what puts visible columns in morning and rain while noon has almost none.
     float fogGain = clamp(densityScale, 0.0, 3.0);
     float scatterShare = 2.0 / (1.0 + absorption) * (0.35 + 0.65 * fogGain);
-    float shaftDensity = AIR_VOLUME_SHAFT_DENSITY * densityScale;
     float shaftDistance = min(safeDistance, AIR_VOLUME_SHAFT_DISTANCE);
+    float opticalBefore = 0.0;
     for (uint slice = 0u; slice < AIR_VOLUME_SLICE_COUNT; ++slice) {
         uint jitterSeed = seed ^ worldPush.frameIndex * 747796405u ^ slice * 2891336453u;
         // Quadratic strata spend the same four visibility rays near the camera, where trees
@@ -118,15 +113,15 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
         float sliceBegin = t0 * t0 * shaftDistance;
         float sliceEnd = t1 * t1 * shaftDistance;
         float sampleDistance = lerp(sliceBegin, sliceEnd, rndf(jitterSeed));
-        float opticalBefore = heightOpticalDepth(
-                ro, rd, sliceBegin, shaftDensity, heightFalloff, worldPush.airVolume.z);
-        float opticalAfter = heightOpticalDepth(
-                ro, rd, sliceEnd, shaftDensity, heightFalloff, worldPush.airVolume.z);
+        float opticalAfter = airSceneOpticalDepth(ro, rd, sliceEnd);
         float sliceOpticalDepth = max(opticalAfter - opticalBefore, 0.0);
         float sliceScattered = 1.0 - exp(-sliceOpticalDepth);
+        float cameraTransmittance = exp(-opticalBefore * absorption);
+        opticalBefore = opticalAfter;
+        if (sliceOpticalDepth <= 0.0) continue;
         float3 samplePosition = ro + rd * sampleDistance;
         VisibilityResult shadow = visibility(samplePosition, lightDir, 10000.0);
-        result.radiance += exp(-opticalBefore * absorption) * sliceScattered * fogColor
+        result.radiance += cameraTransmittance * sliceScattered * fogColor
                 * normalizedLight * (AIR_VOLUME_DIRECTIONAL * phase * scatterShare)
                 * clamp(shadow.transmittance, 0.0, 1.0);
     }

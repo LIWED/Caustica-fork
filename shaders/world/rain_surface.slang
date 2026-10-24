@@ -33,18 +33,18 @@ public float rainPuddle(float3 hitPos, float3 geometricNormal, float wetness, fl
     return max(initial, lerp(wet * patch, wet, smoothstep(0.85, 1.0, wet)));
 }
 
-static const float RAIN_IMPACT_CELL_SIZE = 0.8;
-static const float RAIN_IMPACT_PERIOD = 1.25;
+static const float RAIN_IMPACT_CELL_SIZE = 0.64;
+static const float RAIN_IMPACT_PERIOD = 1.0;
 static const float RAIN_IMPACT_LIFETIME = 0.72;
-static const float RAIN_IMPACT_SPEED = 0.55;
+static const float RAIN_IMPACT_SPEED = 0.72;
 static const float RAIN_IMPACT_WIDTH = 0.038;
 static const float RAIN_IMPACT_MAX_SLOPE = 0.085;
 
 float rainImpactHash(int2 cell, int eventIndex, uint lane) {
     // Match the water anchor's 4096m period without wrapping the local centres.
     // Neighbour cells therefore remain continuous across the period boundary.
-    cell = (cell % 5120 + 5120) % 5120;
-    eventIndex = (eventIndex % 2880 + 2880) % 2880; // the pushed seconds wrap at one hour
+    cell = (cell % 6400 + 6400) % 6400; // 4096m / 0.64m
+    eventIndex = (eventIndex % 3600 + 3600) % 3600; // the pushed seconds wrap at one hour
     uint seed = asuint(cell.x) * 1664525u ^ asuint(cell.y) * 1013904223u
             ^ asuint(eventIndex) * 2246822519u ^ lane * 3266489917u;
     return float(pcg(seed) >> 8u) * (1.0 / 16777216.0);
@@ -63,7 +63,7 @@ float2 rainImpactCenter(int2 cell, int eventIndex) {
 
 float rainImpactStart(int2 cell, int eventIndex) {
     return float(eventIndex) * RAIN_IMPACT_PERIOD
-            + rainImpactHash(cell, eventIndex, 3u) * (0.55 * RAIN_IMPACT_PERIOD);
+            + rainImpactHash(cell, eventIndex, 3u) * RAIN_IMPACT_PERIOD;
 }
 
 // Derivative of an original compact radial height bump (1-q*q)^3. Its two slopes

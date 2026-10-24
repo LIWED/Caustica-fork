@@ -336,6 +336,7 @@ public final class RtTerrain {
      * Interior edits stay within one section (±1 doesn't cross a 16-block boundary).
      */
     public static void markBlocksDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        RtFogExposure.INSTANCE.invalidate(minX, minY, minZ, maxX, maxY, maxZ);
         RtTerrain terrain = INSTANCE;
         synchronized (terrain.dirtyLock) {
             LongArrayList keys = new LongArrayList();

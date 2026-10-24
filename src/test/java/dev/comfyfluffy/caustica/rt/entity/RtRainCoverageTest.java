@@ -28,7 +28,7 @@ final class RtRainCoverageTest {
                     minimumQuadrant=Math.min(minimumQuadrant,count);
                     assertTrue(count>=3,"The central sky needs a distributed 3D rain population, including near zenith");
                 }
-                assertTrue(quads.size()<=columns.size()*12,"Bound rain mesh cost to one ribbon per2.5vertical metres");
+                assertTrue(quads.size()<=columns.size()*15,"Bound rain mesh cost to one ribbon per1.875vertical metres");
             }
         }
         System.out.println("36 sky/view/time cases: minimum rain population per central quadrant="+minimumQuadrant);

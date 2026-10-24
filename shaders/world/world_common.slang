@@ -14,7 +14,7 @@ public typealias DevicePtr<T> = Ptr<T, Access.ReadWrite, AddressSpace.Device, St
 // hit shaders or used for raygen control flow — every 64-bit device address lives here for exactly that
 // reason, rather than behind the worldPushAddr indirection. tableAddr/entityTableAddr/materialTableAddr
 // are read in world.rahit/world.rchit, which never load WorldPush at all; the light-buffer addresses are
-// only read in world.rgen, which loads WorldPush anyway, but keeping every Addr in one place means there
+// only read in world.rgen, which loads WorldPush anyway, but keeping the hot addresses together means there
 // is exactly one struct to check when adding a new device buffer, instead of two.
 public struct WorldPushConstants {
     public uint64_t worldPushAddr;
@@ -63,7 +63,7 @@ public struct WorldPush {
     // Full terrain-rebase X/Z in xy. Adding rebased ray coordinates restores a continuous world cloud
     // domain; float precision becomes coarse only beyond the usual ~16-million-block exact-int range.
     public float4   cloudAnchor;      // xy world X/Z rebase, z cloud coverage 0..2, w cloud speed 0..2
-    public float4   cloudTuning;      // x active layers 1..2, y sampling budget 8..64 (light probes), z air-fog scale (weather x time of day)
+    public float4   cloudTuning;      // x active layers 1..2, y sampling budget 8..64, z full air-fog scale (strength x base x weather x time)
     public float4   airVolume;        // base density, height falloff, rebased base height, max distance
     public float4   waterParams;      // xyz camera-biome water tint, w wave time (s)
     public float4   waterAnchor;      // xy wave anchor, z previous wave time, w water-fog strength (0..2)
@@ -76,6 +76,15 @@ public struct WorldPush {
     public int4     lightGridDims;       // xyz dense grid dimensions, w reserved
     public uint     lightCount;       // packed Light records in pc.lightBufAddr
     public uint     risCandidates;    // RIS candidate count M per diffuse vertex (0 = emitter NEE off)
+    public float4   airLayer;         // low-layer peak extinction, inverse thickness, rebased centre Y, reserved
+    public float4   fogWave0;         // world-anchored wave vector, rebased phase
+    public float4   fogWave1;
+    public float4   fogWave2;
+    public float4   fogFeatures;      // patch amplitude 0..1, sunset red-halo strength 0..2, reserved
+    public uint64_t fogExposureAddr;  // optional cold local-exposure field; 0 keeps the analytic outdoor path
+    public float4   fogExposureOrigin;// rebased field origin, reserved
+    public int4     fogExposureDims;  // voxel dimensions, reserved
+    public float4   firstPersonBounds;// conservative viewmodel UV rectangle; x>z disables camera-only traversal
 };
 
 // 32-byte hot area-light record. Radiance uses packed R11G11B10 and the grid-relative owner section
@@ -150,9 +159,14 @@ public struct Payload {
 };
 
 public static const uint PAYLOAD_SHOW_CELESTIAL = 4u;
+// Auxiliary camera-rain query only. Its local Payload reuses three uint lanes for f32 weighted
+// colour and hitT for optical depth; ordinary hit/guide payloads never carry this bit.
+public static const uint PAYLOAD_RAIN_QUERY = 1u << 24u;
 // Set by world.rchit on a terrain hit whose prim carries TERRAIN_PRIM_IN_LIGHT_BUFFER: this emitter is
 // RIS-sampled, so raygen gates its direct-hit emission on diffuse continuation rays (no double count).
 public static const uint PAYLOAD_EMITTER_IN_LIST = 128u;
+public static const uint PAYLOAD_FIRST_PERSON = 1u << 25u;
+public static const uint ENTITY_PRIM_FIRST_PERSON = 1u << 31u;
 public static const uint PAYLOAD_PARALLAX_SHADOW_SHIFT = 8u;
 public static const uint PAYLOAD_RAIN_EXPOSURE_SHIFT = 16u;
 public float payloadRainExposure(uint flags) {
@@ -258,6 +272,7 @@ public static const uint PARTICLE_BIT = 0x400000u; // particles share the entity
 public static const uint WEATHER_RAIN_FLAG = 1u << 29u; // particle prim: use neutral rain color
 public static const uint RAIN_SPLASH_FLAG = 1u << 28u; // rain-time water droplet: neutral spray
 public static const uint WEATHER_SNOW_FLAG = 1u << 27u; // snowflakes: softly lit blue-grey
+public static const uint ENTITY_LIGHTNING_FLAG = 1u << 26u; // untextured vertex-colour emission
 public static const uint IDX_MASK = 0x3FFFFFu;     // low 22 bits = geom-table index
 public static const uint BUCKET_CUTOUT = 1u;
 public static const uint BUCKET_TRANSLUCENT = 2u;
