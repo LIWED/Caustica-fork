@@ -9,7 +9,12 @@
 // disc isn't double-counted against the direct light → fireflies). The atmosphere gradient + stars are
 // added on every miss (any bounce): stars aren't a NEE light, so they never double-count.
 import world_common;
+#ifdef CAUSTICA_VOLUME_CLOUDS
+import cloud_nubis;
+import cloud_nubis_math;
+#else
 import cloud_volume;
+#endif
 import sunset_halo;
 
 [[vk::push_constant]] WorldPushConstants pc;
@@ -244,13 +249,24 @@ float weatherSkyFactor(float4 weather) {
                  WEATHER_MIN_TRANSMITTANCE, 1.0);
 }
 
-WeatherCloudResult weatherCloud(WorldPush worldPush, float3 rayOrigin, float3 dir, float weatherSky) {
+WeatherCloudResult weatherCloud(WorldPush worldPush, float3 rayOrigin, float3 dir, float weatherSky
+#ifdef CAUSTICA_VOLUME_CLOUDS
+        , bool directCamera
+#endif
+        ) {
     WeatherCloudResult result;
     result.transmittance = 1.0;
     result.radiance = float3(0.0, 0.0, 0.0);
     if ((worldPush.flags & (1u << 9u)) != 0u) {
+#ifdef CAUSTICA_VOLUME_CLOUDS
+        VolumeCloudResult volume = directCamera
+                ? integrateVolumetricCloud(worldPush, rayOrigin, dir, CLOUD_FAR, weatherSky,
+                        volumeCloudRayPhase(DispatchRaysIndex().xy, worldPush.frameIndex, 0u))
+                : sampleCloudEnvironment(worldPush, rayOrigin, dir);
+#else
         VolumeCloudResult volume = integrateVolumetricCloud(
                 worldPush, rayOrigin, dir, CLOUD_FAR, weatherSky);
+#endif
         result.transmittance = volume.transmittance;
         result.radiance = volume.radiance;
     }
@@ -331,7 +347,11 @@ void main(inout Payload payload) {
         }
     }
 
-    WeatherCloudResult cloud = weatherCloud(worldPush, WorldRayOrigin(), dir, weatherSky);
+    WeatherCloudResult cloud = weatherCloud(worldPush, WorldRayOrigin(), dir, weatherSky
+#ifdef CAUSTICA_VOLUME_CLOUDS
+            , (payload.flags & PAYLOAD_CAMERA_CLOUD) != 0u
+#endif
+            );
     // The HDR discs need a longer optical path through dense cloud than the diffuse sky. A single
     // transmittance still leaves the sun white after tone mapping when rain clouds cover its direction.
     float discTransmittance = cloud.transmittance * cloud.transmittance;

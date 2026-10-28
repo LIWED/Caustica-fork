@@ -194,6 +194,10 @@ public final class RtComposite {
     }
 
     private RtPipeline worldPipeline;
+    private final dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume cloudVolume =
+            new dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume();
+    private final dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory cloudHistory =
+            new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory();
     // Set at the HEAD of Minecraft.reloadResourcePacks() (mixin): a resource reload recreates the block
     // atlas + entity textures. We tear down the world pipeline there (drops all descriptor references) and
     // rebuild it once the NEW atlas is in place — detected by the atlas view handle changing away from
@@ -584,6 +588,11 @@ public final class RtComposite {
         }
     }
 
+    private static boolean volumeClouds() {
+        return CausticaConfig.Rt.Composite.PLANAR_CLOUDS.value()
+                && "volume".equals(CausticaConfig.Rt.Composite.CLOUD_MODE.get());
+    }
+
     private RtPipeline ensureWorld(RtContext ctx) {
         if (worldPipeline == null) {
             bindlessTextureCapacity = RtEntityTextures.maxTextures();
@@ -592,7 +601,7 @@ public final class RtComposite {
                             RtDeviceBringup.worldRaygenShader()},
                     new String[]{"world.rmiss.spv", "world_guide.rmiss.spv"},
                     "world.rchit.spv", "world.rahit.spv",
-                    WorldPushConstantsData.BYTE_SIZE, true, GUIDE_COUNT, bindlessTextureCapacity, true);
+                    WorldPushConstantsData.BYTE_SIZE, true, GUIDE_COUNT, bindlessTextureCapacity, true, cloudVolume.ensureLayout(ctx));
             // Per-frame world data lives in this BDA ring; the pipeline pushes its address and hot fields.
             if (pushRing == null) {
                 pushRing = new PushSlot[PUSH_RING];
@@ -607,6 +616,11 @@ public final class RtComposite {
             }
             bindWorldTextures(ctx);
             reloadRebindRequested = false;
+        }
+        if (volumeClouds()) {
+            worldPipeline.enableCloudVariant(new String[]{"world_volume_primary.rgen.spv",
+                            RtDeviceBringup.serExtEnabled() ? "world_volume_ser.rgen.spv" : "world_volume.rgen.spv"},
+                    new String[]{"world_volume.rmiss.spv", "world_guide.rmiss.spv"});
         }
         // The TLAS is rebuilt and bound per frame in recordFrame since dynamic entity content animates
         // the instance set every frame.
@@ -624,6 +638,8 @@ public final class RtComposite {
         ctx.waitIdle();
         worldPipeline.destroy();
         worldPipeline = null;
+        cloudVolume.destroy();
+        cloudHistory.clear();
         bindlessTextureCapacity = 0;
         materialBindingsReady = false;
     }
@@ -948,6 +964,8 @@ public final class RtComposite {
             if (CausticaConfig.Rt.Composite.PLANAR_CLOUDS.value()) {
                 flags |= 1 << 9;
             }
+            boolean volumeClouds = volumeClouds();
+            if (volumeClouds) flags |= 1 << 12;
             flags |= CausticaConfig.Rt.Composite.CLOUD_QUALITY.value() << 10;
             flags |= Math.round(CausticaConfig.Rt.Composite.CLOUD_DENSITY.value() * 100.0f) << 24;
             flags |= RtParallax.flags(CausticaConfig.Rt.Composite.PARALLAX.value(),
@@ -1046,6 +1064,19 @@ public final class RtComposite {
                             fogField.z() - terrain.blockZ, 0);
             Int4 fogFieldDims = fogField == null ? new Int4(0, 0, 0, 0)
                     : new Int4(fogField.sizeX(), fogField.sizeY(), fogField.sizeZ(), 0);
+            dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.Frame cloudFrame;
+            if (volumeClouds) {
+                int cloudSettings = java.util.Objects.hash(CausticaConfig.Rt.Composite.CLOUD_LAYERS.value(),
+                        CausticaConfig.Rt.Composite.CLOUD_SAMPLES.value(), CausticaConfig.Rt.Composite.CLOUD_QUALITY.value(),
+                        CausticaConfig.Rt.Composite.CLOUD_COVERAGE.value(), CausticaConfig.Rt.Composite.CLOUD_DENSITY.value(),
+                        CausticaConfig.Rt.Composite.CLOUD_SPEED.value(), sky.weatherColor().w() + terrain.blockY);
+                cloudFrame = cloudHistory.update(new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.State(
+                        level, cloudSettings, camX, camY, camZ, sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(),
+                        sky.weather().x(), sky.weather().y(), sky.weather().z(), sky.weather().w()), frameCounter, System.nanoTime());
+            } else {
+                cloudHistory.clear();
+                cloudFrame = new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.Frame(true, 1.0f / 60.0f);
+            }
             new WorldPushData(
                     frameInvViewProj,
                     new Float3((float) (camX - terrain.blockX), (float) (camY - terrain.blockY),
@@ -1068,7 +1099,7 @@ public final class RtComposite {
                     sky.weatherColor(),
                     cloudAnchor,
                     new Float4(CausticaConfig.Rt.Composite.CLOUD_LAYERS.value(),
-                            CausticaConfig.Rt.Composite.CLOUD_SAMPLES.value(), fog.effectiveScale(), 0.0f),
+                            CausticaConfig.Rt.Composite.CLOUD_SAMPLES.value(), fog.effectiveScale(), volumeClouds ? cloudFrame.seconds() : 0.0f),
                     airVolume,
                     waterParams,
                     waterAnchor,
@@ -1096,6 +1127,8 @@ public final class RtComposite {
                             dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().w)
             ).write(push);
             pushBuf.flush(0L, WORLD_PUSH_SIZE);
+            long cloudSet = volumeClouds
+                    ? cloudVolume.prepare(ctx, cmd, pushBuf.deviceAddress, (int) frameCounter, cloudFrame.reset()) : 0L;
             // Upload any entity textures registered this frame into the bindless set before the trace.
             RtEntityTextures.INSTANCE.uploadPending(active, atlasSampler(ctx));
             // Build the entity BLAS, the TLAS that references it and the terrain BLAS, then the trace.
@@ -1132,12 +1165,12 @@ public final class RtComposite {
                     (int) frameCounter, debugView).write(pushConstants);
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world primary trace");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.tracePrimary")) {
-                active.trace(cmd, renderW, renderH, pushConstants, 0);
+                active.trace(cmd, renderW, renderH, pushConstants, 0, volumeClouds, cloudSet);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // continuation/guide writes visible to pass B
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world indirect trace");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.traceIndirect")) {
-                active.trace(cmd, renderW, renderH, pushConstants, 1);
+                active.trace(cmd, renderW, renderH, pushConstants, 1, volumeClouds, cloudSet);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // RT writes visible to DLSS reads
             // DLSS-RR denoise + upscale. The RT pass wrote noisy color (render res) + guides;
@@ -1557,6 +1590,8 @@ public final class RtComposite {
             worldPipeline.destroy();
             worldPipeline = null;
         }
+        cloudVolume.destroy();
+        cloudHistory.clear();
         bindlessTextureCapacity = 0;
         materialBindingsReady = false;
         materialEpochTraceGate = false;

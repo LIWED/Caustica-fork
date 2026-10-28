@@ -1,0 +1,157 @@
+{
+  "base_commit": "4d2813ff57a4f884cb824eeb222c50d86a58aef7",
+  "accepted_base_jar_sha256": "E636CC135145EF78FD7474CD64E7C9BAB1E9D794FB040A0C324A641B0E1677A8",
+  "patch_sha256": "9302D28021347C725EAEFD5CA4164C795DF3C1764F7CAC2AD7D3619DB2C9E609",
+  "changed_files": [
+    {
+      "path": "build.gradle",
+      "sha256_lf": "16275B18FFA60533774BF3B7B542D5B1C841FC93C7C8AE2D0F18E189D8E0B947"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/CausticaConfig.java",
+      "sha256_lf": "BC425B5FF2854EF26ED87E286232384182D67971F0B189DD29F7015A2E1F6707"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/client/RtVideoOptions.java",
+      "sha256_lf": "D575D98339A576128D96B865AE58016A57EE10C6F424552E2BF37839A608DC93"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/mixin/GameRendererMixin.java",
+      "sha256_lf": "F15661A3C165396EDDCC7CC69F12AFA867CC4618953C2FAB23F8CE5AAAF07E53"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/mixin/MinecraftMixin.java",
+      "sha256_lf": "0753475A5252AD0E3623AB1E5D58A3E7B94B21CDD9FF5854D2ECD27B07C5B9A1"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/mixin/VulkanGpuSurfaceMixin.java",
+      "sha256_lf": "8816AB35F11E764E68DC6BFBDC8155F25CA0AF4976E1027B64A1CA8DAB381774"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudHistory.java",
+      "sha256_lf": "6F2EEAC5115C5049857F8A5E937658E485A95FAB25D6C1143D99ACC3381064CC"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudNoise.java",
+      "sha256_lf": "58234A3ACA98F4829BB830C60A51E2DF4CC656BC30BDF6B09AE9A51E694419EC"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudVolume.java",
+      "sha256_lf": "E59961E59C0A05A9634E58E0D5B18D3ADDAB031E6CC92BC4EA7E558229C77D4B"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtPipeline.java",
+      "sha256_lf": "ED058A5D499DF733712C642E76FCD57CAAAC554189C02CA2E6834B51D0EBE207"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java",
+      "sha256_lf": "942810BF4960EED6427C01E72185619EB184244B4D2D1814894E361314E9A7CC"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtFrameStats.java",
+      "sha256_lf": "AD5639FFFA861F9118D254146D38FB0C226171C16867FDA371668D4A1EF48D88"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtGpuExecutor.java",
+      "sha256_lf": "E2E4D8B5123E9019DF0750D3AF2402FD7BF1DA224A2478BE140CBF7751B2231A"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtReflex.java",
+      "sha256_lf": "DD24270829ECFAFE259957BA4012F22DE8C9844DD725A2B3D3335A7EA6C72414"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtReflexFrameIds.java",
+      "sha256_lf": "48E766692BBEADD9DC8C474AB96C3070442BE517F0376F553538D9E1CF9D9F2D"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtRetirementQueue.java",
+      "sha256_lf": "7E85EEADC0B5E59A8E5DD983319A8F7B593F2381B1CAADDE7D77A771F9123CF4"
+    },
+    {
+      "path": "src/main/resources/assets/caustica/lang/en_us.json",
+      "sha256_lf": "0B86B7FADFA9032877A84B232F3D7B3AF70D4F556326DF22CA162C0679D43C2C"
+    },
+    {
+      "path": "src/main/resources/assets/caustica/lang/zh_cn.json",
+      "sha256_lf": "28A6A430FBB452DF583B3D408530916AB5C0852149290574053C0D4799498181"
+    },
+    {
+      "path": "src/test/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudHistoryTest.java",
+      "sha256_lf": "2044D3798E0D27578C0C7ED60C74F887B77264D79717EFB54AD80CE7A7F6C1DE"
+    },
+    {
+      "path": "src/test/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudNoiseTest.java",
+      "sha256_lf": "F434FFC98CCE65DEF5C265936A14879E3E225788F3BE030CF1591EA0E83F1C63"
+    },
+    {
+      "path": "src/test/java/dev/comfyfluffy/caustica/rt/RtCloudConfigTest.java",
+      "sha256_lf": "DA711769B826C002B925AB205D9F08B7DC494CA16EA00F8BDAF3EC6F9C13D7A9"
+    },
+    {
+      "path": "src/test/java/dev/comfyfluffy/caustica/rt/RtFrameStatsRegistrationTest.java",
+      "sha256_lf": "AAD59806A561F8D7A7F32BDD642864D9DC36F0BB36FEFA1A3C41C1C3F9E5AC95"
+    },
+    {
+      "path": "src/test/java/dev/comfyfluffy/caustica/rt/RtReflexFrameIdsTest.java",
+      "sha256_lf": "5106110F281224D34DF59C4B18E3ECF5A854296685C80B7AD1E43AFAE2709D92"
+    },
+    {
+      "path": "src/test/java/dev/comfyfluffy/caustica/rt/RtReflexMarkerRoutingTest.java",
+      "sha256_lf": "9EB0192C087B2B54FA30925A6FF4CA1AD7EB052C81C9A9BFB2B6DB753DB1B7B7"
+    },
+    {
+      "path": "src/test/java/dev/comfyfluffy/caustica/rt/RtRetirementQueueTest.java",
+      "sha256_lf": "97B95A06A09D364BF2412CAA6C59860312A49E48A5BFB806C44FF3A738CE44C9"
+    },
+    {
+      "path": "src/test/slang/volume_cloud_math_test.slang",
+      "sha256_lf": "25565D4812DE568A8C53C2F9D0CF68E8500C999A4BBE923265F6091BDA9FE1B4"
+    },
+    {
+      "path": "shaders/world/air_volume.slang",
+      "sha256_lf": "379D52F213FBAFA6F1C4A7AFE60891584B87E4AE67D440C48AF5EC30C3043010"
+    },
+    {
+      "path": "shaders/world/cloud_environment.comp.slang",
+      "sha256_lf": "D5139825C0484B9C102CC4517A729332E51350AFC75937DA81587F84F30E30B4"
+    },
+    {
+      "path": "shaders/world/cloud_nubis.slang",
+      "sha256_lf": "CB44240C7A523DD5271E10A487D85FCDA878AEF1743351C18D3E1F03E9A658AF"
+    },
+    {
+      "path": "shaders/world/cloud_nubis_math.slang",
+      "sha256_lf": "C0BF2A35EE145A06D7DB54AF3E9D617249CB4BC4FB333E392804D5BDE05BECD6"
+    },
+    {
+      "path": "shaders/world/trace.slang",
+      "sha256_lf": "B71BB5104D1114E398D836976FB8399381AB06CF53B7440FF78E96A6664D950F"
+    },
+    {
+      "path": "shaders/world/trace_ser.slang",
+      "sha256_lf": "190779349A9BBB8698C1999D05B712C2B00285E9E7B3A7666395E99AB42A03A3"
+    },
+    {
+      "path": "shaders/world/world.rgen.slang",
+      "sha256_lf": "B5F7BCD88D941F5D4948430FCFB82BCB93FE3C6E80176EEB15725574E1206079"
+    },
+    {
+      "path": "shaders/world/world.rmiss.slang",
+      "sha256_lf": "BAB59634ECAC3500BB74C6A7299620DFDFE0FFAB9E3CC4CDD309BC94524BDDA9"
+    },
+    {
+      "path": "shaders/world/world_common.slang",
+      "sha256_lf": "9AEEB9A529566806BC2803619B9B6E79571E091E93A0090223F4BFA1945428C9"
+    },
+    {
+      "path": "shaders/world/world_primary.rgen.slang",
+      "sha256_lf": "9BB63EA7BB60249387BB500ED6378A12BFD827EADB9A0362CC5CC777FACE9730"
+    },
+    {
+      "path": "scripts/test_volume_cloud.py",
+      "sha256_lf": "00CC2BC343A6BD173F12A200B1A7B012B6116F9D44CF419C77C126EFB7A7DF52"
+    }
+  ],
+  "restore_verified": true,
+  "normalization": "source digests normalize CRLF to LF"
+}

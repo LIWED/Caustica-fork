@@ -1,0 +1,158 @@
+{
+  "scope": "CPU executes production Slang density/integration with actual RtCloudNoise 64^3 RGBA8 and repeat/trilinear ITexture adapter. Not GPU, RR, or moving-camera acceptance.",
+  "inputs": {
+    "width": 256,
+    "height": 144,
+    "cameraXZ": [
+      100,
+      100
+    ],
+    "cameraY": [
+      180,
+      420,
+      640
+    ],
+    "coverage": 0.74,
+    "layers": 2,
+    "quality": 1,
+    "view_budget": 24,
+    "frames": 32,
+    "reference": "same production legacy integrator at 384 view budget"
+  },
+  "controls": [
+    "unchanged density/profile/weather/extinction",
+    "same stratum boundaries and integration lengths",
+    "two antithetic density samples averaged before Beer opacity",
+    "one lighting chain per bin"
+  ],
+  "cost_limits": "Added density lookups and potentially more nonempty bins; no GPU timing or FPS result.",
+  "actual_noise_sha256": "5F555133056912FA37E0A3DC90D8973D1E73232A3942356CD5F7502CC95D65B3",
+  "metrics": [
+    {
+      "altitude": 180,
+      "variant": "legacy24",
+      "rmseT": 0.053622614592313766,
+      "rmseRGB": 0.025461681187152863,
+      "row_second_difference": 0.020559227094054222
+    },
+    {
+      "altitude": 180,
+      "variant": "stratified32",
+      "rmseT": 0.03399507328867912,
+      "rmseRGB": 0.014983601868152618,
+      "row_second_difference": 0.011793299578130245
+    },
+    {
+      "altitude": 180,
+      "variant": "two_density32",
+      "rmseT": 0.011970239699205236,
+      "rmseRGB": 0.009461475284909402,
+      "row_second_difference": 0.0052672891029990985
+    },
+    {
+      "altitude": 180,
+      "variant": "rho_centroid32",
+      "rmseT": 0.011970239699205236,
+      "rmseRGB": 0.00673190291088404,
+      "row_second_difference": 0.0052672891029990985
+    },
+    {
+      "altitude": 180,
+      "variant": "opacity_centroid32",
+      "rmseT": 0.011970239699205236,
+      "rmseRGB": 0.006179902493460607,
+      "row_second_difference": 0.0052672891029990985
+    },
+    {
+      "altitude": 180,
+      "variant": "opacity_point_select32",
+      "rmseT": 0.011970239699205236,
+      "rmseRGB": 0.005425102417680431,
+      "row_second_difference": 0.0052672891029990985
+    },
+    {
+      "altitude": 420,
+      "variant": "legacy24",
+      "rmseT": 0.07616996765136719,
+      "rmseRGB": 0.05875580012798309,
+      "row_second_difference": 0.02241581305861473
+    },
+    {
+      "altitude": 420,
+      "variant": "stratified32",
+      "rmseT": 0.048995163291692734,
+      "rmseRGB": 0.03646744042634964,
+      "row_second_difference": 0.01291768066585064
+    },
+    {
+      "altitude": 420,
+      "variant": "two_density32",
+      "rmseT": 0.019523410323484498,
+      "rmseRGB": 0.013637866619710358,
+      "row_second_difference": 0.005439997267355835
+    },
+    {
+      "altitude": 420,
+      "variant": "rho_centroid32",
+      "rmseT": 0.019523410323484498,
+      "rmseRGB": 0.015352216644526845,
+      "row_second_difference": 0.005439997267355835
+    },
+    {
+      "altitude": 420,
+      "variant": "opacity_centroid32",
+      "rmseT": 0.019523410323484498,
+      "rmseRGB": 0.014137092465219263,
+      "row_second_difference": 0.005439997267355835
+    },
+    {
+      "altitude": 420,
+      "variant": "opacity_point_select32",
+      "rmseT": 0.019523410323484498,
+      "rmseRGB": 0.01394093662063156,
+      "row_second_difference": 0.005439997267355835
+    },
+    {
+      "altitude": 640,
+      "variant": "legacy24",
+      "rmseT": 0.08192010223865509,
+      "rmseRGB": 0.05552906170487404,
+      "row_second_difference": 0.03441210836172104
+    },
+    {
+      "altitude": 640,
+      "variant": "stratified32",
+      "rmseT": 0.049386151134967804,
+      "rmseRGB": 0.030060047283768654,
+      "row_second_difference": 0.011494292877614498
+    },
+    {
+      "altitude": 640,
+      "variant": "two_density32",
+      "rmseT": 0.018269596230821368,
+      "rmseRGB": 0.013356808683652844,
+      "row_second_difference": 0.005276729733146767
+    },
+    {
+      "altitude": 640,
+      "variant": "rho_centroid32",
+      "rmseT": 0.018269596230821368,
+      "rmseRGB": 0.015064790088308468,
+      "row_second_difference": 0.005276729733146767
+    },
+    {
+      "altitude": 640,
+      "variant": "opacity_centroid32",
+      "rmseT": 0.018269596230821368,
+      "rmseRGB": 0.012800682051079128,
+      "row_second_difference": 0.005276729733146767
+    },
+    {
+      "altitude": 640,
+      "variant": "opacity_point_select32",
+      "rmseT": 0.018269596230821368,
+      "rmseRGB": 0.011826500624299062,
+      "row_second_difference": 0.005276729733146767
+    }
+  ]
+}

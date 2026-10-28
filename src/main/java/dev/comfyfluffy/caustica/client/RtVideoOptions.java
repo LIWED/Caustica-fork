@@ -60,7 +60,7 @@ public final class RtVideoOptions {
                 volumetricLight(), volumetricAbsorption(),
             }),
             new Section("caustica.options.rt.group.clouds", new OptionInstance<?>[] {
-                planarClouds(), cloudQuality(), cloudLayers(), cloudSamples(), cloudCoverage(),
+                planarClouds(), cloudMode(), cloudQuality(), cloudLayers(), cloudSamples(), cloudCoverage(),
                 cloudDensity(), cloudSpeed(),
             }),
             new Section("caustica.options.rt.group.debug", new OptionInstance<?>[] {
@@ -407,6 +407,17 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Boolean> planarClouds() {
         return bool("caustica.options.rt.planarClouds", CausticaConfig.Rt.Composite.PLANAR_CLOUDS);
+    }
+
+    private static OptionInstance<String> cloudMode() {
+        StringSetting setting = CausticaConfig.Rt.Composite.CLOUD_MODE;
+        return new OptionInstance<>(
+            "caustica.options.rt.cloudMode",
+            OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.cloudMode.tooltip")),
+            (caption, value) -> Component.translatable("caustica.options.rt.cloudMode." + value),
+            new OptionInstance.Enum<>(List.of("planar", "volume"), Codec.STRING),
+            setting.get(),
+            setting::set);
     }
 
     private static OptionInstance<Integer> cloudQuality() {

@@ -59,7 +59,7 @@ public final class CausticaConfig {
             Rt.ENABLED, Rt.Composite.SPP, Rt.Composite.MAX_BOUNCES, Rt.Terrain.ASYNC_DISPATCH_PER_PASS, Rt.Omm.ENABLED,
             Rt.Entities.ENABLED, Rt.Entities.GLOW_ENABLED, Rt.EntityTextures.MAX_TEXTURES, Rt.DlssRr.ENABLED, Rt.Fg.ENABLED,
             Rt.Reflex.ENABLED, Rt.Exposure.MODE, Rt.FrameStats.ENABLED,
-            Rt.Composite.PLANAR_CLOUDS, Rt.Composite.CLOUD_QUALITY,
+            Rt.Composite.PLANAR_CLOUDS, Rt.Composite.CLOUD_MODE, Rt.Composite.CLOUD_QUALITY,
             Rt.Composite.CLOUD_COVERAGE, Rt.Composite.CLOUD_DENSITY, Rt.Composite.CLOUD_SPEED,
             Rt.Hdr.ENABLED, Ngx.PATH,
         };
@@ -613,6 +613,9 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.volumetricAbsorption", "composite.volumetric-absorption", 1.0f, 0.0f, 2.0f);
             public static final BooleanSetting PLANAR_CLOUDS =
                     bool("caustica.rt.planarClouds", "composite.planar-clouds", true);
+            // Preserve the historical master switch and opt into the more expensive model separately.
+            public static final StringSetting CLOUD_MODE =
+                    string("caustica.rt.cloudMode", "composite.cloud-mode", "planar", Composite::sanitizeCloudMode);
             public static final IntSetting CLOUD_QUALITY =
                     clampedInt("caustica.rt.cloudQuality", "composite.cloud-quality", 1, 0, 2);
             public static final IntSetting CLOUD_LAYERS =
@@ -635,6 +638,10 @@ public final class CausticaConfig {
                     finiteFloat("caustica.rt.jitterSignX", "composite.jitter-sign-x", 1.0f);
             public static final FloatSetting JITTER_SIGN_Y =
                     finiteFloat("caustica.rt.jitterSignY", "composite.jitter-sign-y", -1.0f);
+
+            private static String sanitizeCloudMode(String value) {
+                return value != null && "volume".equalsIgnoreCase(value.trim()) ? "volume" : "planar";
+            }
 
             private Composite() {
             }

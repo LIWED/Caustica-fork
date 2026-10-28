@@ -1,0 +1,23 @@
+{
+  "jar": "F:\\mygit\\test\\Caustica_n\\Caustica-pom-relief-publish\\build\\libs\\caustica-0.5-cloud-stratified-quadrature-test.jar",
+  "sha256": "0C8E798F4B0190699388DDABA62E4A9BC7158E0AE72C256FFE42E7187E2EB33D",
+  "version": "0.5",
+  "shader_count": 27,
+  "tests": {
+    "tests": 166,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "actual_production_image_regression": "passed",
+  "image_band_error": {
+    "legacy_max": 0.03441210836172104,
+    "current_max": 0.005440801382064819,
+    "threshold": 0.01,
+    "temporal_mean_is_not_RR": true
+  },
+  "shader_bytes_match_current_build": true,
+  "classes_and_natives_unchanged": true,
+  "planar_and_water_unchanged": true,
+  "runtime_visual_and_gpu_cost": "pending"
+}

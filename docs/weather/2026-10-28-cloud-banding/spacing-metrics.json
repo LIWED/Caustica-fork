@@ -1,0 +1,38 @@
+[
+  {
+    "variant": "linear",
+    "altitude": 180,
+    "rmseT": 0.047662678864784855,
+    "row_second_difference": 0.016727991926512354
+  },
+  {
+    "variant": "linear",
+    "altitude": 420,
+    "rmseT": 0.032459751963915255,
+    "row_second_difference": 0.011786176285287152
+  },
+  {
+    "variant": "linear",
+    "altitude": 640,
+    "rmseT": 0.02695053706038956,
+    "row_second_difference": 0.005642795759767688
+  },
+  {
+    "variant": "p15",
+    "altitude": 180,
+    "rmseT": 0.030578679714912977,
+    "row_second_difference": 0.009463227830960503
+  },
+  {
+    "variant": "p15",
+    "altitude": 420,
+    "rmseT": 0.042003165554192534,
+    "row_second_difference": 0.011053769399442867
+  },
+  {
+    "variant": "p15",
+    "altitude": 640,
+    "rmseT": 0.037597479512064075,
+    "row_second_difference": 0.008431890462157648
+  }
+]

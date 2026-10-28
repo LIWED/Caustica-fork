@@ -164,7 +164,17 @@ abstract class CompileShaders extends DefaultTask {
 			def base = outBase(src)
 			def spv = new File(scratchDir, "${base}.spv")
 			if (src.name.endsWith(".slang")) {
-				def worldIndirectRaygen = base == "world.rgen"
+                def extraCloud = base == "cloud_environment.comp" ? ["-DCLOUD_DESCRIPTOR_SET=0"] : []
+                if (base in ["world.rgen", "world_primary.rgen", "world.rmiss"]) {
+                    def volumeBase = base == "world_primary.rgen" ? "world_volume_primary.rgen"
+                            : (base == "world.rgen" ? "world_volume.rgen" : "world_volume.rmiss")
+                    compileOneSlang(src, new File(scratchDir, "${volumeBase}.spv"), ["-DCAUSTICA_VOLUME_CLOUDS=1"])
+                    if (base == "world.rgen") {
+                        compileOneSlang(src, new File(scratchDir, "world_volume_ser.rgen.spv"),
+                                ["-DCAUSTICA_VOLUME_CLOUDS=1", "-DCAUSTICA_ENABLE_EXT_SER", "-capability", "spvShaderInvocationReorderEXT"])
+                    }
+                }
+                def worldIndirectRaygen = base == "world.rgen"
 				if (worldIndirectRaygen) {
 					// Keep a capability-free TraceRay fallback for devices without EXT SER, and
 					// publish the reordered variant separately when the extension is available.
@@ -173,7 +183,7 @@ abstract class CompileShaders extends DefaultTask {
 							["-DCAUSTICA_ENABLE_EXT_SER", "-capability", "spvShaderInvocationReorderEXT"])
 				} else {
 					// Pass A intentionally uses ordinary TraceRay.
-					compileOneSlang(src, spv, [])
+					compileOneSlang(src, spv, extraCloud)
 				}
 			} else {
 				compileOne(src, spv, [])

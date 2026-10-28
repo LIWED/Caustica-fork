@@ -95,10 +95,16 @@ public final class RtPipeline {
     private final long bindlessPool;
     private final long bindlessSet;
     private final int skyAtlasBinding;
+    // Set 2 is externally owned. Planar modules do not statically access it and never bind it.
+    private final long cloudDescriptorLayout;
+    private final String closestHitShader;
+    private final String anyHitShader;
+    private ShaderProgram cloudProgram;
     private boolean destroyed;
 
     private RtPipeline(RtContext ctx, long dsl, long pool, long[] sets, long layout, long pipeline, RtBuffer sbt, long stride, int raygenCount, int missCount, int hitGroupCount, int pushConstantSize, int pushConstantStages, int firstExtraBinding,
-                       long bindlessLayout, long bindlessPool, long bindlessSet, int skyAtlasBinding) {
+                       long bindlessLayout, long bindlessPool, long bindlessSet, int skyAtlasBinding,
+                       long cloudDescriptorLayout, String closestHitShader, String anyHitShader) {
         this.ctx = ctx;
         this.descriptorSetLayout = dsl;
         this.descriptorPool = pool;
@@ -122,6 +128,9 @@ public final class RtPipeline {
         this.bindlessPool = bindlessPool;
         this.bindlessSet = bindlessSet;
         this.skyAtlasBinding = skyAtlasBinding;
+        this.cloudDescriptorLayout = cloudDescriptorLayout;
+        this.closestHitShader = closestHitShader;
+        this.anyHitShader = anyHitShader;
     }
 
     /**
@@ -136,13 +145,23 @@ public final class RtPipeline {
      * dispatch by index.
      */
     public static RtPipeline create(RtContext ctx, String[] rgen, String[] rmiss, String rchit, String rahit, int pushConstantSize, boolean withBlockAlbedoAtlas, int extraStorageImages, int bindlessTextures, boolean skyAtlas) {
+        return create(ctx, rgen, rmiss, rchit, rahit, pushConstantSize, withBlockAlbedoAtlas,
+                extraStorageImages, bindlessTextures, skyAtlas, 0L);
+    }
+
+    /** The optional set-2 layout is borrowed; its owner must outlive this pipeline. */
+    public static RtPipeline create(RtContext ctx, String[] rgen, String[] rmiss, String rchit, String rahit, int pushConstantSize, boolean withBlockAlbedoAtlas, int extraStorageImages, int bindlessTextures, boolean skyAtlas, long cloudDescriptorLayout) {
+        if (cloudDescriptorLayout != 0L && bindlessTextures <= 0) {
+            throw new IllegalArgumentException("cloud set 2 requires the world bindless set 1");
+        }
         VkDevice vk = ctx.vk();
         boolean hasAhit = rahit != null;
         String label = "world RT pipeline";
         if (bindlessTextures > 0) {
             long requiredCombinedSamplers = Math.addExact(
                     Math.multiplyExact((long) bindlessTextures, BINDLESS_BINDINGS),
-                    withBlockAlbedoAtlas ? 1L : 0L);
+                    (withBlockAlbedoAtlas ? 1L : 0L) + (skyAtlas ? 1L : 0L)
+                            + (cloudDescriptorLayout != 0L ? 3L : 0L));
             long deviceLimit = ctx.updateAfterBindCombinedImageSamplerLimit();
             if (requiredCombinedSamplers > deviceLimit) {
                 throw new UnsupportedOperationException("Configured bindless texture capacity " + bindlessTextures
@@ -249,7 +268,8 @@ public final class RtPipeline {
             }
 
             VkPipelineLayoutCreateInfo plci = VkPipelineLayoutCreateInfo.calloc(stack).sType$Default()
-                    .pSetLayouts(bindlessTextures > 0 ? stack.longs(dsl, bindlessLayout) : stack.longs(dsl));
+                    .pSetLayouts(cloudDescriptorLayout != 0L ? stack.longs(dsl, bindlessLayout, cloudDescriptorLayout)
+                            : bindlessTextures > 0 ? stack.longs(dsl, bindlessLayout) : stack.longs(dsl));
             // Push constants are visible to raygen + closest-hit + miss (+ any-hit when present).
             // vkCmdPushConstants must be called with exactly these stages, so store them for trace().
             // Miss reads pc for the dynamic sky; widening the stage mask is the whole cost — no gotcha #3.
@@ -266,6 +286,42 @@ public final class RtPipeline {
             long layout = p.get(0);
             RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_PIPELINE_LAYOUT, layout, label + " pipeline layout");
 
+            ShaderProgram program = createProgram(ctx, layout, rgen, rmiss, rchit, rahit, label);
+            return new RtPipeline(ctx, dsl, pool, sets, layout, program.pipeline(), program.sbt(),
+                    program.stride(), program.raygenCount(), program.missCount(), program.hitGroupCount(),
+                    pushConstantSize, pcStages, firstExtraBinding, bindlessLayout, bindlessPool, bindlessSet,
+                    skyBinding, cloudDescriptorLayout, rchit, rahit);
+        }
+    }
+
+    /**
+     * Compile the volume-only modules once, without replacing any world/material descriptor.
+     * Caller invokes this on the render thread before recording its first volume dispatch.
+     */
+    public void enableCloudVariant(String[] rgen, String[] rmiss) {
+        if (destroyed) throw new IllegalStateException("pipeline is destroyed");
+        if (cloudDescriptorLayout == 0L) throw new IllegalStateException("pipeline has no cloud layout");
+        if (rgen.length != raygenCount || rmiss.length != missCount) {
+            throw new IllegalArgumentException("cloud variant must retain raygen/miss record counts");
+        }
+        if (cloudProgram == null) {
+            cloudProgram = createProgram(ctx, pipelineLayout, rgen, rmiss,
+                    closestHitShader, anyHitShader, "volume cloud RT pipeline");
+        }
+    }
+
+    private record ShaderProgram(long pipeline, RtBuffer sbt, long stride,
+                                 int raygenCount, int missCount, int hitGroupCount) {}
+
+    private static ShaderProgram createProgram(RtContext ctx, long layout, String[] rgen, String[] rmiss,
+                                               String rchit, String rahit, String label) {
+        VkDevice vk = ctx.vk();
+        boolean hasAhit = rahit != null;
+        long pipeline = 0L;
+        RtBuffer sbt = null;
+        boolean success = false;
+        long[] modules = new long[rgen.length + rmiss.length + 1 + (hasAhit ? 1 : 0)];
+        try (MemoryStack stack = MemoryStack.stackPush()) {
             // Stages: one per rgen entry, one miss per rmiss entry, the closest-hit, then (optionally)
             // the any-hit. Groups are N raygen + M miss + the hit records selected by traceRayEXT's SBT
             // offset/stride. Multiple raygens share one pipeline and are selected at dispatch by pointing
@@ -281,17 +337,17 @@ public final class RtPipeline {
             int stageCount = raygenCount + missCount + 1 + (hasAhit ? 1 : 0);
             long[] mGen = new long[raygenCount];
             for (int g = 0; g < raygenCount; g++) {
-                mGen[g] = loadModule(vk, stack, rgen[g]);
+                mGen[g] = modules[g] = loadModule(vk, stack, rgen[g]);
                 RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_SHADER_MODULE, mGen[g], label + " " + rgen[g]);
             }
             long[] mMiss = new long[missCount];
             for (int m = 0; m < missCount; m++) {
-                mMiss[m] = loadModule(vk, stack, rmiss[m]);
+                mMiss[m] = modules[raygenCount + m] = loadModule(vk, stack, rmiss[m]);
                 RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_SHADER_MODULE, mMiss[m], label + " " + rmiss[m]);
             }
-            long mHit = loadModule(vk, stack, rchit);
+            long mHit = modules[chitStage] = loadModule(vk, stack, rchit);
             RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_SHADER_MODULE, mHit, label + " " + rchit);
-            long mAhit = hasAhit ? loadModule(vk, stack, rahit) : 0L;
+            long mAhit = hasAhit ? (modules[ahitStage] = loadModule(vk, stack, rahit)) : 0L;
             if (hasAhit) {
                 RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_SHADER_MODULE, mAhit, label + " " + rahit);
             }
@@ -334,19 +390,8 @@ public final class RtPipeline {
             LongBuffer pPipeline = stack.mallocLong(1);
             check(vkCreateRayTracingPipelinesKHR(vk, VK10.VK_NULL_HANDLE, VK10.VK_NULL_HANDLE, rtpci, null, pPipeline),
                     "vkCreateRayTracingPipelinesKHR");
-            long pipeline = pPipeline.get(0);
+            pipeline = pPipeline.get(0);
             RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_PIPELINE, pipeline, label);
-
-            for (int g = 0; g < raygenCount; g++) {
-                VK10.vkDestroyShaderModule(vk, mGen[g], null);
-            }
-            for (int m = 0; m < missCount; m++) {
-                VK10.vkDestroyShaderModule(vk, mMiss[m], null);
-            }
-            VK10.vkDestroyShaderModule(vk, mHit, null);
-            if (hasAhit) {
-                VK10.vkDestroyShaderModule(vk, mAhit, null);
-            }
 
             // SBT: one record per group. Over-align the stride so every region start is base-aligned and
             // every individual record satisfies shaderGroupHandleAlignment.
@@ -359,15 +404,23 @@ public final class RtPipeline {
                 throw new UnsupportedOperationException("SBT stride " + stride + " exceeds maxShaderGroupStride "
                         + Integer.toUnsignedLong(ctx.maxShaderGroupStride()));
             }
-            RtBuffer sbt = ctx.createAlignedBuffer(stride * groupCount,
+            sbt = ctx.createAlignedBuffer(stride * groupCount,
                     VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR, true,
                     label + " shader binding table", ctx.shaderGroupBaseAlignment());
             for (int g = 0; g < groupCount; g++) {
                 MemoryUtil.memCopy(MemoryUtil.memAddress(handles) + (long) g * handleSize, sbt.mapped + g * stride, handleSize);
             }
             sbt.flush();
-            return new RtPipeline(ctx, dsl, pool, sets, layout, pipeline, sbt, stride, raygenCount, missCount, hitGroupCount, pushConstantSize, pcStages, firstExtraBinding,
-                    bindlessLayout, bindlessPool, bindlessSet, skyBinding);
+            success = true;
+            return new ShaderProgram(pipeline, sbt, stride, raygenCount, missCount, hitGroupCount);
+        } finally {
+            for (long module : modules) {
+                if (module != 0L) VK10.vkDestroyShaderModule(vk, module, null);
+            }
+            if (!success) {
+                if (sbt != null) sbt.destroy();
+                if (pipeline != 0L) VK10.vkDestroyPipeline(vk, pipeline, null);
+            }
         }
     }
 
@@ -511,13 +564,27 @@ public final class RtPipeline {
      * hit regions are shared, so passes over the same scene differ only in this index.
      */
     public void trace(VkCommandBuffer cmd, int width, int height, java.nio.ByteBuffer pushConstants, int raygenIndex) {
+        trace(cmd, width, height, pushConstants, raygenIndex, false, 0L);
+    }
+
+    /** Selects the precompiled cloud variant while retaining this frame's exact descriptor ring slot. */
+    public void trace(VkCommandBuffer cmd, int width, int height, ByteBuffer pushConstants, int raygenIndex,
+                      boolean volumetricClouds, long cloudSet) {
+        if (destroyed) throw new IllegalStateException("pipeline is destroyed");
+        if (volumetricClouds && (cloudProgram == null || cloudSet == 0L)) {
+            throw new IllegalStateException("cloud variant and descriptor must be ready before trace");
+        }
+        long selectedPipeline = volumetricClouds ? cloudProgram.pipeline() : pipeline;
+        RtBuffer selectedSbt = volumetricClouds ? cloudProgram.sbt() : sbt;
+        long selectedStride = volumetricClouds ? cloudProgram.stride() : sbtStride;
         if (raygenIndex < 0 || raygenIndex >= raygenCount) {
             throw new IllegalArgumentException("raygen index " + raygenIndex + " out of range [0, " + raygenCount + ")");
         }
         try (MemoryStack stack = MemoryStack.stackPush(); RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "trace rays")) {
-            VK10.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pipeline);
-            java.nio.LongBuffer boundSets = bindlessSet != 0L
-                    ? stack.longs(descriptorSets[currentSet], bindlessSet)
+            VK10.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, selectedPipeline);
+            LongBuffer boundSets = volumetricClouds
+                    ? stack.longs(descriptorSets[currentSet], bindlessSet, cloudSet)
+                    : bindlessSet != 0L ? stack.longs(descriptorSets[currentSet], bindlessSet)
                     : stack.longs(descriptorSets[currentSet]);
             VK10.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pipelineLayout, 0, boundSets, null);
             if (pushConstants != null && pushConstantSize > 0) {
@@ -526,11 +593,11 @@ public final class RtPipeline {
             // The raygen region must name exactly one record (size == stride), so selecting a pass is a
             // matter of which record it points at.
             VkStridedDeviceAddressRegionKHR raygen = VkStridedDeviceAddressRegionKHR.calloc(stack)
-                    .deviceAddress(sbt.deviceAddress + (long) raygenIndex * sbtStride).stride(sbtStride).size(sbtStride);
+                    .deviceAddress(selectedSbt.deviceAddress + (long) raygenIndex * selectedStride).stride(selectedStride).size(selectedStride);
             VkStridedDeviceAddressRegionKHR miss = VkStridedDeviceAddressRegionKHR.calloc(stack)
-                    .deviceAddress(sbt.deviceAddress + (long) raygenCount * sbtStride).stride(sbtStride).size((long) missCount * sbtStride);
+                    .deviceAddress(selectedSbt.deviceAddress + (long) raygenCount * selectedStride).stride(selectedStride).size((long) missCount * selectedStride);
             VkStridedDeviceAddressRegionKHR hit = VkStridedDeviceAddressRegionKHR.calloc(stack)
-                    .deviceAddress(sbt.deviceAddress + (long) (raygenCount + missCount) * sbtStride).stride(sbtStride).size((long) hitGroupCount * sbtStride);
+                    .deviceAddress(selectedSbt.deviceAddress + (long) (raygenCount + missCount) * selectedStride).stride(selectedStride).size((long) hitGroupCount * selectedStride);
             VkStridedDeviceAddressRegionKHR callable = VkStridedDeviceAddressRegionKHR.calloc(stack);
             vkCmdTraceRaysKHR(cmd, raygen, miss, hit, callable, width, height, 1);
         }
@@ -541,6 +608,11 @@ public final class RtPipeline {
             return;
         }
         VkDevice vk = ctx.vk();
+        if (cloudProgram != null) {
+            cloudProgram.sbt().destroy();
+            VK10.vkDestroyPipeline(vk, cloudProgram.pipeline(), null);
+            cloudProgram = null;
+        }
         sbt.destroy();
         VK10.vkDestroyPipeline(vk, pipeline, null);
         VK10.vkDestroyPipelineLayout(vk, pipelineLayout, null);

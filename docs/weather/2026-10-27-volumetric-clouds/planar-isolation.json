@@ -1,0 +1,84 @@
+[
+  {
+    "shader": "world_primary.rgen.spv",
+    "same_executable_opcode_sequence": false,
+    "base_instructions": 87595,
+    "candidate_instructions": 87598,
+    "descriptor_sets": [
+      0
+    ],
+    "image_dimensions": [
+      1
+    ]
+  },
+  {
+    "shader": "world.rgen.spv",
+    "same_executable_opcode_sequence": false,
+    "base_instructions": 86621,
+    "candidate_instructions": 86638,
+    "descriptor_sets": [
+      0
+    ],
+    "image_dimensions": [
+      1
+    ]
+  },
+  {
+    "shader": "world_ser.rgen.spv",
+    "same_executable_opcode_sequence": false,
+    "base_instructions": 86795,
+    "candidate_instructions": 86812,
+    "descriptor_sets": [
+      0
+    ],
+    "image_dimensions": [
+      1
+    ]
+  },
+  {
+    "shader": "world.rmiss.spv",
+    "same_executable_opcode_sequence": false,
+    "base_instructions": 7934,
+    "candidate_instructions": 7943,
+    "descriptor_sets": [
+      0
+    ],
+    "image_dimensions": [
+      1
+    ]
+  },
+  {
+    "shader": "world.rchit.spv",
+    "same_executable_opcode_sequence": false,
+    "base_instructions": 11403,
+    "candidate_instructions": 11405,
+    "descriptor_sets": [
+      0,
+      1
+    ],
+    "image_dimensions": [
+      1
+    ]
+  },
+  {
+    "shader": "world.rahit.spv",
+    "same_executable_opcode_sequence": false,
+    "base_instructions": 1928,
+    "candidate_instructions": 1931,
+    "descriptor_sets": [
+      0,
+      1
+    ],
+    "image_dimensions": [
+      1
+    ]
+  },
+  {
+    "shader": "world_guide.rmiss.spv",
+    "same_executable_opcode_sequence": true,
+    "base_instructions": 123,
+    "candidate_instructions": 123,
+    "descriptor_sets": [],
+    "image_dimensions": []
+  }
+]

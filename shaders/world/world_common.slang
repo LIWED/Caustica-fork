@@ -48,7 +48,7 @@ public struct WorldPush {
     public uint     spp;
     public float2   jitter;
     public uint     flags;            // bit0 submerged, bit4 waves, bit5 water fog, bit6 air fog, bit7 shafts;
-                                     // bit8 POM, bit9 planar clouds, bits10..11 cloud detail quality;
+                                     // bit8 POM, bit9 clouds, bits10..11 cloud detail quality, bit12 volume mode;
                                      // bits16..23 POM depth, bits24..31 cloud density percent
     public uint     maxBounces;
     public float4   sunDir;           // xyz true sun direction, w dayFactor 0..1
@@ -63,7 +63,7 @@ public struct WorldPush {
     // Full terrain-rebase X/Z in xy. Adding rebased ray coordinates restores a continuous world cloud
     // domain; float precision becomes coarse only beyond the usual ~16-million-block exact-int range.
     public float4   cloudAnchor;      // xy world X/Z rebase, z cloud coverage 0..2, w cloud speed 0..2
-    public float4   cloudTuning;      // x active layers 1..2, y sampling budget 8..64, z full air-fog scale (strength x base x weather x time)
+    public float4   cloudTuning;      // x active layers 1..2, y sampling budget 8..64, z full air-fog scale, w real frame seconds for cloud-cache history
     public float4   airVolume;        // base density, height falloff, rebased base height, max distance
     public float4   waterParams;      // xyz camera-biome water tint, w wave time (s)
     public float4   waterAnchor;      // xy wave anchor, z previous wave time, w water-fog strength (0..2)
@@ -166,6 +166,11 @@ public static const uint PAYLOAD_RAIN_QUERY = 1u << 24u;
 // RIS-sampled, so raygen gates its direct-hit emission on diffuse continuation rays (no double count).
 public static const uint PAYLOAD_EMITTER_IN_LIST = 128u;
 public static const uint PAYLOAD_FIRST_PERSON = 1u << 25u;
+// Volume variant only: direct camera sky gets the full cloud march, secondary
+// misses use the directional cache. Not a material flag, only read by miss.
+#ifdef CAUSTICA_VOLUME_CLOUDS
+public static const uint PAYLOAD_CAMERA_CLOUD = 1u << 26u;
+#endif
 public static const uint ENTITY_PRIM_FIRST_PERSON = 1u << 31u;
 public static const uint PAYLOAD_PARALLAX_SHADOW_SHIFT = 8u;
 public static const uint PAYLOAD_RAIN_EXPOSURE_SHIFT = 16u;

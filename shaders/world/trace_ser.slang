@@ -20,6 +20,9 @@ public void traceRadianceReordered(uint cullMask, float3 ro, float tmin, float3 
                             bool showCelestial, float rayConeWidth, float rayConeSpread,
                             uint pathPhaseHint) {
     uint flags = showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u;
+#ifdef CAUSTICA_VOLUME_CLOUDS
+    if ((cullMask & CULL_PRIMARY) != 0u) flags |= PAYLOAD_CAMERA_CLOUD;
+#endif
     uint rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
     Payload tracePayload = makeRadiancePayload(flags, rayCone);
     HitObject hObj = HitObject::TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask,

@@ -1,0 +1,17 @@
+{
+  "jar": "F:\\mygit\\test\\Caustica_n\\Caustica-pom-relief-publish\\build\\libs\\caustica-0.5-cloud-depth-variation-test.jar",
+  "sha256": "E0319D68541F5A06FB0D64F366AD2C6B73518CA970257C7C0B88B1E2F0332991",
+  "version": "0.5",
+  "shader_count": 27,
+  "tests": {
+    "tests": 166,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "classes_and_natives_unchanged_from_volume_v1": true,
+  "all_packaged_shaders_match_current_build": true,
+  "planar_and_water_source_unchanged": true,
+  "view_and_light_probe_counts_unchanged": true,
+  "runtime_visual_and_gpu_performance": "pending"
+}

@@ -6,7 +6,11 @@ import world_common;
 import world_core;
 import math;
 import trace;
+#ifdef CAUSTICA_VOLUME_CLOUDS
+import cloud_nubis;
+#else
 import cloud_volume;
+#endif
 import air_density;
 import air_field;
 

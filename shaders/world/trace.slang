@@ -56,8 +56,14 @@ public Payload makeRadiancePayload(uint flags, uint rayCone) {
 // shaders directly and therefore requires no invocation-reorder capability.
 public void traceRadiance(uint cullMask, float3 ro, float tmin, float3 rd, float tmax,
                     bool showCelestial, float rayConeWidth, float rayConeSpread) {
+#ifdef CAUSTICA_VOLUME_CLOUDS
+    uint flags = showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u;
+    if ((cullMask & CULL_PRIMARY) != 0u) flags |= PAYLOAD_CAMERA_CLOUD;
+    payload = makeRadiancePayload(flags, packHalf2(float2(rayConeWidth, rayConeSpread)));
+#else
     payload = makeRadiancePayload(showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u,
             packHalf2(float2(rayConeWidth, rayConeSpread)));
+#endif
     TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask,
             SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_RADIANCE,
             makeRay(ro, tmin, rd, tmax), payload);

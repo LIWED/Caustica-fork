@@ -1,0 +1,13 @@
+{"altitude": 180, "frames": 1, "rmseT": 0.053622614592313766, "row_second_difference": 0.020559227094054222, "row_coherence_fraction": 0.10793454215151013}
+{"altitude": 180, "frames": 16, "rmseT": 0.053622614592313766, "row_second_difference": 0.020559227094054222, "row_coherence_fraction": 0.10793454215151013}
+{"altitude": 180, "frames": 32, "rmseT": 0.053622614592313766, "row_second_difference": 0.020559227094054222, "row_coherence_fraction": 0.10793454215151013}
+{"altitude": 420, "frames": 1, "rmseT": 0.07616996765136719, "row_second_difference": 0.02241581305861473, "row_coherence_fraction": 0.11637382121770797}
+{"altitude": 420, "frames": 16, "rmseT": 0.07616996765136719, "row_second_difference": 0.02241581305861473, "row_coherence_fraction": 0.11637382121770797}
+{"altitude": 420, "frames": 32, "rmseT": 0.07616996765136719, "row_second_difference": 0.02241581305861473, "row_coherence_fraction": 0.11637382121770797}
+{"altitude": 640, "frames": 1, "rmseT": 0.08192010223865509, "row_second_difference": 0.03441210836172104, "row_coherence_fraction": 0.0426702762123768}
+{"altitude": 640, "frames": 16, "rmseT": 0.08192010223865509, "row_second_difference": 0.03441210836172104, "row_coherence_fraction": 0.0426702762123768}
+{"altitude": 640, "frames": 32, "rmseT": 0.08192010223865509, "row_second_difference": 0.03441210836172104, "row_coherence_fraction": 0.0426702762123768}
+Traceback (most recent call last):
+  File "scripts/test_cloud_banding.py", line 163, in <module>
+    assert worst < 0.01, f"coherent horizontal cloud quadrature bands exceed 0.01: {worst:.8f}"
+AssertionError: coherent horizontal cloud quadrature bands exceed 0.01: 0.03441211

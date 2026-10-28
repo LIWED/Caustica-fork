@@ -1,0 +1,9 @@
+{
+  "enabled": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-cloud-depth-variation-test.jar",
+  "sha256": "E0319D68541F5A06FB0D64F366AD2C6B73518CA970257C7C0B88B1E2F0332991",
+  "previous": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-volumetric-clouds-test.jar.disabled",
+  "previousSha256": "F5E25DFEAC9517FAF883EC0DF9C2050671B987F2A422474CB68781398DA0E75C",
+  "otherModsUnchanged": true,
+  "configurationWritten": false,
+  "recordedAt": "2026-10-27T21:57:48.1646150+08:00"
+}

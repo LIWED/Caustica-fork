@@ -1,0 +1,50 @@
+[
+  {
+    "altitude": 180,
+    "method": "average_T",
+    "rmse": 0.03399507245723778,
+    "rmse_nonopaque": 0.028760233713203177,
+    "row_d2": 0.011793297803723894,
+    "mean_signed": 0.008898629801248571
+  },
+  {
+    "altitude": 180,
+    "method": "exp_average_tau",
+    "rmse": 0.0025064932990936438,
+    "rmse_nonopaque": 0.002214289574659219,
+    "row_d2": 0.00045407034706248465,
+    "mean_signed": -0.0004835602641717234
+  },
+  {
+    "altitude": 420,
+    "method": "average_T",
+    "rmse": 0.048995159994977035,
+    "rmse_nonopaque": 0.07400237277986942,
+    "row_d2": 0.012917680523653335,
+    "mean_signed": 0.011764291179706747
+  },
+  {
+    "altitude": 420,
+    "method": "exp_average_tau",
+    "rmse": 0.003039211691520658,
+    "rmse_nonopaque": 0.004993329231364967,
+    "row_d2": 0.0006096771615872232,
+    "mean_signed": -0.0003919547115535904
+  },
+  {
+    "altitude": 640,
+    "method": "average_T",
+    "rmse": 0.049386149784146766,
+    "rmse_nonopaque": 0.09519493129768182,
+    "row_d2": 0.01149429452553508,
+    "mean_signed": 0.013674426113518576
+  },
+  {
+    "altitude": 640,
+    "method": "exp_average_tau",
+    "rmse": 0.004308853727298989,
+    "rmse_nonopaque": 0.008530709101450686,
+    "row_d2": 0.0006064077082666849,
+    "mean_signed": -5.672775059375224e-05
+  }
+]

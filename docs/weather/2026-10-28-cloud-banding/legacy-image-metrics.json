@@ -1,0 +1,87 @@
+{
+  "legacy_midpoint_probe": true,
+  "source_sha256": {
+    "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudNoise.java": "58234a3aca98f4829bb830c60a51e2df4cc656bc30bdf6b09ae9a51e694419ec",
+    "src/test/slang/cloud_banding_test.slang": "ec361a7b1876e84ef4b3120089b6d176e2b687c73b26096c8683effb73799ab1",
+    "src/test/cpp/cloud_banding_runner.cpp": "40ad06d033cbac90cd0e30f3d76509cac63f8a9ee5741ad5558c4b3dd92b91b6",
+    "world_common.slang": "15550673cb7e0a4c681c7ff234be0080dc4b6938c2d5be36ce3590197914aa80",
+    "cloud_nubis_math.slang": "c47d198bf3e6295fb48cdf04944d780d943ba0db420110fbd4c014f36c7cf0ea",
+    "cloud_nubis.slang": "b7d97b0f54e9b2f323d79b2403eb03226b73891da59e87c864dc4b472fb7b936"
+  },
+  "noise_sha256": "5f555133056912fa37e0a3dc90d8973d1e73232a3942356cd5f7502cc95d65b3",
+  "width": 256,
+  "height": 144,
+  "coverage": 0.74,
+  "view_budget": 24,
+  "reference_budget": 384,
+  "frames": 32,
+  "row_threshold": 0.01,
+  "cpu_workers": 4,
+  "temporal_model": "arithmetic quadrature mean; not RR or FG",
+  "metrics": [
+    {
+      "altitude": 180,
+      "frames": 1,
+      "rmseT": 0.053622614592313766,
+      "row_second_difference": 0.020559227094054222,
+      "row_coherence_fraction": 0.10793454215151013
+    },
+    {
+      "altitude": 180,
+      "frames": 16,
+      "rmseT": 0.053622614592313766,
+      "row_second_difference": 0.020559227094054222,
+      "row_coherence_fraction": 0.10793454215151013
+    },
+    {
+      "altitude": 180,
+      "frames": 32,
+      "rmseT": 0.053622614592313766,
+      "row_second_difference": 0.020559227094054222,
+      "row_coherence_fraction": 0.10793454215151013
+    },
+    {
+      "altitude": 420,
+      "frames": 1,
+      "rmseT": 0.07616996765136719,
+      "row_second_difference": 0.02241581305861473,
+      "row_coherence_fraction": 0.11637382121770797
+    },
+    {
+      "altitude": 420,
+      "frames": 16,
+      "rmseT": 0.07616996765136719,
+      "row_second_difference": 0.02241581305861473,
+      "row_coherence_fraction": 0.11637382121770797
+    },
+    {
+      "altitude": 420,
+      "frames": 32,
+      "rmseT": 0.07616996765136719,
+      "row_second_difference": 0.02241581305861473,
+      "row_coherence_fraction": 0.11637382121770797
+    },
+    {
+      "altitude": 640,
+      "frames": 1,
+      "rmseT": 0.08192010223865509,
+      "row_second_difference": 0.03441210836172104,
+      "row_coherence_fraction": 0.0426702762123768
+    },
+    {
+      "altitude": 640,
+      "frames": 16,
+      "rmseT": 0.08192010223865509,
+      "row_second_difference": 0.03441210836172104,
+      "row_coherence_fraction": 0.0426702762123768
+    },
+    {
+      "altitude": 640,
+      "frames": 32,
+      "rmseT": 0.08192010223865509,
+      "row_second_difference": 0.03441210836172104,
+      "row_coherence_fraction": 0.0426702762123768
+    }
+  ],
+  "elapsed_seconds": 42.8089278
+}

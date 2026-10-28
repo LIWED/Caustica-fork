@@ -1,0 +1,3 @@
+PASS: 1008 production-Slang cases; horizontal/inside/outside/slab clipping, rebasing, reversed rays, profile, budget bounds and sky UV seam/roundtrip
+Uniform-medium energy error <= 0.00000071 across 1�C64 steps; sky direction error <= 0.00000020
+PASS: cloud compute push ABI 16 bytes, offsets 0/8/12; workgroup 8x8

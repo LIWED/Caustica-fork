@@ -1,0 +1,164 @@
+"""Render full production Slang clouds with actual Java-generated noise on CPU.
+
+The temporal mean is a quadrature diagnostic, not a simulation of RR/FG.
+--legacy changes only the production view sample point to its old midpoint in a
+temporary module copy; its exact diff is saved and the same band gate must fail.
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import ctypes
+import difflib
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import time
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--legacy", action="store_true")
+parser.add_argument("--reference-steps", type=int, default=384, choices=(384, 768))
+parser.add_argument("--frames", type=int, default=32)
+parser.add_argument("--workers", type=int, default=4,
+                    help="independent CPU frames; this is not a GPU timing test")
+parser.add_argument("--out", type=Path)
+args = parser.parse_args()
+assert 1 <= args.frames <= 256
+assert 1 <= args.workers <= 32
+OUT = args.out or ROOT / "build/cloud-banding-regression" / ("legacy" if args.legacy else "current")
+OUT = OUT.resolve()
+OUT.mkdir(parents=True, exist_ok=True)
+MODULES = OUT / "modules"
+MODULES.mkdir(exist_ok=True)
+SDK = Path(os.environ.get("VULKAN_SDK", r"F:\mygit\test\Caustica_n\Caustica-fork\.toolchain\VulkanSDK\1.4.350.0"))
+JAVA = Path(os.environ.get("JAVA_HOME", r"D:\program\java25"))
+GXX = os.environ.get("CLOUD_TEST_CXX", r"D:\program\mingw64\bin\g++.exe")
+started = time.perf_counter()
+
+source_digests = {}
+for relative in ("src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudNoise.java",
+                 "src/test/slang/cloud_banding_test.slang", "src/test/cpp/cloud_banding_runner.cpp"):
+    source_digests[relative] = hashlib.sha256((ROOT / relative).read_bytes()).hexdigest()
+for name in ("world_common.slang", "cloud_nubis_math.slang", "cloud_nubis.slang"):
+    source = ROOT / "shaders/world" / name
+    source_digests[name] = hashlib.sha256(source.read_bytes()).hexdigest()
+    shutil.copy2(source, MODULES / name)
+cloud_path = MODULES / "cloud_nubis.slang"
+cloud = cloud_path.read_text(encoding="utf-8")
+if args.legacy:
+    mutated, substitutions = re.subn(
+        r"float t = lerp\(a, b, volumeCloudStratumPhase\(rayPhase, i, layer\)\);",
+        "float t = (a + b) * 0.5;", cloud)
+    assert substitutions == 1, "the legacy probe must change exactly one production sample point"
+    (OUT / "legacy-mutation.patch").write_text("".join(difflib.unified_diff(
+        cloud.splitlines(True), mutated.splitlines(True), fromfile="production", tofile="legacy-probe")), encoding="utf-8")
+    cloud = mutated
+# Appending inside the module keeps private helpers private in production.
+cloud += """
+public VolumeCloudResult cloudBandingReference(WorldPush push, float3 origin,
+        float3 direction, int budget, float phase) {
+    return integrateCloudSteps(push, origin, direction, 16384.0, 1.0, 1, budget, phase);
+}
+"""
+cloud_path.write_text(cloud, encoding="utf-8")
+
+generated = OUT / "cloud_generated.cpp"
+subprocess.run([str(SDK / "Bin/slangc.exe"), str(ROOT / "src/test/slang/cloud_banding_test.slang"),
+                "-I", str(MODULES), "-target", "cpp", "-o", str(generated)], check=True)
+runner = OUT / "cloud_banding_runner.cpp"
+shutil.copy2(ROOT / "src/test/cpp/cloud_banding_runner.cpp", runner)
+library_path = OUT / "cloud_banding.dll"
+subprocess.run([GXX, "-std=c++17", "-O2", "-shared", "-static-libgcc", "-static-libstdc++",
+                str(runner), "-o", str(library_path)], check=True)
+
+# Call the production Java generator, not a Python/C++ reimplementation of noise.
+exporter = OUT / "DumpCloudNoise.java"
+exporter.write_text("""package dev.comfyfluffy.caustica.rt.pipeline;
+public final class DumpCloudNoise {
+    public static void main(String[] args) throws Exception {
+        java.nio.file.Files.write(java.nio.file.Path.of(args[0]), RtCloudNoise.generate());
+    }
+}
+""", encoding="utf-8")
+java_classes = OUT / "java-classes"
+java_classes.mkdir(exist_ok=True)
+subprocess.run([str(JAVA / "bin/javac.exe"), "-d", str(java_classes),
+                str(ROOT / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudNoise.java"),
+                str(exporter)], check=True)
+noise_path = OUT / "noise.rgba"
+subprocess.run([str(JAVA / "bin/java.exe"), "-cp", str(java_classes),
+                "dev.comfyfluffy.caustica.rt.pipeline.DumpCloudNoise", str(noise_path)], check=True)
+noise_bytes = noise_path.read_bytes()
+assert len(noise_bytes) == 64 ** 3 * 4
+noise = (ctypes.c_ubyte * len(noise_bytes)).from_buffer_copy(noise_bytes)
+library = ctypes.CDLL(str(library_path))
+entry = library.runCloudImage
+entry.argtypes = [ctypes.POINTER(ctypes.c_ubyte), ctypes.POINTER(ctypes.c_float),
+                  ctypes.c_int, ctypes.c_int, ctypes.c_float, ctypes.c_int,
+                  ctypes.c_int, ctypes.c_float, ctypes.c_float]
+entry.restype = None
+WIDTH, HEIGHT = 256, 144
+
+
+def render(altitude, frame, budget):
+    values = np.empty((HEIGHT, WIDTH, 4), dtype=np.float32)
+    entry(noise, values.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+          WIDTH, HEIGHT, altitude, frame, budget, 0.74, 0.40)
+    assert np.isfinite(values).all(), "nonfinite cloud integral"
+    assert np.all((values[:, :, 3] >= 0) & (values[:, :, 3] <= 1)), "unbounded transmittance"
+    assert np.all(values[:, :, :3] >= 0), "negative radiance"
+    return values
+
+
+def save_image(name, values):
+    sky = np.array([0.35, 0.45, 0.60], dtype=np.float32)
+    color = values[:, :, :3] + values[:, :, 3, None] * sky
+    display = np.clip((1 - np.exp(-color)) ** (1 / 2.2), 0, 1)
+    Image.fromarray((display * 255).astype(np.uint8)).save(OUT / (name + ".png"))
+    np.save(OUT / (name + ".npy"), values)
+
+
+metrics = []
+for altitude in (180, 420, 640):
+    reference = render(altitude, 0, args.reference_steps)
+    save_image(f"reference-{altitude}-{args.reference_steps}", reference)
+    accumulated = np.zeros((HEIGHT, WIDTH, 4), dtype=np.float64)
+    checkpoints = {1, min(16, args.frames), args.frames}
+    # The generated shader has no mutable global state: every call receives its
+    # own GlobalParams/texture adapter/output. ctypes releases the GIL during the
+    # native call. Consume frames in order so accumulation stays deterministic.
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        rendered = pool.map(lambda frame: render(altitude, frame, 0), range(args.frames))
+        for frame, values in enumerate(rendered):
+            accumulated += values
+            if frame + 1 not in checkpoints:
+                continue
+            mean = (accumulated / (frame + 1)).astype(np.float32)
+            save_image(f"cloud-{altitude}-{frame + 1}frames", mean)
+            error = mean[:, :, 3] - reference[:, :, 3]
+            rows = error.mean(axis=1)
+            metric = {"altitude": altitude, "frames": frame + 1,
+                      "rmseT": float(np.sqrt((error ** 2).mean())),
+                      "row_second_difference": float(np.std(np.diff(rows, n=2))),
+                      "row_coherence_fraction": float(np.var(rows) / (np.var(error) + 1e-12))}
+            metrics.append(metric)
+            print(json.dumps(metric), flush=True)
+
+report = {"legacy_midpoint_probe": args.legacy, "source_sha256": source_digests,
+          "noise_sha256": hashlib.sha256(noise_bytes).hexdigest(),
+          "width": WIDTH, "height": HEIGHT, "coverage": 0.74,
+          "view_budget": 24, "reference_budget": args.reference_steps,
+          "frames": args.frames, "row_threshold": 0.01,
+          "cpu_workers": args.workers,
+          "temporal_model": "arithmetic quadrature mean; not RR or FG",
+          "metrics": metrics, "elapsed_seconds": time.perf_counter() - started}
+(OUT / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+worst = max(metric["row_second_difference"] for metric in metrics if metric["frames"] == args.frames)
+assert worst < 0.01, f"coherent horizontal cloud quadrature bands exceed 0.01: {worst:.8f}"
+print(f"PASS: full production cloud integral, actual noise and 3 camera heights; worst row curvature {worst:.8f}")

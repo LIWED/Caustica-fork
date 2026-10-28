@@ -1,0 +1,11 @@
+--- production
++++ legacy-probe
+@@ -141,7 +141,7 @@
+             float u1 = float(i + 1) / float(count);
+             float a = enterT + span * u0 * u0;
+             float b = enterT + span * u1 * u1;
+-            float t = lerp(a, b, volumeCloudStratumPhase(rayPhase, i, layer));
++            float t = (a + b) * 0.5;
+             float3 p = origin + dir * t;
+             float fade = 1.0 - smoothstep(CLOUD_FAR * 0.78, CLOUD_FAR, t);
+             float localHeight;

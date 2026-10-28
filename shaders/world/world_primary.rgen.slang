@@ -22,7 +22,12 @@ import water;
 import trace;
 import water_volume;
 import air_volume;
+#ifdef CAUSTICA_VOLUME_CLOUDS
+import cloud_nubis;
+import cloud_nubis_math;
+#else
 import cloud_volume;
+#endif
 import guides;
 import rain_surface;
 
@@ -52,8 +57,14 @@ public PathSegment tracePrimary(PathSegment seg,
         PathSegment terminal = makePathSegment(ro, rd, throughput, medium,
                                                rayConeWidth, rayConeSpread, seed, bounce,
                                                showCelestial);
+#ifdef CAUSTICA_VOLUME_CLOUDS
+        // Pass A consumes hit/material guides, never this first sky radiance.
+        // Avoid marching clouds/atmosphere here only to discard and retrace in B.
+        traceCameraGuide(ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
+#else
         traceCameraRadiance(ro, 0.0, rd, 10000.0,
                       showCelestial, rayConeWidth, rayConeSpread);
+#endif
         bool firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
         terminal.firstPerson = firstPerson;
 
@@ -83,7 +94,11 @@ public PathSegment tracePrimary(PathSegment seg,
             float lightning = thunder * smoothstep(0.78, 1.0, worldPush.weather.z);
             float weatherSky = clamp(direct + lightning * (1.0 - direct) * 0.80, 0.10, 1.0);
             VolumeCloudResult cloud = integrateVolumetricCloud(
-                    worldPush, ro, rd, payload.hitT, weatherSky);
+                    worldPush, ro, rd, payload.hitT, weatherSky
+#ifdef CAUSTICA_VOLUME_CLOUDS
+                    , volumeCloudRayPhase(DispatchRaysIndex().xy, worldPush.frameIndex, 0u)
+#endif
+                    );
             prefixRadiance += throughput * cloud.radiance;
             throughput *= cloud.transmittance;
             terminal.throughput = throughput;

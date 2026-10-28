@@ -27,7 +27,11 @@ import water;
 import trace;
 import water_volume;
 import air_volume;
+#ifdef CAUSTICA_VOLUME_CLOUDS
+import cloud_nubis;
+#else
 import cloud_volume;
+#endif
 #ifdef CAUSTICA_ENABLE_EXT_SER
 import trace_ser;
 #endif
@@ -110,6 +114,16 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             L += throughput * air.radiance;
             throughput *= air.transmittance;
         }
+#ifdef CAUSTICA_VOLUME_CLOUDS
+        // Pass A already integrated its terminal finite segment, including a
+        // queued dielectric branch. Other finite rays may also cross a deck;
+        // use the bounded fallback rather than leaving reflected terrain clear.
+        if (!airVolumeConsumed && payload.hitT >= 0.0 && mediumIsAir(medium.current)) {
+            VolumeCloudResult cloud = integrateCloudCoarse(worldPush, ro, rd, segmentDistance);
+            L += throughput * cloud.radiance;
+            throughput *= cloud.transmittance;
+        }
+#endif
         airVolumeConsumed = false;
         if (any(medium.current.extinction > 0.0)) {
             float3 effectiveExtinction = waterEffectiveExtinction(

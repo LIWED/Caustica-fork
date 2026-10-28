@@ -1,5 +1,14 @@
 # Caustica 项目状态
 
+- 2026-10-28实机追加：用户认可当前体积云（“还不错”）并要求提交；云形/条带改善获用户确认，实际GPU成本没有新测量。
+
+- 2026-10-28云条带：完整Shader图像复现后，加入逐像素/逐帧去相关与成对密度积分，保留单区间一条光照链。构建和部署成功：`caustica-0.5-cloud-stratified-quadrature-test.jar`，旧包保留；离线条带检查通过，实机运动稳定性与成本待验收，见[记录](weather/cloud-banding-2026-10-28.md)。
+
+- 2026-10-27云形追加：针对体积云太薄、齐平，增加云体厚度与局部云底/云顶变化，保持原采样预算。构建和部署成功：`caustica-0.5-cloud-depth-variation-test.jar`，旧包保留；观感/成本待验收，见[本轮记录](weather/cloud-relief-2026-10-27.md)。
+
+- 2026-10-27体积云：新增独立体积模式，保留平面云默认低消耗；主视线三维积分，次级天空方向缓存，穿层/有限反射有界兜底。未合并DS水体或性能负结果实验；候选最终核验、部署及实机画面/FPS待完成，详见[体积云记录](weather/volumetric-clouds-2026-10-27.md)。
+- 交付追加：构建和部署成功：`caustica-0.5-volumetric-clouds-test.jar`，原水体包保留。CodeGraph index受活动reader占用，sync已更新；实机画质/成本待验收，未宣称性能提升。
+
 - 2026-10-24手持/缩窗：恢复被版本回退撤下的camera-only手持光追与配套数值修正；修正同帧UI目标resize后沿用旧清空标志的问题。构建和部署成功：`caustica-0.5-hand-rt-restore-test.jar`。当前雾/夕阳保留；手持待复测，小窗口持续错乱最终原因尚未确认，RR对照等用户饭后继续。详见 [本轮记录](first-person/2026-10-24/README.md)。
 
 - 2026-10-24第二批：用户认可第一批“还不错”。新增可开关流动雾团、连续且隔墙独立的局部室内抑雾，并增强夕阳红晕；静止遮蔽场复用，移动/编辑/区块变化才后台重建。构建和部署成功：`caustica-0.5-fog-patches-shelter-sunset-test.jar`；实际观感与FPS待验收。详见 [第二批雾功能](weather/fog-phase2-2026-10-24.md)。

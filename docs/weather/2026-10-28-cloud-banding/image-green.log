@@ -1,0 +1,10 @@
+{"altitude": 180, "frames": 1, "rmseT": 0.0330297090113163, "row_second_difference": 0.008131842128932476, "row_coherence_fraction": 0.04100472080680228}
+{"altitude": 180, "frames": 16, "rmseT": 0.012029656209051609, "row_second_difference": 0.005406525451689959, "row_coherence_fraction": 0.2102930770227742}
+{"altitude": 180, "frames": 32, "rmseT": 0.012018244713544846, "row_second_difference": 0.0053430297411978245, "row_coherence_fraction": 0.2109596018375461}
+{"altitude": 420, "frames": 1, "rmseT": 0.04430373013019562, "row_second_difference": 0.0066316332668066025, "row_coherence_fraction": 0.03886425861114512}
+{"altitude": 420, "frames": 16, "rmseT": 0.019556554034352303, "row_second_difference": 0.005408194847404957, "row_coherence_fraction": 0.23619614127068062}
+{"altitude": 420, "frames": 32, "rmseT": 0.01943333074450493, "row_second_difference": 0.005378065165132284, "row_coherence_fraction": 0.24006750147908784}
+{"altitude": 640, "frames": 1, "rmseT": 0.054471373558044434, "row_second_difference": 0.010212697088718414, "row_coherence_fraction": 0.021361748346195454}
+{"altitude": 640, "frames": 16, "rmseT": 0.018688632175326347, "row_second_difference": 0.0055039082653820515, "row_coherence_fraction": 0.1594971010328804}
+{"altitude": 640, "frames": 32, "rmseT": 0.01841602474451065, "row_second_difference": 0.005440801382064819, "row_coherence_fraction": 0.16320727426974804}
+PASS: full production cloud integral, actual noise and 3 camera heights; worst row curvature 0.00544080
