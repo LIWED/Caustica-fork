@@ -1,0 +1,61 @@
+{
+  "frame": 17749,
+  "cameraWorld": [
+    213.62383270263672,
+    187.71619415283203,
+    3196.1157760620117
+  ],
+  "pixels": 98304,
+  "opaqueMaterials": {
+    "0": 47347,
+    "1": 6067,
+    "2": 1795,
+    "3": 1281,
+    "5": 26993,
+    "9": 13953,
+    "13": 866,
+    "15": 2
+  },
+  "waterPixels": 86590,
+  "waterFaces": {
+    "1": 86590
+  },
+  "opaqueWaterPixels": 0,
+  "greenWaterTintPixels": 0,
+  "waterMissingOpaqueDepth": 0,
+  "waterWithOpaqueWater": 0,
+  "greenWaterWorldYP01P10P50P90P99": [],
+  "greenWaterRGBA": [],
+  "waterWorldYP01P10P50P90P99": [
+    62.8872239637045,
+    62.88741520539317,
+    62.8879761597136,
+    62.8882643583283,
+    62.888459453319456
+  ],
+  "waterNonTopExtentXZP01P10P50P90P99": [],
+  "opaqueWaterRgba": [],
+  "opaqueWaterWorldYP01P10P50P90P99": [],
+  "nativeLitLumaForDarkestRtWater": [
+    44.5104,
+    44.867399999999996,
+    46.2256,
+    49.15219999999999,
+    57.19144800000008
+  ],
+  "nativeLitLumaForWater": [
+    44.5826,
+    45.2256,
+    46.940799999999996,
+    54.43939999999999,
+    65.2204
+  ],
+  "rtLumaForGreenWater": [],
+  "rtLumaForWater": [
+    0.020638029479980467,
+    0.023421789703369143,
+    0.03704701080322265,
+    0.0639146209716797,
+    0.26176824804687504
+  ]
+}

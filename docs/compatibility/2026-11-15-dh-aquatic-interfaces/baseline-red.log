@@ -1,0 +1,8 @@
+Exception in thread "main" org.opentest4j.AssertionFailedError: Opaque vegetation was sent to the water BSDF ==> expected: <0> but was: <12>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+	at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+	at org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:150)
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:563)
+	at dev.comfyfluffy.caustica.compat.dh.DhWaterSurfaceContractTest.fullyOpaqueAquaticGeometryUsesTheSolidSurfaceContract(DhWaterSurfaceContractTest.java:44)
+	at dev.comfyfluffy.caustica.compat.dh.AquaticRegression.main(AquaticRegression.java:5)

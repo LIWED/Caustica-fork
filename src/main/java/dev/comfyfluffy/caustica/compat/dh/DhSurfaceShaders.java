@@ -21,14 +21,16 @@ public final class DhSurfaceShaders {
         vs=insertBefore(vs,"layout (std140) uniform vertUniqueUniformBlock",declarations);
         String positionAnchor="    vertexWorldPos = vPosition.xyz + (uModelOffset - uCameraPos);";
         if(!vs.contains(positionAnchor))throw new IllegalArgumentException("Missing native world position");
-        vs=vs.replace(positionAnchor,"    vec3 causticaPosition = vec3(vPosition);\n"
-                +"    if (irisMaterial == 12u) causticaPosition.y -= "+Float.toString(LodWaterSurface.LOWERING)+";\n"
+        String water = LodWaterSurface.WATER + "u";
+        vs=vs.replace(positionAnchor,"    uint causticaMaterial = (irisMaterial == " + water + " && vColor.a >= 1.0) ? 0u : irisMaterial;\n"
+                +"    vec3 causticaPosition = vec3(vPosition);\n"
+                +"    if (causticaMaterial == " + water + ") causticaPosition.y -= "+Float.toString(LodWaterSurface.LOWERING)+";\n"
                 +"    vertexWorldPos = causticaPosition + (uModelOffset - uCameraPos);");
         String emission="""
                     float shade = irisNormal < 4u ? causticaShadeA[int(irisNormal)] : causticaShadeB[int(min(irisNormal-4u,1u))];
                     vec3 base = clamp(floor(vColor.rgb * 255.0 / max(shade,0.0001) + 0.5) / 255.0,0.0,1.0);
                     causticaUnlitColor = uIsWhiteWorld ? vec4(1.0) : vec4(base,vColor.a);
-                    causticaSurfaceTag = irisMaterial | ((causticaShadeB.z > 0.5 && irisNormal < 6u && irisMaterial < 16u) ? 256u : 0u);
+                    causticaSurfaceTag = causticaMaterial | ((causticaShadeB.z > 0.5 && irisNormal < 6u && irisMaterial < 16u) ? 256u : 0u);
                     causticaLightLevels = vec2(float(lights & 15u), float(lights >> 4u));
                 """;
         vs=insertBefore(vs,"    gl_Position = uCombinedMatrix",emission);
@@ -47,7 +49,7 @@ public final class DhSurfaceShaders {
                 layout(location=2) out vec4 causticaSurfaceMeta;
                 """;
         fs=fs.substring(0,begin)+"vec4 causticaUnlitMain(){ vec4 causticaLocalAlbedo;"+unlit+"\nreturn causticaLocalAlbedo; }\nvoid main(){"+body
-                +"\nif ((causticaSurfaceTag & 255u) == 12u) causticaSurfaceAlbedo = causticaUnlitColor; else causticaSurfaceAlbedo = causticaUnlitMain();\n"
+                +"\nif ((causticaSurfaceTag & 255u) == " + water + ") causticaSurfaceAlbedo = causticaUnlitColor; else causticaSurfaceAlbedo = causticaUnlitMain();\n"
                 +"uvec2 causticaLight = uvec2(clamp(floor(causticaLightLevels + 0.5), 0.0, 15.0));\n"
                 +"uint causticaPackedLight = causticaLight.x | (causticaLight.y << 4u);\n"
                 +"causticaSurfaceMeta=vec4(float(vNormalIndex)/255.0,float(causticaSurfaceTag&255u)/255.0,(causticaSurfaceTag&256u)!=0u?192.0/255.0:0.0,float(causticaPackedLight)/255.0);\n}\n";

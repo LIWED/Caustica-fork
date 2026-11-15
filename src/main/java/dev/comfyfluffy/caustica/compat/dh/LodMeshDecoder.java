@@ -24,6 +24,7 @@ public final class LodMeshDecoder {
                 int face=Byte.toUnsignedInt(b.get(start+13)),material=Byte.toUnsignedInt(b.get(start+12));
                 if(face>5||material>15)throw new IllegalArgumentException("Unsupported DH face/material");
                 if(material==14)continue;
+                int surfaceMaterial = LodWaterSurface.surfaceMaterial(material, Byte.toUnsignedInt(b.get(start + 11)));
                 float shade=mesh.shade()[face];
                 if(!Float.isFinite(shade)||shade<=0||shade>1.001f)throw new IllegalArgumentException("No trustworthy generation-time shade");
                 int[] color=new int[4];
@@ -33,14 +34,14 @@ public final class LodMeshDecoder {
                     int meta=Short.toUnsignedInt(b.getShort(o+6));
                     int p=q*12+v*3;
                     positions[p]=Short.toUnsignedInt(b.getShort(o))+micro((meta>>8)&3);
-                    positions[p+1]=LodWaterSurface.alignedY(Short.toUnsignedInt(b.getShort(o+2)),material);
+                    positions[p+1]=LodWaterSurface.alignedY(Short.toUnsignedInt(b.getShort(o+2)),surfaceMaterial);
                     positions[p+2]=Short.toUnsignedInt(b.getShort(o+4))+micro((meta>>12)&3);
                     int rgba=Byte.toUnsignedInt(b.get(o+11))<<24;
                     for(int c=0;c<3;c++)rgba|=Math.clamp(Math.round(Byte.toUnsignedInt(b.get(o+8+c))/shade),0,255)<<(c*8);
                     color[v]=rgba;
                 }
                 int[] corners={0,1,2,2,3,0};
-                int surface=face|(material<<8)|(pass<<16);
+                int surface=face|(surfaceMaterial<<8)|(pass<<16);
                 for(int i=0;i<6;i++)indices[q*6+i]=q*4+corners[i];
                 for(int t=0;t<2;t++){int p=q*8+t*4;for(int c=0;c<3;c++)prim[p+c]=color[corners[t*3+c]];prim[p+3]=surface;}
                 q++;

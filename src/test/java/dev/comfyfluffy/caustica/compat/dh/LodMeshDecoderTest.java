@@ -58,7 +58,7 @@ class LodMeshDecoderTest {
                 0xff50c864,0xff405f80,0xff405f80,2|(13<<8)},words);
     }
 
-    @Test void actualWaterKeepsUnsignedCoordinatesAndIdentityIndependentOfLightAndAlpha() throws IOException {
+    @Test void actualWaterKeepsUnsignedCoordinatesAndTreatsFullOpacityAsSolid() throws IOException {
         byte[] raw=fixture("water-quad.bin");
         var decoded=decode(raw,true,shades());
         assertEquals(65520f-.01f,decoded.positions()[0],1e-5f);
@@ -73,7 +73,8 @@ class LodMeshDecoderTest {
         assertArrayEquals(decoded.primitiveWords(),relit.primitiveWords());
         for(int v=0;v<4;v++) raw[v*16+11]=(byte)255;
         var opaque=decode(raw,false,shades());
-        assertEquals(1|(12<<8),opaque.primitiveWords()[3]);
+        assertEquals(1,opaque.primitiveWords()[3]);
+        assertEquals(65534f,opaque.positions()[1]);
         assertEquals(255,opaque.primitiveWords()[0]>>>24);
     }
 
