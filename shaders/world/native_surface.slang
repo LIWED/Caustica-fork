@@ -12,7 +12,7 @@ import lod;
 [[vk::binding(3,3)]] Texture2D<float4> nativeOpaqueAlbedo;
 [[vk::binding(4,3)]] Texture2D<float4> nativeOpaqueMetadata;
 [[vk::binding(5,3)]] Texture2D<float> nativeOpaqueDepth;
-public struct NativeGpuReader:INativeSurfaceReader {
+public struct NativeGpuReader:INativeOpticalReader {
     public bool nearCovered(float3 cameraRelativeHit,float3 outward){
         return lodNearCovered(worldPush,cameraRelativeHit+worldPush.camOffset,outward);
     }
@@ -22,12 +22,26 @@ public struct NativeGpuReader:INativeSurfaceReader {
         t.metadata=opaque?nativeOpaqueMetadata.Load(int3(pixel,0)):nativeMetadata.Load(int3(pixel,0));
         t.depth=opaque?nativeOpaqueDepth.Load(int3(pixel,0)):nativeDepth.Load(int3(pixel,0));return t;
     }
+    public float opaqueDepth(int2 pixel) { return nativeOpaqueDepth.Load(int3(pixel,0)); }
 };
 bool nativeSeed(NativeSurfaceParams p,out float2 uv){
     uv=float2(-1);
     float2 target=(float2(DispatchRaysIndex().xy)+.5+worldPush.jitter)/float2(DispatchRaysDimensions().xy);
     float3 point;float unused;
     return distantUnproject(worldPush.invViewProj,target,.0001,point)&&distantProject(p.dh,point,uv,unused);
+}
+bool nativeTopWaterOrigin(NativeGpuReader reader, NativeSurfaceParams p, float2 uv, float3 origin) {
+    if (any(uv < 0.0) || any(uv >= 1.0)) return false;
+    int2 pixel = int2(uv * p.sizes.xy);
+    float4 material = nativeMetadata.Load(int3(pixel,0));
+    if (!(material.z >= .5) || uint(round(material.x * 255.0)) != 1u
+            || uint(round(material.y * 255.0)) != 12u) return false;
+    float depth = nativeDepth.Load(int3(pixel,0));
+    float3 water;
+    return depth > 0.0 && depth <= 1.0
+            && distantUnproject(p.inverseDh, (float2(pixel) + .5) / p.sizes.xy, depth, water)
+            && abs(origin.y - water.y) <= .03
+            && !reader.nearCovered(origin, float3(0.0,1.0,0.0));
 }
 public bool nativeSurfaceCandidate(float3 ro,float3 rd,float tmin,float tmax,bool opaqueContinuation,out NativeSurfaceHit hit){
     hit={};if(worldPush.nativeSurfaceAddr==0)return false;
@@ -36,7 +50,11 @@ public bool nativeSurfaceCandidate(float3 ro,float3 rd,float tmin,float tmax,boo
     NativeGpuReader reader;bool valid;
     float3 relative=ro-worldPush.camOffset;
     tmax=nativeSurfaceRayLimit(p,relative,tmax);
-    if(opaqueContinuation)valid=nativeScreenOpaque(reader,p,uv,relative,rd,tmin,tmax,hit);
+    if(opaqueContinuation) {
+        valid=nativeScreenOpaque(reader,p,uv,relative,rd,tmin,tmax,hit);
+        if (!valid && nativeTopWaterOrigin(reader, p, uv, relative))
+            valid=nativeProjectedOpaque(reader, p, relative, rd, tmin, tmax, hit);
+    }
     else valid=nativeCameraSurface(reader,p,uv,relative,rd,tmin,tmax,hit);
     return valid;
 }

@@ -1,0 +1,110 @@
+{
+  "first": "capture-39077-25d7c69008464c61a12f1664225dfbbf.json",
+  "second": "capture-44294-0c84e141d48c4b288e5b6566a6cae550.json",
+  "cameraPositionDifference": [
+    -0.45212364196777344,
+    0.0,
+    -6.003871917724609
+  ],
+  "rotationProjectionMaxDelta": 0.1437857747077942,
+  "matchingNativeOpaqueSamples": 9057,
+  "matchedPlaneErrorBlocksP10P50P90": [
+    5.915535794542848e-06,
+    3.2283406710575946e-05,
+    8.148435849477666e-05
+  ],
+  "matchedAlbedoMaxErrorP10P50P90": [
+    0.0,
+    0.0029296875,
+    0.0155029296875
+  ],
+  "bothLit": 7756,
+  "bothLitDirectRatioP10P50P90": [
+    0.9525634350210326,
+    1.0111398971855565,
+    1.8999881843732618
+  ],
+  "becameLit": 115,
+  "becameDark": 145,
+  "becameLitNormalCounts": {
+    "+X": 16,
+    "-X": 0,
+    "+Y": 52,
+    "-Y": 0,
+    "+Z": 47,
+    "-Z": 0
+  },
+  "becameLitAlbedoErrorP10P50P90": [
+    0.0,
+    0.0048828125,
+    0.017272949218750024
+  ],
+  "becameLitDirectFirstP10P50P90": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "becameLitDirectSecondP10P50P90": [
+    0.264553125,
+    0.7884203125,
+    1.4917648437500002
+  ],
+  "becameLitNoisyFirstP10P50P90": [
+    0.0005439901065826416,
+    0.07507139282226562,
+    0.23893655273437514
+  ],
+  "becameLitNoisySecondP10P50P90": [
+    0.31986603027343746,
+    0.86996748046875,
+    1.6038013867187504
+  ],
+  "becameLitDenoisedFirstP10P50P90": [
+    0.12958160400390625,
+    0.16249105224609375,
+    0.534494501953125
+  ],
+  "becameLitDenoisedSecondP10P50P90": [
+    0.09504669067382812,
+    0.2837772216796875,
+    0.5052878271484378
+  ],
+  "scope": "Reprojected RT guides matched by depth plane, normal, and linear albedo. V4 v2 registration uses camera offsets and checks the resulting surface matches. Celestial contributions include all bounces. V4 v3 primary visibility and caster data are reported separately when both frames carry them.",
+  "primaryCelestialShadow": {
+    "lightDirectionFirst": [
+      -0.8760239,
+      0.41766384,
+      0.24112053
+    ],
+    "lightDirectionSecond": [
+      -0.8760239,
+      0.41766384,
+      0.24112053
+    ],
+    "lightDirectionAngleDegrees": 0.0,
+    "lightRadianceFirst": [
+      19.049913,
+      16.505135,
+      15.444266,
+      0.0
+    ],
+    "lightRadianceSecond": [
+      19.049913,
+      16.505135,
+      15.444266,
+      0.0
+    ],
+    "matchedTested": 8910,
+    "becameUnoccluded": 27,
+    "becameOccluded": 144,
+    "cloudTransmissionDeltaAtBecameUnoccludedP10P50P90": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "firstBlockerStateInSecond": {
+      "untaggedOrTransmissive": 27
+    },
+    "firstBlockers": []
+  }
+}
