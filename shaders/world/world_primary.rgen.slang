@@ -253,9 +253,11 @@ public PathSegment tracePrimary(PathSegment seg,
                 } else {
                     mediumPop(guideMedium);
                 }
+                bool nativeWaterEntry = isWater && entering && !firstPerson && mediumIsAir(medium.current)
+                        && geometricNormal.y > 0.5 && (payload.flags & PAYLOAD_NATIVE_SURFACE) != 0u;
                 resolveTransmissionGuide(hitPos, transmittedDir, previousTransmittedDir, geometricNormal,
                         guideMedium, transmitBias, rayConeWidth, rayConeSpread,
-                        float3(1.0, 1.0, 1.0), firstPerson);
+                        float3(1.0, 1.0, 1.0), firstPerson, nativeWaterEntry ? rd : float3(0.0));
             }
         }
 

@@ -123,8 +123,10 @@ public bool traceCameraNativeOnly(float3 ro,float tmin,float3 rd,float tmax,floa
     traceGuide(CULL_PRIMARY,ro,tmin,rd,min(tmax,hit.distance+max(.05,hit.distance*1e-5)),width,spread);
     applyNativeSurfaceHit(hit,rd);return true;
 }
-public bool traceNativeContinuationOnly(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread){
+public bool traceNativeContinuationOnly(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread,
+                                       bool requireOpaque = false){
     NativeSurfaceHit hit;if(!nativeSurfaceCandidate(ro,rd,tmin,tmax,true,hit))return false;
+    if (requireOpaque && hit.material == 12u) return false;
     traceGuide(mask,ro,tmin,rd,min(tmax,hit.distance+max(.05,hit.distance*1e-5)),width,spread);
     applyNativeSurfaceHit(hit,rd);return true;
 }

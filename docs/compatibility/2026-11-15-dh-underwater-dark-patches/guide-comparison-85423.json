@@ -1,0 +1,21 @@
+{
+  "frame": 85423,
+  "wet": 24576,
+  "knownCameraRayCandidates": 24576,
+  "guideAndOriginalCameraRayDepthAgreeWithinPointZeroEightBlocks": 18862,
+  "darkGuideDepthAgree": 5875,
+  "darkSamples": 6144,
+  "depthDeltaBlocksP10P50P90": [
+    6.892423755289201e-06,
+    3.714776755714411e-05,
+    9.445268516827952
+  ],
+  "flatFresnelP10P50P90": [
+    0.167149104091604,
+    0.17469534560997785,
+    0.18262423327809502
+  ],
+  "darkSidesNotFacingLight": 4308,
+  "brightSidesNotFacingLight": 3,
+  "scope": "Depth agreement indicates a camera-aligned endpoint, not an explicit ray identity. Fresnel is a flat-water estimate. The recorded noisy image combines branches so these fields do not isolate reflection radiance."
+}

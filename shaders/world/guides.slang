@@ -167,13 +167,13 @@ public void setTransmissionGuide(float3 hitCamRel, float3 previousHitCamRel,
     gv_albedo = diffuseAlbedo;
 }
 
-// Deterministic ordinary guide behind the first transmitted interface. This is guide-only work:
-// radiance reflection/transmission continuations are queued at the first split and traced by Pass B.
-public void resolveTransmissionGuide(float3 surfacePos, float3 transmittedDir,
+// Resolve the guide behind the first interface. If a distant-water transmission misses, share
+// the validated straight-through direction with the queued radiance continuation.
+public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmittedDir,
                               float3 previousTransmittedDir,
                               float3 surfaceBiasNormal, MediumStack medium, float rayBias,
                               float rayConeWidth, float rayConeSpread, float3 guideFilter,
-                              bool firstPerson = false) {
+                              bool firstPerson, float3 distantWaterFallbackDirection) {
     if (dot(transmittedDir, transmittedDir) <= 0.0) return;
 
     float3 direction = normalize(transmittedDir);
@@ -186,9 +186,24 @@ public void resolveTransmissionGuide(float3 surfacePos, float3 transmittedDir,
 
     // The camera interface consumed bounce 0; the remaining configured bounce budget is the natural
     // cap for deterministic guide crossings too.
+    uint mask = CULL_PRIMARY | (firstPerson ? CULL_FIRST_PERSON : 0u);
     for (uint crossing = 0u; crossing < worldPush.maxBounces; ++crossing) {
-        traceCameraContinuationGuide(CULL_PRIMARY | (firstPerson ? CULL_FIRST_PERSON : 0u), ro, RAY_TMIN, direction, 10000.0,
+        traceCameraContinuationGuide(mask, ro, RAY_TMIN, direction, 10000.0,
                 rayConeWidth, rayConeSpread);
+        if (crossing == 0u && payload.hitT <= 0.0 && distantWaterFallbackDirection.y < 0.0) {
+            Payload miss = payload;
+            float3 straight = distantWaterFallbackDirection;
+            float3 origin = offsetSurfaceOrigin(surfacePos, surfaceBiasNormal, straight, rayBias);
+            if (traceNativeContinuationOnly(mask, origin, RAY_TMIN, straight, 10000.0,
+                            rayConeWidth, rayConeSpread, true) && payload.hitT > 0.0 && payloadMaterial() == MATERIAL_OPAQUE) {
+                transmittedDir = straight;
+                direction = previousDirection = straight;
+                ro = previousRo = origin;
+                previousOpticalValid = true;
+            } else {
+                payload = miss;
+            }
+        }
         float segmentDistance = payload.hitT > 0.0 ? payload.hitT : 10000.0;
         if (any(medium.current.extinction > 0.0)) {
             float3 effectiveExtinction = waterEffectiveExtinction(
