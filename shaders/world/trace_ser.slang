@@ -25,7 +25,7 @@ public void traceRadianceReordered(uint cullMask, float3 ro, float tmin, float3 
 #endif
     uint rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
     Payload tracePayload = makeRadiancePayload(flags, rayCone);
-    HitObject hObj = HitObject::TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask,
+    HitObject hObj = HitObject::TraceRay(topLevelAS, RAY_FLAG_NONE, worldTraceMask(cullMask),
             SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_RADIANCE,
             makeRay(ro, tmin, rd, tmax), tracePayload);
     // The hit object groups shader IDs first. Its SBT index then supplies the two-bit geometry/material

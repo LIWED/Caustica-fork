@@ -35,6 +35,20 @@ public struct SpecSurface {
     public float3 albedo;         // specular albedo fed to DLSS-RR for demodulation (0 = pure diffuse)
 };
 public static SpecSurface gv_spec = {};
+public static bool gv_primaryOpaqueLod = false;
+public static bool gv_primaryWaterLod = false;
+public static bool gv_primaryNativeSurface = false;
+
+// Capture before any lighting/reflection probe overwrites the shared payload.
+public void capturePrimaryLodSource(uint flags) {
+    gv_primaryNativeSurface=(flags&PAYLOAD_NATIVE_SURFACE)!=0u;
+    gv_primaryWaterLod = (flags & PAYLOAD_LOD) != 0u
+            && (flags & PAYLOAD_MATERIAL_MASK) == MATERIAL_WATER
+            && (flags & PAYLOAD_FIRST_PERSON) == 0u;
+    gv_primaryOpaqueLod = (flags & PAYLOAD_LOD) != 0u
+            && (flags & PAYLOAD_MATERIAL_MASK) == MATERIAL_OPAQUE
+            && (flags & PAYLOAD_FIRST_PERSON) == 0u;
+}
 
 // Static surfaces reuse one normal for all three roles. Water overrides them (wave-displaced shading
 // normal now and last frame, flat geometric normal for the bias) via the six-argument form.
@@ -104,7 +118,7 @@ public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
 
     // Pass A stops radiance traversal at the first split, so reflection motion keeps one dedicated,
     // deterministic guide probe.
-    traceGuide(CULL_SECONDARY,
+    traceCameraContinuationGuide(CULL_SECONDARY,
             offsetSurfaceOrigin(surfacePos, surface.biasNormal, specDir, SURF_BIAS),
             RAY_TMIN, specDir, 10000.0,
             max(length(surface.camRel) * primaryConeSpread, RAY_CONE_MIN_WIDTH),
@@ -173,7 +187,7 @@ public void resolveTransmissionGuide(float3 surfacePos, float3 transmittedDir,
     // The camera interface consumed bounce 0; the remaining configured bounce budget is the natural
     // cap for deterministic guide crossings too.
     for (uint crossing = 0u; crossing < worldPush.maxBounces; ++crossing) {
-        traceGuide(CULL_PRIMARY | (firstPerson ? CULL_FIRST_PERSON : 0u), ro, RAY_TMIN, direction, 10000.0,
+        traceCameraContinuationGuide(CULL_PRIMARY | (firstPerson ? CULL_FIRST_PERSON : 0u), ro, RAY_TMIN, direction, 10000.0,
                 rayConeWidth, rayConeSpread);
         float segmentDistance = payload.hitT > 0.0 ? payload.hitT : 10000.0;
         if (any(medium.current.extinction > 0.0)) {
@@ -326,6 +340,28 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
     gMotion[pix] = motion;
     gSpecAlbedo[pix] = float4(specAlbedo, 1.0);
     gSpecMotion[pix] = specMotion;
+    // Only a live camera-LOD capture consumes this guide. Sky has no physical first
+    // normal; dielectric transmission keeps its first interface in gv_spec.
+    if ((worldPush.flags & (1u << 13u)) != 0u) {
+        // The partial RT LOD scene can miss a nearer DH-only surface. Let the
+        // full DH depth occlude an opaque LOD hit; keep near/hand/water ownership.
+        float4 ownership = float4(0.0);
+        if(gv_primaryNativeSurface) {
+            // This is the complete current native first surface, already shaded before RR.
+            ownership=float4(0,0,0,1);
+        } else if (dot(gv_spec.normal, gv_spec.normal) > 0.25 && !gv_primaryOpaqueLod) {
+            ownership = float4(0.0, 0.0, 0.0, 1.0);
+            if (gv_primaryWaterLod && all(isfinite(gv_spec.biasNormal))
+                    && all(isfinite(gv_spec.camRel))
+                    && dot(gv_spec.biasNormal, gv_spec.biasNormal) > 0.25) {
+                // Compare native terrain with the physical first plane, never the
+                // refracted Guide endpoint. Geometric normals avoid animated waves.
+                ownership = float4(gv_spec.biasNormal,
+                        dot(gv_spec.biasNormal, gv_spec.camRel));
+            }
+        }
+        gPrimaryProtection[pix] = ownership;
+    }
 }
 
 // 48-byte queue record. float3 + uint intentionally share the first 16-byte lane; every remaining

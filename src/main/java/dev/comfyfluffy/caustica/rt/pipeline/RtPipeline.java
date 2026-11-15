@@ -97,6 +97,7 @@ public final class RtPipeline {
     private final int skyAtlasBinding;
     // Set 2 is externally owned. Planar modules do not statically access it and never bind it.
     private final long cloudDescriptorLayout;
+    private final long nativeDescriptorLayout;
     private final String closestHitShader;
     private final String anyHitShader;
     private ShaderProgram cloudProgram;
@@ -104,7 +105,7 @@ public final class RtPipeline {
 
     private RtPipeline(RtContext ctx, long dsl, long pool, long[] sets, long layout, long pipeline, RtBuffer sbt, long stride, int raygenCount, int missCount, int hitGroupCount, int pushConstantSize, int pushConstantStages, int firstExtraBinding,
                        long bindlessLayout, long bindlessPool, long bindlessSet, int skyAtlasBinding,
-                       long cloudDescriptorLayout, String closestHitShader, String anyHitShader) {
+                       long cloudDescriptorLayout, long nativeDescriptorLayout, String closestHitShader, String anyHitShader) {
         this.ctx = ctx;
         this.descriptorSetLayout = dsl;
         this.descriptorPool = pool;
@@ -129,6 +130,7 @@ public final class RtPipeline {
         this.bindlessSet = bindlessSet;
         this.skyAtlasBinding = skyAtlasBinding;
         this.cloudDescriptorLayout = cloudDescriptorLayout;
+        this.nativeDescriptorLayout = nativeDescriptorLayout;
         this.closestHitShader = closestHitShader;
         this.anyHitShader = anyHitShader;
     }
@@ -151,6 +153,10 @@ public final class RtPipeline {
 
     /** The optional set-2 layout is borrowed; its owner must outlive this pipeline. */
     public static RtPipeline create(RtContext ctx, String[] rgen, String[] rmiss, String rchit, String rahit, int pushConstantSize, boolean withBlockAlbedoAtlas, int extraStorageImages, int bindlessTextures, boolean skyAtlas, long cloudDescriptorLayout) {
+        return create(ctx,rgen,rmiss,rchit,rahit,pushConstantSize,withBlockAlbedoAtlas,extraStorageImages,bindlessTextures,skyAtlas,cloudDescriptorLayout,0L);
+    }
+    public static RtPipeline create(RtContext ctx,String[] rgen,String[] rmiss,String rchit,String rahit,int pushConstantSize,boolean withBlockAlbedoAtlas,int extraStorageImages,int bindlessTextures,boolean skyAtlas,long cloudDescriptorLayout,long nativeDescriptorLayout) {
+        if(nativeDescriptorLayout!=0&&cloudDescriptorLayout==0)throw new IllegalArgumentException("native set3 requires the world set2 layout");
         if (cloudDescriptorLayout != 0L && bindlessTextures <= 0) {
             throw new IllegalArgumentException("cloud set 2 requires the world bindless set 1");
         }
@@ -268,7 +274,7 @@ public final class RtPipeline {
             }
 
             VkPipelineLayoutCreateInfo plci = VkPipelineLayoutCreateInfo.calloc(stack).sType$Default()
-                    .pSetLayouts(cloudDescriptorLayout != 0L ? stack.longs(dsl, bindlessLayout, cloudDescriptorLayout)
+                    .pSetLayouts(nativeDescriptorLayout!=0L?stack.longs(dsl,bindlessLayout,cloudDescriptorLayout,nativeDescriptorLayout):cloudDescriptorLayout != 0L ? stack.longs(dsl, bindlessLayout, cloudDescriptorLayout)
                             : bindlessTextures > 0 ? stack.longs(dsl, bindlessLayout) : stack.longs(dsl));
             // Push constants are visible to raygen + closest-hit + miss (+ any-hit when present).
             // vkCmdPushConstants must be called with exactly these stages, so store them for trace().
@@ -290,7 +296,7 @@ public final class RtPipeline {
             return new RtPipeline(ctx, dsl, pool, sets, layout, program.pipeline(), program.sbt(),
                     program.stride(), program.raygenCount(), program.missCount(), program.hitGroupCount(),
                     pushConstantSize, pcStages, firstExtraBinding, bindlessLayout, bindlessPool, bindlessSet,
-                    skyBinding, cloudDescriptorLayout, rchit, rahit);
+                    skyBinding, cloudDescriptorLayout, nativeDescriptorLayout, rchit, rahit);
         }
     }
 
@@ -570,7 +576,11 @@ public final class RtPipeline {
     /** Selects the precompiled cloud variant while retaining this frame's exact descriptor ring slot. */
     public void trace(VkCommandBuffer cmd, int width, int height, ByteBuffer pushConstants, int raygenIndex,
                       boolean volumetricClouds, long cloudSet) {
+        trace(cmd,width,height,pushConstants,raygenIndex,volumetricClouds,cloudSet,0L);
+    }
+    public void trace(VkCommandBuffer cmd,int width,int height,ByteBuffer pushConstants,int raygenIndex,boolean volumetricClouds,long cloudSet,long nativeSet){
         if (destroyed) throw new IllegalStateException("pipeline is destroyed");
+        if(nativeDescriptorLayout!=0&&nativeSet==0)throw new IllegalArgumentException("native surface descriptor missing");
         if (volumetricClouds && (cloudProgram == null || cloudSet == 0L)) {
             throw new IllegalStateException("cloud variant and descriptor must be ready before trace");
         }
@@ -587,6 +597,7 @@ public final class RtPipeline {
                     : bindlessSet != 0L ? stack.longs(descriptorSets[currentSet], bindlessSet)
                     : stack.longs(descriptorSets[currentSet]);
             VK10.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pipelineLayout, 0, boundSets, null);
+            if(nativeDescriptorLayout!=0)VK10.vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR,pipelineLayout,3,stack.longs(nativeSet),null);
             if (pushConstants != null && pushConstantSize > 0) {
                 VK10.vkCmdPushConstants(cmd, pipelineLayout, pushConstantStages, 0, pushConstants);
             }

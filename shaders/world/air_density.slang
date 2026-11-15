@@ -1,5 +1,6 @@
 // Deterministic optical depth of the far haze and a bounded-height low fog layer.
 module air_density;
+import air_noise;
 
 // Slang has no expm1 intrinsic. Avoid cancellation near a horizontal ray.
 public float airExpm1(float x) {
@@ -110,27 +111,37 @@ public float airPatchedBandOpticalDepth(float3 ro, float3 rd, float distance, fl
 public struct AirFogMedium {
     public float4 haze;
     public float4 layer;
+    public float4 patchLayer;
     public float4 wave0;
     public float4 wave1;
     public float4 wave2;
     public float patchAmount;
 };
 
+// Independent, world-anchored coarse shapes with warped/eroded detail. Smooth
+// haze and the static low layer keep their analytic profiles; only the puffs
+// use bounded quadrature. The three rows describe noise coordinates, not waves.
+public float airPuffDensity(float3 p, float4 layer, float4 row0, float4 row1, float4 row2) {
+    return fogPuffDensity(p, layer, row0, row1, row2);
+}
+
+public float airPuffOpticalDepth(float3 ro, float3 rd, float distance, float4 layer,
+                                 float4 row0, float4 row1, float4 row2) {
+    return fogPuffIntegral(ro, rd, distance, layer, row0, row1, row2);
+}
+
 public float airMediumOpticalDepth(float3 ro, float3 rd, float distance, AirFogMedium medium) {
-    if (medium.patchAmount <= 0.0) return airProfileOpticalDepth(ro, rd, distance, medium.haze, medium.layer);
-    return min(heightOpticalDepth(ro, rd, distance, medium.haze.x, medium.haze.y, medium.haze.z)
-            + airPatchedBandOpticalDepth(ro, rd, distance, medium.layer, medium.patchAmount,
-                    medium.wave0, medium.wave1, medium.wave2), 32.0);
+    float smooth = airProfileOpticalDepth(ro, rd, distance, medium.haze, medium.layer);
+    if (medium.patchAmount <= 0.0 || medium.patchLayer.x <= 0.0) return smooth;
+    float4 patches = medium.patchLayer;
+    patches.x *= medium.patchAmount;
+    return min(smooth + airPuffOpticalDepth(ro, rd, distance, patches, medium.wave0, medium.wave1, medium.wave2), 32.0);
 }
 
 public float airMediumDensity(float3 p, AirFogMedium medium) {
     float farDensity = medium.haze.x * exp(clamp(-medium.haze.y * (p.y - medium.haze.z), -12.0, 12.0));
     float layerDensity = medium.layer.x * exp(-medium.layer.y * abs(p.y - medium.layer.z));
-    if (medium.patchAmount > 0.0 && layerDensity > 0.0) {
-        float waves = 0.5*cos(dot(p,medium.wave0.xyz)+medium.wave0.w)
-                +0.3*cos(dot(p,medium.wave1.xyz)+medium.wave1.w)
-                +0.2*cos(dot(p,medium.wave2.xyz)+medium.wave2.w);
-        layerDensity *= max(1.0+medium.patchAmount*waves,0.0);
-    }
-    return farDensity+layerDensity;
+    float patches = medium.patchAmount > 0.0
+            ? medium.patchAmount * airPuffDensity(p, medium.patchLayer, medium.wave0, medium.wave1, medium.wave2) : 0.0;
+    return farDensity + layerDensity + patches;
 }

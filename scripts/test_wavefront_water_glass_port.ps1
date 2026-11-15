@@ -471,7 +471,7 @@ function Get-WaterEffectiveExtinctionCpu {
 
 # Direct absorption is calibrated independently from Water Fog. Higher transparency must increase
 # transmission, greater depth must decrease it, and the approved 5/10-block anchors are literal fixtures.
-$approvedWaterBase = @(0.170, 0.060, 0.032)
+$approvedWaterBase = @(0.225, 0.042, 0.016)
 $defaultTint = @(0.25, 0.46, 0.90)
 $waterAbsorptionBaseMatch = [regex]::Match(
     $mediumCode,
@@ -517,8 +517,8 @@ if (-not $waterAbsorptionBaseMatch.Success -or -not $waterBiomeAbsorptionMatch.S
     }
 
     $expectedTransparencyAnchors = @{
-        5 = @{ 0 = @(0.186, 0.335, 0.416); 1 = @(0.264, 0.475, 0.590); 2 = @(0.375, 0.674, 0.837) }
-        10 = @{ 0 = @(0.035, 0.112, 0.173); 1 = @(0.070, 0.226, 0.348); 2 = @(0.141, 0.454, 0.701) }
+        5 = @{ 0 = @(0.141, 0.366, 0.450); 1 = @(0.201, 0.520, 0.639); 2 = @(0.285, 0.737, 0.907) }
+        10 = @{ 0 = @(0.020, 0.134, 0.203); 1 = @(0.040, 0.270, 0.409); 2 = @(0.081, 0.544, 0.823) }
     }
     $waterTransparencyTransmission = @{}
     foreach ($distance in @(1, 5, 10, 20)) {
@@ -567,7 +567,7 @@ if (-not $waterAbsorptionBaseMatch.Success -or -not $waterBiomeAbsorptionMatch.S
     }
 }
 
-Require-Match -Text $mediumCode -Pattern 'public static const float3 WATER_ABSORPTION_BASE = float3\(0\.170, 0\.060, 0\.032\);' -Message 'Water absorption is not calibrated to the approved teal spectral baseline.'
+Require-Match -Text $mediumCode -Pattern 'public static const float3 WATER_ABSORPTION_BASE = float3\(0\.225, 0\.042, 0\.016\);' -Message 'Water absorption is not calibrated to the approved teal spectral baseline.'
 Require-Match -Text $mediumCode -Pattern 'public static const float WATER_BIOME_ABSORPTION = 0\.035;' -Message 'Biome colour is not constrained to the unchanged subtle absorption influence.'
 Require-Match -Text $mediumCode -Pattern '(?s)return WATER_ABSORPTION_BASE \+ WATER_BIOME_ABSORPTION\s*\* \(float3\(1\.0, 1\.0, 1\.0\) - clamp\(tint, 0\.0, 1\.0\)\);' -Message 'Water extinction does not combine the spectral baseline with the subtle biome term.'
 Require-Match -Text $medium -Pattern 'public float waterTyndallPhase\(float cosTheta\)' -Message 'Water has no directional phase response for the Tyndall effect.'
@@ -713,8 +713,8 @@ if ([regex]::Matches($passAParenthesizedPackedThroughputProbe, $passAContinuatio
         -or [regex]::Matches($passAParenthesizedPackedThroughputProbe, $passAPackedFieldMutationPattern).Count -ne 2) {
     $failures.Add('Pass A parenthesized packed-throughput probe bypassed both direct member guards.')
 }
-Require-Match -Text $waterScatterPaletteCode -Pattern 'float3 shallowEmerald = float3\(0\.10, 0\.58, 0\.55\);' -Message 'Water volume does not use the approved shallow teal palette endpoint.'
-Require-Match -Text $waterScatterPaletteCode -Pattern 'float3 deepCyan = float3\(0\.045, 0\.34, 0\.59\);' -Message 'Water volume does not use the approved deep cyan palette endpoint.'
+Require-Match -Text $waterScatterPaletteCode -Pattern 'float3 shallowEmerald = float3\(0\.045, 0\.60, 0\.46\);' -Message 'Water volume does not use the approved shallow teal palette endpoint.'
+Require-Match -Text $waterScatterPaletteCode -Pattern 'float3 deepCyan = float3\(0\.02, 0\.42, 0\.36\);' -Message 'Water volume does not use the approved deep cyan palette endpoint.'
 Require-Match -Text $waterScatterPaletteCode -Pattern 'return lerp\(shallowEmerald, deepCyan, depthMix\);' -Message 'Water volume does not interpolate the approved emerald/cyan palette endpoints.'
 Require-Match -Text $waterVolume -Pattern '(?s)float marchDistance = min\(segmentDistance, WATER_VOLUME_MAX_DISTANCE\);.*?float stepLength = marchDistance / float\(WATER_VOLUME_SLICE_COUNT\);.*?float3 stepTransmittance = exp\(-effectiveExtinction \* stepLength\);.*?for \(uint slice = 0u; slice < WATER_VOLUME_SLICE_COUNT; \+\+slice\)' -Message 'Water scattering is not integrated over eight bounded, equal view-ray slices.'
 Require-Match -Text $waterVolume -Pattern '(?s)uint jitterSeed = volumeSeed \^ worldPush\.frameIndex.*?pcg\(jitterSeed\).*?float sampleDistance = \(float\(slice\) \+ sliceJitter\) \* stepLength;' -Message 'Water volume slices are not decorrelated per path and frame, so moving silhouettes cannot converge cleanly.'

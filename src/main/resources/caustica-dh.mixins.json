@@ -1,0 +1,20 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.comfyfluffy.caustica.compat.dh.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "DhPostProcessGuardMixin",
+    "Dh330LegacyChunkMixin",
+    "DhLodMeshCaptureMixin",
+    "DhLodBuildScopeMixin",
+    "DhLodShadeCaptureMixin",
+    "DhSurfacePassMixin",
+    "DhSurfaceTerrainMixin",
+    "DhSurfaceUniformMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  },
+  "plugin": "dev.comfyfluffy.caustica.compat.dh.Dh330LegacyChunkPlugin"
+}

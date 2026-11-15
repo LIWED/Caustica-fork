@@ -1,0 +1,249 @@
+{
+  "capture": "F:\\mygit\\test\\Caustica_n\\Caustica-pom-relief-publish\\build\\dh-first-interface\\live\\capture-12479-8ba0fe96c957454bb836e8e7c58e9f47.json",
+  "hashes": {
+    "records": "61fb93b4a99fcea980ee083c5b9f9f0a40a19570a04466f24f9b9ed5fd381f02",
+    "params": "4550f64dae4dca2cbd3bed7387550f9dcc6803634038f45dfb24f57de54d0a9a"
+  },
+  "cases": [
+    {
+      "name": "recorded_lod_water_behind_native_building",
+      "sampleIndex": 80244,
+      "grid": [
+        372,
+        156
+      ],
+      "recordedSource": 5,
+      "firstDistanceHalf": 1240.0,
+      "halfStep": 1.0,
+      "approximateFirstWorld": [
+        1354.3594346687037,
+        64.00430549090825,
+        1843.594809182844
+      ],
+      "nativeWorld": [
+        2128.347258155032,
+        97.90802825396977,
+        1415.9998995148753
+      ],
+      "inputs": {
+        "rtDepth": 3.6499117413768545e-05,
+        "rtDistance": 1270.4251708984375,
+        "farDepth": 0.02146896906197071,
+        "farDistance": 355.1025085449219,
+        "sourceAlpha": 1.0,
+        "protectedSurface": 1.042140007019043
+      },
+      "originalVisible": false,
+      "expectedNativeAfterFirstInterfaceCorrection": true,
+      "expectationBasis": "Only LOD water can defer to a truly nearer native first surface. Near/hand protection stays; ordinary transmission target is not first depth.",
+      "inferredPlaneHypothesis": {
+        "normal": [
+          0,
+          1,
+          0
+        ],
+        "worldOffset": 64.0,
+        "basis": "First physical points across the observed connected strip cluster around world Y64 within half-distance quantization. The first normal was NOT captured. This is a derived horizontal-water-plane hypothesis, not a recorded normal.",
+        "nativeSignedHeight": 33.908028253969775,
+        "nativeSameCameraSideBeyond005": true,
+        "limitation": "This fixture cannot validate arbitrary first-surface normals or other water planes."
+      }
+    },
+    {
+      "name": "recorded_lod_water_behind_second_native_building",
+      "sampleIndex": 80709,
+      "grid": [
+        325,
+        157
+      ],
+      "recordedSource": 5,
+      "firstDistanceHalf": 1360.0,
+      "halfStep": 1.0,
+      "approximateFirstWorld": [
+        1340.8926377937037,
+        63.985705027041064,
+        2045.3426729523753
+      ],
+      "nativeWorld": [
+        2038.5798631355005,
+        93.7869707435938,
+        1535.9999910676097
+      ],
+      "inputs": {
+        "rtDepth": -4.936453933623852e-06,
+        "rtDistance": 802499.4375,
+        "farDepth": 0.014637208543717861,
+        "farDistance": 495.658935546875,
+        "sourceAlpha": 1.0,
+        "protectedSurface": 1.042154312133789
+      },
+      "originalVisible": false,
+      "expectedNativeAfterFirstInterfaceCorrection": true,
+      "expectationBasis": "Only LOD water can defer to a truly nearer native first surface. Near/hand protection stays; ordinary transmission target is not first depth.",
+      "inferredPlaneHypothesis": {
+        "normal": [
+          0,
+          1,
+          0
+        ],
+        "worldOffset": 64.0,
+        "basis": "First physical points across the observed connected strip cluster around world Y64 within half-distance quantization. The first normal was NOT captured. This is a derived horizontal-water-plane hypothesis, not a recorded normal.",
+        "nativeSignedHeight": 29.7869707435938,
+        "nativeSameCameraSideBeyond005": true,
+        "limitation": "This fixture cannot validate arbitrary first-surface normals or other water planes."
+      }
+    },
+    {
+      "name": "recorded_lod_water_in_front_of_native",
+      "sampleIndex": 84473,
+      "grid": [
+        505,
+        164
+      ],
+      "recordedSource": 5,
+      "firstDistanceHalf": 4080.0,
+      "halfStep": 2.0,
+      "approximateFirstWorld": [
+        -1552.7914442375463,
+        63.99037421649419,
+        2087.6410127961253
+      ],
+      "nativeWorld": [
+        -1814.1869520500463,
+        63.99698508685552,
+        2144.592611917219
+      ],
+      "inputs": {
+        "rtDepth": 1.0031388228526339e-05,
+        "rtDistance": 4088.057861328125,
+        "farDepth": 0.001306958612985909,
+        "farDistance": 4347.505859375,
+        "sourceAlpha": 0.7490196228027344,
+        "protectedSurface": 1.0423574447631836
+      },
+      "originalVisible": false,
+      "expectedNativeAfterFirstInterfaceCorrection": false,
+      "expectationBasis": "Only LOD water can defer to a truly nearer native first surface. Near/hand protection stays; ordinary transmission target is not first depth.",
+      "inferredPlaneHypothesis": {
+        "normal": [
+          0,
+          1,
+          0
+        ],
+        "worldOffset": 64.0,
+        "basis": "First physical points across the observed connected strip cluster around world Y64 within half-distance quantization. The first normal was NOT captured. This is a derived horizontal-water-plane hypothesis, not a recorded normal.",
+        "nativeSignedHeight": -0.003014913144482989,
+        "nativeSameCameraSideBeyond005": false,
+        "limitation": "This fixture cannot validate arbitrary first-surface normals or other water planes."
+      }
+    },
+    {
+      "name": "recorded_lod_water_coincident_native",
+      "sampleIndex": 60428,
+      "grid": [
+        12,
+        118
+      ],
+      "recordedSource": 5,
+      "firstDistanceHalf": 359.0,
+      "halfStep": 0.25,
+      "approximateFirstWorld": [
+        2390.971972052737,
+        64.01037848895513,
+        1596.7384249055003
+      ],
+      "nativeWorld": [
+        2391.1596551582056,
+        63.99966681903325,
+        1596.2555757844066
+      ],
+      "inputs": {
+        "rtDepth": 0.00015164821525104344,
+        "rtDistance": 389.1773376464844,
+        "farDepth": 0.024720173329114914,
+        "farDistance": 358.5020751953125,
+        "sourceAlpha": 1.0,
+        "protectedSurface": 1.041919231414795
+      },
+      "originalVisible": false,
+      "expectedNativeAfterFirstInterfaceCorrection": false,
+      "expectationBasis": "Only LOD water can defer to a truly nearer native first surface. Near/hand protection stays; ordinary transmission target is not first depth.",
+      "inferredPlaneHypothesis": {
+        "normal": [
+          0,
+          1,
+          0
+        ],
+        "worldOffset": 64.0,
+        "basis": "First physical points across the observed connected strip cluster around world Y64 within half-distance quantization. The first normal was NOT captured. This is a derived horizontal-water-plane hypothesis, not a recorded normal.",
+        "nativeSignedHeight": -0.0003331809667486141,
+        "nativeSameCameraSideBeyond005": false,
+        "limitation": "This fixture cannot validate arbitrary first-surface normals or other water planes."
+      }
+    },
+    {
+      "name": "recorded_near_opaque_protection_preserved",
+      "sampleIndex": 53898,
+      "grid": [
+        138,
+        105
+      ],
+      "recordedSource": 0,
+      "firstDistanceHalf": 207.625,
+      "halfStep": 0.125,
+      "approximateFirstWorld": [
+        2355.991301123782,
+        71.55340064471685,
+        1430.3219667756175
+      ],
+      "nativeWorld": [
+        2385.9999833747584,
+        85.99453795855962,
+        1362.8506914460277
+      ],
+      "inputs": {
+        "rtDepth": 0.0002507262397557497,
+        "rtDistance": 207.60316467285156,
+        "farDepth": 0.059386659413576126,
+        "farDistance": 132.38258361816406,
+        "sourceAlpha": 1.0,
+        "protectedSurface": 1.0027614831924438
+      },
+      "originalVisible": false,
+      "expectedNativeAfterFirstInterfaceCorrection": false,
+      "expectationBasis": "Only LOD water can defer to a truly nearer native first surface. Near/hand protection stays; ordinary transmission target is not first depth."
+    },
+    {
+      "name": "recorded_near_glass_protection_preserved",
+      "sampleIndex": 56477,
+      "grid": [
+        157,
+        110
+      ],
+      "recordedSource": 3,
+      "firstDistanceHalf": 202.0,
+      "halfStep": 0.125,
+      "approximateFirstWorld": [
+        2348.99661881177,
+        75.15815986102544,
+        1421.414145120344
+      ],
+      "nativeWorld": [
+        2373.5236802741724,
+        85.09850371783696,
+        1373.0001741730784
+      ],
+      "inputs": {
+        "rtDepth": 0.00012262057862244546,
+        "rtDistance": 409.0823974609375,
+        "farDepth": 0.05256248265504837,
+        "farDistance": 146.82501220703125,
+        "sourceAlpha": 1.0,
+        "protectedSurface": 1.026193618774414
+      },
+      "originalVisible": false,
+      "expectedNativeAfterFirstInterfaceCorrection": false,
+      "expectationBasis": "Only LOD water can defer to a truly nearer native first surface. Near/hand protection stays; ordinary transmission target is not first depth."
+    }
+  ]
+}

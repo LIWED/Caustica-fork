@@ -70,6 +70,7 @@ public final class RtDlssRr {
     public boolean isReady() {
         return initialized && !failed && !isNull(feature);
     }
+    public void requestHistoryReset() { resetHistory = true; }
 
     /**
      * Record a DLSS-RR evaluation: denoise + upscale the noisy path-traced color (at render res) using

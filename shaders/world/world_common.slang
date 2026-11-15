@@ -76,15 +76,22 @@ public struct WorldPush {
     public int4     lightGridDims;       // xyz dense grid dimensions, w reserved
     public uint     lightCount;       // packed Light records in pc.lightBufAddr
     public uint     risCandidates;    // RIS candidate count M per diffuse vertex (0 = emitter NEE off)
-    public float4   airLayer;         // low-layer peak extinction, inverse thickness, rebased centre Y, reserved
-    public float4   fogWave0;         // world-anchored wave vector, rebased phase
+    public float4   airLayer;         // static low-layer peak, inverse thickness, rebased centre Y, independent drifting-fog peak
+    public float4   fogWave0;         // noise coordinate row, rebased offset (512-cell period)
     public float4   fogWave1;
     public float4   fogWave2;
-    public float4   fogFeatures;      // patch amplitude 0..1, sunset red-halo strength 0..2, reserved
+    public float4   fogFeatures;      // patch amplitude 0..2, sunset red-halo strength 0..2, reserved
     public uint64_t fogExposureAddr;  // optional cold local-exposure field; 0 keeps the analytic outdoor path
     public float4   fogExposureOrigin;// rebased field origin, reserved
     public int4     fogExposureDims;  // voxel dimensions, reserved
     public float4   firstPersonBounds;// conservative viewmodel UV rectangle; x>z disables camera-only traversal
+    public uint64_t lodTableAddr;     // optional RT LOD geometry table, separate from entity ownership
+    public uint64_t lodCoverageAddr;  // exact published-near/empty section coverage for all-ray handoff
+    public float4 lodCoverageOrigin;  // section-grid minimum in current terrain-rebased blocks
+    public int4 lodCoverageDims;      // section counts xyz, bitset word count w
+    public uint64_t nativeSurfaceAddr;// same-frame unlit native camera surface; independent of LOD BLAS
+    public uint64_t lodShadowAddr;    // current DH column opacity atlas, zero when unavailable
+    public float4 lodShadowOrigin;   // atlas corner in terrain-rebased coordinates
 };
 
 // 32-byte hot area-light record. Radiance uses packed R11G11B10 and the grid-relative owner section
@@ -153,7 +160,7 @@ public struct Payload {
     public half3  f0;          // specular F0.
     public uint   flags;       // bits 0..7 metadata; 8..15 POM visibility; 16..23 local ripple rain exposure.
     public uint   roughMetal;  // packHalf2x16(roughness, metalness)
-    public uint   emissionSss; // packHalf2x16(emission, sss)
+    public uint   emissionSss; // packHalf2x16(emission, sss); NativeSurface variant uses the second lane for native light byte
     public uint   iorTransmission; // packHalf2x16(IOR, transmission factor)
     public uint   rayCone;     // packHalf2x16(width, spread)
 };
@@ -171,6 +178,10 @@ public static const uint PAYLOAD_FIRST_PERSON = 1u << 25u;
 #ifdef CAUSTICA_VOLUME_CLOUDS
 public static const uint PAYLOAD_CAMERA_CLOUD = 1u << 26u;
 #endif
+// Surface source survives hit shading until the primary guide captures ownership.
+public static const uint PAYLOAD_LOD = 1u << 27u;
+public static const uint PAYLOAD_NATIVE_SURFACE = 1u << 28u;
+public static const float WATER_INTERFACE_SHADOW_TINT = 0.5;
 public static const uint ENTITY_PRIM_FIRST_PERSON = 1u << 31u;
 public static const uint PAYLOAD_PARALLAX_SHADOW_SHIFT = 8u;
 public static const uint PAYLOAD_RAIN_EXPOSURE_SHIFT = 16u;

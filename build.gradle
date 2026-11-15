@@ -58,6 +58,10 @@ dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	// Optional bridge API only. The official DH mod is installed separately, never bundled.
+	def dhApiJar = providers.environmentVariable("CAUSTICA_DH_JAR")
+			.getOrElse(file(".toolchain/compat/DistantHorizons-3.3.0-26.2-fabric-neoforge.jar").absolutePath)
+	compileOnly files(dhApiJar)
 	testImplementation platform("org.junit:junit-bom:5.12.2")
 	testImplementation "org.junit.jupiter:junit-jupiter"
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher"

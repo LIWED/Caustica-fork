@@ -1,0 +1,38 @@
+{
+  "schema": "recorded-emission-eligibility-v1",
+  "capture": "capture-5018-eafdbbfb2f6d45dfa1b85e785244ca61.json",
+  "binarySha256": "c95f320d049932aa81e473582f88278c1d1901bf006b33fb8a3b72eea05f793f",
+  "events": [
+    {
+      "flags": 65328,
+      "bounce": 2,
+      "count": 1
+    },
+    {
+      "flags": 65456,
+      "bounce": 1,
+      "count": 2
+    },
+    {
+      "flags": 134283024,
+      "bounce": 1,
+      "count": 57
+    },
+    {
+      "flags": 134283024,
+      "bounce": 2,
+      "count": 15
+    },
+    {
+      "flags": 134283024,
+      "bounce": 3,
+      "count": 2
+    },
+    {
+      "flags": 402718480,
+      "bounce": 0,
+      "count": 1
+    }
+  ],
+  "scope": "Only recorded source flags and bounce indices; MIS eligibility had already passed. Duplicate events are grouped. No world positions or full TLAS fixture."
+}

@@ -2,6 +2,7 @@
 // Import first: everything below depends on pc, worldPush and payload.
 
 import world_common;
+import native_lighting_math;
 
 [[vk::push_constant]] public WorldPushConstants pc;
 
@@ -17,6 +18,7 @@ import world_common;
 [[vk::binding(6, 0)]] [format("rg16f")]   public RWTexture2D<float2> gMotion;     // screen-space motion (render px)
 [[vk::binding(7, 0)]] [format("rgba16f")] public RWTexture2D<float4> gSpecAlbedo; // exact-mirror reflected diffuse × reflectance; material reflectance otherwise
 [[vk::binding(8, 0)]] [format("rg16f")]   public RWTexture2D<float2> gSpecMotion; // reflection MVs for RR
+[[vk::binding(9, 0)]] [format("rgba32f")] public RWTexture2D<float4> gPrimaryProtection; // xyz=LOD water plane normal,w=plane offset; zero xyz/w=0 none,w=1 protected near/hand
 
 // Per-frame push data loaded once from the BDA buffer at the top of main() (same pattern as the GLSL
 // `worldPush` global). Layout constants generated from this module's SPIR-V — see world_common.WorldPush.
@@ -29,6 +31,8 @@ public static Payload payload = {};
 public struct VisibilityResult {
     public float3 transmittance;
     public float waterHitT;
+    public uint blockerId;
+    public float blockerDistance;
 };
 
 
@@ -49,7 +53,8 @@ public float payloadParallaxShadow() {
 public float payloadRoughness() { return unpackHalf2(payload.roughMetal).x; }
 public float payloadMetalness() { return unpackHalf2(payload.roughMetal).y; }
 public float payloadEmission() { return unpackHalf2(payload.emissionSss).x; }
-public float payloadSss() { return unpackHalf2(payload.emissionSss).y; }
+public float payloadSss() { return nativeAuthoredSss((payload.flags&PAYLOAD_NATIVE_SURFACE)!=0u,unpackHalf2(payload.emissionSss).y); }
+public uint payloadNativeLight() { return (payload.flags&PAYLOAD_NATIVE_SURFACE)!=0u?uint(round(unpackHalf2(payload.emissionSss).y)):0u; }
 public float payloadIor() { return unpackHalf2(payload.iorTransmission).x; }
 public float payloadTransmission() { return unpackHalf2(payload.iorTransmission).y; }
 

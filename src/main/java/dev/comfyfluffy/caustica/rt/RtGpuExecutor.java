@@ -20,7 +20,6 @@ import org.lwjgl.vulkan.VkSubmitInfo2;
 
 import java.nio.LongBuffer;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -55,7 +54,7 @@ public final class RtGpuExecutor {
     private final AtomicLong pendingPublishWaitValue = new AtomicLong();
     private final AtomicLong nextGraphicsValue = new AtomicLong();
     private final AtomicLong latestGraphicsUseValue = new AtomicLong();
-    private final ArrayList<DestroyJob> destroyJobs = new ArrayList<>();
+    private final RtRetirementQueue destroyJobs = new RtRetirementQueue();
     private final Object submissionLock = new Object();
     private long submittedBuildValue;
     private final Thread thread;
@@ -161,9 +160,7 @@ public final class RtGpuExecutor {
 
     private void enqueueDestroyAfterGraphicsValue(long lastUseValue, Runnable destroy) {
         checkExecutorFailure();
-        synchronized (destroyJobs) {
-            destroyJobs.add(new DestroyJob(lastUseValue, destroy));
-        }
+        destroyJobs.add(lastUseValue, destroy);
         jobs.offer(WAKE);
     }
 
@@ -173,28 +170,12 @@ public final class RtGpuExecutor {
     }
 
     public boolean hasPendingDestroys() {
-        synchronized (destroyJobs) {
-            return !destroyJobs.isEmpty();
-        }
+        return destroyJobs.hasPending();
     }
 
     /** Caller has made the device idle; all queued destruction is now unconditionally safe. */
     public void flushDestroysAfterDeviceIdle() {
-        Throwable failure = executorFailure;
-        synchronized (destroyJobs) {
-            for (DestroyJob job : destroyJobs) {
-                try {
-                    job.destroy.run();
-                } catch (Throwable t) {
-                    if (failure == null) {
-                        failure = t;
-                    } else {
-                        failure.addSuppressed(t);
-                    }
-                }
-            }
-            destroyJobs.clear();
-        }
+        Throwable failure = destroyJobs.destroyAll(executorFailure);
         if (failure != null) {
             throw new IllegalStateException("RT GPU executor failed", failure);
         }
@@ -370,16 +351,7 @@ public final class RtGpuExecutor {
             return;
         }
         long completed = queryTimeline(graphicsTimeline);
-        synchronized (destroyJobs) {
-            Iterator<DestroyJob> it = destroyJobs.iterator();
-            while (it.hasNext()) {
-                DestroyJob job = it.next();
-                if (job.lastUseValue <= completed) {
-                    it.remove();
-                    job.destroy.run();
-                }
-            }
-        }
+        destroyJobs.destroyCompleted(completed);
     }
 
     private void execute(List<Job> batch) {
@@ -561,6 +533,4 @@ public final class RtGpuExecutor {
                        BiConsumer<Build, Throwable> finished, Build build) {
     }
 
-    private record DestroyJob(long lastUseValue, Runnable destroy) {
-    }
 }

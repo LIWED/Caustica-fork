@@ -14,6 +14,9 @@
 import world_common;
 import math;
 import rain_streak;
+import lod;
+import lod_math;
+import lighting_probe_math;
 
 [[vk::push_constant]] WorldPushConstants pc;
 
@@ -27,7 +30,7 @@ static const float ENTITY_ALPHA_CUTOFF = 0.1; // entities: only discard near-ful
 // perfect transmitter either). Additive with the color-derived extinction below, not a floor/clamp — a
 // tinted pane still absorbs its own color on top of this.
 static const float TRANSLUCENT_NEUTRAL_EXTINCTION = 0.15;
-static const float WATER_SHADOW_TINT = 0.5;
+static const float WATER_SHADOW_TINT = WATER_INTERFACE_SHADOW_TINT;
 
 // Progressive 8x8 blue-noise-style alpha threshold pattern, with a golden-ratio temporal rotation. This keeps
 // translucent entity hits stochastic, but trades per-pixel white noise for a stable spatial distribution
@@ -59,6 +62,30 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     bool rainQuery = (payload.flags & PAYLOAD_RAIN_QUERY) != 0u;
     if (rainQuery && instanceKind != PARTICLE_BIT) {
         IgnoreHit();
+        return;
+    }
+    if(isLodInstance(InstanceID())){
+        WorldPush push=ConstPtr<WorldPush>(pc.worldPushAddr)[0];
+        LodPrimitive prim;
+        if(!lodLoad(push,InstanceID(),pid,prim)){IgnoreHit();return;}
+        float3 outward=lodFaceNormal(prim.surface&7u);
+        // DH's raster terrain is one-sided. Its open column/section skirts must
+        // not become visible surfaces from behind in ordinary radiance/guide rays.
+        // Water keeps both crossings; shadow traversal keeps its existing rule.
+        bool shadowRay = (RayFlags() & RAY_FLAG_SKIP_CLOSEST_HIT_SHADER) != 0u;
+        if(!shadowRay && lodMaterial(prim.surface)!=12u
+                && dot(outward,WorldRayDirection())>0.0){IgnoreHit();return;}
+        if(lodNearCovered(push,WorldRayOrigin()+WorldRayDirection()*RayTCurrent(),outward)){IgnoreHit();return;}
+        if(shadowRay && lodMaterial(prim.surface)==12u){
+            payload.albedo*=half3(lerp(float3(1.0),lodAlbedo(prim,bary),WATER_SHADOW_TINT));
+            payload.hitT=payload.hitT<0?RayTCurrent():min(payload.hitT,RayTCurrent());
+            IgnoreHit();
+            return;
+        }
+        if (shadowRay && payload.roughMetal == SHADOW_PROBE_UNTESTED) {
+            payload.roughMetal = InstanceID();
+            payload.emissionSss = asuint(RayTCurrent());
+        }
         return;
     }
     if (instanceKind != 0u) {

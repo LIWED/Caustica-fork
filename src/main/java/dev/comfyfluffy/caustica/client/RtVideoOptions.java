@@ -36,7 +36,7 @@ public final class RtVideoOptions {
     public static List<Section> runtimeSections() {
         return List.of(
             new Section("caustica.options.rt.group.render", new OptionInstance<?>[] {
-                spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), fgEnabled(),
+                spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), fgEnabled(), distantHorizons(), distantRayTracing(),
             }),
             new Section("caustica.options.rt.group.materials", new OptionInstance<?>[] {
                 parallax(), parallaxDepth(), sunSize(),
@@ -87,6 +87,13 @@ public final class RtVideoOptions {
             new OptionInstance.Enum<>(List.of("auto", "manual"), Codec.STRING),
             setting.get(),
             setting::set);
+    }
+
+    private static OptionInstance<Boolean> distantHorizons() {
+        return bool("caustica.options.rt.distantHorizons", CausticaConfig.Rt.Composite.DISTANT_HORIZONS);
+    }
+    private static OptionInstance<Boolean> distantRayTracing() {
+        return bool("caustica.options.rt.distantRayTracing", CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING);
     }
 
     private static OptionInstance<Integer> manualEv() {
@@ -371,7 +378,7 @@ public final class RtVideoOptions {
     }
 
     private static OptionInstance<Integer> airFogPatchStrength() {
-        return fogFactor("airFogPatchStrength", CausticaConfig.Rt.Composite.AIR_FOG_PATCH_STRENGTH, 100);
+        return fogFactor("airFogPatchStrength", CausticaConfig.Rt.Composite.AIR_FOG_PATCH_STRENGTH, 200);
     }
 
     private static OptionInstance<Integer> airFogPatchScale() {

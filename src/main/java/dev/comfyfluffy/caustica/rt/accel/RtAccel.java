@@ -561,15 +561,25 @@ public final class RtAccel {
                                                  long indexAddr, int indexCount, boolean opaque, String label) {
         VkDevice vk = ctx.vk();
         String debugLabel = labelOr(label, "entity BLAS");
+        RtBuffer backing = null;
+        RtBuffer scratch = null;
+        RtAccel accel = null;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkAccelerationStructureBuildSizesInfoKHR sizes = queryBlasSizes(vk, stack, vertexAddr, indexAddr,
                     vertexCount, indexCount, opaque, false);
-            RtBuffer backing = ctx.createBuffer(sizes.accelerationStructureSize(), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, false,
+            backing = ctx.createBuffer(sizes.accelerationStructureSize(), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, false,
                     debugLabel + " backing");
-            RtBuffer scratch = createScratchBuffer(ctx, sizes.buildScratchSize(), debugLabel + " build scratch");
-            RtAccel accel = createBlasOn(ctx, stack, backing, sizes.accelerationStructureSize(), false, debugLabel);
+            scratch = createScratchBuffer(ctx, sizes.buildScratchSize(), debugLabel + " build scratch");
+            accel = createBlasOn(ctx, stack, backing, sizes.accelerationStructureSize(), false, debugLabel);
             return new PreparedBlas(accel, scratch, backing, vertexAddr, indexAddr, vertexCount - 1,
                     indexCount / 3, opaque, debugLabel, false, false);
+        } catch (RuntimeException | Error failure) {
+            // The caller has no owner until PreparedBlas is returned. Destroy the handle before its
+            // storage, and retain the original allocation error if a cleanup operation also fails.
+            if (accel != null) try { accel.destroy(); } catch (RuntimeException | Error cleanup) { failure.addSuppressed(cleanup); }
+            if (scratch != null) try { scratch.destroy(); } catch (RuntimeException | Error cleanup) { failure.addSuppressed(cleanup); }
+            if (backing != null) try { backing.destroy(); } catch (RuntimeException | Error cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
         }
     }
 

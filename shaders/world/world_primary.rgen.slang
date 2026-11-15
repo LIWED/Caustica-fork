@@ -65,6 +65,7 @@ public PathSegment tracePrimary(PathSegment seg,
         traceCameraRadiance(ro, 0.0, rd, 10000.0,
                       showCelestial, rayConeWidth, rayConeSpread);
 #endif
+        if (bounce == 0) capturePrimaryLodSource(payload.flags);
         bool firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
         terminal.firstPerson = firstPerson;
 

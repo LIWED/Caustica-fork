@@ -533,6 +533,10 @@ public final class CausticaConfig {
         }
 
         public static final class Composite {
+            public static final BooleanSetting DISTANT_HORIZONS =
+                    bool("caustica.rt.distantHorizons", "composite.distant-horizons", true);
+            public static final BooleanSetting DISTANT_RAY_TRACING =
+                    bool("caustica.rt.distantRayTracing", "composite.distant-ray-tracing", false);
             public static final BooleanSetting DEPTH_OF_FIELD =
                     bool("caustica.rt.depthOfField", "composite.depth-of-field", false);
             public static final FloatSetting DEPTH_OF_FIELD_STRENGTH =
@@ -598,7 +602,7 @@ public final class CausticaConfig {
             public static final BooleanSetting AIR_FOG_PATCHES =
                     bool("caustica.rt.airFogPatches", "composite.air-fog-patches", true);
             public static final FloatSetting AIR_FOG_PATCH_STRENGTH =
-                    clampedFloat("caustica.rt.airFogPatchStrength", "composite.air-fog-patch-strength", 0.55f, 0.0f, 1.0f);
+                    clampedFloat("caustica.rt.airFogPatchStrength", "composite.air-fog-patch-strength", 0.55f, 0.0f, 2.0f);
             public static final IntSetting AIR_FOG_PATCH_SCALE =
                     clampedInt("caustica.rt.airFogPatchScale", "composite.air-fog-patch-scale", 48, 16, 128);
             public static final FloatSetting AIR_FOG_PATCH_SPEED =

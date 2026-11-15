@@ -59,8 +59,8 @@ public abstract class GameRendererMixin {
 			long swapchain = RtReflex.INSTANCE.appliedSwapchain();
 			if (swapchain != 0L
 					&& ((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device) {
-				RtReflex.INSTANCE.marker(device.vkDevice(), swapchain, RtReflex.MARKER_RENDERSUBMIT_START,
-						RtReflex.INSTANCE.currentSimFrameId());
+					RtReflex.INSTANCE.beginRenderFrame(device.vkDevice(), swapchain);
+					RtReflex.INSTANCE.marker(device.vkDevice(), swapchain, RtReflex.MARKER_RENDERSUBMIT_START);
 			}
 		}
 	}

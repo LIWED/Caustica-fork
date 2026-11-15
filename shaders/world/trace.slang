@@ -5,11 +5,17 @@
 
 import world_common;
 import world_core;
+import lighting_probe_math;
+import native_surface;
+import native_surface_math;
+import lod_surface_payload;
 import rain_streak;
 
 public static const uint CULL_SECONDARY = 0x01u;
 public static const uint CULL_PRIMARY = 0x02u;
 public static const uint CULL_FIRST_PERSON = 0x04u;
+public static const uint CULL_LOD = 0x08u;
+public uint worldTraceMask(uint mask){return (mask&3u)!=0u?mask|CULL_LOD:mask;}
 public static const uint TERRAIN_BUCKETS = 4u;
 public static const uint SBT_RADIANCE = 0u;
 public static const uint SBT_SHADOW = TERRAIN_BUCKETS;
@@ -64,7 +70,7 @@ public void traceRadiance(uint cullMask, float3 ro, float tmin, float3 rd, float
     payload = makeRadiancePayload(showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u,
             packHalf2(float2(rayConeWidth, rayConeSpread)));
 #endif
-    TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask,
+    TraceRay(topLevelAS, RAY_FLAG_NONE, worldTraceMask(cullMask),
             SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_RADIANCE,
             makeRay(ro, tmin, rd, tmax), payload);
 }
@@ -90,7 +96,7 @@ public float4 traceRainLayer(float3 ro, float3 rd, float backgroundDistance) {
 public void traceGuide(uint cullMask, float3 ro, float tmin, float3 rd, float tmax,
                 float rayConeWidth, float rayConeSpread) {
     payload = makeRadiancePayload(0u, packHalf2(float2(rayConeWidth, rayConeSpread)));
-    TraceRay(topLevelAS, RAY_FLAG_NONE, cullMask, SBT_RADIANCE, SBT_STRIDE_BUCKET,
+    TraceRay(topLevelAS, RAY_FLAG_NONE, worldTraceMask(cullMask), SBT_RADIANCE, SBT_STRIDE_BUCKET,
             MISS_GUIDE, makeRay(ro, tmin, rd, tmax), payload);
 }
 
@@ -111,15 +117,35 @@ public bool traceFirstPerson(float3 ro, float tmin, float3 rd, float tmax,
     return payload.hitT >= 0.0;
 }
 
+public bool traceCameraNativeOnly(float3 ro,float tmin,float3 rd,float tmax,float width,float spread){
+    if(traceFirstPerson(ro,tmin,rd,tmax,width,spread))return true;
+    NativeSurfaceHit hit;if(!nativeSurfaceCandidate(ro,rd,tmin,tmax,false,hit))return false;
+    traceGuide(CULL_PRIMARY,ro,tmin,rd,min(tmax,hit.distance+max(.05,hit.distance*1e-5)),width,spread);
+    applyNativeSurfaceHit(hit,rd);return true;
+}
+public bool traceNativeContinuationOnly(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread){
+    NativeSurfaceHit hit;if(!nativeSurfaceCandidate(ro,rd,tmin,tmax,true,hit))return false;
+    traceGuide(mask,ro,tmin,rd,min(tmax,hit.distance+max(.05,hit.distance*1e-5)),width,spread);
+    applyNativeSurfaceHit(hit,rd);return true;
+}
+public bool traceNativeWaterExitOnly(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread){
+    NativeSurfaceHit hit;if(!nativeWaterBoundaryCandidate(ro,rd,tmin,tmax,hit)||dot(hit.outward,rd)<=0.0)return false;
+    traceGuide(mask,ro,tmin,rd,min(tmax,hit.distance+max(.05,hit.distance*1e-5)),width,spread);
+    applyNativeSurfaceHit(hit,rd);return true;
+}
+public void traceCameraContinuationGuide(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread){
+    if(!traceNativeContinuationOnly(mask,ro,tmin,rd,tmax,width,spread))traceGuide(mask,ro,tmin,rd,tmax,width,spread);
+}
+
 public void traceCameraGuide(float3 ro, float tmin, float3 rd, float tmax,
                             float rayConeWidth, float rayConeSpread) {
-    if (!traceFirstPerson(ro, tmin, rd, tmax, rayConeWidth, rayConeSpread))
+    if (!traceCameraNativeOnly(ro, tmin, rd, tmax, rayConeWidth, rayConeSpread))
         traceGuide(CULL_PRIMARY, ro, tmin, rd, tmax, rayConeWidth, rayConeSpread);
 }
 
 public void traceCameraRadiance(float3 ro, float tmin, float3 rd, float tmax,
                                bool showCelestial, float rayConeWidth, float rayConeSpread) {
-    if (!traceFirstPerson(ro, tmin, rd, tmax, rayConeWidth, rayConeSpread))
+    if (!traceCameraNativeOnly(ro, tmin, rd, tmax, rayConeWidth, rayConeSpread))
         traceRadiance(CULL_PRIMARY, ro, tmin, rd, tmax, showCelestial, rayConeWidth, rayConeSpread);
 }
 
@@ -140,22 +166,43 @@ public Payload makeShadowPayload() {
     return shadowPayload;
 }
 
-public VisibilityResult visibility(float3 origin, float3 dir, float tmax) {
+public VisibilityResult visibility(float3 origin, float3 dir, float tmax,
+                                   bool waterReceiver = false, bool recordBlocker = false) {
     // Vulkan requires an identical payload structure for every stage reachable by this trace. The shadow
     // path uses only albedo as accumulated transmittance and hitT as the nearest-water crossing.
     Payload shadowPayload = makeShadowPayload();
+    if (recordBlocker) shadowPayload.roughMetal = SHADOW_PROBE_UNTESTED;
     // Shadow SBT records run any-hit only for cutout/translucent/water. Cutout alpha-tests; translucent
     // and water tint shadowPayload.albedo and pass through. Solid blocks terminate traversal. There is no
     // closest shader worth executing. The lightweight guide miss clears the flags sentinel so this path
     // needs only ordinary TraceRay and no invocation-reorder capability.
     TraceRay(topLevelAS,
             RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
-            CULL_SECONDARY, SBT_SHADOW, SBT_STRIDE_BUCKET, MISS_GUIDE,
+            worldTraceMask(CULL_SECONDARY), SBT_SHADOW, SBT_STRIDE_BUCKET, MISS_GUIDE,
             makeRay(origin, RAY_TMIN, dir, tmax), shadowPayload);
     VisibilityResult result;
     result.transmittance = shadowPayload.flags == 0u
             ? shadowPayload.albedo : float3(0.0, 0.0, 0.0);
     result.waterHitT = shadowPayload.hitT;
+    result.blockerId = SHADOW_PROBE_UNTESTED;
+    result.blockerDistance = -1.0;
+    if (recordBlocker) {
+        if (shadowPayload.flags == 0u) {
+            result.blockerId = 0u;
+        } else if (shadowPayload.roughMetal == SHADOW_PROBE_UNTESTED) {
+            result.blockerId = SHADOW_PROBE_UNTAGGED_BLOCKER;
+        } else {
+            result.blockerId = shadowPayload.roughMetal;
+            result.blockerDistance = asfloat(shadowPayload.emissionSss);
+        }
+    }
+    if(waterReceiver&&result.waterHitT<0.0&&max(result.transmittance.x,max(result.transmittance.y,result.transmittance.z))>0.0) {
+        NativeSurfaceHit boundary;
+        if(nativeWaterBoundaryCandidate(origin,dir,RAY_TMIN,tmax,boundary)&&dot(boundary.outward,dir)>0.0) {
+            result.waterHitT=boundary.distance;
+            result.transmittance*=lerp(float3(1),lodSurfaceAlbedo(boundary.albedo.rgb,12u),WATER_INTERFACE_SHADOW_TINT);
+        }
+    }
     return result;
 }
 

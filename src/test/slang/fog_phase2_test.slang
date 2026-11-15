@@ -5,6 +5,8 @@ import sunset_halo;
 RWStructuredBuffer<float4> results;
 StructuredBuffer<float4> cases;
 StructuredBuffer<uint> fieldWords;
+RWStructuredBuffer<float4> pointResults;
+StructuredBuffer<float4> pointQueries;
 static uint fieldReads;
 static uint fieldOutOfBounds;
 
@@ -22,9 +24,18 @@ AirFogMedium testMedium(uint i) {
     AirFogMedium m;
     m.haze=cases[i*7u+2u];
     m.layer=cases[i*7u+3u];
+    m.patchLayer=float4(m.layer.w,m.layer.y*4.0,m.layer.z,0.0);
     m.wave0=cases[i*7u+4u]; m.wave1=cases[i*7u+5u]; m.wave2=cases[i*7u+6u];
     m.patchAmount=cases[i*7u+1u].w;
     return m;
+}
+
+[shader("compute")]
+[numthreads(1,1,1)]
+void fogPointSamples(uint3 tid : SV_DispatchThreadID) {
+    uint j=tid.x, i=uint(pointQueries[j].x);
+    float3 p=cases[i*7u].xyz+cases[i*7u+1u].xyz*pointQueries[j].y;
+    pointResults[j]=float4(airMediumDensity(p,testMedium(i)),0,0,0);
 }
 
 [shader("compute")]
@@ -34,7 +45,9 @@ void fogPatchSamples(uint3 tid : SV_DispatchThreadID) {
     float4 ray=cases[i*7u], direction=cases[i*7u+1u];
     AirFogMedium m=testMedium(i);
     float a=airMediumOpticalDepth(ray.xyz,direction.xyz,ray.w,m);
-    float band=airPatchedBandOpticalDepth(ray.xyz,direction.xyz,ray.w,m.layer,m.patchAmount,m.wave0,m.wave1,m.wave2);
+    // The unused legacy cosine-modulation helper only defines nonnegative
+    // density for strength<=1. New independent puff paths above still test 2.
+    float band=airPatchedBandOpticalDepth(ray.xyz,direction.xyz,ray.w,m.layer,min(m.patchAmount,1.0),m.wave0,m.wave1,m.wave2);
     float reverse=airMediumOpticalDepth(ray.xyz+direction.xyz*ray.w,-direction.xyz,ray.w,m);
     float split=ray.w*.37;
     float parts=airMediumOpticalDepth(ray.xyz,direction.xyz,split,m)

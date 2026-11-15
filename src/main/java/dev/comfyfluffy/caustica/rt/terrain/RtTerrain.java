@@ -128,14 +128,19 @@ public final class RtTerrain {
         return CausticaConfig.Rt.Terrain.REBASE_DISTANCE_BLOCKS.value();
     }
 
+    private static final RtLodCoverage.Coverage EMPTY_LOD_COVERAGE = RtLodCoverage.build(new long[0]);
     private static final RtTerrain INSTANCE = new RtTerrain();
+
+    private long lodCoverageRevision;
+    private long cachedLodCoverageRevision = -1L;
+    private RtLodCoverage.Coverage cachedLodCoverage = EMPTY_LOD_COVERAGE;
 
     private final Long2ObjectOpenHashMap<SectionGeom> resident = new Long2ObjectOpenHashMap<>();
     // Persistent palette snapshots for tessellation regions (render-thread only); invalidated on dirty
     // sections, column unload/window-leave, and full clears.
     private final RtSectionSnapshots snapshots = new RtSectionSnapshots();
-    private LongOpenHashSet published = new LongOpenHashSet();
-    private final LongOpenHashSet empty = new LongOpenHashSet(); // loaded, in-window sections with no geometry
+    private final LongOpenHashSet published = new LodCoverageSet();
+    private final LongOpenHashSet empty = new LodCoverageSet(); // loaded, in-window sections with no geometry
     private final Object dirtyLock = new Object();
     private final LongOpenHashSet dirty = new LongOpenHashSet(); // edited sections to re-extract
     private final LongArrayList dirtyDrain = new LongArrayList();
@@ -228,6 +233,84 @@ public final class RtTerrain {
      */
     public List<RtAccel.Instance> staticInstances() {
         return table.instances;
+    }
+
+    /** Same authority as isSectionReady, including published empty sections. Render-thread only. */
+    public RtLodCoverage.Coverage lodCoverageSnapshot() {
+        if (!ready) return EMPTY_LOD_COVERAGE;
+        if (cachedLodCoverageRevision == lodCoverageRevision) return cachedLodCoverage;
+        LongArrayList keys = new LongArrayList(published.size() + empty.size());
+        for (LongIterator it = published.iterator(); it.hasNext(); ) {
+            long key = it.nextLong();
+            if (resident.containsKey(key)) keys.add(key);
+        }
+        keys.addAll(empty);
+        cachedLodCoverage = RtLodCoverage.build(keys.toLongArray());
+        cachedLodCoverageRevision = lodCoverageRevision;
+        return cachedLodCoverage;
+    }
+
+    private void invalidateLodCoverage() {
+        lodCoverageRevision++;
+    }
+
+    private void putCoverageResident(long key, SectionGeom geometry) {
+        resident.put(key, geometry);
+        // Replacements are publication events too, even if the ready-key union stays equal.
+        invalidateLodCoverage();
+    }
+
+    private SectionGeom removeCoverageResident(long key) {
+        SectionGeom previous = resident.remove(key);
+        if (previous != null) invalidateLodCoverage();
+        return previous;
+    }
+
+    private void clearCoverageResident() {
+        if (!resident.isEmpty()) {
+            resident.clear();
+            invalidateLodCoverage();
+        }
+    }
+
+    /** Mutations are rare; unchanged frames return above without scanning any section keys. */
+    private final class LodCoverageSet extends LongOpenHashSet {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public boolean add(long key) {
+            boolean changed = super.add(key);
+            if (changed) invalidateLodCoverage();
+            return changed;
+        }
+
+        @Override
+        public boolean remove(long key) {
+            boolean changed = super.remove(key);
+            if (changed) invalidateLodCoverage();
+            return changed;
+        }
+
+        @Override
+        public void clear() {
+            if (!isEmpty()) {
+                super.clear();
+                invalidateLodCoverage();
+            }
+        }
+
+        @Override
+        public LongIterator iterator() {
+            LongIterator iterator = super.iterator();
+            return new LongIterator() {
+                @Override public boolean hasNext() { return iterator.hasNext(); }
+                @Override public long nextLong() { return iterator.nextLong(); }
+                @Override public void remove() {
+                    iterator.remove();
+                    invalidateLodCoverage();
+                }
+            };
+        }
     }
 
     /** Section table device address: {@code {u64 primAddr, u64 uvAddr, u32 triBase[4]}} per section, indexed by gl_InstanceCustomIndexEXT. */
@@ -638,7 +721,7 @@ public final class RtTerrain {
             clearQueuedWork(key, true);
             invalidateInFlight(key);
             empty.remove(key);
-            SectionGeom g = resident.remove(key);
+            SectionGeom g = removeCoverageResident(key);
             if (g != null) {
                 removed.add(g);
             }
@@ -651,6 +734,7 @@ public final class RtTerrain {
             if (!desired.contains(e.getLongKey())) {
                 removed.add(e.getValue());
                 it.remove();
+                invalidateLodCoverage();
             }
         }
         removeKeysNotIn(empty, desired);
@@ -1330,7 +1414,7 @@ public final class RtTerrain {
                 if (built == null) {
                     // Legitimately empty (air or fully-enclosed). If this was an in-place re-extract whose new
                     // state is empty, evict the old geom and retire it in this publish pass.
-                    SectionGeom prev = resident.remove(task.key);
+                    SectionGeom prev = removeCoverageResident(task.key);
                     if (prev != null) {
                         removed.add(prev);
                     }
@@ -1488,6 +1572,8 @@ public final class RtTerrain {
             boolean removesPublishedLights = current == g && hasLights(g.lights);
             int removedLightSlot = removesPublishedLights ? g.slot : -1;
             table.removePublished(resident, published, g);
+            // RtSectionTable owns this paired resident/published mutation.
+            invalidateLodCoverage();
             lightsChanged |= removesPublishedLights;
             if (removedLightSlot >= 0) lightSections.remove(removedLightSlot);
         }
@@ -1518,7 +1604,7 @@ public final class RtTerrain {
                 g.slot = prev.slot;
                 g.instanceIndex = prev.instanceIndex;
                 table.slots.set(g.slot, g);
-                resident.put(ps.key(), g);
+                putCoverageResident(ps.key(), g);
                 table.write(g);
                 table.instanceList.set(g.instanceIndex, table.instanceFor(g, baseX, baseY, baseZ));
                 retire(ctx, lastGraphicsUse, List.of(prev));
@@ -1526,7 +1612,7 @@ public final class RtTerrain {
                 g.slot = table.allocateSlot();
                 g.instanceIndex = table.instanceList.size();
                 table.slots.set(g.slot, g);
-                resident.put(ps.key(), g);
+                putCoverageResident(ps.key(), g);
                 table.write(g);
                 table.instanceList.add(table.instanceFor(g, baseX, baseY, baseZ));
             }
@@ -1675,6 +1761,7 @@ public final class RtTerrain {
             return;
         }
 
+        invalidateLodCoverage(); // A new world/teardown generation also invalidates an already-empty grid.
         // Device teardown is the one path that must prove every worker and GPU callback has relinquished
         // its resources before the executor, allocator, and VkDevice disappear.
         terrainEpoch++;
@@ -1732,7 +1819,7 @@ public final class RtTerrain {
         for (SectionGeom g : resident.values()) {
             g.destroy();
         }
-        resident.clear();
+        clearCoverageResident();
         empty.clear();
         table.instances = null;
         published.clear();
@@ -1758,6 +1845,7 @@ public final class RtTerrain {
     private void clearAsync(RtContext ctx) {
         ctx.gpuExecutor().throwIfFailed();
         terrainEpoch++;
+        invalidateLodCoverage();
 
         // Token maps are render-thread ownership, so clearing them makes every old completion unpublishable
         // even in the narrow race where it observed the previous epoch immediately before this increment.
@@ -1771,7 +1859,7 @@ public final class RtTerrain {
         Set<SectionGeom> oldGeometry = Collections.newSetFromMap(new IdentityHashMap<>());
         oldGeometry.addAll(resident.values());
         oldGeometry.addAll(removed);
-        resident.clear();
+        clearCoverageResident();
         removed.clear();
 
         ArrayList<PreparedSection> oldPrepared = new ArrayList<>(prepared);

@@ -18,7 +18,8 @@
 		]
 	},
 	"mixins": [
-		"caustica.mixins.json"
+		"caustica.mixins.json",
+		"caustica-dh.mixins.json"
 	],
 	"depends": {
 		"fabricloader": ">=0.19.3",

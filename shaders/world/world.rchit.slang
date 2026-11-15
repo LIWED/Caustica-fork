@@ -10,6 +10,9 @@ import world_common;
 import math;
 import parallax;
 import rain_surface;
+import lod;
+import lod_math;
+import lod_surface_payload;
 
 [[vk::push_constant]] WorldPushConstants pc;
 
@@ -286,6 +289,16 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     float2 attribs = attr.barycentrics;
     uint rayCone = payload.rayCone;
 
+    if(isLodInstance(InstanceID())){
+        WorldPush push=ConstPtr<WorldPush>(pc.worldPushAddr)[0];
+        LodPrimitive prim;
+        if(!lodLoad(push,InstanceID(),PrimitiveIndex(),prim)){payload.hitT=-1.0;return;}
+        float3 bary=float3(1.0-attribs.x-attribs.y,attribs.x,attribs.y);
+        float3 albedo=lodAlbedo(prim,bary);
+        fillLodSurfacePayload(payload,albedo,lodFaceNormal(prim.surface&7u),WorldRayDirection(),RayTCurrent(),lodMaterial(prim.surface));
+        return;
+    }
+
     // Particle billboard: same geom-table/UV/bindless-atlas path as entities. Albedo is atlas texel *
     // per-particle colour; raygen treats material 2 as a primary-visible diffuse receiver with no
     // emission or specular response. Reached only by the primary ray (instance mask 0x02). Cutout: rahit.
@@ -340,7 +353,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // Dynamic entities: instances with this custom-index flag bit carry real captured ModelPart
     // geometry; the low bits index the entity geometry table, not the section table.
     if ((InstanceID() & ENTITY_BIT) != 0u) {
-        uint eidx = InstanceID() & ~ENTITY_BIT;
+        uint eidx = InstanceID() & IDX_MASK;
         EntityGeom g = ConstPtr<EntityGeom>(pc.entityTableAddr)[eidx];
         uint pid = PrimitiveIndex() + g.triBase[GeometryIndex()];
         Prim pr = ConstPtr<Prim>(g.primAddr)[pid];

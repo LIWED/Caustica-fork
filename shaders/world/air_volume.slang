@@ -1,5 +1,6 @@
 // Analytic exponential-height air attenuation plus a tightly bounded camera-ray shaft estimate.
-// Ambient fog is analytic on every eligible air segment. Expensive celestial visibility is reserved
+// Smooth ambient fog is analytic; drifting puffs use bounded deterministic quadrature.
+// Expensive celestial visibility is reserved
 // for the single Pass A camera segment, so neither SPP nor later bounces multiply its four rays.
 
 import world_common;
@@ -23,6 +24,10 @@ float airSceneOpticalDepth(float3 ro, float3 rd, float distance) {
     AirFogMedium medium;
     medium.haze = worldPush.airVolume;
     medium.layer = worldPush.airLayer;
+    // Reserved airLayer.w now carries an independent patch peak. Sharing the
+    // centre setting keeps placement predictable; the flowing layer is thinner.
+    medium.patchLayer = float4(worldPush.airLayer.w, worldPush.airLayer.y * 4.0,
+                                worldPush.airLayer.z, 0.0);
     medium.wave0 = worldPush.fogWave0;
     medium.wave1 = worldPush.fogWave1;
     medium.wave2 = worldPush.fogWave2;
@@ -67,7 +72,8 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     float densityScale = max(worldPush.cloudTuning.z, 0.0);
     float baseDensity = max(worldPush.airVolume.x, 0.0);
     float layerDensity = max(worldPush.airLayer.x, 0.0);
-    if (baseDensity + layerDensity <= 0.0) return result;
+    float patchDensity = max(worldPush.airLayer.w, 0.0) * max(worldPush.fogFeatures.x, 0.0);
+    if (baseDensity + layerDensity + patchDensity <= 0.0) return result;
     float3 fogColor = max(worldPush.weatherColor.xyz, 0.0);
     if (fogEnabled) {
         float opticalDepth = airSceneOpticalDepth(ro, rd, safeDistance);

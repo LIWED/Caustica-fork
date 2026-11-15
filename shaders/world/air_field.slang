@@ -10,6 +10,7 @@ float airMaskedSpan(float3 ro, float3 rd, float start, float end, float exposure
     if (end <= start || exposure <= 0.0) return 0.0;
     medium.haze.x *= exposure;
     medium.layer.x *= exposure;
+    medium.patchLayer.x *= exposure;
     return airMediumOpticalDepth(ro + rd * start, rd, end - start, medium);
 }
 

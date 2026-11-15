@@ -18,7 +18,8 @@ final class RtFirstPersonProjection {
         float focal = 1f / (float) Math.tan(Math.toRadians(hudFov) * .5);
         Matrix4f hud = new Matrix4f(baseProjection)
                 .m00(Math.copySign(focal / aspect, baseProjection.m00()))
-                .m11(Math.copySign(focal, baseProjection.m11()));
+                .m11(Math.copySign(focal, baseProjection.m11()))
+                .m22(worldProjection.m22()).m32(worldProjection.m32());
         Matrix4f result = new Matrix4f(view).invert()
                 .mul(new Matrix4f(worldProjection).invert()).mul(hud).mul(view);
         if (!result.isFinite() || Math.abs(result.m03()) > 1e-4f

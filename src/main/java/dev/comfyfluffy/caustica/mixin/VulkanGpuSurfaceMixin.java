@@ -198,11 +198,10 @@ public abstract class VulkanGpuSurfaceMixin {
 	}
 
 	/**
-	 * Reflex Phase 1b: PRESENT_START/END markers around the real frame's present, plus (when
-	 * {@code VK_KHR_present_id} is enabled) chaining a {@code VkPresentIdKHR} onto it so the marker's
-	 * {@code presentID} correlates with this exact present call. The FG-generated extra presents
-	 * ({@link RtFramePresenter}) are deliberately NOT marked/present-id'd — Reflex paces/measures the real
-	 * frame only. No-op passthrough unless Reflex has successfully applied sleep mode for this swapchain.
+	 * Marker IDs belong to the current application-rendered frame. The independent VkPresentIdKHR
+	 * sequence identifies this actual WSI present and must not be used for those markers.
+	 * Generated-frame presents retain their existing mechanism in RtFramePresenter; complete FG/OOB
+	 * attribution is a separate change. No-op passthrough until Reflex is applied to this swapchain.
 	 */
 	@Redirect(method = "present",
 			at = @At(value = "INVOKE",
@@ -218,8 +217,8 @@ public abstract class VulkanGpuSurfaceMixin {
 		// every actual vkQueuePresentKHR call, not just once per sleep()/runTick — otherwise a stale, already-
 		// used id gets resent and VUID-VkPresentIdKHR-presentIds-04999 fires.
 		long presentId = RtReflex.INSTANCE.advancePresentId();
-		RtReflex.INSTANCE.marker(vkDevice, this.swapchain, RtReflex.MARKER_RENDERSUBMIT_END, presentId);
-		RtReflex.INSTANCE.marker(vkDevice, this.swapchain, RtReflex.MARKER_PRESENT_START, presentId);
+		RtReflex.INSTANCE.marker(vkDevice, this.swapchain, RtReflex.MARKER_RENDERSUBMIT_END);
+		RtReflex.INSTANCE.marker(vkDevice, this.swapchain, RtReflex.MARKER_PRESENT_START);
 		int result;
 		if (RtDeviceBringup.presentIdEnabled()) {
 			try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -233,7 +232,7 @@ public abstract class VulkanGpuSurfaceMixin {
 		} else {
 			result = KHRSwapchain.vkQueuePresentKHR(queue, presentInfo);
 		}
-		RtReflex.INSTANCE.marker(vkDevice, this.swapchain, RtReflex.MARKER_PRESENT_END, presentId);
+		RtReflex.INSTANCE.marker(vkDevice, this.swapchain, RtReflex.MARKER_PRESENT_END);
 		return result;
 	}
 

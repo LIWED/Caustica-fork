@@ -26,8 +26,8 @@ public float3 waterScatterPalette(float3 transmittance) {
     float3 lostEnergy = clamp(1.0 - transmittance, 0.0, 1.0);
     float opticalAmount = dot(lostEnergy, float3(0.2126, 0.7152, 0.0722));
     float depthMix = smoothstep(0.05, 0.62, opticalAmount);
-    float3 shallowEmerald = float3(0.10, 0.58, 0.55);
-    float3 deepCyan = float3(0.045, 0.34, 0.59);
+    float3 shallowEmerald = float3(0.045, 0.60, 0.46);
+    float3 deepCyan = float3(0.02, 0.42, 0.36);
     return lerp(shallowEmerald, deepCyan, depthMix);
 }
 
@@ -76,7 +76,7 @@ public float3 integrateWaterSingleScatter(float3 rayOrigin, float3 rayDir, float
         float sliceJitter = (float(pcg(jitterSeed) & 0x00ffffffu) + 0.5) / 16777216.0;
         float sampleDistance = (float(slice) + sliceJitter) * stepLength;
         float3 samplePosition = rayOrigin + rayDir * sampleDistance;
-        VisibilityResult shadow = visibility(samplePosition, lightDir, 10000.0);
+        VisibilityResult shadow = visibility(samplePosition, lightDir, 10000.0,true);
         float3 lightPathTransmittance = shadow.waterHitT > 0.0
                 ? exp(-effectiveExtinction * (shadow.waterHitT * absorption))
                 : float3(1.0, 1.0, 1.0);

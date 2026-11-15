@@ -293,6 +293,7 @@ public final class RtContext {
             check(createResult, addressAlignment == 0L ? "vmaCreateBuffer" : "vmaCreateBufferWithAlignment");
             handle = pBuf.get(0);
             allocation = pAlloc.get(0);
+            RtMemoryTypeProbe.observe(this, allocation, info, size, bci.usage(), hostVisible, hostAccessFlags, aci.usage(), label);
             RtDebugLabels.nameBuffer(this, handle, label);
             VkBufferDeviceAddressInfo bdai = VkBufferDeviceAddressInfo.calloc(stack).sType$Default().buffer(handle);
             long address = VK12.vkGetBufferDeviceAddress(vk, bdai);

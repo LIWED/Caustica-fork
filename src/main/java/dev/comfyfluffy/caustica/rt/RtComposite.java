@@ -9,6 +9,10 @@ import com.mojang.blaze3d.vulkan.VulkanGpuTexture;
 import com.mojang.blaze3d.vulkan.VulkanGpuTextureView;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
+import dev.comfyfluffy.caustica.compat.dh.DistantHorizonsCompat;
+import dev.comfyfluffy.caustica.compat.dh.FarTerrainSource;
+import dev.comfyfluffy.caustica.compat.dh.DistantLodBridge;
+import dev.comfyfluffy.caustica.compat.dh.LodMeshSource;
 import dev.comfyfluffy.caustica.client.CausticaJitter;
 import dev.comfyfluffy.caustica.mixin.CommandEncoderAccessor;
 import dev.comfyfluffy.caustica.mixin.ClientLevelInvoker;
@@ -98,7 +102,7 @@ public final class RtComposite {
     // Real inline push constants (fast constant-bank reads), separate from the WorldPush BDA ring above.
     // Hot addresses/frameIndex and raygen's debugView avoid unnecessary global-memory dereferences;
     // WorldPushConstantsData is generated from the same Slang module and owns this second ABI as well.
-    private static final int GUIDE_COUNT = 6; // RR guide buffers bound at world-pipeline bindings 3..8
+    private static final int GUIDE_COUNT = 7; // six RR guides plus first-interface protection, bindings 3..9
     private static final long PATH_RECORD_BYTES = 48L;
     private static int debugView() {
         return CausticaConfig.Rt.Composite.DEBUG_VIEW.value();
@@ -194,6 +198,7 @@ public final class RtComposite {
     }
 
     private RtPipeline worldPipeline;
+    private final RtNativeSurface nativeSurface=new RtNativeSurface();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume cloudVolume =
             new dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory cloudHistory =
@@ -293,9 +298,16 @@ public final class RtComposite {
     private RtImage gMotion;
     private RtImage gSpecAlbedo;
     private RtImage gSpecMotion;
+    private RtImage gPrimaryProtection;
     // Display-res RT image the display mapper reads: DLSS-RR writes it (render -> display denoise+upscale), or a
     // linear blit of `output` fills it when RR is off/unavailable (the no-RR reference / fallback).
     private RtImage rrOutput;
+    private RtDistantTerrainPipeline distantTerrain;
+    private FarTerrainSource.Frame distantFrame;
+    private final RtLodScene lodScene=new RtLodScene();
+    private LodMeshSource.Frame lodMeshes=LodMeshSource.Frame.empty(0);
+    private boolean lodProjectionActive;
+    private float lodProjectionFar=10000f;
     private final RtExposure exposure = new RtExposure();
 
     // Trace + guide buffers run at render res; composite (display-mapping) runs at display res.
@@ -460,6 +472,13 @@ public final class RtComposite {
      * runs instead.
      */
     public void beginFrame() {
+        DistantHorizonsCompat.beginFrame();
+        distantFrame = null;
+        lodMeshes=LodMeshSource.Frame.empty(0);
+        if(Minecraft.getInstance().level==null||!enabled()||!CausticaConfig.Rt.Composite.DISTANT_HORIZONS.value()||!CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING.value()){
+            DistantLodBridge.setEnabled(false);
+            var context=RtContext.currentOrNull();if(context!=null)lodScene.deactivate(context);
+        }
         if (pendingGraphicsUse != null) {
             throw new IllegalStateException("Previous RT graphics use was never completed");
         }
@@ -550,7 +569,29 @@ public final class RtComposite {
                 return false;
             }
             refreshMaterialBindingsIfNeeded(ctx);
+            boolean distantEnabled = CausticaConfig.Rt.Composite.DISTANT_HORIZONS.value() && debugView() == 0;
+            boolean lodRequested=distantEnabled&&CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING.value();
+            DistantLodBridge.setEnabled(lodRequested);
+            distantFrame = distantEnabled ? DistantHorizonsCompat.capture(true) : null;
+            // Release the previous frame's optional raw-payload references before the provider
+            // admits another batch. Renderer decode leases travel with the demand separately.
+            lodMeshes=LodMeshSource.Frame.empty(0);
+            if(lodRequested)lodMeshes=DistantLodBridge.snapshot(lodScene.demand());
+            float projectionFar=RtLodProjection.retainFar(RtNativeSurface.farLimit(distantFrame),lodProjectionActive?lodProjectionFar:10000f);
+            boolean projectionExtended=lodRequested&&lodMeshes.epoch()!=0&&RtLodProjection.extend(frameProjection,projectionFar);
+            if(lodProjectionActive!=projectionExtended||(projectionExtended&&Float.compare(lodProjectionFar,projectionFar)!=0)){lodProjectionFar=projectionFar;mvHasPrev=false;fgReset=true;dofHistoryValid=false;RtDlssRr.INSTANCE.requestHistoryReset();lodProjectionActive=projectionExtended;}
+            if(lodRequested&&!projectionExtended){DistantLodBridge.setEnabled(false);lodMeshes=LodMeshSource.Frame.empty(0);}
             updateMotion();
+            if (distantFrame != null) {
+                ensureDistantProtection(ctx);
+                if (distantTerrain == null) distantTerrain = RtDistantTerrainPipeline.create(ctx);
+                distantTerrain.ensureResources(ctx, displayW, displayH);
+            } else if (!distantEnabled && distantTerrain != null) {
+                ctx.waitIdle();
+                distantTerrain.destroy();
+                distantTerrain = null;
+                DistantHorizonsCompat.release();
+            }
             recordFrame(ctx, active, nativeColor);
             if (!loggedActive) {
                 loggedActive = true;
@@ -558,6 +599,8 @@ public final class RtComposite {
             }
             return true;
         } catch (Throwable t) {
+            if(distantTerrain!=null)distantTerrain.abortProbe();
+            try{lodScene.abort(ctx);lodScene.deactivate(ctx);DistantLodBridge.setEnabled(false);}catch(Throwable cleanup){t.addSuppressed(cleanup);}
             ctx.gpuExecutor().throwIfFailed();
             failed = true;
             CausticaMod.LOGGER.error("RT composite failed; reverting to vanilla path", t);
@@ -601,7 +644,7 @@ public final class RtComposite {
                             RtDeviceBringup.worldRaygenShader()},
                     new String[]{"world.rmiss.spv", "world_guide.rmiss.spv"},
                     "world.rchit.spv", "world.rahit.spv",
-                    WorldPushConstantsData.BYTE_SIZE, true, GUIDE_COUNT, bindlessTextureCapacity, true, cloudVolume.ensureLayout(ctx));
+                    WorldPushConstantsData.BYTE_SIZE, true, GUIDE_COUNT, bindlessTextureCapacity, true, cloudVolume.ensureLayout(ctx), nativeSurface.ensureLayout(ctx));
             // Per-frame world data lives in this BDA ring; the pipeline pushes its address and hot fields.
             if (pushRing == null) {
                 pushRing = new PushSlot[PUSH_RING];
@@ -638,6 +681,8 @@ public final class RtComposite {
         ctx.waitIdle();
         worldPipeline.destroy();
         worldPipeline = null;
+        nativeSurface.destroy();
+        DistantHorizonsCompat.release();
         cloudVolume.destroy();
         cloudHistory.clear();
         bindlessTextureCapacity = 0;
@@ -738,9 +783,26 @@ public final class RtComposite {
         worldPipeline.setExtraStorageImage(3, gMotion.view);
         worldPipeline.setExtraStorageImage(4, gSpecAlbedo.view);
         worldPipeline.setExtraStorageImage(5, gSpecMotion.view);
+        worldPipeline.setExtraStorageImage(6, gPrimaryProtection.view);
+    }
+
+    private void ensureDistantProtection(RtContext ctx) {
+        if (gPrimaryProtection.width == renderW && gPrimaryProtection.height == renderH) return;
+        // Grow only after a live DH frame exists. With DH absent/off, the shader's
+        // uniform flag skips all mask writes and a one-pixel descriptor is sufficient.
+        ctx.waitIdle();
+        gPrimaryProtection.destroy();
+        gPrimaryProtection = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R32G32B32A32_SFLOAT,
+                "first interface protection " + renderW + "x" + renderH);
+        ctx.initializeStorageImages(gPrimaryProtection);
+        bindGuideImages();
     }
 
     private void destroyGuideImages() {
+        if (gPrimaryProtection != null) {
+            gPrimaryProtection.destroy();
+            gPrimaryProtection = null;
+        }
         if (gNormal != null) {
             gNormal.destroy();
             gNormal = null;
@@ -833,7 +895,7 @@ public final class RtComposite {
         long continuationBytes = Math.multiplyExact(
                 Math.multiplyExact(pixelRecords, 2L), PATH_RECORD_BYTES);
         continuationQueue = ctx.createBuffer(continuationBytes,
-                VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false,
+                VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT, false,
                 "path continuation queue " + renderW + "x" + renderH + "x2");
         displayImage = ctx.createStorageImageDeferred(width, height, VK10.VK_FORMAT_R8G8B8A8_UNORM, "RT display image " + width + "x" + height);
         // PQ-encoded ([0,1], ST.2084) HDR display image, written in parallel by display.comp when HDR mode is active.
@@ -849,10 +911,11 @@ public final class RtComposite {
         gMotion = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT, "guide motion " + renderW + "x" + renderH);
         gSpecAlbedo = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "guide specular albedo " + renderW + "x" + renderH);
         gSpecMotion = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT, "guide specular motion " + renderW + "x" + renderH);
+        gPrimaryProtection = ctx.createStorageImageDeferred(1, 1, VK10.VK_FORMAT_R32G32B32A32_SFLOAT, "inactive first interface descriptor");
         // Display-res RT image the display mapper reads. Always present (DLSS-RR target, or blit-upscale fallback).
         rrOutput = ctx.createStorageImageDeferred(width, height, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "DLSS-RR output " + width + "x" + height);
         ctx.initializeStorageImages(output, displayImage, hdrDisplayImage, gNormal, gAlbedo,
-                gDepth, gMotion, gSpecAlbedo, gSpecMotion, rrOutput, dofHistoryImage, dofHistoryOutImage);
+                gDepth, gMotion, gSpecAlbedo, gSpecMotion, gPrimaryProtection, rrOutput, dofHistoryImage, dofHistoryOutImage);
         exposure.ensureResources(ctx);
         VulkanDiagnostics.logRtMemory(ctx, "new allocated");
 
@@ -894,6 +957,11 @@ public final class RtComposite {
     }
 
     private void recordFrame(RtContext ctx, RtPipeline active, GpuTexture nativeColor) {
+        var gpuTimings=RtGpuFrameTimings.INSTANCE;
+        gpuTimings.ensureResources(ctx);gpuTimings.poll();
+        gpuTimings.frameSize(renderW,renderH,displayW,displayH,CausticaConfig.Rt.Hdr.enabled());
+        int[] gpuStageTokens=gpuTimings.beginDetailedFrame(frameCounter);boolean timingEnqueued=false;
+        try {
         long dstImage = vkImage(nativeColor);
         var encoder = (VulkanCommandEncoder) ((CommandEncoderAccessor) RenderSystem.getDevice().createCommandEncoder()).caustica$getBackend();
         RtGpuExecutor gpuExecutor = ctx.gpuExecutor();
@@ -902,6 +970,8 @@ public final class RtComposite {
         RtGpuExecutor.GraphicsUseWaiter graphicsUseWaiter = gpuExecutor.graphicsUseWaiter();
         pendingGraphicsUse = graphicsUse;
         RtEntities.FrameEntities frameEntities = null;
+        RtLodScene.Frame lodFrame = null;
+        RtNativeSurface.Frame nativeSurfaceFrame=null;
         VkCommandBuffer cmd = encoder.allocateAndBeginTransientCommandBuffer();
         RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_COMMAND_BUFFER, cmd.address(), "composite command buffer");
         int debugView = debugView();
@@ -937,6 +1007,8 @@ public final class RtComposite {
             // gate a Lambertian fallback BRDF that nothing ever turned off; the GGX path is unconditional
             // now, so that bit is unused rather than reassigned, to avoid a stale reader elsewhere.
             int flags = 0;
+            if (distantFrame != null) flags |= 1 << 13;
+            if(debugView==0&&distantTerrain!=null&&distantTerrain.prepareLightingProbe(distantFrame))flags|=RtNativeSurfaceProbe.LIGHTING_FLAG;
             var level = Minecraft.getInstance().level;
             if (level != null) {
                 cameraBlockPos.set(Mth.floor(camX), Mth.floor(camY), Mth.floor(camZ));
@@ -1003,7 +1075,15 @@ public final class RtComposite {
             // generations are reclaimed by graphics-timeline completion.
             // Entity BLASes are built inline below and merged into the per-frame TLAS. geomTableAddr
             // feeds the hit shader entity path (per-prim normal/tint) and motion vectors.
-            RtEntities.FrameEntities fe = RtEntities.INSTANCE.beginFrame(ctx, terrain.staticInstances(),
+            boolean completeCameraSurface=distantFrame!=null&&distantFrame.surface()!=null&&distantFrame.surface().completeGenerationMetadata();
+            boolean captureShadowSelection = (flags & RtNativeSurfaceProbe.LIGHTING_FLAG) != 0;
+            lodFrame = lodScene.prepare(ctx, cmd, terrain, lodMeshes, lodProjectionActive, camX, camZ,
+                    completeCameraSurface, captureShadowSelection);
+            java.util.List<RtAccel.Instance> baseInstances=terrain.staticInstances();
+            if(!lodFrame.instances().isEmpty()){
+                var combined=new java.util.ArrayList<RtAccel.Instance>(baseInstances.size()+lodFrame.instances().size());combined.addAll(baseInstances);combined.addAll(lodFrame.instances());baseInstances=combined;
+            }
+            RtEntities.FrameEntities fe = RtEntities.INSTANCE.beginFrame(ctx, baseInstances,
                     terrain.blockX, terrain.blockY, terrain.blockZ, camX, camY, camZ, frameProjection, frameViewRotation);
             frameEntities = fe;
             // Block-breaking overlay: resolves each destroy-stage RenderType's texture into the
@@ -1035,7 +1115,8 @@ public final class RtComposite {
             Float4 airVolume = new Float4(fog.baseDensity(), 0.004f, 64.0f - terrain.blockY, 512.0f);
             Float4 airLayer = new Float4(fog.layerDensity(),
                     1.0f / CausticaConfig.Rt.Composite.AIR_FOG_LAYER_THICKNESS.value(),
-                    CausticaConfig.Rt.Composite.AIR_FOG_LAYER_HEIGHT.value() - terrain.blockY, 0.0f);
+                    CausticaConfig.Rt.Composite.AIR_FOG_LAYER_HEIGHT.value() - terrain.blockY,
+                    RtFogNoise.patchPeak(fog.effectiveScale(), CausticaConfig.Rt.Composite.AIR_FOG_LAYER_THICKNESS.value()));
             float patchAmount = CausticaConfig.Rt.Composite.AIR_FOG_PATCHES.value()
                     ? CausticaConfig.Rt.Composite.AIR_FOG_PATCH_STRENGTH.value() : 0.0f;
             double fogSeconds = fogLevel == null ? 0.0 : ((double) fogLevel.getGameTime()
@@ -1077,7 +1158,8 @@ public final class RtComposite {
                 cloudHistory.clear();
                 cloudFrame = new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.Frame(true, 1.0f / 60.0f);
             }
-            new WorldPushData(
+            nativeSurfaceFrame=nativeSurface.prepare(cmd,lodFrame.nearCoverageReady()?distantFrame:null,renderW,renderH);
+            WorldPushData framePush = new WorldPushData(
                     frameInvViewProj,
                     new Float3((float) (camX - terrain.blockX), (float) (camY - terrain.blockY),
                             (float) (camZ - terrain.blockZ)),
@@ -1124,8 +1206,12 @@ public final class RtComposite {
                     new Float4(dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().x,
                             dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().y,
                             dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().z,
-                            dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().w)
-            ).write(push);
+                            dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().w),
+                    lodFrame.tableAddress(),lodFrame.coverageAddress(),lodFrame.coverageOrigin(),lodFrame.coverageDims(),nativeSurfaceFrame.address(),
+                    lodFrame.columnShadowAddress(), lodFrame.columnShadowOrigin()
+            );
+            framePush.write(push);
+            gpuTimings.frameContext(terrain.lightCount(),framePush.risCandidates(),framePush.spp(),framePush.maxBounces(),flags&0xf0);
             pushBuf.flush(0L, WORLD_PUSH_SIZE);
             long cloudSet = volumeClouds
                     ? cloudVolume.prepare(ctx, cmd, pushBuf.deviceAddress, (int) frameCounter, cloudFrame.reset()) : 0L;
@@ -1147,7 +1233,9 @@ public final class RtComposite {
             active.setTlas(frameTlas.accel.handle, graphicsUse, graphicsUseWaiter);
             currentTlasHandle = frameTlas.accel.handle;
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("frame.recordTlas")) {
+                gpuTimings.beginStage(cmd,gpuStageTokens,2);
                 RtAccel.recordTlasBuild(ctx, cmd, frameTlas);
+                gpuTimings.endStage(cmd,gpuStageTokens,2);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // TLAS build visible to the trace
 
@@ -1165,12 +1253,16 @@ public final class RtComposite {
                     (int) frameCounter, debugView).write(pushConstants);
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world primary trace");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.tracePrimary")) {
-                active.trace(cmd, renderW, renderH, pushConstants, 0, volumeClouds, cloudSet);
+                gpuTimings.beginStage(cmd,gpuStageTokens,3);
+                active.trace(cmd, renderW, renderH, pushConstants, 0, volumeClouds, cloudSet,nativeSurfaceFrame.descriptor());
+                gpuTimings.endStage(cmd,gpuStageTokens,3);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // continuation/guide writes visible to pass B
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world indirect trace");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.traceIndirect")) {
-                active.trace(cmd, renderW, renderH, pushConstants, 1, volumeClouds, cloudSet);
+                gpuTimings.beginStage(cmd,gpuStageTokens,4);
+                active.trace(cmd, renderW, renderH, pushConstants, 1, volumeClouds, cloudSet,nativeSurfaceFrame.descriptor());
+                gpuTimings.endStage(cmd,gpuStageTokens,4);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // RT writes visible to DLSS reads
             // DLSS-RR denoise + upscale. The RT pass wrote noisy color (render res) + guides;
@@ -1178,11 +1270,13 @@ public final class RtComposite {
             if (rrPath && RtDlssRr.INSTANCE.ensureFeature(cmd.address(), renderW, renderH, displayW, displayH)) {
                 try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "DLSS-RR evaluate");
                      RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.dlssRr")) {
+                    gpuTimings.beginStage(cmd,gpuStageTokens,5);
                     rrDone = RtDlssRr.INSTANCE.evaluate(cmd.address(), output, gDepth, gMotion, gAlbedo,
                             gSpecAlbedo, gNormal, gSpecMotion, rrOutput, renderW, renderH, displayW, displayH,
                             // Ray sampling at pixel+j moves the projected image by -j. NGX wants
                             // that image/projection displacement in render pixels (X right, Y down).
                             -jitterX, -jitterY, frameViewRotation, frameProjection);
+                    gpuTimings.endStage(cmd,gpuStageTokens,5);
                 }
             }
 
@@ -1198,6 +1292,15 @@ public final class RtComposite {
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // rrOutput visible to exposure histogram
 
+            RtImage displaySource = rrOutput;
+            if (distantFrame != null && distantTerrain != null) {
+                displaySource = distantTerrain.record(cmd, rrOutput, output, gAlbedo, gNormal, gDepth, gMotion, gPrimaryProtection,
+                        distantFrame, mvCurProjView, frameInvViewProj, mvPushMatrix,
+                        mvCamDeltaX, mvCamDeltaY, mvCamDeltaZ, jitterX, jitterY, graphicsUse, framePush,
+                        continuationQueue, lodFrame);
+                VulkanCommandEncoder.memoryBarrier(cmd, stack);
+            }
+
             // Auto-exposure meters rrOutput (the post-RR, denoised/converged image), not the raw
             // pre-RR trace: RR has no notion of exposure (DLSS-RR Integration Guide §3.7 — ignore
             // exposure/auto-exposure/sharpness entirely for RR), so this is purely our own metering
@@ -1207,17 +1310,20 @@ public final class RtComposite {
             // regardless of SPP, keeping exposure consistent.
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "exposure");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.exposure")) {
+                gpuTimings.beginStage(cmd,gpuStageTokens,6);
                 float maxAutoEv = CausticaConfig.Rt.Exposure.maxEv();
                 if (level != null && level.dimensionType().hasSkyLight()) {
                     maxAutoEv = RtNightLighting.exposureCeiling(CausticaConfig.Rt.Exposure.minEv(),
                             maxAutoEv, sky.sunDir().y());
                 }
-                exposure.record(ctx, cmd, stack, rrOutput, maxAutoEv);
+                exposure.record(ctx, cmd, stack, displaySource, maxAutoEv);
+                gpuTimings.endStage(cmd,gpuStageTokens,6);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // exposure image visible to the display mapper
 
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "map RT to display");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.displayMap")) {
+                gpuTimings.beginStage(cmd,gpuStageTokens,7);
                 float focusDistance = CausticaConfig.Rt.Composite.DEPTH_OF_FIELD_FOCUS_DISTANCE.value();
                 float focusViewZ = -focusDistance;
                 float focusClipW = frameProjection.m23() * focusViewZ + frameProjection.m33();
@@ -1231,7 +1337,7 @@ public final class RtComposite {
                 // same image, and the two swap after each dispatch.
                 RtImage historyRead = dofHistoryImage;
                 RtImage historyWrite = dofHistoryOutImage;
-                displayPipeline.setImages(displayImage.view, rrOutput.view, exposure.image().view,
+                displayPipeline.setImages(displayImage.view, displaySource.view, exposure.image().view,
                         hdrDisplayImage.view, gDepth.view, historyRead.view, historyWrite.view,
                         gMotion.view);
                 // Reprojection runs on the motion-vector image DLSS-RR itself consumes: those vectors
@@ -1253,14 +1359,17 @@ public final class RtComposite {
                 dofHistoryImage = historyWrite;
                 dofHistoryOutImage = historyRead;
                 dofHistoryValid = true;
+                gpuTimings.endStage(cmd,gpuStageTokens,7);
             }
             hdrWrittenThisFrame = CausticaConfig.Rt.Hdr.enabled();
             VulkanCommandEncoder.memoryBarrier(cmd, stack);
 
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "copy composite to main target");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.copyOutput")) {
+                gpuTimings.beginStage(cmd,gpuStageTokens,8);
                 VK10.vkCmdCopyImage(cmd, displayImage.image, VK10.VK_IMAGE_LAYOUT_GENERAL,
                         dstImage, VK10.VK_IMAGE_LAYOUT_GENERAL, copyRegion(stack, displayW, displayH));
+                gpuTimings.endStage(cmd,gpuStageTokens,8);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack);
         }
@@ -1268,10 +1377,15 @@ public final class RtComposite {
             throw new IllegalStateException("vkEndCommandBuffer(rt composite) failed");
         }
         encoder.execute(cmd); // deferred into the frame's submission — correct for per-frame work
+        gpuTimings.submitStages(gpuStageTokens,encoder::createFence);timingEnqueued=true;
+        if(distantTerrain!=null)distantTerrain.submittedProbe(graphicsUse);
+        lodScene.submitted(ctx,lodFrame,graphicsUse);
+        nativeSurface.submitted(nativeSurfaceFrame,graphicsUse);
         dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.submitted();
         // Do not attach a merely reserved token: failed recording may never signal it. Once execute succeeds,
         // every owner in this frame's manifest is protected through the final overlay consumer.
         RtEntities.INSTANCE.markGraphicsUse(frameEntities, graphicsUse);
+        }finally{if(!timingEnqueued)gpuTimings.cancelStages(gpuStageTokens);}
     }
 
     /**
@@ -1512,6 +1626,14 @@ public final class RtComposite {
     }
 
     public void destroy() {
+        RtGpuFrameTimings.INSTANCE.destroy();
+        DistantLodBridge.setEnabled(false);
+        lodScene.destroy();
+        distantFrame = null;
+        if (distantTerrain != null) {
+            distantTerrain.destroy();
+            distantTerrain = null;
+        }
         RtFogExposure.INSTANCE.clear();
         // Teardown runs after the device is idle (CLIENT_STOPPING waits), so the TLAS ring's slots are no
         // longer in flight and can be freed immediately.
@@ -1590,6 +1712,8 @@ public final class RtComposite {
             worldPipeline.destroy();
             worldPipeline = null;
         }
+        nativeSurface.destroy();
+        DistantHorizonsCompat.release();
         cloudVolume.destroy();
         cloudHistory.clear();
         bindlessTextureCapacity = 0;
