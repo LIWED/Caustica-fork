@@ -1,0 +1,91 @@
+{
+  "bad": 31333,
+  "good": 33965,
+  "moveBlocks": 77.6432187214313,
+  "anchorMoveXZ": 74.31352941811636,
+  "sameSun": true,
+  "rasterMatchedOpaqueFaces": 41394,
+  "matchedSourceCoordinatesP10P50P90": [
+    [
+      228.9999593667982,
+      63.543283977042734,
+      2654.031532281204
+    ],
+    [
+      236.77574233742374,
+      66.10220997409074,
+      2660.3053460038545
+    ],
+    [
+      242.99997507773548,
+      68.63162048312516,
+      2667.9998921602432
+    ]
+  ],
+  "matchedPlaneError": [
+    8.796872396032996e-06,
+    4.450924827636982e-05,
+    9.795179567362311e-05
+  ],
+  "matchedFaceGeometryFootprints": {
+    "neither": 0,
+    "badOnly": 0,
+    "goodOnly": 41394,
+    "both": 0
+  },
+  "matchedFacesByMaterialAndCoverage": {
+    "neither": {},
+    "badOnly": {},
+    "goodOnly": {
+      "5": 11164,
+      "13": 26143,
+      "0": 3909,
+      "2": 89,
+      "3": 89
+    },
+    "both": {}
+  },
+  "catalogueDetailChangeByFace": {
+    "0->0": 41394
+  },
+  "matchedGainsWithMeshIdentities": [
+    {
+      "matchedFaces": 41394,
+      "goodCaster": {
+        "instanceId": 12582944,
+        "token": "45314",
+        "variant": 3308,
+        "x": 192,
+        "y": -64,
+        "z": 2624,
+        "detail": 0,
+        "triangles": 58406
+      },
+      "badCatalogue": {
+        "token": "38846",
+        "x": 192,
+        "z": 2624,
+        "detail": 0,
+        "triangles": 58394,
+        "cameraVisible": true,
+        "ready": true
+      },
+      "goodCatalogue": {
+        "token": "45314",
+        "x": 192,
+        "z": 2624,
+        "detail": 0,
+        "triangles": 58406,
+        "cameraVisible": true,
+        "ready": true
+      },
+      "isTargetInBad": false,
+      "columnShiftBad": 0,
+      "columnShiftGood": 0
+    }
+  ],
+  "bothCasterFootprints": 38,
+  "casterFootprintsBad": 47,
+  "casterFootprintsGood": 55,
+  "scope": "Matches actual native face, material and reconstructed plane. Footprint membership describes available path-tracing geometry in XZ. It is not a readback of an individual reflection ray hit."
+}

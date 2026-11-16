@@ -76,6 +76,28 @@ final class RtLodCutTest {
         check(cut.plan(source, ready, 72, 32, true, false).nodes().equals(List.of(neighbor)), "reset retained the old world's footprint");
     }
 
+    @Test void nativeSecondaryBudgetIncludesTheVisibleShoreAndNearbyOffscreenCasters() {
+        var cut = new RtLodCut(12, 300_000);
+        var first = new RtLodCut.Node(1, 0, 0, 0, 95_000);
+        var second = new RtLodCut.Node(2, 64, 0, 0, 95_000);
+        var third = new RtLodCut.Node(3, 128, 0, 0, 95_000);
+        var shore = new RtLodCut.Node(4, 256, 0, 0, 59_000, true);
+        var beyond = new RtLodCut.Node(5, 4096, 0, 0, 95_000, true);
+        var source = List.of(first, second, third, shore, beyond);
+        var initial = cut.plan(source, tokens(source), 16, 32, true, false);
+
+        check(tokens(initial.nodes()).equals(Set.of(1L, 2L, 4L)),
+                "visible shore lost its full geometry under the secondary triangle budget");
+        currentOnly(initial, source);
+        budget(initial, 12, 300_000);
+        check(cut.commit(initial), "initial mixed coverage accepted");
+
+        var moved = cut.plan(source, tokens(source), 24, 32, true, false);
+        check(tokens(moved.nodes()).equals(tokens(initial.nodes())),
+                "small camera motion changed published reflection and shadow geometry");
+        budget(moved, 12, 300_000);
+    }
+
     @Test void emptyNativeSourceDropsPublishedParentsAndClearsTargets() {
         var cut=withParent();var plan=cut.plan(List.of(),Set.of(1L),0,0);
         check(plan.target().isEmpty()&&plan.nodes().isEmpty(),"empty native source retained stale shell");

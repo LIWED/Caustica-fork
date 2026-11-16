@@ -7,6 +7,7 @@ final class RtLodCut {
     // Half the smallest DH section width, in blocks of camera-to-footprint distance.
     private static final double SHADOW_RETENTION_DISTANCE = 32.0;
     private static final double SHADOW_ANCHOR_RADIUS_SQUARED = 16.0 * 16.0;
+    private static final int VISIBLE_SECONDARY_BUDGET_DIVISOR = 3;
 
     private record Footprint(int x, int z, int detail) {}
     private record ShadowAnchor(double x, double z, Set<Footprint> targets) {
@@ -74,7 +75,7 @@ final class RtLodCut {
     Plan plan(List<Node> source, Set<Long> ready, double cameraX, double cameraZ, boolean allowFallback) {
         return plan(source,ready,cameraX,cameraZ,allowFallback,true);
     }
-    /** Complete native camera surfaces leave this field responsible for view-independent secondary rays. */
+    /** Complete native camera surfaces leave this cut responsible for secondary rays. */
     Plan plan(List<Node> source,Set<Long> ready,double cameraX,double cameraZ,boolean allowFallback,boolean visiblePriority){
         // Keep both the distance origin and the accepted preference set steady while the camera
         // moves locally. Current leaf generations and their exact readiness still decide coverage.
@@ -100,12 +101,14 @@ final class RtLodCut {
         var target = new ArrayList<Node>();
         var selectedTokens = new HashSet<Long>();
         long triangles = 0;
-        for (Node candidate : candidates) {
-            if (target.size() >= maxNodes) break;
-            if (triangles + candidate.triangles > maxTriangles || selectedTokens.contains(candidate.token())) continue;
-            if (target.stream().anyMatch(candidate::overlaps)) continue;
-            target.add(candidate); selectedTokens.add(candidate.token()); triangles += candidate.triangles;
+        if (!visiblePriority) {
+            // Keep a bounded share for geometry seen by secondary rays from native camera surfaces.
+            // The rest of the cut still admits casters in every direction by world distance.
+            triangles = addTargets(candidates, target, selectedTokens, triangles,
+                    maxNodes / VISIBLE_SECONDARY_BUDGET_DIVISOR,
+                    maxTriangles / VISIBLE_SECONDARY_BUDGET_DIVISOR, true);
         }
+        addTargets(candidates, target, selectedTokens, triangles, maxNodes, maxTriangles, false);
         // Readiness controls publication only. Current leaves remain decode/build targets independently;
         // absent native leaves and native near-terrain holes fall back to the original DH rendering.
         var next = new ArrayList<Node>();
@@ -127,6 +130,20 @@ final class RtLodCut {
         cachedShadowTargets = retained;
         cachedCameraX = selectionX; cachedCameraZ = selectionZ; cachedAllowFallback = allowFallback;cachedVisiblePriority=visiblePriority; cachedPlan = result;
         return latestPlan=result;
+    }
+
+    private static long addTargets(List<Node> candidates, List<Node> target, Set<Long> selectedTokens,
+            long triangles, int nodeLimit, int triangleLimit, boolean visibleOnly) {
+        for (Node candidate : candidates) {
+            if (target.size() >= nodeLimit) break;
+            if (visibleOnly && (!candidate.cameraVisible() || candidate.triangles() == 0)) continue;
+            if (triangles + candidate.triangles() > triangleLimit || selectedTokens.contains(candidate.token())) continue;
+            if (target.stream().anyMatch(candidate::overlaps)) continue;
+            target.add(candidate);
+            selectedTokens.add(candidate.token());
+            triangles += candidate.triangles();
+        }
+        return triangles;
     }
 
     /** Called only after the exact TLAS graphics submission has been accepted. */
