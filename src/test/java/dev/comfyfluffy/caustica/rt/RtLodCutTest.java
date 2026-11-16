@@ -241,6 +241,32 @@ final class RtLodCutTest {
             new RtLodCut.Node(10,0,0,1,100_000),new RtLodCut.Node(11,128,0,1,100_000),
             new RtLodCut.Node(12,0,128,1,100_000),new RtLodCut.Node(13,128,128,1,100_000));}
     private static Set<Long> tokens(List<RtLodCut.Node> nodes){var out=new HashSet<Long>();for(var n:nodes)out.add(n.token());return out;}
+    @Test void smallMotionKeepsTheAcceptedShadowSearchAnchorDuringLeafReplacement() {
+        var cut = new RtLodCut(1, 50);
+        var previous = new RtLodCut.Node(1, 0, 0, 2, 50);
+        var left = new RtLodCut.Node(10, 64, 0, 0, 50);
+        var right = new RtLodCut.Node(11, 128, 0, 0, 50);
+        var source = List.of(left, right);
+        var ready = Set.of(10L, 11L);
+        check(cut.commit(cut.plan(List.of(previous), Set.of(1L), 126, 32, true, false)), "initial shadow anchor");
+
+        var tentative = cut.plan(source, ready, 155, 32, true, false);
+        check(tentative.nodes().equals(List.of(right)), "new camera outside the small-motion region");
+        var nearby = cut.plan(source, ready, 132, 32, true, false);
+        check(nearby.nodes().equals(List.of(left)), "unaccepted plan or small motion moved the shadow selection anchor");
+        check(!cut.commit(tentative), "superseded plan changed the anchor");
+        check(cut.commit(nearby), "nearby shadow plan accepted");
+
+        var missingLeft = cut.plan(List.of(right), Set.of(11L), 132, 32, true, false);
+        check(missingLeft.nodes().equals(List.of(right)), "anchor kept a leaf outside the current catalogue");
+        check(cut.commit(missingLeft), "temporary native catalogue accepted");
+        var restored = cut.plan(source, ready, 132, 32, true, false);
+        check(restored.nodes().equals(List.of(left)), "temporary native catalogue changed the anchored preference");
+
+        check(cut.commit(cut.plan(source, ready, 180, 32, true, false)), "large movement refreshes shadow anchor");
+        check(cut.published().equals(List.of(right)), "large movement must refresh the caster cut");
+    }
+
     private static void currentOnly(RtLodCut.Plan plan,List<RtLodCut.Node> source){
         check(source.containsAll(plan.target())&&source.containsAll(plan.nodes()),"publication contains native-inactive leaf");
         budget(plan,2048,LIMIT);disjoint(plan.target());disjoint(plan.nodes());

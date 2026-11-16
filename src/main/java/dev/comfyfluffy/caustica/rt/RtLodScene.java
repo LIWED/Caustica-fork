@@ -283,6 +283,8 @@ public final class RtLodScene {
         selection.add("rebase", rebase);
         selection.addProperty("cameraX", cameraX);
         selection.addProperty("cameraZ", cameraZ);
+        selection.addProperty("selectionCameraX", frame.plan.selectionX());
+        selection.addProperty("selectionCameraZ", frame.plan.selectionZ());
         selection.addProperty("epoch", frame.plan.epoch());
         selection.addProperty("revision", frame.plan.revision());
         selection.addProperty("maxNodes", MAX_NODES);

@@ -6,8 +6,16 @@ import java.util.*;
 final class RtLodCut {
     // Half the smallest DH section width, in blocks of camera-to-footprint distance.
     private static final double SHADOW_RETENTION_DISTANCE = 32.0;
+    private static final double SHADOW_ANCHOR_RADIUS_SQUARED = 16.0 * 16.0;
 
     private record Footprint(int x, int z, int detail) {}
+    private record ShadowAnchor(double x, double z, Set<Footprint> targets) {
+        boolean contains(double cameraX, double cameraZ) {
+            double dx = cameraX - x;
+            double dz = cameraZ - z;
+            return dx * dx + dz * dz < SHADOW_ANCHOR_RADIUS_SQUARED;
+        }
+    }
 
     record Node(long token, int x, int z, int detail, int triangles, boolean cameraVisible) {
         Node(long token,int x,int z,int detail,int triangles) { this(token,x,z,detail,triangles,false); }
@@ -32,7 +40,8 @@ final class RtLodCut {
         }
     }
 
-    record Plan(long epoch, long revision, List<Node> target, List<Node> nodes, boolean retainShadowTargets) {
+    record Plan(long epoch, long revision, List<Node> target, List<Node> nodes, boolean retainShadowTargets,
+                double selectionX, double selectionZ) {
         Plan { target = List.copyOf(target); nodes = List.copyOf(nodes); }
     }
     private final int maxNodes, maxTriangles;
@@ -40,6 +49,7 @@ final class RtLodCut {
     private List<Node> published = List.of();
     private List<Node> retainedTarget = List.of();
     private Set<Footprint> shadowTargets = Set.of(), cachedShadowTargets = Set.of();
+    private ShadowAnchor shadowAnchor;
     private Plan cachedPlan, latestPlan;
     private List<Node> cachedSource = List.of(), cachedPublished = List.of();
     private Set<Long> cachedReady = Set.of();
@@ -51,6 +61,7 @@ final class RtLodCut {
         this.epoch = epoch; revision++; published = List.of(); cachedPlan = null; latestPlan = null;
         cachedSource = List.of(); cachedPublished = List.of(); cachedReady = Set.of();
         retainedTarget = List.of(); shadowTargets = Set.of(); cachedShadowTargets = Set.of();
+        shadowAnchor = null;
     }
     List<Node> published() { return published; }
     Set<Long> publishedTokens() { return tokens(published); }
@@ -65,17 +76,22 @@ final class RtLodCut {
     }
     /** Complete native camera surfaces leave this field responsible for view-independent secondary rays. */
     Plan plan(List<Node> source,Set<Long> ready,double cameraX,double cameraZ,boolean allowFallback,boolean visiblePriority){
-        Set<Footprint> retained = visiblePriority ? Set.of() : shadowTargets;
+        // Keep both the distance origin and the accepted preference set steady while the camera
+        // moves locally. Current leaf generations and their exact readiness still decide coverage.
+        boolean held = !visiblePriority && shadowAnchor != null && shadowAnchor.contains(cameraX, cameraZ);
+        double selectionX = held ? shadowAnchor.x : cameraX;
+        double selectionZ = held ? shadowAnchor.z : cameraZ;
+        Set<Footprint> retained = visiblePriority ? Set.of() : held ? shadowAnchor.targets : shadowTargets;
         if (cachedPlan != null && cachedPlan.epoch == epoch && cachedPublished.equals(published)
-                && Double.compare(cachedCameraX, cameraX) == 0 && Double.compare(cachedCameraZ, cameraZ) == 0
+                && Double.compare(cachedCameraX, selectionX) == 0 && Double.compare(cachedCameraZ, selectionZ) == 0
                 && cachedShadowTargets.equals(retained)
                 && cachedAllowFallback == allowFallback && cachedVisiblePriority==visiblePriority && cachedSource.equals(source) && cachedReady.equals(ready)) {
-            return latestPlan=new Plan(epoch, revision, cachedPlan.target, cachedPlan.nodes, !visiblePriority);
+            return latestPlan=new Plan(epoch, revision, cachedPlan.target, cachedPlan.nodes, !visiblePriority, selectionX, selectionZ);
         }
         var candidates = new ArrayList<>(source);
         candidates.sort(Comparator.comparingInt((Node n) -> visiblePriority&&n.cameraVisible() ? 0 : 1)
                 .thenComparingDouble(n -> {
-                    double distanceSquared = n.distance(cameraX, cameraZ);
+                    double distanceSquared = n.distance(selectionX, selectionZ);
                     if (retained.isEmpty()) return distanceSquared;
                     double distance = Math.sqrt(distanceSquared);
                     return retained.contains(n.footprint()) ? distance - SHADOW_RETENTION_DISTANCE : distance;
@@ -106,10 +122,10 @@ final class RtLodCut {
             if (target.stream().anyMatch(candidate::overlaps) || next.stream().anyMatch(candidate::overlaps)) continue;
             next.add(candidate);publishedTokens.add(candidate.token());publishedTriangles+=candidate.triangles;
         }
-        Plan result = new Plan(epoch, revision, target, next, !visiblePriority);
+        Plan result = new Plan(epoch, revision, target, next, !visiblePriority, selectionX, selectionZ);
         cachedSource = List.copyOf(source); cachedReady = Set.copyOf(ready); cachedPublished = published;
         cachedShadowTargets = retained;
-        cachedCameraX = cameraX; cachedCameraZ = cameraZ; cachedAllowFallback = allowFallback;cachedVisiblePriority=visiblePriority; cachedPlan = result;
+        cachedCameraX = selectionX; cachedCameraZ = selectionZ; cachedAllowFallback = allowFallback;cachedVisiblePriority=visiblePriority; cachedPlan = result;
         return latestPlan=result;
     }
 
@@ -127,6 +143,10 @@ final class RtLodCut {
                 if (node.triangles() > 0) footprints.add(node.footprint());
             }
             shadowTargets = Set.copyOf(footprints);
+        }
+        if (!plan.retainShadowTargets) shadowAnchor = null;
+        else if (shadowAnchor == null || shadowAnchor.x != plan.selectionX || shadowAnchor.z != plan.selectionZ) {
+            shadowAnchor = new ShadowAnchor(plan.selectionX, plan.selectionZ, shadowTargets);
         }
         revision++; latestPlan=null;
         return true;

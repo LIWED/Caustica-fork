@@ -45,10 +45,17 @@ public final class LodShadowVolume {
                     }
                 }
                 int offset = (x * width + z) * INTERVALS;
+                int highest = 0;
                 for (int low = common.nextSetBit(0); low >= 0;) {
                     int high = common.nextClearBit(low);
+                    highest = (high << 16) | low;
                     retain(intervals, offset, low, high);
                     low = common.nextSetBit(high);
+                }
+                // Keep the longest ground span and the exposed top. A short crown otherwise
+                // loses both slots to underground layers with no role in the canopy shadow.
+                if (highest != 0 && intervals[offset] != highest && intervals[offset + 1] != highest) {
+                    intervals[offset + 1] = highest;
                 }
                 for (int i = 0; i < INTERVALS; i++) {
                     int span = intervals[offset + i];

@@ -10,6 +10,19 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class RtLodShadowGridTest {
+    @Test void crownSurvivesTwoLongerOpaqueGroundIntervals() {
+        var volume = LodShadowVolume.sample(1, (x,z,bits) -> {
+            if (x == 0 && z == 0) {
+                bits.set(2, 30);
+                bits.set(34, 49);
+                bits.set(70, 73);
+            }
+        });
+        assertEquals(73, volume.top(), "A short crown above the soil must shadow its surroundings");
+        assertEquals((30 << 16) | 2, volume.word(0));
+        assertEquals((73 << 16) | 70, volume.word(1));
+    }
+
     @Test void pagesPreserveTheCurrentLeafCoordinatesAndDisjointOpaqueSpans() {
         var first = new ShadowLeaf(new Leaf(1, -128, -64, -64, 0, 64, false),
                 LodShadowVolume.sample(1, (x, z, bits) -> {
