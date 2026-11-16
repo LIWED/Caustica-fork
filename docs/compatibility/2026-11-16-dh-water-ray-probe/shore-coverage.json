@@ -1,0 +1,55 @@
+{
+  "bad": 5047,
+  "good": 5924,
+  "moveBlocks": 28.24358122970948,
+  "anchorMoveXZ": 16.367889263981166,
+  "sameSun": true,
+  "rasterMatchedOpaqueFaces": 14433,
+  "matchedSourceCoordinatesP10P50P90": [
+    [
+      229.81999314192504,
+      63.000058113305464,
+      2656.0000830568724
+    ],
+    [
+      238.60517533357876,
+      64.00001208350685,
+      2660.586478998389
+    ],
+    [
+      242.9999582388666,
+      65.9999375700268,
+      2669.449175251803
+    ]
+  ],
+  "matchedPlaneError": [
+    8.376609599736184e-06,
+    4.2587766017732065e-05,
+    9.449174129940732e-05
+  ],
+  "matchedFaceGeometryFootprints": {
+    "neither": 0,
+    "badOnly": 0,
+    "goodOnly": 0,
+    "both": 14433
+  },
+  "matchedFacesByMaterialAndCoverage": {
+    "neither": {},
+    "badOnly": {},
+    "goodOnly": {},
+    "both": {
+      "13": 6999,
+      "5": 5482,
+      "0": 1946,
+      "2": 6
+    }
+  },
+  "catalogueDetailChangeByFace": {
+    "0->0": 14433
+  },
+  "matchedGainsWithMeshIdentities": [],
+  "bothCasterFootprints": 50,
+  "casterFootprintsBad": 54,
+  "casterFootprintsGood": 54,
+  "scope": "Matches actual native face, material and reconstructed plane. Footprint membership describes available path-tracing geometry in XZ. It is not a readback of an individual reflection ray hit."
+}

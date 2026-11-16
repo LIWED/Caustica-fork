@@ -47,7 +47,7 @@ public struct LodShadowReader:ILodShadowReader {
     public bool nearCovered(float3 hit, float3 normal) { return lodNearCovered(worldPush, hit, normal); }
 };
 
-public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVolumeConsumed) {
+public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVolumeConsumed, uint opticalRecord) {
     float3 L = float3(0.0, 0.0, 0.0);
     float3 ro = seg.ro;
     float3 rd = seg.rd;
@@ -118,6 +118,9 @@ bool nativeContinuation=!nativeWaterExit&&bounce>0&&indirectDepth==0&&traceNativ
                     showCelestial, rayConeWidth, rayConeSpread);
         }
 #endif
+        }
+        if (opticalRecord != PATH_NO_NEXT && bounce == seg.bounce) {
+            lightingProbeOpticalHit(opticalRecord, ro, rd, medium.current.water, nativeWaterExit, nativeContinuation);
         }
         if (bounce == 0) firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
 
@@ -492,19 +495,33 @@ void main() {
     float3 prefixRadiance = outImage[pix].xyz;
     float3 frameRadiance = float3(0.0, 0.0, 0.0);
     uint recordIndex = pixelIndex;
+    bool opticalProbe = false;
+    bool opticalWritten = false;
     for (uint leaf = 0u; leaf < MAX_PATH_SEGMENTS; ++leaf) {
         PackedPathSegment packed = queue[recordIndex];
-        if(leaf==0u)lightingProbeBegin(packed.nextRecord==PATH_NO_NEXT);
+        uint nextRecord = packed.nextRecord;
+        if (leaf == 0u) {
+            lightingProbeBegin(nextRecord == PATH_NO_NEXT);
+            opticalProbe = lightingProbeOwnsSplit(nextRecord, pixelIndex, dimensions.x * dimensions.y);
+        }
         PathSegment segment = unpackPathSegment(packed);
         bool airVolumeConsumed = (packed.pathFlags & PATH_AIR_VOLUME_CONSUMED) != 0u;
+        bool captureLeaf = opticalProbe && segment.bounce <= int(worldPush.maxBounces)
+                && (leaf == 0u || nextRecord == PATH_NO_NEXT);
         for (uint s = 0u; s < spp; ++s) {
-            frameRadiance += tracePath(segment, uint2(pix), s + leaf * spp, airVolumeConsumed);
+            uint sampleRecord = captureLeaf && s == 0u ? recordIndex : PATH_NO_NEXT;
+            float3 radiance = tracePath(segment, uint2(pix), s + leaf * spp, airVolumeConsumed, sampleRecord);
+            frameRadiance += radiance;
+            if (sampleRecord != PATH_NO_NEXT) {
+                lightingProbeOpticalRadiance(sampleRecord, radiance);
+                opticalWritten = leaf == 1u;
+            }
         }
-        if (packed.nextRecord == PATH_NO_NEXT) {
+        if (nextRecord == PATH_NO_NEXT) {
             break;
         }
-        recordIndex = packed.nextRecord;
+        recordIndex = nextRecord;
     }
     outImage[pix] = float4(prefixRadiance + frameRadiance / float(spp), 1.0);
-    lightingProbeFinish();
+    lightingProbeFinish(opticalWritten);
 }
