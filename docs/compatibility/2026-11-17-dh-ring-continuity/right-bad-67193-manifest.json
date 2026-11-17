@@ -1,0 +1,29 @@
+{
+  "packageSha256": "2c24e2f943f6c4e6660f079668b6d50767036cb5f7a54b46d8cef6a487cc63e4",
+  "explicitRequests": 1,
+  "configurationWritten": false,
+  "captures": [
+    {
+      "packet": "capture-67193-392c023bf35441268c8b57e98e411e14.json",
+      "sequence": 67193,
+      "requestNumber": 3,
+      "files": [
+        {
+          "name": "capture-67193-392c023bf35441268c8b57e98e411e14.bin",
+          "bytes": 21276656,
+          "sha256": "c15561a47874fb9d394b27503da2854bbc52b47fd17b9cd9a15058d61da8ecb3"
+        },
+        {
+          "name": "capture-67193-392c023bf35441268c8b57e98e411e14.json",
+          "bytes": 164330,
+          "sha256": "cbd6c8bb724aa9314814c8538634c9c533699e46ed73537195ffd5756ec3785a"
+        },
+        {
+          "name": "capture-67193-392c023bf35441268c8b57e98e411e14.params.bin",
+          "bytes": 544,
+          "sha256": "71185682192779900f02c3620b00fcdcb7488ba541af15a1cb06c1baefe631f5"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "changedVisibilityFlags": 17,
+  "visibleHintsOverlap": 975,
+  "beforeMatchesLivePublished": true,
+  "publishedBefore": 48,
+  "publishedAfter": 48,
+  "removed": [],
+  "added": [],
+  "targetRemoved": [],
+  "targetAdded": [],
+  "scope": "Only visibility hints transfer from the second frame. Candidate IDs, geometry, readiness, limits and camera anchor all come from frame 60135."
+}

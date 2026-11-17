@@ -1,0 +1,287 @@
+{
+  "sequence": 60135,
+  "cameraWorld": [
+    339.53116035461426,
+    227.68426513671875,
+    2889.3619956970215
+  ],
+  "waves": false,
+  "lightingSpp": 1,
+  "samplesWithBothBranches": 14731,
+  "waterSplitSamples": 14731,
+  "waterSurfaceY": [
+    62.88770294189453,
+    62.887847900390625,
+    62.88807678222656
+  ],
+  "reflectionShareP10P50P90": [
+    0.010643236303778053,
+    1.0,
+    1.0
+  ],
+  "reflection": {
+    "miss": {
+      "samples": 12115,
+      "lumaP10P50P90": [
+        0.010339843750000001,
+        0.010621875,
+        0.014528125
+      ],
+      "nativeCandidateReturned": 0,
+      "nativeExitCandidateReturned": 0
+    },
+    "nativeScreen": {
+      "samples": 716,
+      "lumaP10P50P90": [
+        0.0,
+        0.0,
+        0.0200078125
+      ],
+      "nativeCandidateReturned": 716,
+      "nativeExitCandidateReturned": 0,
+      "distanceP10P50P90": [
+        0.23845254629850388,
+        8.26298475265503,
+        18.022342681884766
+      ],
+      "hitWorldP10P50P90": [
+        [
+          588.0000228881836,
+          63.02137894183397,
+          2812.758847596124
+        ],
+        [
+          597.0000305175781,
+          67.33434295654297,
+          2842.170130936429
+        ],
+        [
+          606.0000692605972,
+          72.83336687088013,
+          2863.370561193675
+        ]
+      ],
+      "downwardNormalHits": 0,
+      "outsidePublishedFootprints": 700,
+      "mostFrequentPublishedFootprints": [
+        [
+          "15664",
+          16
+        ]
+      ]
+    },
+    "dhTriangle": {
+      "samples": 7,
+      "lumaP10P50P90": [
+        0.0,
+        0.0,
+        0.02722468750000001
+      ],
+      "nativeCandidateReturned": 0,
+      "nativeExitCandidateReturned": 0,
+      "distanceP10P50P90": [
+        0.07504689246416092,
+        0.13919775187969208,
+        0.17532869577407836
+      ],
+      "hitWorldP10P50P90": [
+        [
+          563.5999999970197,
+          62.93617897778749,
+          2836.811435987614
+        ],
+        [
+          569.0,
+          62.9750762283802,
+          2838.3189825508744
+        ],
+        [
+          570.7999999910593,
+          62.99333367794752,
+          2841.37522382997
+        ]
+      ],
+      "downwardNormalHits": 0,
+      "outsidePublishedFootprints": 0,
+      "mostFrequentPublishedFootprints": [
+        [
+          "15664",
+          7
+        ]
+      ]
+    },
+    "otherTriangle": {
+      "samples": 0,
+      "lumaP10P50P90": [],
+      "nativeCandidateReturned": 0,
+      "nativeExitCandidateReturned": 0,
+      "distanceP10P50P90": [],
+      "hitWorldP10P50P90": [],
+      "downwardNormalHits": 0,
+      "outsidePublishedFootprints": 0,
+      "mostFrequentPublishedFootprints": []
+    },
+    "dhColumn": {
+      "samples": 1893,
+      "lumaP10P50P90": [
+        0.0,
+        0.0,
+        0.01917734375
+      ],
+      "nativeCandidateReturned": 0,
+      "nativeExitCandidateReturned": 0,
+      "distanceP10P50P90": [
+        7.402046489715576,
+        11.793560028076172,
+        18.283851242065428
+      ],
+      "hitWorldP10P50P90": [
+        [
+          591.0202215194702,
+          67.02000427246094,
+          2812.9683599472046
+        ],
+        [
+          597.8097791671753,
+          69.4256329536438,
+          2845.7957491874695
+        ],
+        [
+          607.8470016479492,
+          72.95669708251953,
+          2868.414328479767
+        ]
+      ],
+      "downwardNormalHits": 862,
+      "outsidePublishedFootprints": 1892,
+      "mostFrequentPublishedFootprints": [
+        [
+          "15664",
+          1
+        ]
+      ]
+    }
+  },
+  "transmission": {
+    "miss": {
+      "samples": 29,
+      "lumaP10P50P90": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "nativeCandidateReturned": 0,
+      "nativeExitCandidateReturned": 0
+    },
+    "nativeScreen": {
+      "samples": 14014,
+      "lumaP10P50P90": [
+        0.0,
+        0.0,
+        0.71923203125
+      ],
+      "nativeCandidateReturned": 14014,
+      "nativeExitCandidateReturned": 0,
+      "distanceP10P50P90": [
+        1.1285813212394715,
+        6.1750102043151855,
+        18.767533683776854
+      ],
+      "hitWorldP10P50P90": [
+        [
+          561.0001068115234,
+          47.999871253967285,
+          2818.2556894361974
+        ],
+        [
+          576.7004649043083,
+          58.00972604751587,
+          2843.8488781899214
+        ],
+        [
+          593.6003121912479,
+          62.00001531839371,
+          2867.1663733363152
+        ]
+      ],
+      "downwardNormalHits": 0,
+      "outsidePublishedFootprints": 7329,
+      "mostFrequentPublishedFootprints": [
+        [
+          "15664",
+          6650
+        ],
+        [
+          "15917",
+          35
+        ]
+      ]
+    },
+    "dhTriangle": {
+      "samples": 688,
+      "lumaP10P50P90": [
+        0.0,
+        0.0,
+        0.07587289062500002
+      ],
+      "nativeCandidateReturned": 159,
+      "nativeExitCandidateReturned": 0,
+      "distanceP10P50P90": [
+        3.5078134298324586,
+        13.73008108139038,
+        19.96651210784912
+      ],
+      "hitWorldP10P50P90": [
+        [
+          557.9229928970337,
+          46.999999046325684,
+          2820.754010272026
+        ],
+        [
+          564.7492804527283,
+          51.98635673522949,
+          2831.7985373176634
+        ],
+        [
+          572.9802651464939,
+          60.08747107982636,
+          2859.031824481487
+        ]
+      ],
+      "downwardNormalHits": 0,
+      "outsidePublishedFootprints": 0,
+      "mostFrequentPublishedFootprints": [
+        [
+          "15664",
+          685
+        ],
+        [
+          "15917",
+          3
+        ]
+      ]
+    },
+    "otherTriangle": {
+      "samples": 0,
+      "lumaP10P50P90": [],
+      "nativeCandidateReturned": 0,
+      "nativeExitCandidateReturned": 0,
+      "distanceP10P50P90": [],
+      "hitWorldP10P50P90": [],
+      "downwardNormalHits": 0,
+      "outsidePublishedFootprints": 0,
+      "mostFrequentPublishedFootprints": []
+    },
+    "dhColumn": {
+      "samples": 0,
+      "lumaP10P50P90": [],
+      "nativeCandidateReturned": 0,
+      "nativeExitCandidateReturned": 0,
+      "distanceP10P50P90": [],
+      "hitWorldP10P50P90": [],
+      "downwardNormalHits": 0,
+      "outsidePublishedFootprints": 0,
+      "mostFrequentPublishedFootprints": []
+    }
+  }
+}
