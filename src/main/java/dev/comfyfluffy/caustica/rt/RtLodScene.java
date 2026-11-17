@@ -50,6 +50,7 @@ public final class RtLodScene {
     private List<LodMeshSource.ShadowLeaf> shadowSources = List.of();
     private RtLodShadowGrid.Layout shadowLayout;
     private RtLodShadowGrid.Layout submittedShadowLayout;
+    private double reflectionSelectionX, reflectionSelectionZ;
     private int shadowBudget;
     private ThreadPoolExecutor worker;
     private long sourceEpoch=Long.MIN_VALUE,lastReport;
@@ -239,10 +240,15 @@ public final class RtLodScene {
         preparing.plan=plan;
         if (completeCameraSurface) {
             int frameBudget = columnShadowBudget();
-            if (!shadowSources.equals(source.shadowLeaves()) || frameBudget != shadowBudget) {
+            boolean movedReflectionAnchor = shadowLayout != null && shadowLayout.reflectionLimited()
+                    && (plan.selectionX() != reflectionSelectionX || plan.selectionZ() != reflectionSelectionZ);
+            if (!shadowSources.equals(source.shadowLeaves()) || frameBudget != shadowBudget || movedReflectionAnchor) {
                 shadowSources = source.shadowLeaves();
                 shadowBudget = frameBudget;
-                shadowLayout = RtLodShadowGrid.layout(shadowSources, submittedShadowLayout, frameBudget);
+                reflectionSelectionX = plan.selectionX();
+                reflectionSelectionZ = plan.selectionZ();
+                shadowLayout = RtLodShadowGrid.layout(shadowSources, submittedShadowLayout, frameBudget,
+                        reflectionSelectionX, reflectionSelectionZ);
             }
             long columnAddress = slot.shadow.prepare(ctx, cmd, shadowLayout, MAX_GPU_BYTES - totalAllocatedBytes());
             if (columnAddress != 0) {
@@ -261,11 +267,13 @@ public final class RtLodScene {
         building=null;
         long now=System.nanoTime();if(now-lastReport>2_000_000_000L){
             long visibleTriangles=plan.nodes().stream().filter(RtLodCut.Node::cameraVisible).mapToLong(RtLodCut.Node::triangles).sum();
-            CausticaMod.LOGGER.info("[DH RT] Ready {}/{} active meshes; {} cut triangles, {} MiB allocated incl staging/retired; {} snapshots missing; knownNative={} requested={} rawPayloads={} nativeCameraTriangles={} memoryPressure={} nearSkippedNodes={} nearSkippedTriangles={} columnShadowLeaves={} columnShadowBytes={} columnShadowBudget={} columnShadowBudgetSkipped={}",
+            CausticaMod.LOGGER.info("[DH RT] Ready {}/{} active meshes; {} cut triangles, {} MiB allocated incl staging/retired; {} snapshots missing; knownNative={} requested={} rawPayloads={} nativeCameraTriangles={} memoryPressure={} nearSkippedNodes={} nearSkippedTriangles={} columnShadowLeaves={} columnShadowBytes={} columnShadowBudget={} columnShadowBudgetSkipped={} columnReflectionLeaves={} columnReflectionBytes={}",
                     used.size(),source.activeCount(),plan.nodes().stream().mapToInt(RtLodCut.Node::triangles).sum(),totalAllocatedBytes()/1048576,
                     source.missingSnapshots(),source.leaves().size(),requestedTokens.size(),source.meshes().size(),visibleTriangles,memoryPressure,nearSkippedNodes,nearSkippedTriangles,
-                    preparing.columnLayout==null?0:preparing.columnLayout.tiles().size(),preparing.columnLayout==null?0:preparing.columnLayout.bytes(),
-                    shadowBudget, preparing.columnLayout==null?0:preparing.columnLayout.budgetSkipped());
+                    preparing.columnLayout==null?0:preparing.columnLayout.tiles().size(),preparing.columnLayout==null?0:preparing.columnLayout.shadowBytes(),
+                    shadowBudget, preparing.columnLayout==null?0:preparing.columnLayout.budgetSkipped(),
+                    preparing.columnLayout==null?0:preparing.columnLayout.reflectionTiles().size(),
+                    preparing.columnLayout==null?0:preparing.columnLayout.reflectionBytes());
             lastReport=now;lastReady=used.size();lastActive=source.activeCount();
         }
         return preparing;
@@ -292,7 +300,13 @@ public final class RtLodScene {
         selection.addProperty("allowFallback", allowFallback);
         selection.addProperty("visiblePriority", visiblePriority);
         selection.addProperty("columnShadowTiles", frame.columnLayout == null ? 0 : frame.columnLayout.tiles().size());
-        selection.addProperty("columnShadowBytes", frame.columnLayout == null ? 0 : frame.columnLayout.bytes());
+        selection.addProperty("columnShadowBytes", frame.columnLayout == null ? 0 : frame.columnLayout.shadowBytes());
+        selection.addProperty("columnReflectionBytes", frame.columnLayout == null ? 0 : frame.columnLayout.reflectionBytes());
+        if (frame.columnLayout != null) {
+            var reflections = new JsonArray();
+            for (var tile : frame.columnLayout.reflectionTiles()) reflections.add(Long.toString(tile.source().leaf().token()));
+            selection.add("columnReflectionTokens", reflections);
+        }
         if (frame.columnLayout != null) {
             var columnPages = new JsonArray();
             for (var tile : frame.columnLayout.tiles()) {

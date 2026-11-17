@@ -6,6 +6,7 @@ import native_surface_math;
 import distant_terrain_math;
 import lod_surface_payload;
 import lod;
+import lod_shadow_math;
 [[vk::binding(0,3)]] Texture2D<float4> nativeAlbedo;
 [[vk::binding(1,3)]] Texture2D<float4> nativeMetadata;
 [[vk::binding(2,3)]] Texture2D<float> nativeDepth;
@@ -23,6 +24,10 @@ public struct NativeGpuReader:INativeOpticalReader {
         t.depth=opaque?nativeOpaqueDepth.Load(int3(pixel,0)):nativeDepth.Load(int3(pixel,0));return t;
     }
     public float opaqueDepth(int2 pixel) { return nativeOpaqueDepth.Load(int3(pixel,0)); }
+};
+public struct LodShadowReader : ILodShadowReader {
+    public uint word(uint index) { return ConstPtr<uint>(worldPush.lodShadowAddr)[index]; }
+    public bool nearCovered(float3 hit, float3 outward) { return lodNearCovered(worldPush, hit, outward); }
 };
 bool nativeSeed(NativeSurfaceParams p,out float2 uv){
     uv=float2(-1);
@@ -61,6 +66,28 @@ public bool nativeSurfaceCandidate(float3 ro,float3 rd,float tmin,float tmax,boo
 public void applyNativeSurfaceHit(NativeSurfaceHit hit,float3 rd){
     if(!nativeSurfaceOwns(payload.hitT,hit.distance,(payload.flags&PAYLOAD_FIRST_PERSON)!=0))return;
     fillNativeSurfacePayload(payload,lodSurfaceAlbedo(hit.albedo.rgb,hit.material),hit.outward,rd,hit.distance,hit.material,hit.lightLevels);
+}
+public bool traceNativeColumnReflection(float3 ro, float3 rd, float tmin, float tmax) {
+    if (payload.hitT >= 0.0 || rd.y <= 1e-5 || worldPush.nativeSurfaceAddr == 0 || worldPush.lodShadowAddr == 0) {
+        return false;
+    }
+    LodShadowReader columns;
+    if (columns.word(3u) == 0u) return false;
+    NativeSurfaceParams p = ConstPtr<NativeSurfaceParams>(worldPush.nativeSurfaceAddr)[0];
+    NativeGpuReader reader;
+    float2 uv;
+    if (!nativeSeed(p, uv) || !nativeTopWaterOrigin(reader, p, uv, ro - worldPush.camOffset)) return false;
+
+    LodColumnHit hit;
+    if (!traceLodReflectionColumns(columns, worldPush.lodShadowOrigin.xyz, ro, rd, tmax, hit)
+            || hit.distance < tmin) return false;
+    uint colour = hit.surface & 0xffffu;
+    uint material = (hit.surface >> 16u) & 15u;
+    uint light = (hit.surface >> 20u) & 255u;
+    float3 rgb = float3((colour >> 11u) & 31u, (colour >> 5u) & 63u, colour & 31u)
+            / float3(31.0, 63.0, 31.0);
+    fillNativeSurfacePayload(payload, lodSurfaceAlbedo(rgb, material), hit.outward, rd, hit.distance, material, light);
+    return true;
 }
 public bool nativeWaterBoundaryCandidate(float3 ro,float3 rd,float tmin,float tmax,out NativeSurfaceHit hit){
     hit={};if(worldPush.nativeSurfaceAddr==0)return false;

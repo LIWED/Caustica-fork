@@ -156,7 +156,7 @@ public final class RtNativeSurfaceProbe {
                     +",\"generationMetadataComplete\":"+source.surface().completeGenerationMetadata()
                     +",\"nativeColorCaptured\":"+nativeColor
                     +",\"lightingProbeSchema\":\""+(version>=4?"queue-record-rgb9e5-v3":"none")+"\""
-                    +",\"opticalProbeSchema\":\""+(version>=4?"split-first-hit-rgb9e5-v1":"none")+"\""
+                    +",\"opticalProbeSchema\":\""+(version>=4?"split-first-hit-rgb9e5-v2":"none")+"\""
                     +",\"waterWaves\":"+((world.flags() & 16) != 0)
                     +shadowContext
                     +",\"lightingSpp\":"+world.spp()+",\"lightingBounces\":"+world.maxBounces()+",\"lightingCount\":"+world.lightCount()+",\"lightingCandidates\":"+world.risCandidates()

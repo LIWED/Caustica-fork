@@ -30,10 +30,11 @@ public bool lightingProbeOwnsSplit(uint nextRecord, uint pixelIndex, uint pixelC
     return nextRecord == pixelCount + pixelIndex && regionActive();
 }
 public void lightingProbeOpticalHit(uint record, float3 origin, float3 direction, bool water,
-        bool nativeExit, bool nativeContinuation) {
+        bool nativeExit, bool nativeContinuation, bool columnReflection) {
     DevicePtr<uint> dest = DevicePtr<uint>(opticalRecordAddress(record));
     dest[0] = 0x004c504fu | (water ? 1u << 24u : 0u)
-            | (nativeExit ? 1u << 25u : 0u) | (nativeContinuation ? 1u << 26u : 0u);
+            | (nativeExit ? 1u << 25u : 0u) | (nativeContinuation ? 1u << 26u : 0u)
+            | (columnReflection ? 1u << 27u : 0u);
     dest[1] = payload.flags;
     dest[2] = asuint(payload.hitT);
     dest[3] = asuint(origin.x);

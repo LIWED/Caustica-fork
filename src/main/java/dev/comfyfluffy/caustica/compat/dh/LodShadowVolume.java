@@ -2,6 +2,7 @@ package dev.comfyfluffy.caustica.compat.dh;
 
 import java.util.BitSet;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.nio.IntBuffer;
 
 /** Opaque intervals shared by every source column in a cell. Gaps remain empty. */
@@ -10,26 +11,42 @@ public final class LodShadowVolume {
     public static final int GROUP_WIDTH = 8;
     public static final int INTERVALS = 2;
     public static final int MAX_Y = 4095;
+    static final int MAX_SPAN_DEPTH = 16;
+    static final int REFLECTION_BOTTOM = 1 << 28;
+    static final int REFLECTION_SIDE = 1 << 29;
+    private static final int[] NO_REFLECTION = new int[0];
 
     @FunctionalInterface
     public interface Column {
         void fill(int x, int z, BitSet opaque);
     }
 
+    @FunctionalInterface
+    public interface ReflectionMaterial {
+        int surface(int x, int z, int bottom, int top);
+    }
+
     private final int[] intervals;
+    private final int[] materials;
     private final int bottom;
     private final int top;
 
-    private LodShadowVolume(int[] intervals, int bottom, int top) {
+    private LodShadowVolume(int[] intervals, int[] materials, int bottom, int top) {
         this.intervals = intervals;
+        this.materials = materials;
         this.bottom = bottom;
         this.top = top;
     }
 
     public static LodShadowVolume sample(int cellWidth, Column source) {
+        return sample(cellWidth, source, null);
+    }
+
+    public static LodShadowVolume sample(int cellWidth, Column source, ReflectionMaterial material) {
         if (cellWidth != 1 && cellWidth != 2 && cellWidth != 4) throw new IllegalArgumentException("Invalid DH column scale");
         int width = SOURCE_WIDTH / cellWidth;
         int[] intervals = new int[width * width * INTERVALS];
+        int[] materials = material != null && cellWidth == 1 ? new int[intervals.length] : NO_REFLECTION;
         var common = new BitSet(MAX_Y);
         var column = new BitSet(MAX_Y);
         int bottom = MAX_Y;
@@ -62,10 +79,13 @@ public final class LodShadowVolume {
                     if (span == 0) continue;
                     bottom = Math.min(bottom, span & 0xffff);
                     top = Math.max(top, span >>> 16);
+                    if (materials.length != 0) {
+                        materials[offset + i] = material.surface(x, z, span & 0xffff, span >>> 16);
+                    }
                 }
             }
         }
-        return new LodShadowVolume(intervals, bottom < top ? bottom : 0, top);
+        return new LodShadowVolume(intervals, materials, bottom < top ? bottom : 0, top);
     }
 
     private static void retain(int[] intervals, int offset, int low, int high) {
@@ -91,18 +111,21 @@ public final class LodShadowVolume {
 
     public static final class Packed {
         private final int width, top;
-        private final int[] payload;
+        private final int[] payload, reflection;
 
-        private Packed(int width, int top, int[] payload) {
+        private Packed(int width, int top, int[] payload, int[] reflection) {
             this.width = width;
             this.top = top;
             this.payload = payload;
+            this.reflection = reflection;
         }
 
         public int width() { return width; }
         public int top() { return top; }
         public int words() { return payload.length; }
         public void write(IntBuffer out) { out.put(payload); }
+        public int reflectionWords() { return reflection.length; }
+        public void writeReflection(IntBuffer out) { out.put(reflection); }
     }
 
     /** Retain the upper 16 blocks of each interval and upper bounds for 8x8 groups. */
@@ -142,7 +165,43 @@ public final class LodShadowVolume {
                 }
             }
         }
-        return new Packed(width, top, Arrays.copyOf(output, offset));
+        return new Packed(width, top, Arrays.copyOf(output, offset), packReflection());
+    }
+
+    private int[] packReflection() {
+        if (materials.length == 0) return NO_REFLECTION;
+        var paletteIndices = new HashMap<Integer, Integer>();
+        paletteIndices.put(0, 0);
+        int[] palette = new int[materials.length + 1];
+        int[] indices = new int[materials.length];
+        for (int i = 0; i < materials.length; i++) {
+            int surface = materials[i];
+            Integer index = paletteIndices.get(surface);
+            if (index == null) {
+                index = paletteIndices.size();
+                paletteIndices.put(surface, index);
+                palette[index] = surface;
+            }
+            indices[i] = index;
+        }
+        int colours = paletteIndices.size();
+        if (colours == 1) return NO_REFLECTION;
+        int bits = colours <= 4 ? 2 : colours <= 16 ? 4 : colours <= 256 ? 8 : 16;
+        int perWord = Integer.SIZE / bits;
+        int indexWords = materials.length / perWord;
+        if (indexWords + colours >= materials.length) {
+            int[] raw = new int[1 + materials.length];
+            raw[0] = Integer.SIZE;
+            System.arraycopy(materials, 0, raw, 1, materials.length);
+            return raw;
+        }
+        int[] packed = new int[1 + indexWords + colours];
+        packed[0] = bits;
+        for (int i = 0; i < indices.length; i++) {
+            packed[1 + i / perWord] |= indices[i] << (bits * (i % perWord));
+        }
+        System.arraycopy(palette, 0, packed, 1 + indexWords, colours);
+        return packed;
     }
 
     private static int encodePalette(int[] cells, int[] palette, int[] indices) {
@@ -163,7 +222,7 @@ public final class LodShadowVolume {
     private static int packSpan(int interval) {
         if (interval == 0) return 0;
         int high = interval >>> 16;
-        int thickness = Math.min(high - (interval & 0xffff), 16);
+        int thickness = Math.min(high - (interval & 0xffff), MAX_SPAN_DEPTH);
         return (high << 4) | (thickness - 1);
     }
 }

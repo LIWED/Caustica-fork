@@ -41,11 +41,7 @@ import lighting_probe_math;
 import lod_emission_policy;
 import lod;
 import lod_shadow_math;
-
-public struct LodShadowReader:ILodShadowReader {
-    public uint word(uint index) { return ConstPtr<uint>(worldPush.lodShadowAddr)[index]; }
-    public bool nearCovered(float3 hit, float3 normal) { return lodNearCovered(worldPush, hit, normal); }
-};
+import native_surface;
 
 public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVolumeConsumed, uint opticalRecord) {
     float3 L = float3(0.0, 0.0, 0.0);
@@ -119,8 +115,11 @@ bool nativeContinuation=!nativeWaterExit&&bounce>0&&indirectDepth==0&&traceNativ
         }
 #endif
         }
+        bool columnReflection = bounce > 0 && indirectDepth == 0 && mediumIsAir(medium.current)
+                && traceNativeColumnReflection(ro, rd, RAY_TMIN, 10000.0);
         if (opticalRecord != PATH_NO_NEXT && bounce == seg.bounce) {
-            lightingProbeOpticalHit(opticalRecord, ro, rd, medium.current.water, nativeWaterExit, nativeContinuation);
+            lightingProbeOpticalHit(opticalRecord, ro, rd, medium.current.water, nativeWaterExit, nativeContinuation,
+                    columnReflection);
         }
         if (bounce == 0) firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
 

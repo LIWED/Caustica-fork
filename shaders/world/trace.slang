@@ -137,6 +137,7 @@ public bool traceNativeWaterExitOnly(uint mask,float3 ro,float tmin,float3 rd,fl
 }
 public void traceCameraContinuationGuide(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread){
     if(!traceNativeContinuationOnly(mask,ro,tmin,rd,tmax,width,spread))traceGuide(mask,ro,tmin,rd,tmax,width,spread);
+    traceNativeColumnReflection(ro, rd, tmin, tmax);
 }
 
 public void traceCameraGuide(float3 ro, float tmin, float3 rd, float tmax,

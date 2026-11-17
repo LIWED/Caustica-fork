@@ -306,17 +306,63 @@ public final class DhLodMeshes implements LodMeshSource {
         if (b == null || b.pos != columns.pos || b.owner.get() != wrapper || columns.yOffset != wrapper.getMinHeight()
                 || columns.isEmpty()) return;
         int cellWidth = columns.getDataDetailLevel() <= 1 ? 1 : 2;
+        LodShadowVolume.ReflectionMaterial reflection = columns.getDataDetailLevel() == 0
+                ? (x, z, bottom, top) -> reflectionMaterial(columns, x, z, bottom, top) : null;
         var volume = LodShadowVolume.sample(cellWidth, (x, z, bits) -> {
             for (int index = 0; index < columns.maxVerticalSliceCount; index++) {
                 long point = columns.getDataPoint(x, z, index);
                 if (!RenderDataPointUtil.doesDataPointExist(point) || RenderDataPointUtil.hasZeroHeight(point)) break;
-                int material = RenderDataPointUtil.getBlockMaterialId(point);
                 int bottom = RenderDataPointUtil.getYMin(point), top = RenderDataPointUtil.getYMax(point);
-                if (material != 12 && material != 14 && RenderDataPointUtil.getAlpha(point) == 255
+                if (opaqueColumnPoint(point)
                         && bottom >= 0 && bottom < top && top <= LodShadowVolume.MAX_Y) bits.set(bottom, top);
             }
-        });
+        }, reflection);
         b.shadow = volume.pack();
+    }
+
+    private static boolean opaqueColumnPoint(long point) {
+        int material = RenderDataPointUtil.getBlockMaterialId(point);
+        return material != 12 && material != 14 && RenderDataPointUtil.getAlpha(point) == 255;
+    }
+
+    private static int reflectionMaterial(ColumnRenderSource columns, int x, int z, int bottom, int top) {
+        int low = Math.max(bottom, top - LodShadowVolume.MAX_SPAN_DEPTH);
+        int underside = -1;
+        int uniform = -1;
+        int covered = 0;
+        boolean sameSurface = true;
+        for (int i = 0; i < columns.maxVerticalSliceCount; i++) {
+            long point = columns.getDataPoint(x, z, i);
+            if (!RenderDataPointUtil.doesDataPointExist(point) || RenderDataPointUtil.hasZeroHeight(point)) break;
+            int from = Math.max(low, RenderDataPointUtil.getYMin(point));
+            int to = Math.min(top, RenderDataPointUtil.getYMax(point));
+            if (to <= from || !opaqueColumnPoint(point)) continue;
+            int colour = reflectionColour(point);
+            if (colour < 0) {
+                sameSurface = false;
+                continue;
+            }
+            if (from == low && low == bottom) underside = colour;
+            if (uniform < 0) uniform = colour;
+            sameSurface &= uniform == colour;
+            covered |= ((1 << (to - from)) - 1) << (from - low);
+        }
+        int surface = underside < 0 ? 0 : underside | LodShadowVolume.REFLECTION_BOTTOM;
+        if (sameSurface && covered == (1 << (top - low)) - 1) {
+            surface = uniform | (surface & LodShadowVolume.REFLECTION_BOTTOM) | LodShadowVolume.REFLECTION_SIDE;
+        }
+        return surface;
+    }
+
+    private static int reflectionColour(long point) {
+        int material = RenderDataPointUtil.getBlockMaterialId(point);
+        // Use native material attributes for diffuse geometry. A merged column cannot prove emission.
+        if (material == 6 || material == 15) return -1;
+        int rgb565 = ((RenderDataPointUtil.getRed(point) >>> 3) << 11)
+                | ((RenderDataPointUtil.getGreen(point) >>> 2) << 5)
+                | (RenderDataPointUtil.getBlue(point) >>> 3);
+        int light = RenderDataPointUtil.getLightSky(point) | (RenderDataPointUtil.getLightBlock(point) << 4);
+        return rgb565 | (material << 16) | (light << 20);
     }
     public static Pending copyBeforeUpload(long pos,IClientLevelWrapper wrapper,ArrayList<ByteBuffer> opaque,ArrayList<ByteBuffer> transparent){
         var b=BUILD.get();BUILD.remove();var source=active;

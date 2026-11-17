@@ -5,6 +5,12 @@ public interface ILodShadowReader {
     bool nearCovered(float3 hit, float3 outward);
 };
 
+public struct LodColumnHit {
+    public float distance;
+    public float3 outward;
+    public uint surface;
+};
+
 static const float INSET = 0.02;
 static const float STEP_EPSILON = 0.008;
 static const float NO_EXIT = 1e20;
@@ -27,7 +33,8 @@ float boxExit(float3 ro, float3 rd, float2 corner, float width) {
 }
 
 float hitSpan<T:ILodShadowReader>(T reader, uint span, float3 origin, float3 ro, float3 rd,
-        float2 corner, float voxelWidth, float minT, float maxT) {
+        float2 corner, float voxelWidth, float minT, float maxT, out float3 outward) {
+    outward = float3(0.0);
     if (span == 0u) return -1.0;
     float top = float(span >> 4u);
     float depth = float((span & 15u) + 1u);
@@ -36,15 +43,28 @@ float hitSpan<T:ILodShadowReader>(T reader, uint span, float3 origin, float3 ro,
     float2 z = slab(ro.z, rd.z, corner.y + INSET, corner.y + voxelWidth - INSET);
     float hit = max(x.x, max(y.x, z.x));
     if (hit < INSET || hit < minT - STEP_EPSILON || hit >= maxT || hit >= min(x.y, min(y.y, z.y))) return -1.0;
-    float3 outward = (x.x >= y.x && x.x >= z.x) ? float3(-sign(rd.x), 0, 0)
+    outward = (x.x >= y.x && x.x >= z.x) ? float3(-sign(rd.x), 0, 0)
             : (y.x >= z.x) ? float3(0, -sign(rd.y), 0) : float3(0, 0, -sign(rd.z));
     return reader.nearCovered(origin + rd * hit, outward) ? -1.0 : hit;
 }
 
+uint reflectionMaterial<T:ILodShadowReader>(T reader, uint page, uint cell, uint interval) {
+    if (page == 0u) return 0u;
+    uint index = cell * 2u + interval;
+    uint bits = reader.word(page);
+    if (bits == 32u) return reader.word(page + 1u + index);
+    uint perWord = 32u / bits;
+    uint packed = reader.word(page + 1u + index / perWord);
+    uint colourIndex = (packed >> (bits * (index % perWord))) & ((1u << bits) - 1u);
+    return reader.word(page + 1u + 8192u / perWord + colourIndex);
+}
+
 // Walk world-aligned groups of eight source columns. Their maximum height allows an entire group
 // to be skipped when the ascending shadow ray is already above it.
-public float traceLodShadowColumns<T:ILodShadowReader>(T reader, float3 gridOrigin, float3 origin, float3 rd, float limit) {
-    if (!(rd.y > 1e-5) || !all(isfinite(origin)) || !all(isfinite(rd))) return -1.0;
+bool traceColumns<T:ILodShadowReader>(T reader, float3 gridOrigin, float3 origin, float3 rd, float limit,
+        uint reflectionTable, out LodColumnHit result) {
+    result = {};
+    if (!(rd.y > 1e-5) || !all(isfinite(origin)) || !all(isfinite(rd))) return false;
     float3 ro = origin - gridOrigin;
     uint width = reader.word(0u), depth = reader.word(1u);
     float2 x = slab(ro.x, rd.x, 0.0, float(width) * 64.0);
@@ -57,7 +77,8 @@ public float traceLodShadowColumns<T:ILodShadowReader>(T reader, float3 gridOrig
         int2 section = int2(floor(p.xz / 64.0));
         if (any(section < 0) || section.x >= int(width) || section.y >= int(depth)) break;
         float sectionExit = boxExit(ro, rd, float2(section) * 64.0, 64.0);
-        uint page = reader.word(4u + uint(section.x) * depth + uint(section.y));
+        uint sectionIndex = uint(section.x) * depth + uint(section.y);
+        uint page = reader.word(4u + sectionIndex);
         if (page == 0u) {
             t = max(t + STEP_EPSILON, sectionExit);
             continue;
@@ -90,11 +111,37 @@ public float traceLodShadowColumns<T:ILodShadowReader>(T reader, float3 gridOrig
             uint paletteIndex = (indices >> ((index & 7u) * 4u)) & 15u;
             spans = reader.word(block + 8u + paletteIndex);
         } else spans = reader.word(block + index);
-        float hit = hitSpan(reader, spans & 0xffffu, origin, ro, rd, corner, voxelWidth, t, min(next, end));
-        if (hit >= 0.0) return hit;
-        hit = hitSpan(reader, spans >> 16u, origin, ro, rd, corner, voxelWidth, t, min(next, end));
-        if (hit >= 0.0) return hit;
+        float3 firstNormal, secondNormal;
+        float first = hitSpan(reader, spans & 0xffffu, origin, ro, rd, corner, voxelWidth, t, min(next, end), firstNormal);
+        if (reflectionTable == 0u && first >= 0.0) {
+            result.distance = first;
+            return true;
+        }
+        float second = hitSpan(reader, spans >> 16u, origin, ro, rd, corner, voxelWidth, t, min(next, end), secondNormal);
+        if (first >= 0.0 || second >= 0.0) {
+            bool useSecond = second >= 0.0 && (first < 0.0 || second < first);
+            result.distance = useSecond ? second : first;
+            result.outward = useSecond ? secondNormal : firstNormal;
+            if (reflectionTable == 0u) return true;
+            uint materialPage = reader.word(reflectionTable + sectionIndex);
+            result.surface = reflectionMaterial(reader, materialPage, cell.x * tileWidth + cell.y,
+                    useSecond ? 1u : 0u);
+            uint face = result.outward.y < 0.0 ? 1u << 28u : 1u << 29u;
+            return (result.surface & face) != 0u;
+        }
         t = next;
     }
-    return -1.0;
+    return false;
+}
+
+public float traceLodShadowColumns<T:ILodShadowReader>(T reader, float3 gridOrigin, float3 origin, float3 rd, float limit) {
+    LodColumnHit hit;
+    return traceColumns(reader, gridOrigin, origin, rd, limit, 0u, hit) ? hit.distance : -1.0;
+}
+
+public bool traceLodReflectionColumns<T:ILodShadowReader>(T reader, float3 gridOrigin, float3 origin, float3 rd,
+        float limit, out LodColumnHit hit) {
+    hit = {};
+    uint table = reader.word(3u);
+    return table != 0u && traceColumns(reader, gridOrigin, origin, rd, limit, table, hit);
 }

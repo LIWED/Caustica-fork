@@ -10,6 +10,53 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class RtLodShadowGridTest {
+    @Test void reflectionMaterialsFollowTheSelectedIntervalsWithBlackAndAbsentColoursDistinct() {
+        int lower = 0x30000000;
+        int higher = 0x10abf81f;
+        var volume = LodShadowVolume.sample(1, (x, z, bits) -> {
+            if (x == 3 && z == 7) {
+                bits.set(10, 14);
+                bits.set(22, 24);
+            }
+        }, (x, z, bottom, top) -> bottom == 10 ? lower : higher).pack();
+        var leaf = new ShadowLeaf(new Leaf(1, -64, -64, 128, 0, 64, false), volume);
+        var layout = RtLodShadowGrid.layout(List.of(leaf), null, RtLodShadowGrid.MAX_BYTES);
+        var out = IntBuffer.allocate(layout.words());
+        layout.write(out);
+        int[] words = out.array();
+        assertNotEquals(0, words[3]);
+        assertEquals(lower, reflectionMaterial(words, 0, 3 * 64 + 7, 0));
+        assertEquals(higher, reflectionMaterial(words, 0, 3 * 64 + 7, 1));
+        assertEquals(0, reflectionMaterial(words, 0, 3 * 64 + 8, 0));
+    }
+
+    @Test void reflectionDataUsesOnlyTheSpaceLeftAfterShadowPages() {
+        var volume = LodShadowVolume.sample(1, (x, z, bits) -> bits.set(10, 12),
+                (x, z, bottom, top) -> 0x307f003f).pack();
+        var leaf = new ShadowLeaf(new Leaf(1, 64, -64, 0, 0, 64, false), volume);
+        int byteLimit = (4 + 1 + 4 + volume.words()) * Integer.BYTES;
+        var layout = RtLodShadowGrid.layout(List.of(leaf), null, byteLimit);
+        assertNotNull(layout);
+        assertEquals(byteLimit, layout.bytes());
+        assertEquals(1, layout.tiles().size());
+        assertEquals(0, layout.budgetSkipped());
+        var out = IntBuffer.allocate(layout.words());
+        layout.write(out);
+        assertEquals(0, out.get(3));
+        assertEquals(5, out.get(4));
+    }
+
+    private static int reflectionMaterial(int[] words, int section, int cell, int slot) {
+        int address = words[words[3] + section];
+        int bits = words[address];
+        int index = cell * 2 + slot;
+        if (bits == 32) return words[address + 1 + index];
+        int perWord = 32 / bits;
+        int palette = address + 1 + 8192 / perWord;
+        int value = words[address + 1 + index / perWord] >>> (bits * (index % perWord));
+        return words[palette + (value & ((1 << bits) - 1))];
+    }
+
     @Test void crownSurvivesTwoLongerOpaqueGroundIntervals() {
         var volume = LodShadowVolume.sample(1, (x,z,bits) -> {
             if (x == 0 && z == 0) {
