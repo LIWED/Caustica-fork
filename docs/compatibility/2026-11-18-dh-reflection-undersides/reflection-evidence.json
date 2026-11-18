@@ -1,0 +1,156 @@
+{
+  "runtimeCapture": {
+    "packageSha256": "3c8e1d4b32d1c3e80f6b48df583af5ea24d0a5afe19517fd18024b436c674877",
+    "explicitRequests": 1,
+    "configurationWritten": false,
+    "captures": [
+      {
+        "packet": "capture-8388-a59558d524bc4c5e8887b7df0c581525.json",
+        "sequence": 8388,
+        "requestNumber": 1,
+        "files": [
+          {
+            "name": "capture-8388-a59558d524bc4c5e8887b7df0c581525.bin",
+            "bytes": 24730280,
+            "sha256": "498db95f1b416b722be0a469e6e825744f8dae673412b3fc60889a1317fe49e9"
+          },
+          {
+            "name": "capture-8388-a59558d524bc4c5e8887b7df0c581525.json",
+            "bytes": 115796,
+            "sha256": "1c2460fea4d7fcbee760762588a6a615e7b3612dcc79acfd8ba0cb677ed6c909"
+          },
+          {
+            "name": "capture-8388-a59558d524bc4c5e8887b7df0c581525.params.bin",
+            "bytes": 544,
+            "sha256": "e24eaf3cda5cf03856eff22f8ba2cbf2b35b879654e77aec3fdd1492720888b9"
+          }
+        ]
+      }
+    ]
+  },
+  "waterWaves": false,
+  "reflectionFirstHits": {
+    "miss": {
+      "samples": 5956,
+      "downwardNormalHits": 0
+    },
+    "nativeScreen": {
+      "samples": 12341,
+      "downwardNormalHits": 12
+    },
+    "dhTriangle": {
+      "samples": 17,
+      "downwardNormalHits": 0
+    },
+    "otherTriangle": {
+      "samples": 0,
+      "downwardNormalHits": 0
+    },
+    "dhColumn": {
+      "samples": 345,
+      "downwardNormalHits": 165
+    }
+  },
+  "worldSpaceCoverage": {
+    "sequence": 8388,
+    "screenHitsWithinColumnDistance": 11861,
+    "screenHitsByTargetFootprint": {
+      "activeDetailZeroWithoutWorldReflectionData": 4779,
+      "publishedReflectionMaterialOnly": 7457,
+      "publishedTriangles": 105
+    },
+    "scope": "Hit XZ is nudged into the reported surface. Membership does not prove actual triangle or span coverage."
+  },
+  "fineScreenHitsWithoutWorldReflectionData": {
+    "shadowPagePresent": 0,
+    "shadowPageAbsent": 4779
+  },
+  "publishedPages": {
+    "sequence": 8388,
+    "materialPagesInRayBounds": 14,
+    "availableSavedPages": 14,
+    "missingCoordinates": [],
+    "compressionModes": {
+      "4": 14
+    }
+  },
+  "allActiveDetailZeroPages": {
+    "sequence": 8388,
+    "allActiveDetailZeroPages": true,
+    "finePagesInRayBounds": 29,
+    "availableSavedPages": 29,
+    "missingCoordinates": [],
+    "compressionModes": {
+      "4": 29
+    }
+  },
+  "publishedPageReplay": {
+    "recordedMiss": {
+      "rays": 5956,
+      "savedColumnHits": 251,
+      "downwardFaces": 0,
+      "capturedDownwardFaces": 0,
+      "matchingCapturedDownwardFaces": 0
+    },
+    "recordedScreenHit": {
+      "rays": 12341,
+      "savedColumnHits": 283,
+      "downwardFaces": 0,
+      "capturedDownwardFaces": 12,
+      "matchingCapturedDownwardFaces": 0
+    },
+    "recordedColumnHit": {
+      "rays": 345,
+      "savedColumnHits": 337,
+      "downwardFaces": 163,
+      "capturedDownwardFaces": 165,
+      "matchingCapturedDownwardFaces": 163
+    },
+    "scope": "Captured rays and frame-selected material page footprints, intersected with the saved block data decoded through DH and synthetic colours. The live packed intervals, material IDs, and near ownership atlas were not recorded."
+  },
+  "allActiveDetailZeroReplay": {
+    "recordedMiss": {
+      "rays": 5956,
+      "savedColumnHits": 987,
+      "downwardFaces": 173,
+      "capturedDownwardFaces": 0,
+      "matchingCapturedDownwardFaces": 0
+    },
+    "recordedScreenHit": {
+      "rays": 12341,
+      "savedColumnHits": 668,
+      "downwardFaces": 3,
+      "capturedDownwardFaces": 12,
+      "matchingCapturedDownwardFaces": 0,
+      "leadAtLeast0.05": 3,
+      "leadAtLeast0.25": 0,
+      "leadAtLeast0.5": 0,
+      "leadAtLeast1": 0,
+      "leadAtLeast2": 0,
+      "leadAtLeast4": 0,
+      "leadP10P50P90": [
+        0.0641845703125,
+        0.06707763671875,
+        0.16326904296875
+      ]
+    },
+    "recordedColumnHit": {
+      "rays": 345,
+      "savedColumnHits": 345,
+      "downwardFaces": 163,
+      "capturedDownwardFaces": 165,
+      "matchingCapturedDownwardFaces": 163
+    },
+    "scope": "Captured rays and all active detail zero footprints, intersected with the saved block data decoded through DH and synthetic colours. The live packed intervals, material IDs, and near ownership atlas were not recorded."
+  },
+  "source": {
+    "distanthorizons": "3.3.0",
+    "modSha256": "3c8e1d4b32d1c3e80f6b48df583af5ea24d0a5afe19517fd18024b436c674877"
+  },
+  "runtimeColumnAllocation": {
+    "columnShadowTiles": 147,
+    "columnShadowBytes": 1822660,
+    "columnReflectionBytes": 1150932,
+    "columnShadowBudgetSkipped": 0
+  }
+}
