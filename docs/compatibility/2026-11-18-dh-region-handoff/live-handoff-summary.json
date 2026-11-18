@@ -1,0 +1,84 @@
+{
+  "frames": [
+    {
+      "sequence": 3026,
+      "cameraWorld": [
+        352.9412660598755,
+        233.6784224510193,
+        2860.2140216827393
+      ],
+      "waves": false,
+      "sunDirection": [
+        0.88666624,
+        0.4004661,
+        0.23119216,
+        0.010471975
+      ],
+      "catalog": 976,
+      "nonemptyTargetsWaiting": 2,
+      "publishedCasters": 50,
+      "retainedCasters": 0,
+      "retainedFootprints": [],
+      "reflectionFirstHits": {
+        "miss": 24576
+      },
+      "retainedTriangleFootprintWitnesses": 0
+    },
+    {
+      "sequence": 3062,
+      "cameraWorld": [
+        369.01643562316895,
+        233.6784224510193,
+        2854.1858291625977
+      ],
+      "waves": false,
+      "sunDirection": [
+        0.88666624,
+        0.4004661,
+        0.23119216,
+        0.010471975
+      ],
+      "catalog": 967,
+      "nonemptyTargetsWaiting": 5,
+      "publishedCasters": 48,
+      "retainedCasters": 0,
+      "retainedFootprints": [],
+      "reflectionFirstHits": {
+        "miss": 24576
+      },
+      "retainedTriangleFootprintWitnesses": 0,
+      "olderFootprintsStillPublished": 44,
+      "olderFootprintsWithSameToken": 44,
+      "olderFootprintsRemoved": 6
+    },
+    {
+      "sequence": 3105,
+      "cameraWorld": [
+        383.58934783935547,
+        233.6784224510193,
+        2839.790283203125
+      ],
+      "waves": false,
+      "sunDirection": [
+        0.88666624,
+        0.4004661,
+        0.23119216,
+        0.010471975
+      ],
+      "catalog": 958,
+      "nonemptyTargetsWaiting": 0,
+      "publishedCasters": 47,
+      "retainedCasters": 0,
+      "retainedFootprints": [],
+      "reflectionFirstHits": {
+        "miss": 24576
+      },
+      "retainedTriangleFootprintWitnesses": 0,
+      "olderFootprintsStillPublished": 41,
+      "olderFootprintsWithSameToken": 41,
+      "olderFootprintsRemoved": 7
+    }
+  ],
+  "runtimeFeedback": "Original shoreline still jumps in the moving retest.",
+  "scope": "Three accepted graphics frames during the user movement. A retained-footprint witness is a spatial match, not exact per-ray instance attribution."
+}

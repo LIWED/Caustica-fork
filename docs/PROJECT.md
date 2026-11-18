@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-11-18 df1b3高空广角移动复测仍有跳变。三帧无同范围暂留命中，10个仍就绪的网格从发布集合退出。后续优先核对预算内世界区域的发布连续性与实机画面对齐。[移动复测](compatibility/2026-11-18-dh-region-handoff/README.md#移动复测)
+
 - 2026-11-18 已启用df1b3网格交接测试包，保留2c24e。同一位置和精细度的新DH网格仍照常调度，等待期间可用旧网格为反射和阴影承接。281项JUnit、8组掩码控制及28份SPIR-V通过。原环带移动中的观感待实测。[交接与回放](compatibility/2026-11-18-dh-region-handoff/README.md)
 
 - 2026-11-17 对照 Radiance 0.1.6 的 DH 设计。启用的 DH 几何进入同一 TLAS，新选择整批就绪才替换已发布远景，近景按完整列取得所有权。Caustica 在现有预算内可验证按世界区域交接。[源代码对照](compatibility/2026-11-17-radiance-dh-design/README.md)

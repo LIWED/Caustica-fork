@@ -1,0 +1,182 @@
+{
+  "sourceFrames": [
+    3026,
+    3062,
+    3105
+  ],
+  "modeledFirstFramePublished": 49,
+  "recordedFirstFramePublished": 50,
+  "modeledFirstFrameOverlapWithRecorded": 47,
+  "changedFieldsOnInitialIdentities": {
+    "cameraVisible": [
+      0,
+      41,
+      96
+    ],
+    "triangles": [
+      0,
+      3,
+      0
+    ],
+    "ready": [
+      0,
+      3,
+      0
+    ]
+  },
+  "modeled": {
+    "movementOnly": {
+      "publishedCounts": [
+        49,
+        49,
+        49
+      ],
+      "departuresPerStep": [
+        3,
+        0
+      ],
+      "initialPublishedStillInLast": 46,
+      "firstStepRemoved": [
+        "1545",
+        "1645",
+        "2170"
+      ],
+      "secondStepRemoved": []
+    },
+    "liveCatalogAndCamera": {
+      "publishedCounts": [
+        49,
+        47,
+        47
+      ],
+      "departuresPerStep": [
+        5,
+        7
+      ],
+      "initialPublishedStillInLast": 40,
+      "firstStepRemoved": [
+        "1562",
+        "1569",
+        "1645",
+        "1981",
+        "2170"
+      ],
+      "secondStepRemoved": [
+        "1374",
+        "1545",
+        "1623",
+        "1673",
+        "1818",
+        "1850",
+        "2167"
+      ]
+    },
+    "liveCatalogWithInitialAnchor": {
+      "publishedCounts": [
+        49,
+        47,
+        48
+      ],
+      "departuresPerStep": [
+        4,
+        5
+      ],
+      "initialPublishedStillInLast": 43,
+      "firstStepRemoved": [
+        "1562",
+        "1569",
+        "1645",
+        "1981"
+      ],
+      "secondStepRemoved": [
+        "1372",
+        "1545",
+        "1623",
+        "2167",
+        "2170"
+      ]
+    },
+    "cameraVisibleOnly": {
+      "publishedCounts": [
+        49,
+        49,
+        49
+      ],
+      "departuresPerStep": [
+        0,
+        0
+      ],
+      "initialPublishedStillInLast": 49,
+      "firstStepRemoved": [],
+      "secondStepRemoved": []
+    },
+    "trianglesOnly": {
+      "publishedCounts": [
+        49,
+        49,
+        49
+      ],
+      "departuresPerStep": [
+        3,
+        3
+      ],
+      "initialPublishedStillInLast": 49,
+      "firstStepRemoved": [
+        "1545",
+        "1645",
+        "2170"
+      ],
+      "secondStepRemoved": [
+        "1596",
+        "1623",
+        "1851"
+      ]
+    },
+    "readyOnly": {
+      "publishedCounts": [
+        49,
+        47,
+        49
+      ],
+      "departuresPerStep": [
+        5,
+        3
+      ],
+      "initialPublishedStillInLast": 49,
+      "firstStepRemoved": [
+        "1562",
+        "1569",
+        "1645",
+        "1981",
+        "2170"
+      ],
+      "secondStepRemoved": [
+        "1372",
+        "1596",
+        "1818"
+      ]
+    },
+    "catalogMembershipOnly": {
+      "publishedCounts": [
+        49,
+        49,
+        48
+      ],
+      "departuresPerStep": [
+        0,
+        6
+      ],
+      "initialPublishedStillInLast": 43,
+      "firstStepRemoved": [],
+      "secondStepRemoved": [
+        "1545",
+        "1562",
+        "1569",
+        "1981",
+        "2167",
+        "2170"
+      ]
+    }
+  },
+  "scope": "Production planner replay seeded from frame 3026 target demand. The original earlier anchor preferences and intermediate frames were not captured. Movement-only holds geometry, readiness and visibility flags constant. Field controls change that field on shared identities. The membership control uses the recorded properties of new identities and original properties of surviving ones."
+}

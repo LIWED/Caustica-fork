@@ -1,0 +1,203 @@
+{
+  "pairs": [
+    {
+      "frames": [
+        3026,
+        3062
+      ],
+      "cameraMoveBlocks": 17.168289728774887,
+      "selectionAnchors": [
+        [
+          348.3633684172991,
+          2862.8520096342254
+        ],
+        [
+          363.49932322265533,
+          2856.599626684453
+        ]
+      ],
+      "classificationCounts": {
+        "selectedNotPublished": 3,
+        "currentReadyOutsideCut": 3
+      },
+      "removedCasters": [
+        {
+          "token": "1562",
+          "footprint": [
+            192,
+            2880,
+            0
+          ],
+          "classification": "selectedNotPublished",
+          "frameTriangles": 15590,
+          "visibleInLaterCatalog": true
+        },
+        {
+          "token": "1569",
+          "footprint": [
+            192,
+            2816,
+            0
+          ],
+          "classification": "selectedNotPublished",
+          "frameTriangles": 35678,
+          "visibleInLaterCatalog": true
+        },
+        {
+          "token": "1596",
+          "footprint": [
+            -3072,
+            0,
+            3
+          ],
+          "classification": "currentReadyOutsideCut",
+          "frameTriangles": 4764,
+          "visibleInLaterCatalog": false
+        },
+        {
+          "token": "1851",
+          "footprint": [
+            0,
+            2880,
+            0
+          ],
+          "classification": "currentReadyOutsideCut",
+          "frameTriangles": 27192,
+          "visibleInLaterCatalog": true
+        },
+        {
+          "token": "1981",
+          "footprint": [
+            192,
+            2688,
+            0
+          ],
+          "classification": "selectedNotPublished",
+          "frameTriangles": 27736,
+          "visibleInLaterCatalog": true
+        },
+        {
+          "token": "2143",
+          "footprint": [
+            64,
+            2752,
+            0
+          ],
+          "classification": "currentReadyOutsideCut",
+          "frameTriangles": 44298,
+          "visibleInLaterCatalog": true
+        }
+      ],
+      "triangles": [
+        1998372,
+        1997668
+      ],
+      "retainedSuccessorWaits": 0
+    },
+    {
+      "frames": [
+        3062,
+        3105
+      ],
+      "cameraMoveBlocks": 20.48417746761165,
+      "selectionAnchors": [
+        [
+          363.49932322265533,
+          2856.599626684453
+        ],
+        [
+          377.4547199494275,
+          2848.7093151740764
+        ]
+      ],
+      "classificationCounts": {
+        "currentReadyOutsideCut": 7
+      },
+      "removedCasters": [
+        {
+          "token": "1374",
+          "footprint": [
+            128,
+            3008,
+            0
+          ],
+          "classification": "currentReadyOutsideCut",
+          "frameTriangles": 54764,
+          "visibleInLaterCatalog": true
+        },
+        {
+          "token": "1545",
+          "footprint": [
+            320,
+            3072,
+            0
+          ],
+          "classification": "currentReadyOutsideCut",
+          "frameTriangles": 65496,
+          "visibleInLaterCatalog": true
+        },
+        {
+          "token": "1623",
+          "footprint": [
+            -64,
+            2880,
+            0
+          ],
+          "classification": "currentReadyOutsideCut",
+          "frameTriangles": 21632,
+          "visibleInLaterCatalog": true
+        },
+        {
+          "token": "1673",
+          "footprint": [
+            0,
+            2432,
+            0
+          ],
+          "classification": "currentReadyOutsideCut",
+          "frameTriangles": 15328,
+          "visibleInLaterCatalog": true
+        },
+        {
+          "token": "1818",
+          "footprint": [
+            512,
+            3008,
+            0
+          ],
+          "classification": "currentReadyOutsideCut",
+          "frameTriangles": 53302,
+          "visibleInLaterCatalog": true
+        },
+        {
+          "token": "2167",
+          "footprint": [
+            64,
+            2816,
+            0
+          ],
+          "classification": "currentReadyOutsideCut",
+          "frameTriangles": 23674,
+          "visibleInLaterCatalog": true
+        },
+        {
+          "token": "2170",
+          "footprint": [
+            64,
+            2880,
+            0
+          ],
+          "classification": "currentReadyOutsideCut",
+          "frameTriangles": 35144,
+          "visibleInLaterCatalog": true
+        }
+      ],
+      "triangles": [
+        1997668,
+        1999582
+      ],
+      "retainedSuccessorWaits": 0
+    }
+  ],
+  "scope": "Full per-frame published/candidate data. Records show availability and cut membership; center optical crop did not contain the reported shoreline transition."
+}
