@@ -47,6 +47,62 @@ final class RtLodCutTest {
         check(ready.nodes().equals(changed),"new version did not publish");
     }
 
+    @Test void pendingSameFootprintReplacementKeepsTheAcceptedSecondaryGeometry() {
+        var cut = new RtLodCut(2, 100);
+        var previous = new RtLodCut.Node(1, 0, 0, 0, 40);
+        var neighbor = new RtLodCut.Node(2, 64, 0, 0, 40);
+        var successor = new RtLodCut.Node(3, 0, 0, 0, 42);
+        check(cut.commit(cut.plan(List.of(previous, neighbor), Set.of(1L, 2L), 0, 0, true, false)),
+                "initial scene accepted");
+
+        var source = List.of(successor, neighbor);
+        var withoutPredecessor = cut.plan(source, Set.of(2L), 0, 0, true, false);
+        var waiting = cut.plan(source, Set.of(2L), 0, 0, true, false, Set.of(1L));
+        check(tokens(waiting.target()).equals(Set.of(2L, 3L)), "pending generation stopped being requested");
+        check(tokens(waiting.nodes()).equals(Set.of(1L, 2L)), "pending generation punched a secondary coverage hole");
+        check(!cut.commit(withoutPredecessor) && cut.commit(waiting), "superseded plan changed the publication");
+
+        var replacement = cut.plan(source, Set.of(2L, 3L), 0, 0, true, false, Set.of(1L));
+        check(tokens(replacement.nodes()).equals(Set.of(2L, 3L)), "completed successor did not take over");
+        check(cut.commit(replacement) && cut.publishedTokens().equals(Set.of(2L, 3L)), "replacement accepted");
+    }
+
+    @Test void predecessorRequiresAnExactPositiveSuccessorAndASafeSecondaryFrame() {
+        var cut = new RtLodCut(2, 100);
+        var old = new RtLodCut.Node(1, 0, 0, 1, 40);
+        check(cut.commit(cut.plan(List.of(old), Set.of(1L), 0, 0, true, false)), "initial coarse scene accepted");
+        var current = List.of(new RtLodCut.Node(2, 0, 0, 1, 42));
+        var previous = Set.of(1L);
+
+        check(cut.plan(current, Set.of(), 0, 0, true, true, previous).nodes().isEmpty(),
+                "legacy camera pass received a predecessor");
+        check(cut.plan(current, Set.of(), 0, 0, false, false, previous).nodes().isEmpty(),
+                "memory pressure kept optional geometry");
+        check(cut.plan(List.of(), Set.of(), 0, 0, true, false, previous).nodes().isEmpty(),
+                "vanished native region remained a caster");
+        var empty = List.of(new RtLodCut.Node(3, 0, 0, 1, 0));
+        check(cut.plan(empty, Set.of(), 0, 0, true, false, previous).nodes().isEmpty(),
+                "empty current geometry retained old solids");
+        var refined = List.of(new RtLodCut.Node(4, 0, 0, 0, 42));
+        check(cut.plan(refined, Set.of(), 0, 0, true, false, previous).nodes().isEmpty(),
+                "a coarse parent covered an incomplete refinement");
+        cut.reset(9);
+        check(cut.plan(current, Set.of(), 0, 0, true, false, previous).nodes().isEmpty(),
+                "world reset kept predecessor authority");
+    }
+
+    @Test void predecessorRespectsTheBudgetAfterAllReadyTargetsAreAdmitted() {
+        var cut = new RtLodCut(2, 100);
+        var previous = new RtLodCut.Node(1, 0, 0, 0, 70);
+        check(cut.commit(cut.plan(List.of(previous), Set.of(1L), 0, 0, true, false)), "initial scene accepted");
+        var successor = new RtLodCut.Node(2, 0, 0, 0, 20);
+        var ready = new RtLodCut.Node(3, 64, 0, 0, 60);
+        var plan = cut.plan(List.of(successor, ready), Set.of(3L), 0, 0, true, false, Set.of(1L));
+        check(tokens(plan.target()).equals(Set.of(2L, 3L)), "predecessor altered the desired scene");
+        check(plan.nodes().equals(List.of(ready)), "predecessor displaced a ready current mesh");
+        budget(plan, 2, 100);
+    }
+
     @Test void nativeCameraCutKeepsDemandForTheSameShadowFootprintAcrossSmallMotion() {
         var cut = new RtLodCut(1, 100_000);
         var previous = new RtLodCut.Node(10, 0, 0, 0, 100_000, true);

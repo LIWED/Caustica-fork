@@ -1,0 +1,8 @@
+{
+  "compiledControls": 8,
+  "instanceBits": {
+    "CURRENT_LOD_MASK": 8,
+    "PREDECESSOR_LOD_MASK": 16
+  },
+  "continuationAndPrimaryCallSitesChecked": true
+}

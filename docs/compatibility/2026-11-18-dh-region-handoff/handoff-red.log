@@ -1,0 +1,4 @@
+Exception in thread "main" java.lang.AssertionError: pending generation punched a secondary coverage hole
+	at dev.comfyfluffy.caustica.rt.RtLodCutTest.check(RtLodCutTest.java:359)
+	at dev.comfyfluffy.caustica.rt.RtLodCutTest.pendingSameFootprintReplacementKeepsTheAcceptedSecondaryGeometry(RtLodCutTest.java:62)
+	at dev.comfyfluffy.caustica.rt.HandoffRegression.main(HandoffRegression.java:6)

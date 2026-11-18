@@ -2,7 +2,7 @@ package dev.comfyfluffy.caustica.rt;
 
 import java.util.*;
 
-/** Bounded selection of current native DH leaves; cached geometry never supplies missing leaves. */
+/** Bounded current DH selection with an optional secondary handoff at identical footprints. */
 final class RtLodCut {
     // Half the smallest DH section width, in blocks of camera-to-footprint distance.
     private static final double SHADOW_RETENTION_DISTANCE = 32.0;
@@ -53,14 +53,14 @@ final class RtLodCut {
     private ShadowAnchor shadowAnchor;
     private Plan cachedPlan, latestPlan;
     private List<Node> cachedSource = List.of(), cachedPublished = List.of();
-    private Set<Long> cachedReady = Set.of();
+    private Set<Long> cachedReady = Set.of(), cachedPredecessors = Set.of();
     private double cachedCameraX, cachedCameraZ;
     private boolean cachedAllowFallback,cachedVisiblePriority;
 
     RtLodCut(int maxNodes, int maxTriangles) { this.maxNodes = maxNodes; this.maxTriangles = maxTriangles; }
     void reset(long epoch) {
         this.epoch = epoch; revision++; published = List.of(); cachedPlan = null; latestPlan = null;
-        cachedSource = List.of(); cachedPublished = List.of(); cachedReady = Set.of();
+        cachedSource = List.of(); cachedPublished = List.of(); cachedReady = Set.of(); cachedPredecessors = Set.of();
         retainedTarget = List.of(); shadowTargets = Set.of(); cachedShadowTargets = Set.of();
         shadowAnchor = null;
     }
@@ -77,15 +77,21 @@ final class RtLodCut {
     }
     /** Complete native camera surfaces leave this cut responsible for secondary rays. */
     Plan plan(List<Node> source,Set<Long> ready,double cameraX,double cameraZ,boolean allowFallback,boolean visiblePriority){
+        return plan(source, ready, cameraX, cameraZ, allowFallback, visiblePriority, Set.of());
+    }
+
+    Plan plan(List<Node> source, Set<Long> ready, double cameraX, double cameraZ,
+            boolean allowFallback, boolean visiblePriority, Set<Long> predecessors) {
         // Keep both the distance origin and the accepted preference set steady while the camera
         // moves locally. Current leaf generations and their exact readiness still decide coverage.
         boolean held = !visiblePriority && shadowAnchor != null && shadowAnchor.contains(cameraX, cameraZ);
         double selectionX = held ? shadowAnchor.x : cameraX;
         double selectionZ = held ? shadowAnchor.z : cameraZ;
         Set<Footprint> retained = visiblePriority ? Set.of() : held ? shadowAnchor.targets : shadowTargets;
+        Set<Long> allowedPredecessors = allowFallback && !visiblePriority ? predecessors : Set.of();
         if (cachedPlan != null && cachedPlan.epoch == epoch && cachedPublished.equals(published)
                 && Double.compare(cachedCameraX, selectionX) == 0 && Double.compare(cachedCameraZ, selectionZ) == 0
-                && cachedShadowTargets.equals(retained)
+                && cachedShadowTargets.equals(retained) && cachedPredecessors.equals(allowedPredecessors)
                 && cachedAllowFallback == allowFallback && cachedVisiblePriority==visiblePriority && cachedSource.equals(source) && cachedReady.equals(ready)) {
             return latestPlan=new Plan(epoch, revision, cachedPlan.target, cachedPlan.nodes, !visiblePriority, selectionX, selectionZ);
         }
@@ -114,10 +120,11 @@ final class RtLodCut {
         var next = new ArrayList<Node>();
         for (Node node : target) if (ready.contains(node.token())) next.add(node);
         long publishedTriangles=next.stream().mapToLong(Node::triangles).sum();
+        if (!allowedPredecessors.isEmpty()) {
+            publishedTriangles = retainPredecessors(target, ready, allowedPredecessors, next, publishedTriangles);
+        }
         var publishedTokens=tokens(next);
-        // Only current native leaves may fill unused publication capacity. Desired targets are
-        // independent of this ready fallback. Reserve their footprints even before payloads arrive;
-        // a still-active coarse fallback has no authority to cover a wanted finer native region.
+        // Ordinary fallback fills remaining capacity from current, non-overlapping geometry.
         for (Node candidate : allowFallback ? candidates : List.<Node>of()) {
             if (next.size() >= maxNodes) break;
             if (!ready.contains(candidate.token()) || publishedTokens.contains(candidate.token())
@@ -127,9 +134,26 @@ final class RtLodCut {
         }
         Plan result = new Plan(epoch, revision, target, next, !visiblePriority, selectionX, selectionZ);
         cachedSource = List.copyOf(source); cachedReady = Set.copyOf(ready); cachedPublished = published;
-        cachedShadowTargets = retained;
+        cachedShadowTargets = retained; cachedPredecessors = Set.copyOf(allowedPredecessors);
         cachedCameraX = selectionX; cachedCameraZ = selectionZ; cachedAllowFallback = allowFallback;cachedVisiblePriority=visiblePriority; cachedPlan = result;
         return latestPlan=result;
+    }
+
+    private long retainPredecessors(List<Node> target, Set<Long> ready, Set<Long> allowed,
+            List<Node> next, long triangles) {
+        var byFootprint = new HashMap<Footprint, Node>();
+        for (Node node : published) {
+            if (node.triangles() > 0 && allowed.contains(node.token())) byFootprint.put(node.footprint(), node);
+        }
+        for (Node node : target) {
+            if (next.size() >= maxNodes) break;
+            if (node.triangles() == 0 || ready.contains(node.token())) continue;
+            Node old = byFootprint.get(node.footprint());
+            if (old == null || old.token() == node.token() || triangles + old.triangles() > maxTriangles) continue;
+            next.add(old);
+            triangles += old.triangles();
+        }
+        return triangles;
     }
 
     private static long addTargets(List<Node> candidates, List<Node> target, Set<Long> selectedTokens,

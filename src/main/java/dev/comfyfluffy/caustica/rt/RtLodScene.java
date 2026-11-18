@@ -29,6 +29,8 @@ import static org.lwjgl.vulkan.KHRRayTracingPositionFetch.VK_BUILD_ACCELERATION_
 public final class RtLodScene {
     private static final int MAX_NODES=2048,MAX_TRIANGLES=2_000_000,BUILDS_PER_FRAME=4,BUILD_TRIANGLES=262_144;
     private static final long MAX_GPU_BYTES=384L*1024*1024;
+    private static final int CURRENT_LOD_MASK = 0x08;
+    private static final int PREDECESSOR_LOD_MASK = 0x10;
     private static final int MAX_OWNED_NODES=MAX_NODES*2;
     private static final long SLOT_BYTES=4L*(MAX_NODES*16L+131072);
     private final RtLodCut cut=new RtLodCut(MAX_NODES,MAX_TRIANGLES);
@@ -68,10 +70,10 @@ public final class RtLodScene {
         RtAccel.PersistentBuild build;
         final RtGpuExecutor.TrackedGraphicsUse use=new RtGpuExecutor.TrackedGraphicsUse();
         RtAccel.Instance instance;int index=-1,bx,by,bz;
-        RtAccel.Instance instance(int i,RtTerrain terrain){
-            if(instance==null||index!=i||bx!=terrain.blockX||by!=terrain.blockY||bz!=terrain.blockZ){
+        RtAccel.Instance instance(int i, RtTerrain terrain, int mask) {
+            if(instance==null||index!=i||instance.mask()!=mask||bx!=terrain.blockX||by!=terrain.blockY||bz!=terrain.blockZ){
                 bx=terrain.blockX;by=terrain.blockY;bz=terrain.blockZ;index=i;
-                instance=new RtAccel.Instance(new float[]{1,0,0,(float)((long)x-bx),0,1,0,(float)((long)y-by),0,0,1,(float)((long)z-bz)},build.accel().deviceAddress,0xC00000|i,0x08,RtAccel.SBT_ENTITY_OFFSET+1);
+                instance=new RtAccel.Instance(new float[]{1,0,0,(float)((long)x-bx),0,1,0,(float)((long)y-by),0,0,1,(float)((long)z-bz)},build.accel().deviceAddress,0xC00000|i,mask,RtAccel.SBT_ENTITY_OFFSET+1);
             }return instance;
         }
         RtLodCut.Node node(){return new RtLodCut.Node(token,x,z,detail,triangles);}
@@ -152,13 +154,20 @@ public final class RtLodScene {
         // never revokes a current GPU geometry's visibility authority.
         var current=new HashMap<Long,LodMeshSource.Leaf>();
         for(var leaf:source.leaves())current.put(leaf.token(),leaf);
-        nearBounds.keySet().retainAll(current.keySet());
-        invalidateNearFilters(ctx,coverage,current.keySet(),terrain.blockX,terrain.blockY,terrain.blockZ);
+        Set<Long> predecessors = completeCameraSurface ? compatiblePredecessors(current) : Set.of();
+        Set<Long> usableIdentities = current.keySet();
+        if (!predecessors.isEmpty()) {
+            usableIdentities = new HashSet<>(usableIdentities);
+            usableIdentities.addAll(predecessors);
+        }
+        nearBounds.keySet().retainAll(usableIdentities);
+        invalidateNearFilters(ctx,coverage,usableIdentities,terrain.blockX,terrain.blockY,terrain.blockZ);
+        if (!predecessors.isEmpty()) predecessors.retainAll(resident.keySet());
         var payloads=new HashMap<Long,LodMeshSource.Mesh>();
         for(var mesh:source.meshes())payloads.put(mesh.token(),mesh);
         for(var it=resident.entrySet().iterator();it.hasNext();){
             var entry=it.next();
-            if(!current.containsKey(entry.getKey())){retire(ctx,entry.getValue());it.remove();}
+            if(!usableIdentities.contains(entry.getKey())){retire(ctx,entry.getValue());it.remove();}
         }
         empty.retainAll(current.keySet());
         for(var leaf:source.leaves())if(leaf.bytes()==0)empty.add(leaf.token());
@@ -206,7 +215,8 @@ public final class RtLodScene {
         // Its graphics-use retirement remains deferred until the previous users complete.
         var candidates = nodes(source, built, coverage, terrain.blockX, terrain.blockY, terrain.blockZ);
         var available = available(built);
-        var plan = cut.plan(candidates, available, cameraX, cameraZ, !memoryPressure, !completeCameraSurface);
+        var plan = cut.plan(candidates, available, cameraX, cameraZ, !memoryPressure, !completeCameraSurface,
+                predecessors);
         requestedTokens=plan.target().stream().map(RtLodCut.Node::token).toList();
         var owners=new HashMap<>(resident);for(var g:built)owners.put(g.token,g);
         var used=new ArrayList<Geometry>();for(var n:plan.nodes()){var g=owners.get(n.token());if(g!=null)used.add(g);}used.sort(Comparator.comparingLong(g->g.token));
@@ -233,7 +243,12 @@ public final class RtLodScene {
             MemoryUtil.memByteBuffer(slot.coverage.mapped,131072).order(ByteOrder.nativeOrder()).asIntBuffer().put(coverage.words());
             slot.coverage.flush(0,Math.max(4,coverage.words().length*4L));slot.lastCoverage=coverage;
         }
-        var instances=new ArrayList<RtAccel.Instance>();for(int i=0;i<used.size();i++)instances.add(used.get(i).instance(i,terrain));
+        var instances = new ArrayList<RtAccel.Instance>();
+        for (int i = 0; i < used.size(); i++) {
+            Geometry geometry = used.get(i);
+            int mask = predecessors.contains(geometry.token) ? PREDECESSOR_LOD_MASK : CURRENT_LOD_MASK;
+            instances.add(geometry.instance(i, terrain, mask));
+        }
         Float4 origin=new Float4((float)((long)coverage.minSectionX()*16-terrain.blockX),(float)((long)coverage.minSectionY()*16-terrain.blockY),(float)((long)coverage.minSectionZ()*16-terrain.blockZ),0);
         Int4 dims=new Int4(coverage.sizeX(),coverage.sizeY(),coverage.sizeZ(),coverage.words().length);
         preparing=new Frame(instances,used,built,slot,used.isEmpty()?0:slot.table.deviceAddress,coverage.words().length==0?0:slot.coverage.deviceAddress,origin,dims);
@@ -335,6 +350,7 @@ public final class RtLodScene {
             caster.addProperty("z", geometry.z);
             caster.addProperty("detail", geometry.detail);
             caster.addProperty("triangles", geometry.triangles);
+            caster.addProperty("retainedForSecondary", frame.instances.get(index).mask() == PREDECESSOR_LOD_MASK);
             casters.add(caster);
         }
         selection.add("casters", casters);
@@ -360,6 +376,27 @@ public final class RtLodScene {
         selection.add("catalog", catalog);
         return selection;
     }
+
+    private Set<Long> compatiblePredecessors(Map<Long, LodMeshSource.Leaf> current) {
+        var published = cut.published();
+        if (published.stream().allMatch(node -> current.containsKey(node.token()))) return Set.of();
+
+        record Region(int x, int y, int z, int detail) {}
+        var replacements = new HashSet<Region>();
+        for (var leaf : current.values()) {
+            if (leaf.bytes() > 0) replacements.add(new Region(leaf.originX(), leaf.originY(), leaf.originZ(), leaf.detail()));
+        }
+        var predecessors = new HashSet<Long>();
+        for (var node : published) {
+            Geometry previous = resident.get(node.token());
+            if (previous != null && !current.containsKey(node.token())
+                    && replacements.contains(new Region(previous.x, previous.y, previous.z, previous.detail))) {
+                predecessors.add(node.token());
+            }
+        }
+        return predecessors;
+    }
+
     private List<RtLodCut.Node> nodes(LodMeshSource.Frame source,List<Geometry> built,RtLodCoverage.Coverage coverage,int baseX,int baseY,int baseZ){
         var owners=new HashMap<>(resident);for(var g:built)owners.put(g.token,g);
         var result=new ArrayList<RtLodCut.Node>();

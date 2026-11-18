@@ -15,7 +15,11 @@ public static const uint CULL_SECONDARY = 0x01u;
 public static const uint CULL_PRIMARY = 0x02u;
 public static const uint CULL_FIRST_PERSON = 0x04u;
 public static const uint CULL_LOD = 0x08u;
-public uint worldTraceMask(uint mask){return (mask&3u)!=0u?mask|CULL_LOD:mask;}
+public static const uint CULL_LOD_PREDECESSOR = 0x10u;
+public uint worldTraceMask(uint mask) {
+    if ((mask & CULL_SECONDARY) != 0u) return mask | CULL_LOD | CULL_LOD_PREDECESSOR;
+    return (mask & CULL_PRIMARY) != 0u ? mask | CULL_LOD : mask;
+}
 public static const uint TERRAIN_BUCKETS = 4u;
 public static const uint SBT_RADIANCE = 0u;
 public static const uint SBT_SHADOW = TERRAIN_BUCKETS;
@@ -127,7 +131,7 @@ public bool traceNativeContinuationOnly(uint mask,float3 ro,float tmin,float3 rd
                                        bool requireOpaque = false){
     NativeSurfaceHit hit;if(!nativeSurfaceCandidate(ro,rd,tmin,tmax,true,hit))return false;
     if (requireOpaque && hit.material == 12u) return false;
-    traceGuide(mask,ro,tmin,rd,min(tmax,hit.distance+max(.05,hit.distance*1e-5)),width,spread);
+    traceGuide(mask | CULL_LOD_PREDECESSOR,ro,tmin,rd,min(tmax,hit.distance+max(.05,hit.distance*1e-5)),width,spread);
     applyNativeSurfaceHit(hit,rd);return true;
 }
 public bool traceNativeWaterExitOnly(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread){
@@ -136,7 +140,8 @@ public bool traceNativeWaterExitOnly(uint mask,float3 ro,float tmin,float3 rd,fl
     applyNativeSurfaceHit(hit,rd);return true;
 }
 public void traceCameraContinuationGuide(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread){
-    if(!traceNativeContinuationOnly(mask,ro,tmin,rd,tmax,width,spread))traceGuide(mask,ro,tmin,rd,tmax,width,spread);
+    if (!traceNativeContinuationOnly(mask, ro, tmin, rd, tmax, width, spread))
+        traceGuide(mask | CULL_LOD_PREDECESSOR, ro, tmin, rd, tmax, width, spread);
     traceNativeColumnReflection(ro, rd, tmin, tmax);
 }
 
