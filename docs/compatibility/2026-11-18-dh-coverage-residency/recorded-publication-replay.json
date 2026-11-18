@@ -1,0 +1,118 @@
+{
+  "originalJarSha256": "df1b322abd10f4aa62acb7755693a68a64a5f22988ceff20baf65f4985e5c434",
+  "sourceFrames": [
+    3026,
+    3062,
+    3105
+  ],
+  "cameraWorldXZ": [
+    [
+      352.9412660598755,
+      2860.2140216827393
+    ],
+    [
+      369.01643562316895,
+      2854.1858291625977
+    ],
+    [
+      383.58934783935547,
+      2839.790283203125
+    ]
+  ],
+  "cameraCellXZ": [
+    5,
+    44
+  ],
+  "limits": {
+    "maxNodes": 2048,
+    "maxTriangles": 2000000,
+    "allowFallback": true,
+    "visiblePriority": false
+  },
+  "modeledFirstFramePublished": 49,
+  "recordedFirstFramePublished": 50,
+  "modeledFirstFrameOverlapWithRecorded": 47,
+  "orderedBuildDemandUnchanged": true,
+  "baseline": {
+    "meshCounts": [
+      49,
+      47,
+      47
+    ],
+    "triangleCounts": [
+      1998842,
+      1998780,
+      1999582
+    ],
+    "transitions": [
+      {
+        "removed": [
+          "1562",
+          "1569",
+          "1645",
+          "1981",
+          "2170"
+        ],
+        "stillReadyOutsideTarget": [
+          "1645",
+          "2170"
+        ]
+      },
+      {
+        "removed": [
+          "1374",
+          "1545",
+          "1623",
+          "1673",
+          "1818",
+          "1850",
+          "2167"
+        ],
+        "stillReadyOutsideTarget": [
+          "1374",
+          "1545",
+          "1623",
+          "1673",
+          "1818",
+          "1850",
+          "2167"
+        ]
+      }
+    ],
+    "newMeshes": [
+      3,
+      7
+    ]
+  },
+  "candidate": {
+    "meshCounts": [
+      49,
+      49,
+      49
+    ],
+    "triangleCounts": [
+      1998842,
+      1999536,
+      1999536
+    ],
+    "transitions": [
+      {
+        "removed": [
+          "1562",
+          "1569",
+          "1981"
+        ],
+        "stillReadyOutsideTarget": []
+      },
+      {
+        "removed": [],
+        "stillReadyOutsideTarget": []
+      }
+    ],
+    "newMeshes": [
+      3,
+      0
+    ]
+  },
+  "scope": "Both production planners seeded from frame 3026 target demand, using each frame's recorded world camera position, catalog and readiness. Preceding accepted anchor and intervening frames are unavailable. This measures publication, not pixels or FPS."
+}

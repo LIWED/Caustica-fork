@@ -2,14 +2,27 @@ package dev.comfyfluffy.caustica.rt;
 
 import java.util.*;
 
-/** Bounded current DH selection with an optional secondary handoff at identical footprints. */
+/** Bounded DH build demand and accepted geometry publication. */
 final class RtLodCut {
+    private static final long MIN_SECTION_WIDTH = 64;
     // Half the smallest DH section width, in blocks of camera-to-footprint distance.
-    private static final double SHADOW_RETENTION_DISTANCE = 32.0;
+    private static final double SHADOW_RETENTION_DISTANCE = MIN_SECTION_WIDTH / 2.0;
     private static final double SHADOW_ANCHOR_RADIUS_SQUARED = 16.0 * 16.0;
     private static final int VISIBLE_SECONDARY_BUDGET_DIVISOR = 3;
 
     private record Footprint(int x, int z, int detail) {}
+    private record PublicationOrigin(double x, double z) {
+        boolean contains(PublicationOrigin camera) {
+            return Math.abs(x - camera.x) < MIN_SECTION_WIDTH / 2.0
+                    && Math.abs(z - camera.z) < MIN_SECTION_WIDTH / 2.0
+                    && cell(x) == cell(camera.x) && cell(z) == cell(camera.z);
+        }
+
+        private static double cell(double coordinate) {
+            return Math.floor(coordinate / MIN_SECTION_WIDTH);
+        }
+    }
+    private record PublicationAnchor(PublicationOrigin origin, Set<Long> targets) {}
     private record ShadowAnchor(double x, double z, Set<Footprint> targets) {
         boolean contains(double cameraX, double cameraZ) {
             double dx = cameraX - x;
@@ -23,7 +36,7 @@ final class RtLodCut {
         Node {
             if (detail < 0 || detail > 24 || triangles < 0) throw new IllegalArgumentException("Invalid LOD footprint");
         }
-        long width() { return 64L << detail; }
+        long width() { return MIN_SECTION_WIDTH << detail; }
         long area() { return width() * width(); }
         private Footprint footprint() { return new Footprint(x, z, detail); }
         boolean contains(Node n) {
@@ -42,7 +55,7 @@ final class RtLodCut {
     }
 
     record Plan(long epoch, long revision, List<Node> target, List<Node> nodes, boolean retainShadowTargets,
-                double selectionX, double selectionZ) {
+                double selectionX, double selectionZ, PublicationOrigin publicationOrigin) {
         Plan { target = List.copyOf(target); nodes = List.copyOf(nodes); }
     }
     private final int maxNodes, maxTriangles;
@@ -50,7 +63,9 @@ final class RtLodCut {
     private List<Node> published = List.of();
     private List<Node> retainedTarget = List.of();
     private Set<Footprint> shadowTargets = Set.of(), cachedShadowTargets = Set.of();
+    private Set<Long> cachedPublicationTargets = Set.of();
     private ShadowAnchor shadowAnchor;
+    private PublicationAnchor publicationAnchor;
     private Plan cachedPlan, latestPlan;
     private List<Node> cachedSource = List.of(), cachedPublished = List.of();
     private Set<Long> cachedReady = Set.of(), cachedPredecessors = Set.of();
@@ -62,7 +77,7 @@ final class RtLodCut {
         this.epoch = epoch; revision++; published = List.of(); cachedPlan = null; latestPlan = null;
         cachedSource = List.of(); cachedPublished = List.of(); cachedReady = Set.of(); cachedPredecessors = Set.of();
         retainedTarget = List.of(); shadowTargets = Set.of(); cachedShadowTargets = Set.of();
-        shadowAnchor = null;
+        shadowAnchor = null; publicationAnchor = null; cachedPublicationTargets = Set.of();
     }
     List<Node> published() { return published; }
     Set<Long> publishedTokens() { return tokens(published); }
@@ -89,11 +104,17 @@ final class RtLodCut {
         double selectionZ = held ? shadowAnchor.z : cameraZ;
         Set<Footprint> retained = visiblePriority ? Set.of() : held ? shadowAnchor.targets : shadowTargets;
         Set<Long> allowedPredecessors = allowFallback && !visiblePriority ? predecessors : Set.of();
+        PublicationOrigin camera = allowFallback && !visiblePriority ? new PublicationOrigin(cameraX, cameraZ) : null;
+        boolean holdPublication = camera != null && publicationAnchor != null && publicationAnchor.origin.contains(camera);
+        PublicationOrigin publicationOrigin = holdPublication ? publicationAnchor.origin : camera;
+        Set<Long> publicationTargets = holdPublication ? publicationAnchor.targets : Set.of();
         if (cachedPlan != null && cachedPlan.epoch == epoch && cachedPublished.equals(published)
                 && Double.compare(cachedCameraX, selectionX) == 0 && Double.compare(cachedCameraZ, selectionZ) == 0
                 && cachedShadowTargets.equals(retained) && cachedPredecessors.equals(allowedPredecessors)
+                && cachedPublicationTargets.equals(publicationTargets)
                 && cachedAllowFallback == allowFallback && cachedVisiblePriority==visiblePriority && cachedSource.equals(source) && cachedReady.equals(ready)) {
-            return latestPlan=new Plan(epoch, revision, cachedPlan.target, cachedPlan.nodes, !visiblePriority, selectionX, selectionZ);
+            return latestPlan = new Plan(epoch, revision, cachedPlan.target, cachedPlan.nodes,
+                    !visiblePriority, selectionX, selectionZ, publicationOrigin);
         }
         var candidates = new ArrayList<>(source);
         candidates.sort(Comparator.comparingInt((Node n) -> visiblePriority&&n.cameraVisible() ? 0 : 1)
@@ -115,15 +136,22 @@ final class RtLodCut {
                     maxTriangles / VISIBLE_SECONDARY_BUDGET_DIVISOR, true);
         }
         addTargets(candidates, target, selectedTokens, triangles, maxNodes, maxTriangles, false);
-        // Readiness controls publication only. Current leaves remain decode/build targets independently;
-        // absent native leaves and native near-terrain holes fall back to the original DH rendering.
+        // Current leaves remain build targets independently of which geometry fits this publication.
         var next = new ArrayList<Node>();
-        for (Node node : target) if (ready.contains(node.token())) next.add(node);
-        long publishedTriangles=next.stream().mapToLong(Node::triangles).sum();
-        if (!allowedPredecessors.isEmpty()) {
-            publishedTriangles = retainPredecessors(target, ready, allowedPredecessors, next, publishedTriangles);
+        var publishedTokens = new HashSet<Long>();
+        long publishedTriangles = 0;
+        if (!publicationTargets.isEmpty()) {
+            // Ready geometry from the cell's original build requests can reclaim space borrowed
+            // while it was missing. Among the remaining disjoint meshes, keep accepted coverage first.
+            publishedTriangles = addReadyTargets(target, ready, publicationTargets, next, publishedTokens, 0);
+            publishedTriangles = retainPublished(source, ready, target, selectedTokens, next, publishedTokens,
+                    publishedTriangles);
         }
-        var publishedTokens=tokens(next);
+        publishedTriangles = addReadyTargets(target, ready, null, next, publishedTokens, publishedTriangles);
+        if (!allowedPredecessors.isEmpty()) {
+            publishedTriangles = retainPredecessors(target, ready, allowedPredecessors, next, publishedTokens,
+                    publishedTriangles);
+        }
         // Ordinary fallback fills remaining capacity from current, non-overlapping geometry.
         for (Node candidate : allowFallback ? candidates : List.<Node>of()) {
             if (next.size() >= maxNodes) break;
@@ -132,15 +160,50 @@ final class RtLodCut {
             if (target.stream().anyMatch(candidate::overlaps) || next.stream().anyMatch(candidate::overlaps)) continue;
             next.add(candidate);publishedTokens.add(candidate.token());publishedTriangles+=candidate.triangles;
         }
-        Plan result = new Plan(epoch, revision, target, next, !visiblePriority, selectionX, selectionZ);
+        Plan result = new Plan(epoch, revision, target, next, !visiblePriority, selectionX, selectionZ, publicationOrigin);
         cachedSource = List.copyOf(source); cachedReady = Set.copyOf(ready); cachedPublished = published;
         cachedShadowTargets = retained; cachedPredecessors = Set.copyOf(allowedPredecessors);
+        cachedPublicationTargets = publicationTargets;
         cachedCameraX = selectionX; cachedCameraZ = selectionZ; cachedAllowFallback = allowFallback;cachedVisiblePriority=visiblePriority; cachedPlan = result;
         return latestPlan=result;
     }
 
+    private long addReadyTargets(List<Node> target, Set<Long> ready, Set<Long> requiredTokens,
+            List<Node> next, Set<Long> nextTokens, long triangles) {
+        for (Node node : target) {
+            if (next.size() >= maxNodes) break;
+            if (requiredTokens != null && !requiredTokens.contains(node.token())) continue;
+            if (!ready.contains(node.token()) || triangles + node.triangles() > maxTriangles
+                    || !nextTokens.add(node.token())) continue;
+            next.add(node);
+            triangles += node.triangles();
+        }
+        return triangles;
+    }
+
+    private long retainPublished(List<Node> source, Set<Long> ready, List<Node> target,
+            Set<Long> targetTokens, List<Node> next, Set<Long> nextTokens, long triangles) {
+        if (published.isEmpty()) return triangles;
+        var current = new HashMap<Long, Node>();
+        for (Node node : source) {
+            if (node.triangles() > 0 && ready.contains(node.token())) current.put(node.token(), node);
+        }
+        for (Node previous : published) {
+            if (next.size() >= maxNodes) break;
+            Node node = current.get(previous.token());
+            if (node == null || nextTokens.contains(node.token()) || !node.footprint().equals(previous.footprint())
+                    || triangles + node.triangles() > maxTriangles) continue;
+            // A current overlapping target keeps authority, including an empty leaf or a finer leaf still building.
+            if (!targetTokens.contains(node.token()) && target.stream().anyMatch(node::overlaps)) continue;
+            next.add(node);
+            nextTokens.add(node.token());
+            triangles += node.triangles();
+        }
+        return triangles;
+    }
+
     private long retainPredecessors(List<Node> target, Set<Long> ready, Set<Long> allowed,
-            List<Node> next, long triangles) {
+            List<Node> next, Set<Long> nextTokens, long triangles) {
         var byFootprint = new HashMap<Footprint, Node>();
         for (Node node : published) {
             if (node.triangles() > 0 && allowed.contains(node.token())) byFootprint.put(node.footprint(), node);
@@ -149,7 +212,8 @@ final class RtLodCut {
             if (next.size() >= maxNodes) break;
             if (node.triangles() == 0 || ready.contains(node.token())) continue;
             Node old = byFootprint.get(node.footprint());
-            if (old == null || old.token() == node.token() || triangles + old.triangles() > maxTriangles) continue;
+            if (old == null || old.token() == node.token() || triangles + old.triangles() > maxTriangles
+                    || !nextTokens.add(old.token())) continue;
             next.add(old);
             triangles += old.triangles();
         }
@@ -188,6 +252,17 @@ final class RtLodCut {
         if (!plan.retainShadowTargets) shadowAnchor = null;
         else if (shadowAnchor == null || shadowAnchor.x != plan.selectionX || shadowAnchor.z != plan.selectionZ) {
             shadowAnchor = new ShadowAnchor(plan.selectionX, plan.selectionZ, shadowTargets);
+        }
+        // Remember the original build requests after acceptance so their unfinished
+        // geometry can take its place without transferring that priority to a newer generation.
+        if (plan.publicationOrigin == null) publicationAnchor = null;
+        else if (publicationAnchor == null || !publicationAnchor.origin.equals(plan.publicationOrigin)
+                || publicationAnchor.targets.isEmpty()) {
+            var originalRequests = new HashSet<Long>();
+            for (Node node : plan.target) {
+                if (node.triangles() > 0) originalRequests.add(node.token());
+            }
+            publicationAnchor = new PublicationAnchor(plan.publicationOrigin, Set.copyOf(originalRequests));
         }
         revision++; latestPlan=null;
         return true;

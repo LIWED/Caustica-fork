@@ -154,6 +154,58 @@ final class RtLodCutTest {
         budget(moved, 12, 300_000);
     }
 
+    @Test void readyPublishedFootprintSurvivesBudgetReorderingWithinTheCameraCell() {
+        var cut = new RtLodCut(6, 120);
+        var established = new RtLodCut.Node(1, 0, 0, 0, 100);
+        var distant = new RtLodCut.Node(2, 256, 0, 0, 40);
+        var ready = Set.of(1L, 2L);
+        var initial = cut.plan(List.of(established, distant), ready, 60, 32, true, false);
+        check(initial.nodes().equals(List.of(established)) && cut.commit(initial), "initial coverage accepted");
+
+        var visible = new RtLodCut.Node(2, 256, 0, 0, 40, true);
+        var source = List.of(established, visible);
+        var nextCell = cut.plan(source, ready, 64, 32, true, false);
+        check(nextCell.nodes().equals(List.of(visible)), "crossing a cell did not refresh coverage");
+        var sameCell = cut.plan(source, ready, 63, 32, true, false);
+        check(sameCell.target().equals(List.of(visible)), "publication changed build demand");
+        check(sameCell.nodes().equals(List.of(established)), "ready caster dropped inside the same camera cell");
+        budget(sameCell, 6, 120);
+        check(!cut.commit(nextCell) && cut.commit(sameCell), "unaccepted cell transition changed coverage");
+
+        var pressure = cut.plan(source, ready, 63, 32, false, false);
+        check(pressure.nodes().equals(pressure.target()), "allocation pressure could not release held coverage");
+        var crossed = cut.plan(source, ready, 64, 32, true, false);
+        check(crossed.nodes().equals(crossed.target()) && cut.commit(crossed), "accepted camera cell refresh");
+    }
+
+    @Test void heldCoverageRequiresCurrentReadinessAndYieldsToOverlappingTargets() {
+        var cut = new RtLodCut(6, 120);
+        var parent = new RtLodCut.Node(1, 0, 0, 1, 100);
+        check(cut.commit(cut.plan(List.of(parent), Set.of(1L), 32, 32, true, false)), "initial parent accepted");
+        var distant = new RtLodCut.Node(2, 256, 0, 0, 40, true);
+        var unavailable = cut.plan(List.of(parent, distant), Set.of(2L), 32, 32, true, false);
+        check(unavailable.nodes().equals(List.of(distant)), "lost ready proof retained a caster");
+
+        var child = new RtLodCut.Node(3, 0, 0, 0, 40, true);
+        var waiting = cut.plan(List.of(parent, child), Set.of(1L), 32, 32, true, false);
+        check(waiting.target().equals(List.of(child)), "fine footprint lost build authority");
+        check(waiting.nodes().isEmpty(), "held parent covered an unready fine target");
+    }
+
+    @Test void initialTargetReclaimsCoverageFromAnAcceptedFallbackWhenReady() {
+        var cut = new RtLodCut(1, 100);
+        var wanted = new RtLodCut.Node(1, 0, 0, 0, 100);
+        var fallback = new RtLodCut.Node(2, 128, 0, 0, 100);
+        var source = List.of(wanted, fallback);
+        var waiting = cut.plan(source, Set.of(2L), 32, 32, true, false);
+        check(waiting.target().equals(List.of(wanted)) && waiting.nodes().equals(List.of(fallback))
+                        && cut.commit(waiting), "fallback occupies the waiting target's budget");
+
+        var arrived = cut.plan(source, Set.of(1L, 2L), 32, 32, true, false);
+        check(arrived.target().equals(List.of(wanted)) && arrived.nodes().equals(List.of(wanted)),
+                "accepted fallback blocked the original ready footprint");
+    }
+
     @Test void emptyNativeSourceDropsPublishedParentsAndClearsTargets() {
         var cut=withParent();var plan=cut.plan(List.of(),Set.of(1L),0,0);
         check(plan.target().isEmpty()&&plan.nodes().isEmpty(),"empty native source retained stale shell");
@@ -359,6 +411,9 @@ final class RtLodCutTest {
     private static void check(boolean condition,String message){if(!condition)throw new AssertionError(message);}
     public static void main(String[] args){
         var t=new RtLodCutTest();
+        t.readyPublishedFootprintSurvivesBudgetReorderingWithinTheCameraCell();
+        t.heldCoverageRequiresCurrentReadinessAndYieldsToOverlappingTargets();
+        t.initialTargetReclaimsCoverageFromAnAcceptedFallbackWhenReady();
         t.nativeNearHolePublishesThreeCurrentLeavesWithoutTheirOldParent();
         t.partialNativeMetadataPublishesCurrentLeavesWithoutInactiveParents();
         t.unreadyLeavesRemainTargetsAndPublishIndependentlyWhenReadyArrives();
@@ -374,6 +429,6 @@ final class RtLodCutTest {
         t.visibleMetadataWithoutPayloadRemainsWantedAndVisibilityChangesInvalidateCache();
         t.memoryPressureCanDisableFallbackAndRejectSupersededSameRevisionPlans();
         t.readyActiveParentCannotCoverAnUnreadyWantedFineLeaf();
-        System.out.println("RtLodCut current-native-leaf contract: 15 scenarios PASS");
+        System.out.println("RtLodCut current-native-leaf contract: 18 scenarios PASS");
     }
 }
