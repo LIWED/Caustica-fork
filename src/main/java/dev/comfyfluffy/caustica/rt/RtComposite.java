@@ -239,6 +239,8 @@ public final class RtComposite {
     // is the right size because the effect runs after DLSS-RR, on the already reconstructed image.
     private RtImage dofHistoryImage;
     private RtImage dofHistoryOutImage;
+    private boolean displayHasHdr;
+    private boolean displayHasDof;
     // False until a frame has actually written history (reset whenever the images are recreated or the
     // world is rebuilt): the first dispatch after that must not blend against uninitialised contents.
     private boolean dofHistoryValid;
@@ -836,10 +838,18 @@ public final class RtComposite {
     private void ensureOutput(RtContext ctx, int width, int height) {
         boolean rrEnabled = RtDlssRr.enabled();
         int rrQuality = rrEnabled ? RtDlssRr.quality() : Integer.MIN_VALUE;
+        boolean hdrEnabled = CausticaConfig.Rt.Hdr.enabled();
+        boolean dofEnabled = CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value() && debugView() == 0;
         if (output != null && continuationQueue != null
                 && displayImage != null && hdrDisplayImage != null && rrOutput != null && exposure.ready()
                 && displayW == width && displayH == height
+                && displayHasHdr == hdrEnabled && displayHasDof == dofEnabled
                 && renderSizeRrEnabled == rrEnabled && renderSizeRrQuality == rrQuality) {
+            if (RtDlssFg.INSTANCE.awaitingSmallerOutput()
+                    && (fgHudlessImage != null || fgHdrHudlessImage != null || fgInterp.length != 0)) {
+                ctx.waitIdle();
+                releaseFgImagesAfterIdle();
+            }
             return;
         }
         ctx.waitIdle(); // resize is rare; no in-flight frame may use the old image/descriptor
@@ -852,6 +862,7 @@ public final class RtComposite {
         // push a full-resolution mode change over the GPU memory budget.
         RtDlssRr.INSTANCE.releaseFeatureAfterIdle();
         RtDlssFg.INSTANCE.releaseFeatureAfterIdle();
+        releaseFgImagesAfterIdle();
         if (displayImage != null) {
             displayImage.destroy();
         }
@@ -876,6 +887,8 @@ public final class RtComposite {
 
         displayW = width;
         displayH = height;
+        displayHasHdr = hdrEnabled;
+        displayHasDof = dofEnabled;
         // The path tracer + its guide buffers run at render res; DLSS-RR (or a fallback blit) upscales
         // to display res. With RR off there is no reconstruction pass, so trace at 1:1 for a faithful reference.
         // With RR on, ask NGX what render resolution its chosen quality mode actually expects rather
@@ -899,11 +912,16 @@ public final class RtComposite {
                 "path continuation queue " + renderW + "x" + renderH + "x2");
         displayImage = ctx.createStorageImageDeferred(width, height, VK10.VK_FORMAT_R8G8B8A8_UNORM, "RT display image " + width + "x" + height);
         // PQ-encoded ([0,1], ST.2084) HDR display image, written in parallel by display.comp when HDR mode is active.
-        hdrDisplayImage = ctx.createStorageImageDeferred(width, height, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "RT HDR display image " + width + "x" + height);
+        hdrDisplayImage = ctx.createStorageImageDeferred(hdrEnabled ? width : 1, hdrEnabled ? height : 1,
+                VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "RT HDR display");
         // DOF temporal accumulation ping-pong pair (rgb = colour, a = centre depth). HDR format so the
         // blend happens in the same linear space the blur reads from, before tonemapping.
-        dofHistoryImage = ctx.createStorageImageDeferred(width, height, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "DOF history A " + width + "x" + height);
-        dofHistoryOutImage = ctx.createStorageImageDeferred(width, height, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "DOF history B " + width + "x" + height);
+        int historyWidth = dofEnabled ? width : 1;
+        int historyHeight = dofEnabled ? height : 1;
+        dofHistoryImage = ctx.createStorageImageDeferred(historyWidth, historyHeight,
+                VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "DOF history A");
+        dofHistoryOutImage = ctx.createStorageImageDeferred(historyWidth, historyHeight,
+                VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "DOF history B");
         // Guide buffers match the trace (render) resolution; DLSS-RR consumes them at render res.
         gNormal = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "guide normal roughness " + renderW + "x" + renderH);
         gAlbedo = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "guide diffuse albedo " + renderW + "x" + renderH);
@@ -929,6 +947,7 @@ public final class RtComposite {
         displayPipeline.setImages(displayImage.view, rrOutput.view, exposure.image().view,
                 hdrDisplayImage.view, gDepth.view, dofHistoryImage.view, dofHistoryOutImage.view,
                 gMotion.view);
+        RtDlssFg.INSTANCE.outputReconfigured(displayW, displayH, renderW, renderH);
     }
 
     /**
@@ -1331,7 +1350,7 @@ public final class RtComposite {
                         ? (frameProjection.m22() * focusViewZ + frameProjection.m32()) / focusClipW : 0.0f;
                 float farDepth = Math.abs(frameProjection.m23()) > 1.0e-6f
                         ? frameProjection.m22() / frameProjection.m23() : 0.0f;
-                boolean dofEnabled = CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value() && debugView() == 0;
+                boolean dofEnabled = displayHasDof;
                 // Temporal accumulation reads one history slot and writes the other, so the bindings have
                 // to be refreshed every frame rather than cached: the pass never reads and writes the
                 // same image, and the two swap after each dispatch.
@@ -1347,7 +1366,7 @@ public final class RtComposite {
                 // reprojection is an identity and the depth test rejects its own history.
                 float motionScaleX = renderW > 0 ? (float) displayW / (float) renderW : 1f;
                 float motionScaleY = renderH > 0 ? (float) displayH / (float) renderH : 1f;
-                displayPipeline.dispatch(cmd, displayW, displayH, CausticaConfig.Rt.Hdr.enabled(),
+                displayPipeline.dispatch(cmd, displayW, displayH, displayHasHdr,
                         CausticaConfig.Rt.Hdr.paperWhiteNits(), CausticaConfig.Rt.Hdr.headroom(),
                         dofEnabled,
                         CausticaConfig.Rt.Composite.DEPTH_OF_FIELD_STRENGTH.value(),
@@ -1356,12 +1375,14 @@ public final class RtComposite {
                         CausticaConfig.Rt.Composite.DEPTH_OF_FIELD_FOREGROUND_QUALITY.value(),
                         dofEnabled && dofHistoryValid, (int) frameCounter,
                         motionScaleX, motionScaleY);
-                dofHistoryImage = historyWrite;
-                dofHistoryOutImage = historyRead;
-                dofHistoryValid = true;
+                if (dofEnabled) {
+                    dofHistoryImage = historyWrite;
+                    dofHistoryOutImage = historyRead;
+                    dofHistoryValid = true;
+                }
                 gpuTimings.endStage(cmd,gpuStageTokens,7);
             }
-            hdrWrittenThisFrame = CausticaConfig.Rt.Hdr.enabled();
+            hdrWrittenThisFrame = displayHasHdr;
             VulkanCommandEncoder.memoryBarrier(cmd, stack);
 
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "copy composite to main target");
@@ -1657,14 +1678,7 @@ public final class RtComposite {
             dofHistoryOutImage.destroy();
             dofHistoryOutImage = null;
         }
-        if (fgHudlessImage != null) {
-            fgHudlessImage.destroy();
-            fgHudlessImage = null;
-        }
-        if (fgHdrHudlessImage != null) {
-            fgHdrHudlessImage.destroy();
-            fgHdrHudlessImage = null;
-        }
+        releaseFgImagesAfterIdle();
         RtWorldOverlay.INSTANCE.destroy(); // overlay features/pipelines/scratch live on the same device lifetime
         if (output != null) {
             output.destroy();
@@ -1699,15 +1713,6 @@ public final class RtComposite {
             sdrPresentImage.destroy();
             sdrPresentImage = null;
         }
-        for (RtImage img : fgInterp) {
-            if (img != null) {
-                img.destroy();
-            }
-        }
-        fgInterp = new RtImage[0];
-        fgInterpW = -1;
-        fgInterpH = -1;
-        fgInterpFormat = Integer.MIN_VALUE;
         if (worldPipeline != null) {
             worldPipeline.destroy();
             worldPipeline = null;
@@ -1857,7 +1862,7 @@ public final class RtComposite {
             // UI overlay is blended in. Snapshot it before that composite overwrites it in place, mirroring
             // captureFgHudless's SDR pattern (pre-UI copy) but reusing this frame's already-open command
             // buffer.
-            if (RtDlssFg.enabled()) {
+            if (RtFramePresenter.INSTANCE.isActive()) {
                 captureFgHdrHudless(cmd, stack, src);
             }
 
@@ -2074,7 +2079,7 @@ public final class RtComposite {
      * copy the ALREADY-composited backbuffer, which is useless as a distinct hudless input.
      */
     public void captureFgHudless(RenderTarget main) {
-        if (!RtDlssFg.enabled() || !RtUiOverlay.enabled() || main == null || main.getColorTexture() == null) {
+        if (!RtFramePresenter.INSTANCE.isActive() || !RtUiOverlay.enabled() || main == null || main.getColorTexture() == null) {
             return;
         }
         RtContext ctx = RtContext.currentOrNull();
@@ -2151,7 +2156,8 @@ public final class RtComposite {
      * Returns {@code null} (caller falls back to duplicating the real frame for this one frame, no session
      * impact) when there's simply no captured RT frame to interpolate from right now — routine and expected
      * on menu/loading/transition frames, since {@link RtFramePresenter#isActive} only gates on being in a
-     * world, not on RT having actually produced a frame this tick. Throws instead for failures that should
+     * world, not on RT having actually produced a frame this tick. Out of GPU memory during feature setup
+     * skips extra presents until the output shrinks. Throws for other failures that should
      * never happen once RT is actively producing frames (DLSSG feature creation failing, an out-of-range
      * index, the evaluate itself failing) — the caller treats those as fatal and disables FG for the
      * session, same as any other FG present-record failure, rather than silently degrading to duplicated
@@ -2183,6 +2189,7 @@ public final class RtComposite {
         final int fmt = hdrBackbuffer ? VK10.VK_FORMAT_R16G16B16A16_SFLOAT : VK10.VK_FORMAT_R8G8B8A8_UNORM;
         if (index == 1) {
             if (!ensureFgFeature(ctx, swapW, swapH, renderW, renderH, fmt)) {
+                if (RtDlssFg.INSTANCE.awaitingSmallerOutput()) return null;
                 throw new IllegalStateException("DLSSG feature not ready (ensureFgFeature failed)");
             }
             ensureFgInterp(ctx, count, swapW, swapH, fmt);
@@ -2240,6 +2247,25 @@ public final class RtComposite {
         ctx.submitSync(c -> RtDlssFg.INSTANCE.ensureFeature(c.address(), w, h, rw, rh, fmt));
         fgReset = true; // fresh feature has no temporal history
         return RtDlssFg.INSTANCE.featureReadyFor(w, h, rw, rh, fmt);
+    }
+
+    private void releaseFgImagesAfterIdle() {
+        if (fgHudlessImage != null) {
+            fgHudlessImage.destroy();
+            fgHudlessImage = null;
+        }
+        if (fgHdrHudlessImage != null) {
+            fgHdrHudlessImage.destroy();
+            fgHdrHudlessImage = null;
+        }
+        for (RtImage image : fgInterp) {
+            if (image != null) image.destroy();
+        }
+        fgInterp = new RtImage[0];
+        fgInterpW = -1;
+        fgInterpH = -1;
+        fgInterpFormat = Integer.MIN_VALUE;
+        fgReset = true;
     }
 
     private void ensureFgInterp(RtContext ctx, int count, int w, int h, int fmt) {

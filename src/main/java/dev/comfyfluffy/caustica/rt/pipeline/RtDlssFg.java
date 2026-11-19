@@ -37,6 +37,7 @@ public final class RtDlssFg {
     private boolean probed;
     private boolean available;
     private int multiFrameCountMax;
+    private final RtFgMemoryRecovery memoryRecovery = new RtFgMemoryRecovery();
 
     private int featureWidth = -1;
     private int featureHeight = -1;
@@ -49,6 +50,14 @@ public final class RtDlssFg {
 
     public boolean isAvailable() {
         return available;
+    }
+
+    public boolean awaitingSmallerOutput() {
+        return memoryRecovery.blocked();
+    }
+
+    public void outputReconfigured(int width, int height, int renderWidth, int renderHeight) {
+        memoryRecovery.updateOutput(width, height, renderWidth, renderHeight);
     }
 
     /** Driver-reported maximum multi-frame-generation count (1 = 2x only); 0 until probed. */
@@ -102,10 +111,10 @@ public final class RtDlssFg {
 
     /**
      * Ensure a DLSSG feature exists for the given backbuffer/render size + native backbuffer format, creating
-     * it into the supplied recording command buffer. Returns false (and disables itself) on failure.
+     * it into the supplied recording command buffer. A failed allocation can be retried at a smaller output.
      */
     public boolean ensureFeature(long cmd, int width, int height, int renderWidth, int renderHeight, int backbufferFormat) {
-        if (!enabled() || failed) {
+        if (!enabled() || failed || awaitingSmallerOutput()) {
             return false;
         }
         if (!(((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device)) {
@@ -130,8 +139,13 @@ public final class RtDlssFg {
                 releaseFeature(device);
                 feature = lib.createDlssg(cmd, width, height, renderWidth, renderHeight, backbufferFormat);
                 if (isNull(feature)) {
-                    throw new IllegalStateException("ngxshim_create_dlssg failed: last=0x"
-                            + Integer.toHexString(lib.lastResult()));
+                    int result = lib.lastResult();
+                    if (memoryRecovery.onSetupFailure(result)) {
+                        CausticaMod.LOGGER.warn("DLSS-FG out of GPU memory at {}x{} (render {}x{}); "
+                                + "will retry after a resolution decrease", width, height, renderWidth, renderHeight);
+                        return false;
+                    }
+                    throw new IllegalStateException("ngxshim_create_dlssg failed: last=0x" + Integer.toHexString(result));
                 }
                 featureWidth = width;
                 featureHeight = height;
@@ -238,6 +252,7 @@ public final class RtDlssFg {
         }
         initialized = false;
         lib = null;
+        memoryRecovery.reset();
     }
 
     private void releaseFeature(VulkanDevice device) {

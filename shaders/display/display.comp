@@ -493,18 +493,17 @@ void main() {
     }
 
     vec4 rt = imageLoad(rtImage, pix);
-    float centerDepth = sceneDepthLinear(vec2(pix), size);
     vec3 color = rt.rgb;
-    if (pc.depthOfField != 0 && pc.depthOfFieldStrength > 0.0) {
-        color = applyDepthOfField(pix, size, centerDepth, color);
+    if (pc.depthOfField != 0) {
+        float centerDepth = sceneDepthLinear(vec2(pix), size);
+        if (pc.depthOfFieldStrength > 0.0) {
+            color = applyDepthOfField(pix, size, centerDepth, color);
+        }
+        if (pc.temporalEnabled != 0) {
+            color = resolveTemporal(pix, size, color, centerDepth);
+        }
+        imageStore(historyOutImage, pix, vec4(color, centerDepth));
     }
-    if (pc.temporalEnabled != 0) {
-        color = resolveTemporal(pix, size, color, centerDepth);
-    }
-    // History is refreshed every frame with the resolved colour and this frame's geometry, so
-    // re-enabling the effect never mixes in an arbitrarily old frame and the stored depth always
-    // describes the surface the colour came from.
-    imageStore(historyOutImage, pix, vec4(color, centerDepth));
 
     float exposure = max(imageLoad(exposureImage, ivec2(0)).r, 0.0);
     vec3 ldr = tonemap(color, exposure);
