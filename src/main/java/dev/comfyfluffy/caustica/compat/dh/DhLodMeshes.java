@@ -11,6 +11,7 @@ import com.seibel.distanthorizons.core.pos.DhSectionPos;
 import com.seibel.distanthorizons.core.render.QuadTree.LodRenderSection;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
 import dev.comfyfluffy.caustica.CausticaMod;
+import dev.comfyfluffy.caustica.compat.dh.DhCaptureRetryPolicy.Kind;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.util.*;
@@ -49,6 +50,7 @@ public final class DhLodMeshes implements LodMeshSource {
     private long pruned,capturesAdmitted,lastCaptureReport;
     private long unknownVisibility,metadataCapacityBlocked;
     private boolean controlled;
+    private boolean collectReflectionColumns;
     private Set<Long> residents=Set.of(),wanted=Set.of(),retained=Set.of();
     private Map<Long,Integer> wantedOrder=Map.of();
     private boolean limitReported,curvatureReported;
@@ -96,7 +98,7 @@ public final class DhLodMeshes implements LodMeshSource {
     /** Called under lock; a later callback may not release a ticket a second time. */
     private void discardCopies(){
         copies.clear();retiredCopies.clear();identities.clear();selectedContainers.clear();cameraVisible.clear();generations.clear();lastSelected.clear();closed.clear();bytes=0;retries.clear();retryJobs.clear();
-        controlled=false;residents=Set.of();wanted=Set.of();retained=Set.of();wantedOrder=Map.of();
+        controlled=false;collectReflectionColumns=false;residents=Set.of();wanted=Set.of();retained=Set.of();wantedOrder=Map.of();
         for(var ticket:tickets)ticket.clearPayload();
         tickets.clear();pending=0;
     }
@@ -176,6 +178,7 @@ public final class DhLodMeshes implements LodMeshSource {
     }
     private void applyDemand(Demand demand){
         if(demand==null||demand.epoch()!=epoch)return;
+        collectReflectionColumns = demand.collectReflectionColumns();
         controlled=true;residents=demand.residentTokens();wanted=new HashSet<>(demand.requestedTokens());retained=demand.retainedPayloadTokens();
         var order=new HashMap<Long,Integer>();for(int i=0;i<demand.requestedTokens().size();i++)order.putIfAbsent(demand.requestedTokens().get(i),i);wantedOrder=order;
         for(var it=copies.entrySet().iterator();it.hasNext();){var entry=it.next();var identity=identities.get(entry.getKey());
@@ -202,12 +205,12 @@ public final class DhLodMeshes implements LodMeshSource {
                          boolean nativeInFlight,BooleanSupplier reload,BooleanSupplier progress) {
         ActiveCapture(long pos,LodBufferContainer container,double priority,long expectedBytes,boolean nativeInFlight,BooleanSupplier reload){this(pos,container,priority,expectedBytes,nativeInFlight,reload,()->nativeInFlight);}
     }
+    private record Request(ActiveCapture target, DhCaptureRetryPolicy.Ticket ticket, long epoch) {}
     void refreshCaptures(List<ActiveCapture> targets,long now){
         long selectedEpoch;synchronized(lock){selectedEpoch=epoch;}
         refreshCaptures(targets,now,selectedEpoch);
     }
     void refreshCaptures(List<ActiveCapture> targets,long now,long selectedEpoch){
-        record Request(ActiveCapture target,DhCaptureRetryPolicy.Ticket ticket,long epoch) {}
         var requests=new ArrayList<Request>(DhCaptureRetryPolicy.MAX_IN_FLIGHT);
         List<Map.Entry<DhCaptureRetryPolicy.Ticket,ActiveCapture>> jobs;
         synchronized(lock){jobs=new ArrayList<>(retryJobs.entrySet());}
@@ -257,13 +260,16 @@ public final class DhLodMeshes implements LodMeshSource {
                 }
                 if(request!=null){retryJobs.put(request,target);requests.add(new Request(target,request,epoch));}
             }
+            reserveReflectionColumns(targets, now, requests);
             if(now-lastCaptureReport>=5_000_000_000L){
                 long owned=0,knownActiveBytes=0,unknownNodes=0,ownedActiveBytes=0;
                 for(var target:targets){
                     if(target.expectedBytes>=0)knownActiveBytes+=target.expectedBytes;else unknownNodes++;
                     var copy=copies.get(target.container);if(copy!=null){owned++;ownedActiveBytes+=copy.bytes();}
                 }
-                CausticaMod.LOGGER.info("[DH RT capture metadata] known={} unknownVisibility={} capacityBlocked={} controlled={}",identities.size(),unknownVisibility,metadataCapacityBlocked,controlled);
+                CausticaMod.LOGGER.info("[DH RT capture metadata] known={} unknownVisibility={} capacityBlocked={} controlled={} reflectionRequested={} reflectionCompleted={}",
+                        identities.size(),unknownVisibility,metadataCapacityBlocked,controlled,
+                        retries.reflectionRequested,retries.reflectionCompleted);
                 CausticaMod.LOGGER.info("[DH RT capture] active={} owned={} missing={} pruned={} requested={} admitted={} retryDone={} inFlight={} bytes={} pending={} reserved={} activeKnownBytes={} activeUnknownNodes={} activeEstimatedTriangles={} activeOwnedBytes={} inactiveOwnedBytes={}",
                         targets.size(),owned,targets.size()-owned,pruned,retries.requested,capturesAdmitted,retries.completed,retries.inFlight(),bytes,pending,retries.reservedBytes(),
                         knownActiveBytes,unknownNodes,knownActiveBytes/32,ownedActiveBytes,bytes-ownedActiveBytes);lastCaptureReport=now;
@@ -278,6 +284,33 @@ public final class DhLodMeshes implements LodMeshSource {
             if(!started)synchronized(lock){retries.finish(request.ticket,false,clock.getAsLong());}
         }
     }
+
+    /** Backfill visible native columns with an idle upload slot, after ordinary mesh requests. */
+    private void reserveReflectionColumns(List<ActiveCapture> targets, long now, List<Request> requests) {
+        if (!collectReflectionColumns || unknownVisibility != 0 || !retries.reflectionDue(now)) return;
+        var candidates = new ArrayList<ActiveCapture>();
+        for (ActiveCapture target : targets) {
+            if (target.nativeInFlight || target.expectedBytes <= 0 || target.expectedBytes > DhCaptureRetryPolicy.FRAME_BYTES
+                    || !cameraVisible.contains(target.container) || closed.contains(target.container)
+                    || copies.containsKey(target.container)) continue;
+            Identity identity = identities.get(target.container);
+            if (identity == null || identity.shadow != null || identity.leaf.detail() != 0) continue;
+            long token = identity.leaf.token();
+            if (!wanted.contains(token) && !residents.contains(token) && !retained.contains(token)) {
+                candidates.add(target);
+            }
+        }
+        candidates.sort(Comparator.comparingDouble(ActiveCapture::priority).thenComparingLong(ActiveCapture::pos));
+        for (ActiveCapture target : candidates) {
+            var ticket = retries.reserveReflectionColumns(target.pos, now);
+            if (ticket == null) continue;
+            retryJobs.put(ticket, target);
+            requests.add(new Request(target, ticket, epoch));
+            return;
+        }
+        retries.deferReflectionCheck(now);
+    }
+
     private static long nativeByteCount(LodBufferContainer container){
         long total=0;
         try{
@@ -372,10 +405,19 @@ public final class DhLodMeshes implements LodMeshSource {
         synchronized(source.lock){
             if(!source.enabled||b.epoch!=source.epoch||wrapper!=source.owner)return null;
             var retry=source.retries.claim(pos,size,source.clock.getAsLong());
-            boolean rawWanted=!source.controlled||(retry!=null&&!retry.metadata);
-            if(!rawWanted)for(var identity:source.identities.values())if(identity.pos==pos&&source.wanted.contains(identity.leaf.token())&&!source.residents.contains(identity.leaf.token())){rawWanted=true;break;}
-            // Metadata discovery cannot accidentally become payload admission through a position match.
-            if(retry!=null&&retry.metadata)rawWanted=size==0;
+            boolean rawWanted = !source.controlled || (retry != null && retry.kind == Kind.PAYLOAD);
+            if (retry != null && retry.kind != Kind.PAYLOAD) {
+                // Metadata discovery can acknowledge a known-empty upload. Column refresh owns no mesh payload.
+                rawWanted = retry.kind == Kind.METADATA && size == 0;
+            } else if (!rawWanted) {
+                for (Identity identity : source.identities.values()) {
+                    if (identity.pos == pos && source.wanted.contains(identity.leaf.token())
+                            && !source.residents.contains(identity.leaf.token())) {
+                        rawWanted = true;
+                        break;
+                    }
+                }
+            }
             boolean admit=rawWanted&&size<=LIMIT-source.bytes-source.pending-source.retries.reservedBytes();
             if(rawWanted&&!admit&&!source.limitReported){source.limitReported=true;CausticaMod.LOGGER.warn("[DH RT] CPU payload budget reached; native metadata remains tracked");}
             long generation=++source.token;source.generations.put(pos,generation);
@@ -420,7 +462,12 @@ public final class DhLodMeshes implements LodMeshSource {
                         var mesh=new Mesh(p.generation,base.getX(),base.getY(),base.getZ(),detail,p.opaque,p.transparent,p.shade);
                         s.copies.put(container,mesh);s.bytes+=p.chargedBytes;
                     }
-                    s.lastSelected.put(container,s.clock.getAsLong());admitted=p.retry==null||p.retry.metadata||p.opaque!=null;
+                    s.lastSelected.put(container,s.clock.getAsLong());
+                    admitted = p.retry == null || switch (p.retry.kind) {
+                        case PAYLOAD -> p.opaque != null;
+                        case METADATA -> true;
+                        case REFLECTION_COLUMNS -> p.shadow != null;
+                    };
                 }finally{s.retries.finish(p.retry,admitted,s.clock.getAsLong());p.clearPayload();}
             }
         });

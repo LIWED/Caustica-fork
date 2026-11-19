@@ -1,7 +1,9 @@
 package dev.comfyfluffy.caustica.compat.dh;
 
 import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodBufferContainer;
+import com.seibel.distanthorizons.core.dataObjects.render.ColumnRenderSource;
 import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos;
+import com.seibel.distanthorizons.core.util.RenderDataPointUtil;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
 import dev.comfyfluffy.caustica.rt.DhCapturePlannerDriver;
 import java.lang.reflect.*;
@@ -22,6 +24,7 @@ public final class DhCaptureRetryContracts {
             if(m.getName().equals("toString"))return "capture retry fixture";
             if(m.getName().equals("equals"))return p==a[0];
             if(m.getName().equals("hashCode"))return System.identityHashCode(p);
+            if(m.getName().equals("getMinHeight"))return -64;
             throw new AssertionError("Unexpected owner access: "+m);
         });
         field(DhLodMeshes.class,"enabled").setBoolean(s,true);field(DhLodMeshes.class,"owner").set(s,owner);return s;
@@ -177,7 +180,7 @@ public final class DhCaptureRetryContracts {
     }
     static void metadataReservationsKeepPayloadContracts()throws Exception{
         var p=new DhCaptureRetryPolicy();check(p.reserve(1,0,0,T0)==null,"zero payload reservation changed legacy admission");
-        var ticket=p.reserveMetadata(1,T0);check(ticket!=null&&ticket.metadata&&p.reservedBytes()==0&&p.inFlight()==1,"metadata ticket consumed raw allowance or bypassed in-flight count");
+        var ticket=p.reserveMetadata(1,T0);check(ticket!=null&&ticket.kind==DhCaptureRetryPolicy.Kind.METADATA&&p.reservedBytes()==0&&p.inFlight()==1,"metadata ticket consumed raw allowance or bypassed in-flight count");
         var second=p.reserveMetadata(2,T0+1);check(second!=null,"metadata frame batch stayed globally serialized");p.finish(second,true,T0+1);check(p.claim(1,64,T0+2)==ticket,"metadata claim lost successful upload's measured raw size");
         p.finish(ticket,true,T0+3);p.finish(ticket,true,T0+4);check(p.reservedBytes()==0&&p.inFlight()==0,"metadata completion charged/released twice");
         var raw=p.reserve(1,-1,64,T0+DhCaptureRetryPolicy.POLL);check(raw!=null&&raw.reserved==64,"metadata discovery failed to record actual size for later raw request");p.finish(raw,false,T0+DhCaptureRetryPolicy.POLL+1);
@@ -295,7 +298,72 @@ public final class DhCaptureRetryContracts {
         check(log.contains("activeKnownBytes=192 activeUnknownNodes=1 activeEstimatedTriangles=6 activeOwnedBytes=64 inactiveOwnedBytes=64"),"demand telemetry missing or combined active/inactive data: "+log);
         withinCap(s);s.setEnabled(false);
     }
+    static void visibleNativeLeafCanSupplyReflectionColumnsWithoutTriangleDemand() throws Exception {
+        var clock = new AtomicLong(T0);
+        var source = source(clock);
+        var visible = holder(1);
+        var hidden = holder(2);
+        var resident = holder(3);
+        var leased = holder(4);
+        var replacement = holder(1);
+        var calls = new AtomicInteger();
+        var visibleTarget = new DhLodMeshes.ActiveCapture(pos(1), visible, 100, 64, false, () -> {
+            try {
+                check(!Thread.holdsLock(lock(source)), "column refresh ran under the provider lock");
+                calls.incrementAndGet();
+                var owner = owner(source);
+                DhLodMeshes.beginBuild(pos(1), owner);
+                try (var columns = ColumnRenderSource.createEmpty(pos(1), 4, -64)) {
+                    long canopy = RenderDataPointUtil.createDataPoint(28, 24, 0xff695378, 9, 3, 13);
+                    columns.renderDataContainer.set(0, canopy);
+                    columns.markNotEmpty();
+                    DhLodMeshes.shadowColumns(columns, owner);
+                }
+                var payload = DhLodMeshes.copyBeforeUpload(pos(1), owner,
+                        new ArrayList<>(List.of(ByteBuffer.allocateDirect(64))), new ArrayList<>());
+                check(payload != null && payload.chargedBytes == 0 && payload.opaque == null,
+                        "column-only refresh copied triangle bytes");
+                DhLodMeshes.completed(payload, CompletableFuture.completedFuture(replacement));
+                DhLodMeshes.closed(visible);
+                return true;
+            } catch (Exception error) {
+                throw new RuntimeException(error);
+            }
+        });
+        var targets = List.of(visibleTarget,
+                unavailableForColumnRefresh(hidden, 2),
+                unavailableForColumnRefresh(resident, 3),
+                unavailableForColumnRefresh(leased, 4));
+        var visibleTiles = Set.of(visible, resident, leased);
+        long epoch = number(source, "epoch");
+        frame(source, targets, visibleTiles, true, new LodMeshSource.Demand(epoch, Set.of(), List.of()), clock);
+        var demand = new LodMeshSource.Demand(epoch, Set.of(leaf(source, resident).token()), List.of(),
+                Set.of(leaf(source, leased).token()), true);
+        clock.addAndGet(DhCaptureRetryPolicy.POLL);
+        frame(source, targets, Set.of(), false, demand, clock);
+        check(calls.get() == 0, "unknown native visibility queued a reflection refresh");
+        clock.addAndGet(DhCaptureRetryPolicy.POLL);
+        frame(source, targets, visibleTiles, true, demand, clock);
+        check(calls.get() == 1, "visible fine leaf without triangle demand never queued reflection columns");
+
+        clock.addAndGet(DhCaptureRetryPolicy.POLL);
+        var accepted = frame(source, List.of(idle(replacement, 1, 64)), Set.of(replacement), true, demand, clock);
+        check(accepted.meshes().isEmpty() && accepted.capturedBytes() == 0 && accepted.shadowLeaves().size() == 1,
+                "column refresh was lost or entered the raw mesh pool");
+        var shadow = accepted.shadowLeaves().get(0);
+        check(shadow.leaf().token() == accepted.leaves().get(0).token() && shadow.volume().reflectionWords() > 0,
+                "reflection page did not belong to the uploaded native generation");
+        withinCap(source);
+        source.setEnabled(false);
+    }
+
+    private static DhLodMeshes.ActiveCapture unavailableForColumnRefresh(LodBufferContainer holder, int index) {
+        return new DhLodMeshes.ActiveCapture(pos(index), holder, index, 64, false,
+                () -> { throw new AssertionError("ineligible leaf queued a column refresh"); });
+    }
+
     public static void main(String[] args)throws Exception{
+        visibleNativeLeafCanSupplyReflectionColumnsWithoutTriangleDemand();
         metadataSurvivesFullPayloadPool();
         wantedPayloadEscapesActiveOffscreenPool();metadataOrderingCloseAndEpoch();unknownSizeBootstrapsWithoutFakeLeafOrPayloadCharge();staleDemandDoesNotReleasePayload();leasesSurviveNativeCloseAndReplacement();knownEmptyMetadataCanBecomeExplicitEmptyPayload();
         orderedWantedTokensWinAndUnwantedDoesNotCapture();metadataBoundsAndLayoutValidation();metadataReservationsKeepPayloadContracts();

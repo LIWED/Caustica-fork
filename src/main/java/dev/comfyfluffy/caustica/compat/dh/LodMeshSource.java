@@ -25,13 +25,17 @@ public interface LodMeshSource {
         }
     }
     /** A renderer acknowledgement plus ordered demand, valid only for the matching source epoch. */
-    record Demand(long epoch,Set<Long> residentTokens,List<Long> requestedTokens,Set<Long> retainedPayloadTokens) {
+    record Demand(long epoch, Set<Long> residentTokens, List<Long> requestedTokens, Set<Long> retainedPayloadTokens,
+                  boolean collectReflectionColumns) {
         public Demand {
             residentTokens=Set.copyOf(residentTokens);requestedTokens=List.copyOf(requestedTokens);
             retainedPayloadTokens=Set.copyOf(retainedPayloadTokens);
         }
         public Demand(long epoch,Set<Long> residentTokens,List<Long> requestedTokens) {
             this(epoch,residentTokens,requestedTokens,Set.copyOf(requestedTokens));
+        }
+        public Demand(long epoch, Set<Long> residentTokens, List<Long> requestedTokens, Set<Long> retainedPayloadTokens) {
+            this(epoch, residentTokens, requestedTokens, retainedPayloadTokens, false);
         }
         public static Demand empty(){return new Demand(0,Set.of(),List.of(),Set.of());}
     }

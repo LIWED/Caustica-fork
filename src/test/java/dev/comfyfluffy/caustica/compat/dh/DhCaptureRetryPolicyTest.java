@@ -29,7 +29,7 @@ class DhCaptureRetryPolicyTest {
     @Test void metadataDiscoveryHasNoPayloadReservationButKeepsFrameAndConcurrencyLimits(){
         var p=new DhCaptureRetryPolicy();long now=10_000_000_000L;
         assertNull(p.reserve(1,0,0,now));
-        var first=p.reserveMetadata(1,now);assertNotNull(first);assertTrue(first.metadata);
+        var first=p.reserveMetadata(1,now);assertNotNull(first);assertEquals(DhCaptureRetryPolicy.Kind.METADATA,first.kind);
         assertNotNull(p.reserveMetadata(2,now+1));assertEquals(0,p.reservedBytes());
         for(int i=2;i<4;i++)assertNotNull(p.reserveMetadata(i+1,now+i*DhCaptureRetryPolicy.POLL));
         assertEquals(4,p.inFlight());assertNull(p.reserveMetadata(9,now+4*DhCaptureRetryPolicy.POLL));
@@ -42,6 +42,35 @@ class DhCaptureRetryPolicyTest {
         for(int i=0;i<4;i++){var t=p.reserve(i,64,1024,now);assertNotNull(t);p.finish(t,true,now);}
         assertNull(p.reserve(9,64,1024,now+1));
         assertNotNull(p.reserve(9,64,1024,now+DhCaptureRetryPolicy.FRAME_POLL));
+    }
+    @Test void reflectionRefreshUsesAnIdleSlotAndStaysPacedAfterInlineCompletion() {
+        var policy = new DhCaptureRetryPolicy();
+        long now = 10_000_000_000L;
+        var mesh = policy.reserve(1, 64, 1024, now);
+        assertNotNull(mesh);
+        assertNull(policy.reserveReflectionColumns(2, now));
+        policy.finish(mesh, true, now);
+
+        var columns = policy.reserveReflectionColumns(2, now);
+        assertNotNull(columns);
+        assertEquals(DhCaptureRetryPolicy.Kind.REFLECTION_COLUMNS, columns.kind);
+        assertEquals(0, policy.reservedBytes());
+        assertSame(columns, policy.claim(2, 64, now));
+        assertNull(policy.reserveReflectionColumns(3, now + DhCaptureRetryPolicy.POLL));
+        policy.finish(columns, true, now);
+
+        assertNull(policy.reserveReflectionColumns(3, now + DhCaptureRetryPolicy.POLL - 1));
+        long next = now + DhCaptureRetryPolicy.POLL;
+        var nextColumns = policy.reserveReflectionColumns(3, next);
+        assertNotNull(nextColumns);
+        assertEquals(2, policy.reflectionRequested);
+        assertEquals(1, policy.reflectionCompleted);
+        policy.finish(nextColumns, true, next);
+
+        long emptyCheck = next + DhCaptureRetryPolicy.POLL;
+        assertTrue(policy.reflectionDue(emptyCheck));
+        policy.deferReflectionCheck(emptyCheck);
+        assertFalse(policy.reflectionDue(emptyCheck + DhCaptureRetryPolicy.FRAME_POLL));
     }
     @Test void byteBudgetPersistsAfterSynchronousCompletionAndLargeMeshCanOwnNextFrame(){
         var p=new DhCaptureRetryPolicy();long now=10_000_000_000L,mib=1024L*1024;

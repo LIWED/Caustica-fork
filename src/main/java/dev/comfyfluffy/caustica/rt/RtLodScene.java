@@ -54,6 +54,7 @@ public final class RtLodScene {
     private RtLodShadowGrid.Layout submittedShadowLayout;
     private double reflectionSelectionX, reflectionSelectionZ;
     private int shadowBudget;
+    private boolean collectReflectionColumns;
     private ThreadPoolExecutor worker;
     private long sourceEpoch=Long.MIN_VALUE,lastReport;
     private long nextGeometryVariant;
@@ -101,6 +102,7 @@ public final class RtLodScene {
         private RtLodCut.Plan plan;
         private JsonObject shadowSelection;
         private RtLodShadowGrid.Layout columnLayout;
+        private boolean collectReflectionColumns;
         private long columnShadowAddress;
         private Float4 columnShadowOrigin = new Float4(0, 0, 0, 0);
         private Frame(List<RtAccel.Instance> instances,List<Geometry> used,List<Geometry> built,Slot slot,long table,long coverage,Float4 origin,Int4 dims){this.instances=List.copyOf(instances);this.used=List.copyOf(used);this.built=List.copyOf(built);this.slot=slot;this.table=table;this.coverage=coverage;this.origin=origin;this.dims=dims;}
@@ -121,6 +123,7 @@ public final class RtLodScene {
         long epoch=version.incrementAndGet();cut.reset(epoch);if(worker!=null)worker.getQueue().clear();completed.clear();pending.clear();ready.clear();rejected.clear();empty.clear();
         requestedTokens=List.of();nearBounds.clear();nearFilters.clear();
         shadowSources=List.of();shadowLayout=null;submittedShadowLayout=null;shadowBudget=0;
+        collectReflectionColumns = false;
         for(var g:resident.values())retire(ctx,g);resident.clear();
         for(var s:slots)if(s!=null){s.version=-1;s.lastCoverage=null;}
     }
@@ -134,7 +137,7 @@ public final class RtLodScene {
         if(sourceEpoch==Long.MIN_VALUE)return LodMeshSource.Demand.empty();
         var owned=new HashSet<>(resident.keySet());owned.addAll(empty);
         var retainedPayloads=new HashSet<>(pending);retainedPayloads.addAll(ready.keySet());
-        return new LodMeshSource.Demand(sourceEpoch,owned,requestedTokens,retainedPayloads);
+        return new LodMeshSource.Demand(sourceEpoch, owned, requestedTokens, retainedPayloads, collectReflectionColumns);
     }
     public Frame prepare(RtContext ctx,VkCommandBuffer cmd,RtTerrain terrain,LodMeshSource.Frame source,boolean enabled,double cameraX,double cameraZ){
         return prepare(ctx,cmd,terrain,source,enabled,cameraX,cameraZ,false);
@@ -266,6 +269,9 @@ public final class RtLodScene {
                         reflectionSelectionX, reflectionSelectionZ);
             }
             long columnAddress = slot.shadow.prepare(ctx, cmd, shadowLayout, MAX_GPU_BYTES - totalAllocatedBytes());
+            preparing.collectReflectionColumns = !memoryPressure && frameBudget > 0
+                    && (shadowLayout == null || (columnAddress != 0 && shadowLayout.budgetSkipped() == 0
+                    && !shadowLayout.reflectionLimited() && shadowLayout.bytes() < frameBudget));
             if (columnAddress != 0) {
                 preparing.columnShadowAddress = columnAddress;
                 preparing.columnLayout = shadowLayout;
@@ -486,6 +492,7 @@ public final class RtLodScene {
         if(frame==null||frame!=preparing||frame.plan==null||!cut.commit(frame.plan))return;
         if(frame.slot!=null){frame.slot.use.mark(use);frame.slot.shadow.submitted(frame.columnLayout);}
         if (frame.columnLayout != null) submittedShadowLayout = frame.columnLayout;
+        collectReflectionColumns = frame.collectReflectionColumns;
         for(var g:frame.used)g.use.mark(use);
         for(var g:frame.built){g.use.mark(use);resident.put(g.token,g);ctx.gpuExecutor().retireAfterGraphics(use,g::freeBuildInputs);}
         if(preparing==frame)preparing=null;
