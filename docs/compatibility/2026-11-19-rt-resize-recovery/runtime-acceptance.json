@@ -1,0 +1,176 @@
+{
+  "jarSha256": "bf70b5b876936684ce12770818d7b7fddd01504e3143c1b65691321fb1981b49",
+  "testDate": "2026-11-19",
+  "userOutcome": {
+    "resizeBack": "缩回后基本恢复",
+    "performanceQuality": "略有上升，仍然很卡"
+  },
+  "windows": [
+    {
+      "time": "21:36:43",
+      "render": "750x499",
+      "display": "1293x861",
+      "quality": 1,
+      "fgCreated": true,
+      "outOfGpuMemory": false,
+      "samples": 5,
+      "realFps": 22.5,
+      "presentedFps": 44.9,
+      "generatedWindows": 5,
+      "gpuMs": {
+        "primary": 19.09,
+        "indirect": 11.73,
+        "rr": 2.11,
+        "display": 0.03
+      }
+    },
+    {
+      "time": "21:36:49",
+      "render": "1485x818",
+      "display": "2560x1411",
+      "quality": 1,
+      "fgCreated": true,
+      "outOfGpuMemory": false,
+      "samples": 12,
+      "realFps": 3.45,
+      "presentedFps": 7.0,
+      "generatedWindows": 12,
+      "gpuMs": {
+        "primary": 64.05,
+        "indirect": 37.54,
+        "rr": 92.07,
+        "display": 2.19
+      }
+    },
+    {
+      "time": "21:37:02",
+      "render": "750x499",
+      "display": "1293x861",
+      "quality": 1,
+      "fgCreated": true,
+      "outOfGpuMemory": false,
+      "samples": 8,
+      "realFps": 21.45,
+      "presentedFps": 42.85,
+      "generatedWindows": 8,
+      "gpuMs": {
+        "display": 0.02,
+        "primary": 22.12,
+        "indirect": 12.5,
+        "rr": 2.1
+      }
+    },
+    {
+      "time": "21:38:45",
+      "render": "1485x818",
+      "display": "2560x1411",
+      "quality": 1,
+      "fgCreated": false,
+      "outOfGpuMemory": true,
+      "samples": 12,
+      "realFps": 4.4,
+      "presentedFps": 4.4,
+      "generatedWindows": 1,
+      "gpuMs": {
+        "primary": 89.05,
+        "indirect": 39.04,
+        "rr": 83.21,
+        "display": 1.67
+      }
+    },
+    {
+      "time": "21:38:58",
+      "render": "604x338",
+      "display": "1042x583",
+      "quality": 1,
+      "fgCreated": true,
+      "outOfGpuMemory": false,
+      "samples": 30,
+      "realFps": 45.2,
+      "presentedFps": 90.4,
+      "generatedWindows": 30,
+      "gpuMs": {
+        "primary": 2.12,
+        "indirect": 8.89,
+        "rr": 1.91,
+        "display": 0.01
+      }
+    },
+    {
+      "time": "21:39:50",
+      "render": "1280x706",
+      "display": "2560x1411",
+      "quality": 0,
+      "fgCreated": false,
+      "outOfGpuMemory": true,
+      "samples": 10,
+      "realFps": 5.8,
+      "presentedFps": 5.8,
+      "generatedWindows": 1,
+      "gpuMs": {
+        "primary": 59.04,
+        "indirect": 28.5,
+        "rr": 57.61,
+        "display": 4.44
+      }
+    },
+    {
+      "time": "21:40:01",
+      "render": "521x292",
+      "display": "1042x583",
+      "quality": 0,
+      "fgCreated": true,
+      "outOfGpuMemory": false,
+      "samples": 28,
+      "realFps": 58.75,
+      "presentedFps": 117.6,
+      "generatedWindows": 28,
+      "gpuMs": {
+        "primary": 1.67,
+        "indirect": 6.57,
+        "rr": 1.04,
+        "display": 0.25
+      }
+    },
+    {
+      "time": "21:40:49",
+      "render": "1280x706",
+      "display": "2560x1411",
+      "quality": 0,
+      "fgCreated": false,
+      "outOfGpuMemory": true,
+      "samples": 10,
+      "realFps": 3.35,
+      "presentedFps": 3.35,
+      "generatedWindows": 1,
+      "gpuMs": {
+        "primary": 33.22,
+        "indirect": 170.5,
+        "rr": 48.2,
+        "display": 1.71
+      }
+    },
+    {
+      "time": "21:41:01",
+      "render": "677x419",
+      "display": "1354x838",
+      "quality": 0,
+      "fgCreated": false,
+      "outOfGpuMemory": false,
+      "samples": 0,
+      "realFps": null,
+      "presentedFps": null,
+      "generatedWindows": 0,
+      "gpuMs": {}
+    }
+  ],
+  "scope": "In-game log windows are grouped by shape and quality. The generated-rate count is one complete window, not the game FPS counter.",
+  "crash": {
+    "time": "21:41:01",
+    "output": "1354x838",
+    "internal": "677x419",
+    "exception": "0xc0000005",
+    "entry": "NgxLibrary.createDlssg",
+    "reportSha256": "dcb58af575a9221381b01e4f81c318be00bfcb326e1c704d540667b305356641"
+  }
+}

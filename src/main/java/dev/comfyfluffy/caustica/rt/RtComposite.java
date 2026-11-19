@@ -845,7 +845,7 @@ public final class RtComposite {
                 && displayW == width && displayH == height
                 && displayHasHdr == hdrEnabled && displayHasDof == dofEnabled
                 && renderSizeRrEnabled == rrEnabled && renderSizeRrQuality == rrQuality) {
-            if (RtDlssFg.INSTANCE.awaitingSmallerOutput()
+            if (RtDlssFg.INSTANCE.setupBlockedByMemory()
                     && (fgHudlessImage != null || fgHdrHudlessImage != null || fgInterp.length != 0)) {
                 ctx.waitIdle();
                 releaseFgImagesAfterIdle();
@@ -2157,7 +2157,7 @@ public final class RtComposite {
      * impact) when there's simply no captured RT frame to interpolate from right now — routine and expected
      * on menu/loading/transition frames, since {@link RtFramePresenter#isActive} only gates on being in a
      * world, not on RT having actually produced a frame this tick. Out of GPU memory during feature setup
-     * skips extra presents until the output shrinks. Throws for other failures that should
+     * skips extra presents while creation is blocked. Throws for other failures that should
      * never happen once RT is actively producing frames (DLSSG feature creation failing, an out-of-range
      * index, the evaluate itself failing) — the caller treats those as fatal and disables FG for the
      * session, same as any other FG present-record failure, rather than silently degrading to duplicated
@@ -2189,7 +2189,7 @@ public final class RtComposite {
         final int fmt = hdrBackbuffer ? VK10.VK_FORMAT_R16G16B16A16_SFLOAT : VK10.VK_FORMAT_R8G8B8A8_UNORM;
         if (index == 1) {
             if (!ensureFgFeature(ctx, swapW, swapH, renderW, renderH, fmt)) {
-                if (RtDlssFg.INSTANCE.awaitingSmallerOutput()) return null;
+                if (RtDlssFg.INSTANCE.setupBlockedByMemory()) return null;
                 throw new IllegalStateException("DLSSG feature not ready (ensureFgFeature failed)");
             }
             ensureFgInterp(ctx, count, swapW, swapH, fmt);

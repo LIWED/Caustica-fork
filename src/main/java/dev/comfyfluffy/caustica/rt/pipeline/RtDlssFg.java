@@ -52,8 +52,8 @@ public final class RtDlssFg {
         return available;
     }
 
-    public boolean awaitingSmallerOutput() {
-        return memoryRecovery.blocked();
+    public boolean setupBlockedByMemory() {
+        return isNull(feature) && !memoryRecovery.canCreate();
     }
 
     public void outputReconfigured(int width, int height, int renderWidth, int renderHeight) {
@@ -111,10 +111,10 @@ public final class RtDlssFg {
 
     /**
      * Ensure a DLSSG feature exists for the given backbuffer/render size + native backbuffer format, creating
-     * it into the supplied recording command buffer. A failed allocation can be retried at a smaller output.
+     * it into the supplied recording command buffer. A failed allocation permits one much smaller retry.
      */
     public boolean ensureFeature(long cmd, int width, int height, int renderWidth, int renderHeight, int backbufferFormat) {
-        if (!enabled() || failed || awaitingSmallerOutput()) {
+        if (!enabled() || failed || setupBlockedByMemory()) {
             return false;
         }
         if (!(((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device)) {
@@ -137,12 +137,15 @@ public final class RtDlssFg {
                     || featureRenderWidth != renderWidth || featureRenderHeight != renderHeight
                     || featureBackbufferFormat != backbufferFormat || isNull(feature)) {
                 releaseFeature(device);
+                if (!memoryRecovery.beginCreate()) return false;
                 feature = lib.createDlssg(cmd, width, height, renderWidth, renderHeight, backbufferFormat);
                 if (isNull(feature)) {
                     int result = lib.lastResult();
                     if (memoryRecovery.onSetupFailure(result)) {
-                        CausticaMod.LOGGER.warn("DLSS-FG out of GPU memory at {}x{} (render {}x{}); "
-                                + "will retry after a resolution decrease", width, height, renderWidth, renderHeight);
+                        CausticaMod.LOGGER.warn("DLSS-FG out of GPU memory at {}x{} (render {}x{}). {}",
+                                width, height, renderWidth, renderHeight, memoryRecovery.retryUsed()
+                                        ? "Recovery is exhausted for this client."
+                                        : "One retry is available at less than or equal to half the display pixel count.");
                         return false;
                     }
                     throw new IllegalStateException("ngxshim_create_dlssg failed: last=0x" + Integer.toHexString(result));

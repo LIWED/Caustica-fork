@@ -5,30 +5,39 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RtFgMemoryRecoveryTest {
-    @Test void recordedResizeAllowsANewAttemptAfterOutOfMemory() {
+    @Test void recordedResizeSequenceCannotRepeatedlyEnterNgxAfterOutOfMemory() {
         var recovery = new RtFgMemoryRecovery();
         recovery.updateOutput(2560, 1411, 1485, 818);
+        assertTrue(recovery.beginCreate());
         assertTrue(recovery.onSetupFailure(0xbad0000d));
-        assertTrue(recovery.blocked());
 
-        recovery.updateOutput(2560, 1411, 1485, 818);
-        assertTrue(recovery.blocked());
-        recovery.updateOutput(2880, 1620, 1670, 940);
-        assertTrue(recovery.blocked());
-        recovery.updateOutput(1541, 913, 894, 530);
-        assertFalse(recovery.blocked());
+        recovery.updateOutput(1849, 1134, 1072, 658);
+        assertFalse(recovery.beginCreate(), "the logged first shrink also ran out of memory");
+        recovery.updateOutput(1158, 718, 672, 416);
+        assertTrue(recovery.canCreate());
+        assertTrue(recovery.beginCreate(), "a substantially smaller output gets one recovery");
+        assertFalse(recovery.beginCreate(), "existing feature can be reused without recreating it");
+
+        recovery.updateOutput(2560, 1411, 1280, 706);
+        assertFalse(recovery.beginCreate());
+        recovery.updateOutput(1354, 838, 677, 419);
+        assertFalse(recovery.beginCreate(), "do not repeat the native call from the crash");
     }
 
-    @Test void lowerInternalResolutionCanRecoverWithoutRetryingPermanentFailures() {
+    @Test void changingInternalQualityAtTheFailedDisplayDoesNotConsumeRecovery() {
         var recovery = new RtFgMemoryRecovery();
         recovery.updateOutput(2560, 1411, 1485, 818);
         assertFalse(recovery.onSetupFailure(0xbad00005));
-        assertFalse(recovery.blocked());
+        assertTrue(recovery.canCreate());
         assertTrue(recovery.onSetupFailure(0xbad0000d));
         recovery.updateOutput(2560, 1411, 1280, 706);
-        assertFalse(recovery.blocked());
-        assertTrue(recovery.onSetupFailure(0xbad0000d));
+        assertFalse(recovery.beginCreate());
+        assertFalse(recovery.retryUsed());
+        recovery.updateOutput(1293, 861, 750, 499);
+        assertTrue(recovery.beginCreate());
+        assertTrue(recovery.retryUsed());
         recovery.reset();
-        assertFalse(recovery.blocked());
+        recovery.updateOutput(2560, 1411, 1485, 818);
+        assertTrue(recovery.canCreate());
     }
 }

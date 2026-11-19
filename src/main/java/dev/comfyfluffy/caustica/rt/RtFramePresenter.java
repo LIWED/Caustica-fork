@@ -86,7 +86,7 @@ public final class RtFramePresenter {
     /** Whether FG extra-present should run this frame (enabled, available, in a world). */
     public boolean isActive() {
         return !failed && RtDlssFg.enabled() && RtDlssFg.INSTANCE.isAvailable()
-                && !RtDlssFg.INSTANCE.awaitingSmallerOutput()
+                && !RtDlssFg.INSTANCE.setupBlockedByMemory()
                 && Minecraft.getInstance().level != null;
     }
 
@@ -120,7 +120,7 @@ public final class RtFramePresenter {
                 RtImage interp = RtComposite.INSTANCE.fgInterpolate(enc, backbufferView, srcImage,
                         swapW, swapH, i + 1, generatedCount, hdrBackbuffer);
                 interpolateNsInWindow += System.nanoTime() - interpolateStart;
-                if (RtDlssFg.INSTANCE.awaitingSmallerOutput()) return;
+                if (RtDlssFg.INSTANCE.setupBlockedByMemory()) return;
                 if (interp != null) {
                     interpOkInWindow++;
                 } else {

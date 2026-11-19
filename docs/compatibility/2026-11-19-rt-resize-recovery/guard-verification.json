@@ -1,0 +1,17 @@
+{
+  "junit": {
+    "tests": 287,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 62
+  },
+  "shaderBinaries": 28,
+  "sha256": "235b6fce0b4908119d2d585166f9a4061039a92c7ffe414d552dbaf93eecbfa5",
+  "testJar": "caustica-0.5-rt-resize-guard-test.jar",
+  "retiredCandidate": "bf70b5b876936684ce12770818d7b7fddd01504e3143c1b65691321fb1981b49",
+  "runtimeAcceptance": "Awaiting a new in-game run of the bounded-recovery candidate.",
+  "activeJar": "caustica-0.5-rt-resize-guard-test.jar",
+  "previousJar": "caustica-0.5-dh-reflection-columns-test.jar.20261119-215614.disabled",
+  "activatedAt": "2026-11-19T21:56:15.2522294+08:00"
+}
