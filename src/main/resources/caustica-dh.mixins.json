@@ -5,6 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "client": [
     "DhPostProcessGuardMixin",
+    "DhCaptureViewportMixin",
     "Dh330LegacyChunkMixin",
     "DhLodMeshCaptureMixin",
     "DhLodBuildScopeMixin",

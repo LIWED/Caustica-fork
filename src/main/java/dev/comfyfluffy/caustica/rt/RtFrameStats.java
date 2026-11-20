@@ -70,6 +70,7 @@ public final class RtFrameStats {
                     "frame.traceIndirect",
                     "frame.exposure",
                     "frame.dlssRr",
+                    "frame.dhNative",
                     "frame.upscale",
                     "frame.displayMap",
                     "frame.copyOutput"

@@ -151,7 +151,10 @@ public final class RtDistantTerrainPipeline {
         previousViewProjection.get(256, data);
         data.putFloat(320, cameraDeltaX).putFloat(324, cameraDeltaY).putFloat(328, cameraDeltaZ).putFloat(332, 0);
         data.putFloat(336, rtHdr.width).putFloat(340, rtHdr.height).putFloat(344, depth.width).putFloat(348, depth.height);
-        data.putFloat(352, jitterX).putFloat(356, jitterY).putFloat(360, SHADED_TO_SCENE).putFloat(364, 1.5f);
+        // The chosen DH texel centre represents its whole footprint, even below half output resolution.
+        float sourceFootprint = Math.max((float) rtHdr.width / source.width(), (float) rtHdr.height / source.height());
+        float reprojectionTolerance = Math.max(1.5f, 0.5f * sourceFootprint + 0.5f);
+        data.putFloat(352, jitterX).putFloat(356, jitterY).putFloat(360, SHADED_TO_SCENE).putFloat(364, reprojectionTolerance);
         put(data, 368, world.airVolume()); put(data, 384, world.airLayer());
         put(data, 400, world.fogWave0()); put(data, 416, world.fogWave1()); put(data, 432, world.fogWave2());
         put(data, 448, world.weatherColor());

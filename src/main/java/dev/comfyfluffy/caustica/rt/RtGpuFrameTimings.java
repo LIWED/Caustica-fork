@@ -31,7 +31,10 @@ public final class RtGpuFrameTimings {
     private static final int SLOT_COUNT = 32;
     private static final int MAX_GROUPS = 32;
     private static final long LOG_INTERVAL_NS = 2_000_000_000L;
-    private static final String[] STAGES = {"composite", "dlssg", "tlas", "primary", "indirect", "rr", "exposure", "display", "copy"};
+    static final int CLOUD_ENVIRONMENT_STAGE = 9;
+    static final int DH_COMPOSITE_STAGE = 10;
+    private static final String[] STAGES = {"composite", "dlssg", "tlas", "primary", "indirect", "rr",
+            "exposure", "display", "copy", "cloudEnvironment", "dhComposite"};
     private static final RtGpuTimingOptions OPTIONS = requestedOptions();
     private final RtGpuTimingState state = new RtGpuTimingState(SLOT_COUNT);
     private final Sample[] samples = new Sample[SLOT_COUNT];

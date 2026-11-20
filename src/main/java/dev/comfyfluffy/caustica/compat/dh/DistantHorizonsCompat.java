@@ -1,5 +1,6 @@
 package dev.comfyfluffy.caustica.compat.dh;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import dev.comfyfluffy.caustica.CausticaMod;
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -10,9 +11,12 @@ public final class DistantHorizonsCompat {
     private static boolean checked;
     private static boolean failed;
     private static boolean capturing;
+    private static int captureWidth;
+    private static int captureHeight;
     private static boolean ownsRenderFrame;
     private static boolean postProcessGuardSeen;
-    private static boolean firstFrameLogged;
+    private static int loggedWidth;
+    private static int loggedHeight;
     private static boolean maintenanceFailureLogged;
 
     private DistantHorizonsCompat() {}
@@ -34,11 +38,7 @@ public final class DistantHorizonsCompat {
         }
     }
 
-    public static FarTerrainSource.Frame capture(boolean active) {
-        if (!active) {
-            beginFrame();
-            return null;
-        }
+    public static FarTerrainSource.Frame capture(int renderWidth, int renderHeight) {
         if (failed) return null;
         ownsRenderFrame = true;
         try {
@@ -58,10 +58,13 @@ public final class DistantHorizonsCompat {
             }
             if (source == null) return null;
             postProcessGuardSeen = false;
+            captureWidth = renderWidth;
+            captureHeight = renderHeight;
             capturing = true;
             FarTerrainSource.Frame frame = source.capture();
-            if (frame != null && !firstFrameLogged) {
-                firstFrameLogged = true;
+            if (frame != null && (loggedWidth != frame.width() || loggedHeight != frame.height())) {
+                loggedWidth = frame.width();
+                loggedHeight = frame.height();
                 CausticaMod.LOGGER.info("[DH] Fresh distant terrain frame {}x{} (Vulkan, reverse-Z)", frame.width(), frame.height());
             }
             return frame;
@@ -79,6 +82,15 @@ public final class DistantHorizonsCompat {
 
     /** Used only by optional DH post-processing guards. */
     public static boolean isCapturing() { return capturing; }
+
+    /** The size override is scoped to DH's own offscreen capture on the render thread. */
+    public static int viewportWidth(int targetWidth) {
+        return capturing && RenderSystem.isOnRenderThread() ? Math.min(captureWidth, targetWidth) : targetWidth;
+    }
+
+    public static int viewportHeight(int targetHeight) {
+        return capturing && RenderSystem.isOnRenderThread() ? Math.min(captureHeight, targetHeight) : targetHeight;
+    }
 
     public static void markPostProcessGuardSeen() { if (capturing) postProcessGuardSeen = true; }
 

@@ -1,0 +1,74 @@
+{
+  "version": "0.5",
+  "minecraft": "26.2",
+  "sha256": "afaf494285ebd64c8ce40b7c2edf34122d84cbf74000bc9e5d07a1c7c14c7d46",
+  "compiledEntries": {
+    ".class": 418,
+    ".spv": 28
+  },
+  "junit": {
+    "tests": 290,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 63
+  },
+  "allCompiledEntriesEqualToBuildOutputs": true,
+  "distantTerrainDescriptorContract": {
+    "7": {
+      "storageClass": 2,
+      "sampledMode": null
+    },
+    "6": {
+      "storageClass": 0,
+      "sampledMode": 1
+    },
+    "5": {
+      "storageClass": 0,
+      "sampledMode": 1
+    },
+    "8": {
+      "storageClass": 0,
+      "sampledMode": 1
+    },
+    "2": {
+      "storageClass": 0,
+      "sampledMode": 2
+    },
+    "4": {
+      "storageClass": 0,
+      "sampledMode": 2
+    },
+    "3": {
+      "storageClass": 0,
+      "sampledMode": 2
+    },
+    "1": {
+      "storageClass": 0,
+      "sampledMode": 2
+    },
+    "0": {
+      "storageClass": 0,
+      "sampledMode": 2
+    }
+  },
+  "shaderEmbeddedSourcesEqualCurrentSnapshot": true,
+  "nativeLibrariesUnchangedFromAcceptedBase": true,
+  "dhClassesOrJarBundled": false,
+  "featureGate": "Existing composite.distant-horizons; scoped DH 3.3.0 Vulkan capture with RT internal dimensions",
+  "worldPushBytes": 912,
+  "worldPushSerializationMatchesBase": true,
+  "checkedWorldPushOffsets": {
+    "lodShadowAddr": 888,
+    "lodShadowOrigin": 896
+  },
+  "spirvValidated": 28,
+  "viewportSignatureVerifiedInDhJar": [
+    "int getTargetFramebufferViewportWidth()",
+    "int getTargetFramebufferViewportHeight()"
+  ],
+  "normalizedTexelFootprintCases": 150,
+  "installedName": "caustica-0.5-dh-native-resolution-test.jar",
+  "previousSha256": "d797d202ebc214b7682252277d8d80cdb3f570ee21c61c4359a5967b8cf35b1d",
+  "activatedAt": "2026-11-20T23:43:35.8346914+08:00"
+}

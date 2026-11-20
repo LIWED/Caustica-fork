@@ -1,0 +1,18 @@
+{
+  "samples": 3584,
+  "tableInvocationsPerFrame": 2048,
+  "originalIntegratorUnchanged": true,
+  "absoluteMaxChannelError": [
+    0.00010057538747787476,
+    0.0020430117845535267,
+    0.0108861754834652,
+    0.2986912727355957
+  ],
+  "relativeMaxChannelErrorWithPoint02Floor": [
+    0.0010450865374878049,
+    0.010524180252104996,
+    0.03456632979214199,
+    0.18697501718997955
+  ],
+  "scope": "CPU-compiled Slang, sampled exact integration and bilinear lookup. Relative denominator has a 0.02 floor."
+}

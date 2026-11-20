@@ -574,7 +574,9 @@ public final class RtComposite {
             boolean distantEnabled = CausticaConfig.Rt.Composite.DISTANT_HORIZONS.value() && debugView() == 0;
             boolean lodRequested=distantEnabled&&CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING.value();
             DistantLodBridge.setEnabled(lodRequested);
-            distantFrame = distantEnabled ? DistantHorizonsCompat.capture(true) : null;
+            try (RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.dhNative")) {
+                distantFrame = distantEnabled ? DistantHorizonsCompat.capture(renderW, renderH) : null;
+            }
             // Release the previous frame's optional raw-payload references before the provider
             // admits another batch. Renderer decode leases travel with the demand separately.
             lodMeshes=LodMeshSource.Frame.empty(0);
@@ -1251,8 +1253,12 @@ public final class RtComposite {
             framePush.write(push);
             gpuTimings.frameContext(terrain.lightCount(),framePush.risCandidates(),framePush.spp(),framePush.maxBounces(),flags&0xf0);
             pushBuf.flush(0L, WORLD_PUSH_SIZE);
-            long cloudSet = volumeClouds
-                    ? cloudVolume.prepare(ctx, cmd, pushBuf.deviceAddress, (int) frameCounter, cloudFrame.reset()) : 0L;
+            long cloudSet = 0L;
+            if (volumeClouds) {
+                gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
+                cloudSet = cloudVolume.prepare(ctx, cmd, pushBuf.deviceAddress, (int) frameCounter, cloudFrame.reset());
+                gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
+            }
             // Upload any entity textures registered this frame into the bindless set before the trace.
             RtEntityTextures.INSTANCE.uploadPending(active, atlasSampler(ctx));
             // Build the entity BLAS, the TLAS that references it and the terrain BLAS, then the trace.
@@ -1332,10 +1338,12 @@ public final class RtComposite {
 
             RtImage displaySource = rrOutput;
             if (distantFrame != null && distantTerrain != null) {
+                gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.DH_COMPOSITE_STAGE);
                 displaySource = distantTerrain.record(cmd, rrOutput, output, gAlbedo, gNormal, gDepth, gMotion, gPrimaryProtection,
                         distantFrame, mvCurProjView, frameInvViewProj, mvPushMatrix,
                         mvCamDeltaX, mvCamDeltaY, mvCamDeltaZ, jitterX, jitterY, graphicsUse, framePush,
                         continuationQueue, lodFrame);
+                gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.DH_COMPOSITE_STAGE);
                 VulkanCommandEncoder.memoryBarrier(cmd, stack);
             }
 

@@ -1,0 +1,109 @@
+{
+  "packageSha256": "d797d202ebc214b7682252277d8d80cdb3f570ee21c61c4359a5967b8cf35b1d",
+  "display": [
+    2560,
+    1411
+  ],
+  "render": [
+    1280,
+    706
+  ],
+  "legacyDhFrame": [
+    2560,
+    1411
+  ],
+  "rrQuality": 0,
+  "frameGeneration": true,
+  "condition": "Same view, output, RR performance mode and frame generation. Distance RT off measurements stop before disabling ordinary DH. Full DH off window begins after its last GPU stage and 32 frames of settling.",
+  "distantRtOn": {
+    "time": [
+      "23:23:15",
+      "23:23:40"
+    ],
+    "realFps": {
+      "count": 25,
+      "min": 17.0,
+      "median": 17.3,
+      "max": 17.6
+    },
+    "totalPresentFps": {
+      "count": 25,
+      "min": 34.0,
+      "median": 34.5,
+      "max": 35.2
+    },
+    "gpuStageMedianMs": {
+      "skyLookup": 0.009,
+      "cloudEnvironment": 0.054,
+      "tlas": 0.141,
+      "primary": 4.2,
+      "indirect": 19.185,
+      "rr": 4.672,
+      "dhComposite": 0.383,
+      "exposure": 0.104,
+      "display": 0.077,
+      "copy": 0.034
+    },
+    "timingGroups": 13
+  },
+  "distantRtOffDhOn": {
+    "time": [
+      "23:24:24",
+      "23:24:57"
+    ],
+    "realFps": {
+      "count": 34,
+      "min": 17.8,
+      "median": 19.5,
+      "max": 19.9
+    },
+    "totalPresentFps": {
+      "count": 34,
+      "min": 35.6,
+      "median": 38.95,
+      "max": 39.8
+    },
+    "gpuStageMedianMs": {
+      "cloudEnvironment": 0.055,
+      "tlas": 0.135,
+      "primary": 3.381,
+      "indirect": 15.152,
+      "rr": 4.707,
+      "dhComposite": 0.446,
+      "exposure": 0.105,
+      "display": 0.077,
+      "copy": 0.034
+    },
+    "timingGroups": 17
+  },
+  "distantRtOffDhOff": {
+    "time": [
+      "23:27:17",
+      "23:27:57"
+    ],
+    "realFps": {
+      "count": 40,
+      "min": 26.7,
+      "median": 32.1,
+      "max": 34.3
+    },
+    "totalPresentFps": {
+      "count": 40,
+      "min": 53.3,
+      "median": 64.2,
+      "max": 68.5
+    },
+    "gpuStageMedianMs": {
+      "cloudEnvironment": 0.055,
+      "tlas": 0.171,
+      "primary": 4.246,
+      "indirect": 15.563,
+      "rr": 4.979,
+      "exposure": 0.102,
+      "display": 0.076,
+      "copy": 0.035
+    },
+    "timingGroups": 21
+  },
+  "notes": "GPU queries exclude native DH capture, CPU wait, HUDless capture, and WSI. FPS reports actual rendered and generated output independently."
+}

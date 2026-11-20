@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-11-20 2560×1411 性能档同镜头实测，开启远景光追 17.3 实际 FPS，只关远景光追 19.5，再关普通 DH 32.1。已启用 afaf4，将 DH 离屏采集对齐到光追内部尺寸，保留云和 DH 合成阶段计时。[本轮记录](compatibility/2026-11-20-dh-native-resolution/README.md) · [整体性能审查](performance/2026-11-20-caustica-renderer-audit.md)
+
 - 2026-11-20 已启用 3d39a。远景光追三角形与 GPU 预算收至 524,288 和 192 MiB，未配置限帧时的持续 Reflex 等待可退回普通提交。290 项 JUnit 和 28 份 SPIR-V 通过，实机流畅度待确认。[实录与验证](compatibility/2026-11-20-dh-pacing-budget/README.md)
 
 - 2026-11-20 已启用 de805。cb390 在已发布 DH 三角形为 0 时，间接光照仍由 6.56 升至 17.19 毫秒。新版对有原生光照级别的远景漫反射面用光照图补光，再结束该段，保留直射阴影和光学交接。287 项 JUnit、14 组掩码、11 项光照控制和 28 份 SPIR-V 通过，帧率和亮度待实测。[记录](compatibility/2026-11-20-dh-native-lightmap/README.md)

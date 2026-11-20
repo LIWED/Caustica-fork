@@ -8,7 +8,7 @@ final class RtGpuTimingOptionsTest {
     @Test void disabledDiagnosticsRecordNothingAndNeedNoQueryPool() {
         var off = new RtGpuTimingOptions(false, false);
         assertFalse(off.enabled());
-        for (int stage = -1; stage <= 9; stage++) assertFalse(off.records(stage));
+        for (int stage = -1; stage <= RtGpuTimingOptions.STAGE_COUNT; stage++) assertFalse(off.records(stage));
     }
 
     @Test void rawAndStageMeasurementsCanBeIsolatedInEitherDirection() {
@@ -16,13 +16,13 @@ final class RtGpuTimingOptionsTest {
         var stages = new RtGpuTimingOptions(false, true);
         assertTrue(raw.enabled());
         assertTrue(stages.enabled());
-        for (int stage = 0; stage < 9; stage++) {
+        for (int stage = 0; stage < RtGpuTimingOptions.STAGE_COUNT; stage++) {
             assertEquals(stage < 2, raw.records(stage));
             assertEquals(stage >= 2, stages.records(stage));
         }
         for (var options : new RtGpuTimingOptions[] {raw, stages, new RtGpuTimingOptions(true, true)}) {
             assertFalse(options.records(-1));
-            assertFalse(options.records(9));
+            assertFalse(options.records(RtGpuTimingOptions.STAGE_COUNT));
             assertFalse(options.records(Integer.MIN_VALUE));
             assertFalse(options.records(Integer.MAX_VALUE));
         }
