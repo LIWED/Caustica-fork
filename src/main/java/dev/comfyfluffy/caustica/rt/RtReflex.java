@@ -53,10 +53,12 @@ public final class RtReflex {
 
     private long timelineSemaphore;
     private final RtReflexFrameIds frameIds = new RtReflexFrameIds();
+    private final RtReflexPacingGuard pacingGuard = new RtReflexPacingGuard();
     private long sleepModeSwapchain; // swapchain applySleepMode was last successfully called for; 0 = none yet
     private boolean lastBoost;
     private int lastMinIntervalUs;
     private boolean failed;
+    private boolean uncappedPacingSuspended;
     private long sleepWindowStartNs;
     private long sleepWindowTotalNs;
     private long sleepWindowMaxNs;
@@ -113,10 +115,15 @@ public final class RtReflex {
         return sleepModeSwapchain;
     }
 
+    public boolean useSwapchainLatencyMode() {
+        return !uncappedPacingSuspended || CausticaConfig.Rt.Reflex.MINIMUM_INTERVAL_US.value() != 0;
+    }
+
     /** A replacement swapchain can reuse the old numeric handle; its Reflex mode still needs reapplying. */
     public void swapchainRecreated() {
         sleepModeSwapchain = 0L;
         frameIds.invalidateFrame();
+        pacingGuard.reset();
     }
 
     /**
@@ -131,6 +138,7 @@ public final class RtReflex {
         }
         boolean boost = CausticaConfig.Rt.Reflex.LOW_LATENCY_BOOST.value();
         int minIntervalUs = CausticaConfig.Rt.Reflex.MINIMUM_INTERVAL_US.value();
+        if (!useSwapchainLatencyMode()) return;
         if (swapchain == sleepModeSwapchain && boost == lastBoost && minIntervalUs == lastMinIntervalUs) {
             return;
         }
@@ -147,6 +155,7 @@ public final class RtReflex {
             sleepModeSwapchain = swapchain;
             lastBoost = boost;
             lastMinIntervalUs = minIntervalUs;
+            pacingGuard.reset();
             CausticaMod.LOGGER.info("Reflex: sleep mode applied (boost={}, minIntervalUs={})", boost, minIntervalUs);
         } catch (Throwable t) {
             failed = true;
@@ -160,12 +169,13 @@ public final class RtReflex {
      * the frame, before input sampling/simulation. No-op (returns immediately) unless {@link #applySleepMode}
      * has already been applied for this exact {@code swapchain}.
      */
-    public void sleep(VkDevice device, long swapchain) {
+    public void sleep(VkDevice device, long swapchain, boolean watchForDhStall) {
         if (!enabled() || failed || swapchain == 0L || swapchain != sleepModeSwapchain || timelineSemaphore == 0L) {
             return;
         }
         long started = System.nanoTime();
         long sleepValue = frameIds.nextSleepValue();
+        boolean waited = false;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkLatencySleepInfoNV sleepInfo = VkLatencySleepInfoNV.calloc(stack).sType$Default()
                     .signalSemaphore(timelineSemaphore).value(sleepValue);
@@ -177,7 +187,8 @@ public final class RtReflex {
                     .semaphoreCount(1)
                     .pSemaphores(stack.longs(timelineSemaphore)).pValues(stack.longs(sleepValue));
             r = VK12.vkWaitSemaphores(device, waitInfo, SLEEP_WAIT_TIMEOUT_NS);
-            if (r != VK10.VK_SUCCESS) {
+            waited = r == VK10.VK_SUCCESS;
+            if (!waited) {
                 // A single missed wait just skips pacing for this frame — not fatal, worth knowing about if
                 // it happens constantly (would mean the driver never signals, which needs investigating).
                 CausticaMod.LOGGER.warn("Reflex: vkWaitSemaphores({}) returned {}; pacing skipped this frame",
@@ -187,8 +198,30 @@ public final class RtReflex {
             failed = true;
             CausticaMod.LOGGER.error("Reflex: sleep failed; Reflex disabled for session", t);
         } finally {
-            recordSleep(System.nanoTime() - started);
+            long finished = System.nanoTime();
+            long elapsed = finished - started;
+            recordSleep(elapsed);
+            if (pacingGuard.observe(started, finished, waited && watchForDhStall && lastMinIntervalUs == 0)) {
+                suspendUncappedPacing(device, swapchain, elapsed);
+            }
         }
+    }
+
+    private void suspendUncappedPacing(VkDevice device, long swapchain, long elapsedNs) {
+        uncappedPacingSuspended = true;
+        sleepModeSwapchain = 0L;
+        frameIds.invalidateFrame();
+        pacingGuard.reset();
+        try {
+            int result = NVLowLatency2.vkSetLatencySleepModeNV(device, swapchain, null);
+            if (result != VK10.VK_SUCCESS) {
+                CausticaMod.LOGGER.warn("Reflex: disabling the driver sleep mode returned {}", result);
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            CausticaMod.LOGGER.warn("Reflex: disabling the driver sleep mode failed", failure);
+        }
+        CausticaMod.LOGGER.info("[Reflex pacing] Sustained DH waits reached {} ms. Using ordinary frame submission.",
+                elapsedNs / 1_000_000.0);
     }
 
     private void recordSleep(long elapsedNs) {
@@ -260,6 +293,8 @@ public final class RtReflex {
         sleepModeSwapchain = 0L;
         frameIds.reset();
         failed = false;
+        uncappedPacingSuspended = false;
+        pacingGuard.reset();
         sleepWindowStartNs = 0L;
         sleepWindowTotalNs = 0L;
         sleepWindowMaxNs = 0L;

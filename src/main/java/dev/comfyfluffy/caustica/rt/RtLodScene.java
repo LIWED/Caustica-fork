@@ -27,8 +27,9 @@ import static org.lwjgl.vulkan.KHRRayTracingPositionFetch.VK_BUILD_ACCELERATION_
 
 /** Persistent, independently owned far geometry. All GPU operations are on the render thread. */
 public final class RtLodScene {
-    private static final int MAX_NODES=2048,MAX_TRIANGLES=2_000_000,BUILDS_PER_FRAME=4,BUILD_TRIANGLES=262_144;
-    private static final long MAX_GPU_BYTES=384L*1024*1024;
+    // Native DH supplies camera surfaces. Keep a smaller geometry budget for world-space queries.
+    private static final int MAX_NODES=2048,MAX_TRIANGLES=524_288,BUILDS_PER_FRAME=4,BUILD_TRIANGLES=262_144;
+    private static final long MAX_GPU_BYTES=192L*1024*1024;
     private static final int CURRENT_LOD_MASK = 0x08;
     private static final int PREDECESSOR_LOD_MASK = 0x10;
     private static final int MAX_OWNED_NODES=MAX_NODES*2;

@@ -164,7 +164,7 @@ public abstract class VulkanGpuSurfaceMixin {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			VkSwapchainLatencyCreateInfoNV latency = VkSwapchainLatencyCreateInfoNV.calloc(stack).sType$Default();
 			latency.pNext(pCreateInfo.pNext());
-			latency.latencyModeEnable(true);
+			latency.latencyModeEnable(RtReflex.INSTANCE.useSwapchainLatencyMode());
 			pCreateInfo.pNext(latency.address());
 			int result = KHRSwapchain.vkCreateSwapchainKHR(device, pCreateInfo, pAllocator, pSwapchain);
 			if (result == VK10.VK_SUCCESS) {
