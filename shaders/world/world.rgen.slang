@@ -91,9 +91,15 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         // closest-hit for dielectric handling. Geometry is double-sided; the chit flips the normal.
         // Primary (bounce 0) is the camera ray (CULL_PRIMARY): sees particles but not the first-person
         // player. Bounce rays are secondary (CULL_SECONDARY): exclude particles, include the player.
-bool nativeWaterExit=bounce>0&&medium.current.water&&traceNativeWaterExitOnly(CULL_SECONDARY|(firstPerson?CULL_FIRST_PERSON:0u),ro,0,rd,10000,rayConeWidth,rayConeSpread);
-bool nativeContinuation=!nativeWaterExit&&bounce>0&&indirectDepth==0&&traceNativeContinuationOnly(CULL_SECONDARY|(firstPerson?CULL_FIRST_PERSON:0u),ro,0,rd,10000,rayConeWidth,rayConeSpread);
-        if(!nativeWaterExit&&!nativeContinuation){
+        uint secondaryMask = CULL_SECONDARY | (firstPerson ? CULL_FIRST_PERSON : 0u);
+        // Far geometry serves camera hits, direct shadows and optics. Diffuse continuation
+        // traces the local scene, avoiding repeated path segments against the coarse world.
+        bool distantOptics = showCelestial || medium.current.water;
+        bool nativeWaterExit = bounce > 0 && medium.current.water
+                && traceNativeWaterExitOnly(secondaryMask, ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
+        bool nativeContinuation = !nativeWaterExit && bounce > 0 && indirectDepth == 0 && distantOptics
+                && traceNativeContinuationOnly(secondaryMask, ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
+        if (!nativeWaterExit && !nativeContinuation) {
 #ifdef CAUSTICA_ENABLE_EXT_SER
         // SER lifetime phase: keep paths that are not roulette-eligible, paths that may terminate via
         // roulette, and paths guaranteed to end at the bounce cap in separate coherence groups.
@@ -103,19 +109,19 @@ bool nativeContinuation=!nativeWaterExit&&bounce>0&&indirectDepth==0&&traceNativ
                 traceRadianceReordered(CULL_PRIMARY, ro, 0.0, rd, 10000.0,
                         showCelestial, rayConeWidth, rayConeSpread, pathPhaseHint);
         } else {
-            traceRadianceReordered(CULL_SECONDARY | (firstPerson ? CULL_FIRST_PERSON : 0u), ro, 0.0, rd, 10000.0,
-                    showCelestial, rayConeWidth, rayConeSpread, pathPhaseHint);
+            traceRadianceReordered(secondaryMask, ro, 0.0, rd, 10000.0,
+                    showCelestial, rayConeWidth, rayConeSpread, pathPhaseHint, distantOptics);
         }
 #else
         if (bounce == 0) {
             traceCameraRadiance(ro, 0.0, rd, 10000.0, showCelestial, rayConeWidth, rayConeSpread);
         } else {
-            traceRadiance(CULL_SECONDARY | (firstPerson ? CULL_FIRST_PERSON : 0u), ro, 0.0, rd, 10000.0,
-                    showCelestial, rayConeWidth, rayConeSpread);
+            traceRadiance(secondaryMask, ro, 0.0, rd, 10000.0,
+                    showCelestial, rayConeWidth, rayConeSpread, distantOptics);
         }
 #endif
         }
-        bool columnReflection = bounce > 0 && indirectDepth == 0 && mediumIsAir(medium.current)
+        bool columnReflection = bounce > 0 && indirectDepth == 0 && showCelestial && mediumIsAir(medium.current)
                 && traceNativeColumnReflection(ro, rd, RAY_TMIN, 10000.0);
         if (opticalRecord != PATH_NO_NEXT && bounce == seg.bounce) {
             lightingProbeOpticalHit(opticalRecord, ro, rd, medium.current.water, nativeWaterExit, nativeContinuation,

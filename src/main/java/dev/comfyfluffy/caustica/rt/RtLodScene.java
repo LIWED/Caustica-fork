@@ -91,6 +91,16 @@ public final class RtLodScene {
         long version=-1;long[] rowKeys=new long[0]; // exact {token, attribute BDA, primitive count} per row
         RtLodCoverage.Coverage lastCoverage;
         final RtGpuExecutor.TrackedGraphicsUse use=new RtGpuExecutor.TrackedGraphicsUse();
+
+        long bytes() {
+            return table.size + coverage.size + shadow.allocatedBytes();
+        }
+
+        void destroy() {
+            table.destroy();
+            coverage.destroy();
+            shadow.destroy();
+        }
     }
     public static final class Frame {
         private final List<RtAccel.Instance> instances;
@@ -130,7 +140,24 @@ public final class RtLodScene {
     /** Stop publishing without waiting for graphics; existing users retain ownership until completion. */
     public void deactivate(RtContext ctx){
         if(preparing!=null||building!=null)throw new IllegalStateException("Submit or abort the LOD publication before deactivating");
-        if(sourceEpoch!=Long.MIN_VALUE){reset(ctx);sourceEpoch=Long.MIN_VALUE;}
+        if (sourceEpoch == Long.MIN_VALUE) return;
+        reset(ctx);
+        long queuedBytes = 0;
+        for (int i = 0; i < slots.length; i++) {
+            Slot slot = slots[i];
+            if (slot == null) continue;
+            long bytes = slot.bytes();
+            // Detached slots still consume memory until their last submitted graphics use is done.
+            allocatedBytes.addAndGet(bytes);
+            ctx.gpuExecutor().retireAfterGraphics(slot.use, () -> {
+                slot.destroy();
+                allocatedBytes.addAndGet(-bytes);
+            });
+            slots[i] = null;
+            queuedBytes += bytes;
+        }
+        sourceEpoch = Long.MIN_VALUE;
+        if (queuedBytes > 0) CausticaMod.LOGGER.info("[DH RT] Retiring {} bytes of disabled LOD frame buffers", queuedBytes);
     }
     /** Render-thread acknowledgement. Pending includes queued, running and completed-but-unpolled decodes. */
     public LodMeshSource.Demand demand(){
@@ -506,6 +533,6 @@ public final class RtLodScene {
         for(var g:resident.values())g.destroy();resident.clear();
         if(preparing!=null){for(var g:preparing.built)g.destroy();preparing=null;}
         if(building!=null){for(var g:building)g.destroy();building=null;}
-        for(var slot:slots)if(slot!=null){slot.table.destroy();slot.coverage.destroy();slot.shadow.destroy();}
+        for (Slot slot : slots) if (slot != null) slot.destroy();
     }
 }

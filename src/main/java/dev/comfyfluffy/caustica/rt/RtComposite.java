@@ -581,7 +581,19 @@ public final class RtComposite {
             if(lodRequested)lodMeshes=DistantLodBridge.snapshot(lodScene.demand());
             float projectionFar=RtLodProjection.retainFar(RtNativeSurface.farLimit(distantFrame),lodProjectionActive?lodProjectionFar:10000f);
             boolean projectionExtended=lodRequested&&lodMeshes.epoch()!=0&&RtLodProjection.extend(frameProjection,projectionFar);
-            if(lodProjectionActive!=projectionExtended||(projectionExtended&&Float.compare(lodProjectionFar,projectionFar)!=0)){lodProjectionFar=projectionFar;mvHasPrev=false;fgReset=true;dofHistoryValid=false;RtDlssRr.INSTANCE.requestHistoryReset();lodProjectionActive=projectionExtended;}
+            boolean lodModeChanged = lodProjectionActive != projectionExtended;
+            if (lodModeChanged || (projectionExtended && Float.compare(lodProjectionFar, projectionFar) != 0)) {
+                lodProjectionFar = projectionFar;
+                mvHasPrev = false;
+                fgReset = true;
+                dofHistoryValid = false;
+                RtDlssRr.INSTANCE.requestHistoryReset();
+                lodProjectionActive = projectionExtended;
+            }
+            if (lodModeChanged) {
+                CausticaMod.LOGGER.info("[DH RT mode] active={} render={}x{} output={}x{} rrQuality={}",
+                        projectionExtended, renderW, renderH, displayW, displayH, renderSizeRrQuality);
+            }
             if(lodRequested&&!projectionExtended){DistantLodBridge.setEnabled(false);lodMeshes=LodMeshSource.Frame.empty(0);}
             updateMotion();
             if (distantFrame != null) {
@@ -593,6 +605,9 @@ public final class RtComposite {
                 distantTerrain.destroy();
                 distantTerrain = null;
                 DistantHorizonsCompat.release();
+                if (gPrimaryProtection.width != 1 || gPrimaryProtection.height != 1) {
+                    replaceDistantProtectionAfterIdle(ctx, 1, 1);
+                }
             }
             recordFrame(ctx, active, nativeColor);
             if (!loggedActive) {
@@ -793,9 +808,13 @@ public final class RtComposite {
         // Grow only after a live DH frame exists. With DH absent/off, the shader's
         // uniform flag skips all mask writes and a one-pixel descriptor is sufficient.
         ctx.waitIdle();
+        replaceDistantProtectionAfterIdle(ctx, renderW, renderH);
+    }
+
+    private void replaceDistantProtectionAfterIdle(RtContext ctx, int width, int height) {
         gPrimaryProtection.destroy();
-        gPrimaryProtection = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R32G32B32A32_SFLOAT,
-                "first interface protection " + renderW + "x" + renderH);
+        gPrimaryProtection = ctx.createStorageImageDeferred(width, height, VK10.VK_FORMAT_R32G32B32A32_SFLOAT,
+                "first interface protection " + width + "x" + height);
         ctx.initializeStorageImages(gPrimaryProtection);
         bindGuideImages();
     }

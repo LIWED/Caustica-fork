@@ -16,7 +16,8 @@ public static const uint CULL_PRIMARY = 0x02u;
 public static const uint CULL_FIRST_PERSON = 0x04u;
 public static const uint CULL_LOD = 0x08u;
 public static const uint CULL_LOD_PREDECESSOR = 0x10u;
-public uint worldTraceMask(uint mask) {
+public uint worldTraceMask(uint mask, bool includeDistant = true) {
+    if (!includeDistant) return mask;
     if ((mask & CULL_SECONDARY) != 0u) return mask | CULL_LOD | CULL_LOD_PREDECESSOR;
     return (mask & CULL_PRIMARY) != 0u ? mask | CULL_LOD : mask;
 }
@@ -65,7 +66,7 @@ public Payload makeRadiancePayload(uint flags, uint rayCone) {
 // Ordinary radiance trace for latency-sensitive, coherent work such as Pass A. It invokes hit/miss
 // shaders directly and therefore requires no invocation-reorder capability.
 public void traceRadiance(uint cullMask, float3 ro, float tmin, float3 rd, float tmax,
-                    bool showCelestial, float rayConeWidth, float rayConeSpread) {
+                    bool showCelestial, float rayConeWidth, float rayConeSpread, bool includeDistant = true) {
 #ifdef CAUSTICA_VOLUME_CLOUDS
     uint flags = showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u;
     if ((cullMask & CULL_PRIMARY) != 0u) flags |= PAYLOAD_CAMERA_CLOUD;
@@ -74,7 +75,7 @@ public void traceRadiance(uint cullMask, float3 ro, float tmin, float3 rd, float
     payload = makeRadiancePayload(showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u,
             packHalf2(float2(rayConeWidth, rayConeSpread)));
 #endif
-    TraceRay(topLevelAS, RAY_FLAG_NONE, worldTraceMask(cullMask),
+    TraceRay(topLevelAS, RAY_FLAG_NONE, worldTraceMask(cullMask, includeDistant),
             SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_RADIANCE,
             makeRay(ro, tmin, rd, tmax), payload);
 }
