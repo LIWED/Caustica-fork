@@ -3,7 +3,7 @@
 ## 开发中（DH 内部渲染分辨率） - 2026-11-20
 
 - Caustica 捕获 DH 时将原生地形与其后处理目标对齐至光追内部尺寸。合成沿用逐像素源深度验证，容差随源 texel 输出大小调整。
-- 新增云环境和 DH 合成的 GPU 计时标记以及捕获命令记录的 CPU 计时标记。afaf4 已启用，290 项 JUnit、28 份 SPIR-V 和整包核验通过。记录 IterationRP 天空查表实验与三段同场景实测。[实录](compatibility/2026-11-20-dh-native-resolution/README.md)
+- 新增云环境和 DH 合成的 GPU 计时标记以及捕获命令记录的 CPU 计时标记。afaf4 已启用，290 项 JUnit、28 份 SPIR-V 和整包核验通过。实机确认 DH 尺寸正确，帧率仍低。[实录](compatibility/2026-11-20-dh-native-resolution/README.md)
 
 ## 开发中（DH 几何限额与帧等待） - 2026-11-20
 
