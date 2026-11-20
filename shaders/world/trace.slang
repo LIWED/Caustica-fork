@@ -99,9 +99,9 @@ public float4 traceRainLayer(float3 ro, float3 rd, float backgroundDistance) {
 // adds latency. The dedicated miss record also avoids the atmosphere march: guides need hit-vs-miss,
 // not sky radiance.
 public void traceGuide(uint cullMask, float3 ro, float tmin, float3 rd, float tmax,
-                float rayConeWidth, float rayConeSpread) {
+                float rayConeWidth, float rayConeSpread, bool includeDistant = true) {
     payload = makeRadiancePayload(0u, packHalf2(float2(rayConeWidth, rayConeSpread)));
-    TraceRay(topLevelAS, RAY_FLAG_NONE, worldTraceMask(cullMask), SBT_RADIANCE, SBT_STRIDE_BUCKET,
+    TraceRay(topLevelAS, RAY_FLAG_NONE, worldTraceMask(cullMask, includeDistant), SBT_RADIANCE, SBT_STRIDE_BUCKET,
             MISS_GUIDE, makeRay(ro, tmin, rd, tmax), payload);
 }
 
@@ -125,7 +125,8 @@ public bool traceFirstPerson(float3 ro, float tmin, float3 rd, float tmax,
 public bool traceCameraNativeOnly(float3 ro,float tmin,float3 rd,float tmax,float width,float spread){
     if(traceFirstPerson(ro,tmin,rd,tmax,width,spread))return true;
     NativeSurfaceHit hit;if(!nativeSurfaceCandidate(ro,rd,tmin,tmax,false,hit))return false;
-    traceGuide(CULL_PRIMARY,ro,tmin,rd,min(tmax,hit.distance+max(.05,hit.distance*1e-5)),width,spread);
+    // A verified raster surface supplies the far hit. Near geometry can still own a closer hit.
+    traceGuide(CULL_PRIMARY,ro,tmin,rd,min(tmax,hit.distance+max(.05,hit.distance*1e-5)),width,spread,false);
     applyNativeSurfaceHit(hit,rd);return true;
 }
 public bool traceNativeContinuationOnly(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread,

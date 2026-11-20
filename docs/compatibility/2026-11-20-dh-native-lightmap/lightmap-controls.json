@@ -1,0 +1,31 @@
+{
+  "shader": {
+    "materialControls": 5,
+    "diffuseFillControls": 6,
+    "day": [
+      0.2800000011920929,
+      0.3400000035762787,
+      0.4300000071525574
+    ],
+    "night": [
+      0.0008999999845400453,
+      0.0017999999690800905,
+      0.003800000064074993
+    ],
+    "storm": [
+      0.08400000631809235,
+      0.10200000554323196,
+      0.1290000081062317
+    ],
+    "block": [
+      0.1599999964237213,
+      0.10000000149011612,
+      0.06499999761581421
+    ]
+  },
+  "captureSequence": 8388,
+  "sourceTexels": 98304,
+  "validOpaqueTexels": 98304,
+  "eligibleDiffuseTexels": 90285,
+  "scope": "Captured native opaque metadata before world visibility. Counts are not GPU time or final image coverage."
+}

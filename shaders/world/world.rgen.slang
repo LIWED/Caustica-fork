@@ -25,6 +25,7 @@ import medium;
 import segment;
 import water;
 import trace;
+import native_lighting_math;
 import water_volume;
 import air_volume;
 #ifdef CAUSTICA_VOLUME_CLOUDS
@@ -327,6 +328,9 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         rough = exactSpecular ? 0.0 : rough;
         float3 diffAlb = albedo * (1.0 - metal);
         float3 F0 = payload.f0;
+        uint nativeLight = payloadNativeLight();
+        bool useNativeLightmap = nativeDiffuseCanUseLightmap(nativeLight,
+                material == MATERIAL_OPAQUE, metal, exactSpecular);
 
         // Emissive surfaces (lava, glowstone, torches, ...) add radiance directly, colored by albedo.
         // RIS emitter NEE: the direct-hit emission term is gated only for emitters RIS actually samples
@@ -341,7 +345,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         // One gate drives both the RIS call below and the direct-hit emission suppression here. They must
         // agree: gateEmitter exists only because RIS already accounted for this emitter, so a bounce where
         // RIS is skipped must also gather emission directly or that light is lost outright.
-        bool gateEmitter = risOn && payloadEmitterInList();
+        bool gateEmitter = risOn && !useNativeLightmap && payloadEmitterInList();
         if (surfaceMayGatherEmission(payload.flags,uint(bounce),emission,gateEmitter,showCelestial)) {
             float3 contribution=throughput*albedo*emission;L+=contribution;
             lightingProbeAdd(4u,contribution);lightingProbeSource(2u,contribution,hitPos,payload.flags,ro,uint(bounce));
@@ -391,6 +395,15 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 L += solarContribution;
                 lightingProbeAdd(2u,solarContribution);
             }
+        }
+
+        if (useNativeLightmap) {
+            float3 fill = nativeDiffuseFill(nativeLight, n.y, worldPush.sunDir.w,
+                    worldPush.weather.x, worldPush.weather.y);
+            float3 contribution = throughput * diffAlb * fill;
+            L += contribution;
+            lightingProbeAdd(5u, contribution);
+            break;
         }
 
         // RIS direct lighting from block emitters (single-frame only, no temporal reservoir reuse).

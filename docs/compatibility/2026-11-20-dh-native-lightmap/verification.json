@@ -1,0 +1,49 @@
+{
+  "junit": {
+    "tests": 287,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 62
+  },
+  "rayMaskControls": {
+    "compiledControls": 14,
+    "instanceBits": {
+      "CURRENT_LOD_MASK": 8,
+      "PREDECESSOR_LOD_MASK": 16
+    },
+    "continuationAndPrimaryCallSitesChecked": true
+  },
+  "validatedModules": 28,
+  "shaderValidationFlags": [
+    "--target-env",
+    "vulkan1.3",
+    "--scalar-block-layout"
+  ],
+  "sha256": "de8053503d1054eb4dcc6bda0ac9a8371f878579b241f2654cc6448aa1ba8cda",
+  "activeJar": "caustica-0.5-dh-native-shading-test.jar",
+  "previousJar": "caustica-0.5-dh-diffuse-budget-test.jar.disabled",
+  "previousSha256": "cb390d60b01112baba1aadb33b2b91cc81c7c674cf5c93f3d186b2cd19a6ba06",
+  "activationTime": "2026-11-20T21:32:43.3622682+08:00",
+  "sourceDelta": [
+    {
+      "path": "shaders/world/native_lighting_math.slang",
+      "change": "modified",
+      "baselineSha256": "6c0016c2f1e5d67cdd289295af8cb4e207da6603e4c1f4475c844f1fe5bae105",
+      "candidateSha256": "766bc0fb24c3fe11eb0b25ac3597b1eb9d1e6d521db750532330b0589d97b09f"
+    },
+    {
+      "path": "shaders/world/trace.slang",
+      "change": "modified",
+      "baselineSha256": "58ab9f15c7dae29b4e173276165b511fbc88b6e1b6360f7888980548d5beefd4",
+      "candidateSha256": "9342b96c508e4ec3c72f8ca1229a79ba0cec71d2124143e83e0bf2206042cad0"
+    },
+    {
+      "path": "shaders/world/world.rgen.slang",
+      "change": "modified",
+      "baselineSha256": "06105295a044457828a6adadd4c2fbea60981751db3c381a6711105d8d6b0023",
+      "candidateSha256": "7d2133dc6d3e04579ea6e5c7366914fa5602efe14844f922aefa493d27242b00"
+    }
+  ],
+  "runtimeAcceptance": "Pending a fixed-scene GPU timing and appearance retest."
+}
