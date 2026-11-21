@@ -23,6 +23,7 @@ import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Float2;
 import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Float3;
 import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Float4;
 import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Int4;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.texture.TextureAtlas;
@@ -91,6 +92,8 @@ import java.nio.LongBuffer;
  */
 public final class RtComposite {
     public static final RtComposite INSTANCE = new RtComposite();
+    private static final boolean DH_INSTALLED = FabricLoader.getInstance().isModLoaded("distanthorizons");
+    private static final boolean FORCE_GENERAL_WORLD_SHADERS = Boolean.getBoolean("caustica.rt.forceGeneralWorldShaders");
     // Kept byte-for-byte equivalent to world.rmiss.slang; the atmospheric contract checks both sides.
     public static boolean enabled() {
         return CausticaConfig.Rt.ENABLED.value();
@@ -102,7 +105,6 @@ public final class RtComposite {
     // Real inline push constants (fast constant-bank reads), separate from the WorldPush BDA ring above.
     // Hot addresses/frameIndex and raygen's debugView avoid unnecessary global-memory dereferences;
     // WorldPushConstantsData is generated from the same Slang module and owns this second ABI as well.
-    private static final int GUIDE_COUNT = 7; // six RR guides plus first-interface protection, bindings 3..9
     private static final long PATH_RECORD_BYTES = 48L;
     private static int debugView() {
         return CausticaConfig.Rt.Composite.DEBUG_VIEW.value();
@@ -198,6 +200,7 @@ public final class RtComposite {
     }
 
     private RtPipeline worldPipeline;
+    private RtPipeline.Variant lastWorldVariant;
     private final RtNativeSurface nativeSurface=new RtNativeSurface();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume cloudVolume =
             new dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume();
@@ -566,13 +569,14 @@ public final class RtComposite {
             // allocated before recordFrame's exposure.record() below needs them, or it throws.
             exposure.ensureResources(ctx);
             refreshPipelineShapeIfNeeded(ctx);
-            RtPipeline active = ensureWorld(ctx);
+            boolean distantEnabled = distantEnabled();
+            RtPipeline.Variant variant = worldVariant(distantEnabled);
+            RtPipeline active = ensureWorld(ctx, variant);
             if (materialEpochTraceGate) {
                 materialEpochTraceGate = false;
                 return false;
             }
             refreshMaterialBindingsIfNeeded(ctx);
-            boolean distantEnabled = CausticaConfig.Rt.Composite.DISTANT_HORIZONS.value() && debugView() == 0;
             boolean lodRequested=distantEnabled&&CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING.value();
             boolean distantLowResolution = distantEnabled && CausticaConfig.Rt.Composite.DISTANT_LOW_RESOLUTION.value()
                     && (renderW < displayW || renderH < displayH);
@@ -617,7 +621,12 @@ public final class RtComposite {
                     replaceDistantProtectionAfterIdle(ctx, 1, 1);
                 }
             }
-            recordFrame(ctx, active, nativeColor);
+            recordFrame(ctx, active, variant, nativeColor);
+            if (lastWorldVariant != variant) {
+                CausticaMod.LOGGER.info("[RT world shader] variant={} dh={} ser={} forceGeneral={}",
+                        variant, distantEnabled, RtDeviceBringup.serExtEnabled(), FORCE_GENERAL_WORLD_SHADERS);
+                lastWorldVariant = variant;
+            }
             if (!loggedActive) {
                 loggedActive = true;
                 CausticaMod.LOGGER.info("RT composite active (terrain): {}x{}, RT output replaces the world target", width, height);
@@ -649,7 +658,7 @@ public final class RtComposite {
             return;
         }
         try {
-            ensureWorld(ctx);
+            ensureWorld(ctx, worldVariant(distantEnabled()));
         } catch (Throwable t) {
             failed = true;
             CausticaMod.LOGGER.error("RT resource bring-up failed; reverting to vanilla path", t);
@@ -661,15 +670,21 @@ public final class RtComposite {
                 && "volume".equals(CausticaConfig.Rt.Composite.CLOUD_MODE.get());
     }
 
-    private RtPipeline ensureWorld(RtContext ctx) {
+    private static boolean distantEnabled() {
+        return DH_INSTALLED && CausticaConfig.Rt.Composite.DISTANT_HORIZONS.value() && debugView() == 0;
+    }
+
+    private static RtPipeline.Variant worldVariant(boolean distantEnabled) {
+        return RtPipeline.Variant.select(distantEnabled, volumeClouds(), FORCE_GENERAL_WORLD_SHADERS);
+    }
+
+    private RtPipeline ensureWorld(RtContext ctx, RtPipeline.Variant variant) {
         if (worldPipeline == null) {
             bindlessTextureCapacity = RtEntityTextures.maxTextures();
-            worldPipeline = RtPipeline.create(ctx, new String[]{
-                            RtDeviceBringup.worldPrimaryRaygenShader(),
-                            RtDeviceBringup.worldRaygenShader()},
-                    new String[]{"world.rmiss.spv", "world_guide.rmiss.spv"},
-                    "world.rchit.spv", "world.rahit.spv",
-                    WorldPushConstantsData.BYTE_SIZE, true, GUIDE_COUNT, bindlessTextureCapacity, true, cloudVolume.ensureLayout(ctx), nativeSurface.ensureLayout(ctx));
+            worldPipeline = RtPipeline.create(ctx, variant, "world.rchit.spv", "world.rahit.spv",
+                    WorldPushConstantsData.BYTE_SIZE, bindlessTextureCapacity,
+                    cloudVolume.ensureLayout(ctx), nativeSurface.ensureLayout(ctx));
+            lastWorldVariant = null;
             // Per-frame world data lives in this BDA ring; the pipeline pushes its address and hot fields.
             if (pushRing == null) {
                 pushRing = new PushSlot[PUSH_RING];
@@ -684,11 +699,8 @@ public final class RtComposite {
             }
             bindWorldTextures(ctx);
             reloadRebindRequested = false;
-        }
-        if (volumeClouds()) {
-            worldPipeline.enableCloudVariant(new String[]{"world_volume_primary.rgen.spv",
-                            RtDeviceBringup.serExtEnabled() ? "world_volume_ser.rgen.spv" : "world_volume.rgen.spv"},
-                    new String[]{"world_volume.rmiss.spv", "world_guide.rmiss.spv"});
+        } else {
+            worldPipeline.ensureVariant(variant);
         }
         // The TLAS is rebuilt and bound per frame in recordFrame since dynamic entity content animates
         // the instance set every frame.
@@ -740,9 +752,7 @@ public final class RtComposite {
         // handle is stable across frames; the shader only samples it inside the sun/moon discs (sky
         // directions), so the block-atlas fallback is never read if the celestials atlas isn't ready.
         long celView = celestialsAtlasView();
-        if (worldPipeline.hasSkyAtlas()) {
-            worldPipeline.setSkyAtlas(celView != 0L ? celView : atlasView, sampler);
-        }
+        worldPipeline.setSkyAtlas(celView != 0L ? celView : atlasView, sampler);
         setCelestialUvAtlas(celView);
         // Atlas UVs and material IDs are one resource epoch. Drop old terrain as a unit rather than
         // incrementally displaying old UVs/IDs against the new atlas/table.
@@ -1002,7 +1012,7 @@ public final class RtComposite {
         mvHasPrev = true;
     }
 
-    private void recordFrame(RtContext ctx, RtPipeline active, GpuTexture nativeColor) {
+    private void recordFrame(RtContext ctx, RtPipeline active, RtPipeline.Variant variant, GpuTexture nativeColor) {
         var gpuTimings=RtGpuFrameTimings.INSTANCE;
         gpuTimings.ensureResources(ctx);gpuTimings.poll();
         gpuTimings.frameSize(renderW,renderH,displayW,displayH,CausticaConfig.Rt.Hdr.enabled());
@@ -1082,7 +1092,7 @@ public final class RtComposite {
             if (CausticaConfig.Rt.Composite.PLANAR_CLOUDS.value()) {
                 flags |= 1 << 9;
             }
-            boolean volumeClouds = volumeClouds();
+            boolean volumeClouds = variant.volumeClouds();
             if (volumeClouds) flags |= 1 << 12;
             flags |= CausticaConfig.Rt.Composite.CLOUD_QUALITY.value() << 10;
             flags |= Math.round(CausticaConfig.Rt.Composite.CLOUD_DENSITY.value() * 100.0f) << 24;
@@ -1304,14 +1314,14 @@ public final class RtComposite {
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world primary trace");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.tracePrimary")) {
                 gpuTimings.beginStage(cmd,gpuStageTokens,3);
-                active.trace(cmd, renderW, renderH, pushConstants, 0, volumeClouds, cloudSet,nativeSurfaceFrame.descriptor());
+                active.trace(cmd, renderW, renderH, pushConstants, 0, variant, cloudSet, nativeSurfaceFrame.descriptor());
                 gpuTimings.endStage(cmd,gpuStageTokens,3);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // continuation/guide writes visible to pass B
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world indirect trace");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.traceIndirect")) {
                 gpuTimings.beginStage(cmd,gpuStageTokens,4);
-                active.trace(cmd, renderW, renderH, pushConstants, 1, volumeClouds, cloudSet,nativeSurfaceFrame.descriptor());
+                active.trace(cmd, renderW, renderH, pushConstants, 1, variant, cloudSet, nativeSurfaceFrame.descriptor());
                 gpuTimings.endStage(cmd,gpuStageTokens,4);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // RT writes visible to DLSS reads

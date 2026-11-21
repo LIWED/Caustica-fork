@@ -1,5 +1,10 @@
 # 更新日志
 
+## 开发中（关闭 DH 时的纯近景 Shader） - 2026-11-21
+
+- 关闭普通 DH 或未装 DH 时，世界主光线和间接光照共用纯近景 Shader 变体。保留通用、体积云和无 SER 驱动的对应模块。首次需要某套管线才创建，随后复用其 SBT。
+- 普通和体积云的日月图集修正至绑定 10。添加包内 SPIR-V 绑定与远景资源裁剪回归。[测试包与对照方法](performance/2026-11-21-version-performance-regression/near-only.md)
+
 ## 排查（关闭 DH 的管线开销） - 2026-11-21
 
 - 匹配三版包内世界 Shader 的历史，取得 RTX 4060 驱动栈查询结果。登记 WG-133 天空贴图绑定冲突，离线验证绑定修正。[研究记录](performance/2026-11-21-version-performance-regression/compiler-study.md)

@@ -49,7 +49,11 @@ bool nativeTopWaterOrigin(NativeGpuReader reader, NativeSurfaceParams p, float2 
             && !reader.nearCovered(origin, float3(0.0,1.0,0.0));
 }
 public bool nativeSurfaceCandidate(float3 ro,float3 rd,float tmin,float tmax,bool opaqueContinuation,out NativeSurfaceHit hit){
-    hit={};if(worldPush.nativeSurfaceAddr==0)return false;
+    hit={};
+#ifdef CAUSTICA_NEAR_ONLY
+    return false;
+#else
+    if(worldPush.nativeSurfaceAddr==0)return false;
     NativeSurfaceParams p=ConstPtr<NativeSurfaceParams>(worldPush.nativeSurfaceAddr)[0];float2 uv;
     if(!nativeSeed(p,uv))return false;
     NativeGpuReader reader;bool valid;
@@ -62,12 +66,16 @@ public bool nativeSurfaceCandidate(float3 ro,float3 rd,float tmin,float tmax,boo
     }
     else valid=nativeCameraSurface(reader,p,uv,relative,rd,tmin,tmax,hit);
     return valid;
+#endif
 }
 public void applyNativeSurfaceHit(NativeSurfaceHit hit,float3 rd){
     if(!nativeSurfaceOwns(payload.hitT,hit.distance,(payload.flags&PAYLOAD_FIRST_PERSON)!=0))return;
     fillNativeSurfacePayload(payload,lodSurfaceAlbedo(hit.albedo.rgb,hit.material),hit.outward,rd,hit.distance,hit.material,hit.lightLevels);
 }
 public bool traceNativeColumnReflection(float3 ro, float3 rd, float tmin, float tmax) {
+#ifdef CAUSTICA_NEAR_ONLY
+    return false;
+#else
     if (payload.hitT >= 0.0 || rd.y <= 1e-5 || worldPush.nativeSurfaceAddr == 0 || worldPush.lodShadowAddr == 0) {
         return false;
     }
@@ -88,12 +96,18 @@ public bool traceNativeColumnReflection(float3 ro, float3 rd, float tmin, float 
             / float3(31.0, 63.0, 31.0);
     fillNativeSurfacePayload(payload, lodSurfaceAlbedo(rgb, material), hit.outward, rd, hit.distance, material, light);
     return true;
+#endif
 }
 public bool nativeWaterBoundaryCandidate(float3 ro,float3 rd,float tmin,float tmax,out NativeSurfaceHit hit){
-    hit={};if(worldPush.nativeSurfaceAddr==0)return false;
+    hit={};
+#ifdef CAUSTICA_NEAR_ONLY
+    return false;
+#else
+    if(worldPush.nativeSurfaceAddr==0)return false;
     NativeSurfaceParams p=ConstPtr<NativeSurfaceParams>(worldPush.nativeSurfaceAddr)[0];float2 uv;
     if(!nativeSeed(p,uv))return false;
     NativeGpuReader reader;
     // Honor the actual ray range; a light ray must not pick a water plane beyond its light.
     return nativeScreenWaterBoundary(reader,p,uv,ro-worldPush.camOffset,rd,tmin,tmax,hit);
+#endif
 }

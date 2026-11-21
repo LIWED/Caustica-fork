@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-11-21 已启用 b7325。关闭普通 DH 时切到纯近景世界 Shader，并修正日月图集绑定。293 项 JUnit、34 份 SPIR-V、整包和 RTX 4060 普通云模式管线校验通过。a7bd7 已禁用保留，实机帧率待对照。[优化与验证](performance/2026-11-21-version-performance-regression/near-only.md)
+
 - 2026-11-21 RTX 4060 驱动复查。关闭 DH 的地址常量化后，主光线组栈 672→576 B，间接组栈 672→448 B。另定位 WG-133 日月图集描述符重叠，离线修正通过管线校验。尚无新实机 FPS。[驱动与源码对照](performance/2026-11-21-version-performance-regression/compiler-study.md)
 
 - 2026-11-21 三版本同镜头复现性能回退。0.1.1、接入 DH 前的 0.5、关闭 DH 的 a7bd7 分别为 62.8、49.5、38.1 真实 FPS。离线常量化关闭路径可裁剪约四分之一的当前主光线及间接 Shader 指令。已恢复 a7bd7，代码根因仍待分段测量。[本轮取证](performance/2026-11-21-version-performance-regression/README.md)

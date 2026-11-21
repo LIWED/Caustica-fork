@@ -366,6 +366,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         if (ndl > 0.0) {
             bool recordPrimarySun = bounce == 0 && lightingProbeWantsPrimarySun();
             VisibilityResult shadow = visibility(p, lightDir, 10000.0, medium.current.water, recordPrimarySun);
+#ifndef CAUSTICA_NEAR_ONLY
             if (bounce == 0 && (payload.flags & PAYLOAD_NATIVE_SURFACE) != 0u && worldPush.lodShadowAddr != 0
                     && any(shadow.transmittance > 0.0)) {
                 LodShadowReader reader;
@@ -378,6 +379,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                     }
                 }
             }
+#endif
             float3 vis = shadow.transmittance * payloadParallaxShadow();
             float cloudTransmittance = cloudSunTransmittance(worldPush, p, lightDir);
             vis *= cloudTransmittance;
