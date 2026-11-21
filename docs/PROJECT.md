@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-11-21 已启用 f85d8。单开普通 DH 时沿用纯近景 Shader，并加入原生分阶段计时、High 预设回跳修复和普通 DH 的 Reflex 长等待保护。同包同镜头全尺寸测得 Medium 44.5、High 23.8 真实 FPS，差异集中在原生不透明地形。用户确认可升档并已切回 Medium。[实机验证](compatibility/2026-11-21-dh-native-preset/README.md)
+
 - 2026-11-21 已启用 b7325。关闭普通 DH 的同包实测由 34.4 升到 43.2 真实 FPS，间接光照由 14.73 降到 9.70 ms。293 项 JUnit、34 份 SPIR-V、整包和 RTX 4060 普通云模式管线校验通过。临时启动参数已恢复，a7bd7 已禁用保留。[优化与验证](performance/2026-11-21-version-performance-regression/near-only.md)
 
 - 2026-11-21 RTX 4060 驱动复查。关闭 DH 的地址常量化后，主光线组栈 672→576 B，间接组栈 672→448 B。另定位 WG-133 日月图集描述符重叠，离线修正通过管线校验。尚无新实机 FPS。[驱动与源码对照](performance/2026-11-21-version-performance-regression/compiler-study.md)

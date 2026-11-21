@@ -201,6 +201,8 @@ public final class RtComposite {
 
     private RtPipeline worldPipeline;
     private RtPipeline.Variant lastWorldVariant;
+    private boolean lastDistantEnabled;
+    private boolean lastDistantRaysRequested;
     private final RtNativeSurface nativeSurface=new RtNativeSurface();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume cloudVolume =
             new dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume();
@@ -569,28 +571,38 @@ public final class RtComposite {
             // allocated before recordFrame's exposure.record() below needs them, or it throws.
             exposure.ensureResources(ctx);
             refreshPipelineShapeIfNeeded(ctx);
-            boolean distantEnabled = distantEnabled();
-            RtPipeline.Variant variant = worldVariant(distantEnabled);
+            boolean distantEnabled = distantHorizonsEnabled();
+            boolean lodRequested = distantRaysRequested(distantEnabled);
+            RtPipeline.Variant variant = worldVariant(lodRequested);
             RtPipeline active = ensureWorld(ctx, variant);
             if (materialEpochTraceGate) {
                 materialEpochTraceGate = false;
                 return false;
             }
             refreshMaterialBindingsIfNeeded(ctx);
-            boolean lodRequested=distantEnabled&&CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING.value();
             boolean distantLowResolution = distantEnabled && CausticaConfig.Rt.Composite.DISTANT_LOW_RESOLUTION.value()
                     && (renderW < displayW || renderH < displayH);
             boolean distantResolutionChanged = distantLowResolutionActive != distantLowResolution;
             distantLowResolutionActive = distantLowResolution;
             DistantLodBridge.setEnabled(lodRequested);
             try (RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.dhNative")) {
-                distantFrame = distantEnabled ? DistantHorizonsCompat.capture(renderW, renderH, distantLowResolution) : null;
+                distantFrame = null;
+                if (distantEnabled) {
+                    var timings = RtGpuFrameTimings.INSTANCE;
+                    timings.ensureResources(ctx);
+                    try (var ignored = timings.beginDistantCapture(frameCounter, distantLowResolution ? renderW : displayW,
+                            distantLowResolution ? renderH : displayH, displayW, displayH, lodRequested)) {
+                        distantFrame = DistantHorizonsCompat.capture(renderW, renderH, distantLowResolution);
+                    }
+                }
             }
             // Release the previous frame's optional raw-payload references before the provider
             // admits another batch. Renderer decode leases travel with the demand separately.
             lodMeshes=LodMeshSource.Frame.empty(0);
             if(lodRequested)lodMeshes=DistantLodBridge.snapshot(lodScene.demand());
-            float projectionFar=RtLodProjection.retainFar(RtNativeSurface.farLimit(distantFrame),lodProjectionActive?lodProjectionFar:10000f);
+            float projectionFar = lodRequested
+                    ? RtLodProjection.retainFar(RtNativeSurface.farLimit(distantFrame), lodProjectionActive ? lodProjectionFar : 10000f)
+                    : 10000f;
             boolean projectionExtended=lodRequested&&lodMeshes.epoch()!=0&&RtLodProjection.extend(frameProjection,projectionFar);
             boolean lodModeChanged = lodProjectionActive != projectionExtended;
             if (lodModeChanged || distantResolutionChanged
@@ -622,10 +634,12 @@ public final class RtComposite {
                 }
             }
             recordFrame(ctx, active, variant, nativeColor);
-            if (lastWorldVariant != variant) {
-                CausticaMod.LOGGER.info("[RT world shader] variant={} dh={} ser={} forceGeneral={}",
-                        variant, distantEnabled, RtDeviceBringup.serExtEnabled(), FORCE_GENERAL_WORLD_SHADERS);
+            if (lastWorldVariant != variant || lastDistantEnabled != distantEnabled || lastDistantRaysRequested != lodRequested) {
+                CausticaMod.LOGGER.info("[RT world shader] variant={} dh={} ser={} forceGeneral={} distantRt={}",
+                        variant, distantEnabled, RtDeviceBringup.serExtEnabled(), FORCE_GENERAL_WORLD_SHADERS, lodRequested);
                 lastWorldVariant = variant;
+                lastDistantEnabled = distantEnabled;
+                lastDistantRaysRequested = lodRequested;
             }
             if (!loggedActive) {
                 loggedActive = true;
@@ -658,7 +672,7 @@ public final class RtComposite {
             return;
         }
         try {
-            ensureWorld(ctx, worldVariant(distantEnabled()));
+            ensureWorld(ctx, worldVariant(distantRaysRequested(distantHorizonsEnabled())));
         } catch (Throwable t) {
             failed = true;
             CausticaMod.LOGGER.error("RT resource bring-up failed; reverting to vanilla path", t);
@@ -670,12 +684,16 @@ public final class RtComposite {
                 && "volume".equals(CausticaConfig.Rt.Composite.CLOUD_MODE.get());
     }
 
-    private static boolean distantEnabled() {
+    public static boolean distantHorizonsEnabled() {
         return DH_INSTALLED && CausticaConfig.Rt.Composite.DISTANT_HORIZONS.value() && debugView() == 0;
     }
 
-    private static RtPipeline.Variant worldVariant(boolean distantEnabled) {
-        return RtPipeline.Variant.select(distantEnabled, volumeClouds(), FORCE_GENERAL_WORLD_SHADERS);
+    private static boolean distantRaysRequested(boolean distantEnabled) {
+        return distantEnabled && CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING.value();
+    }
+
+    private static RtPipeline.Variant worldVariant(boolean distantRaysRequested) {
+        return RtPipeline.Variant.select(distantRaysRequested, volumeClouds(), FORCE_GENERAL_WORLD_SHADERS);
     }
 
     private RtPipeline ensureWorld(RtContext ctx, RtPipeline.Variant variant) {
@@ -1214,7 +1232,13 @@ public final class RtComposite {
                 cloudHistory.clear();
                 cloudFrame = new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.Frame(true, 1.0f / 60.0f);
             }
-            nativeSurfaceFrame=nativeSurface.prepare(cmd,lodFrame.nearCoverageReady()?distantFrame:null,renderW,renderH);
+            long nativeSurfaceAddress = 0;
+            long nativeSurfaceSet = 0;
+            if (variant.usesDistantSurface()) {
+                nativeSurfaceFrame = nativeSurface.prepare(cmd, lodFrame.nearCoverageReady() ? distantFrame : null, renderW, renderH);
+                nativeSurfaceAddress = nativeSurfaceFrame.address();
+                nativeSurfaceSet = nativeSurfaceFrame.descriptor();
+            }
             WorldPushData framePush = new WorldPushData(
                     frameInvViewProj,
                     new Float3((float) (camX - terrain.blockX), (float) (camY - terrain.blockY),
@@ -1263,7 +1287,7 @@ public final class RtComposite {
                             dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().y,
                             dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().z,
                             dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().w),
-                    lodFrame.tableAddress(),lodFrame.coverageAddress(),lodFrame.coverageOrigin(),lodFrame.coverageDims(),nativeSurfaceFrame.address(),
+                    lodFrame.tableAddress(),lodFrame.coverageAddress(),lodFrame.coverageOrigin(),lodFrame.coverageDims(),nativeSurfaceAddress,
                     lodFrame.columnShadowAddress(), lodFrame.columnShadowOrigin()
             );
             framePush.write(push);
@@ -1314,14 +1338,14 @@ public final class RtComposite {
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world primary trace");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.tracePrimary")) {
                 gpuTimings.beginStage(cmd,gpuStageTokens,3);
-                active.trace(cmd, renderW, renderH, pushConstants, 0, variant, cloudSet, nativeSurfaceFrame.descriptor());
+                active.trace(cmd, renderW, renderH, pushConstants, 0, variant, cloudSet, nativeSurfaceSet);
                 gpuTimings.endStage(cmd,gpuStageTokens,3);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // continuation/guide writes visible to pass B
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world indirect trace");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.traceIndirect")) {
                 gpuTimings.beginStage(cmd,gpuStageTokens,4);
-                active.trace(cmd, renderW, renderH, pushConstants, 1, variant, cloudSet, nativeSurfaceFrame.descriptor());
+                active.trace(cmd, renderW, renderH, pushConstants, 1, variant, cloudSet, nativeSurfaceSet);
                 gpuTimings.endStage(cmd,gpuStageTokens,4);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // RT writes visible to DLSS reads

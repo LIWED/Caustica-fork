@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.*;
 import com.mojang.blaze3d.textures.GpuTextureView;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.uniform.BlazeUniformBufferWrapper;
 import dev.comfyfluffy.caustica.compat.dh.DhSurfaceCapture;
+import dev.comfyfluffy.caustica.rt.RtGpuFrameTimings;
 import java.util.*;
 import java.util.function.Supplier;
 import org.joml.Vector4fc;
@@ -19,6 +20,14 @@ public abstract class DhSurfacePassMixin {
     private RenderPipeline caustica$surfacePipeline(RenderPipeline p){return DhSurfaceCapture.pipeline(p);}
     @Inject(method="setUniform",at=@At("TAIL"),require=1)
     private void caustica$shade(String name,BlazeUniformBufferWrapper uniform,CallbackInfo ci){if(name.equals("vertUniqueUniformBlock"))DhSurfaceCapture.bindShade(renderPass,uniform);}
-    @Inject(method={"draw","drawIndexed"},at=@At("HEAD"),require=1)
-    private void caustica$actualDraw(int count,CallbackInfo ci){if(count>0)DhSurfaceCapture.recordDraw();}
+    @Inject(method="draw",at=@At("HEAD"),require=1)
+    private void caustica$actualDraw(int count,CallbackInfo ci){
+        if(count>0)DhSurfaceCapture.recordDraw();
+        RtGpuFrameTimings.INSTANCE.recordDistantDraw(count,false);
+    }
+    @Inject(method="drawIndexed",at=@At("HEAD"),require=1)
+    private void caustica$actualIndexedDraw(int count,CallbackInfo ci){
+        if(count>0)DhSurfaceCapture.recordDraw();
+        RtGpuFrameTimings.INSTANCE.recordDistantDraw(count,true);
+    }
 }

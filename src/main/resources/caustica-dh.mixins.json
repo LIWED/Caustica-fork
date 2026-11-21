@@ -12,6 +12,8 @@
     "DhLodShadeCaptureMixin",
     "DhSurfacePassMixin",
     "DhSurfaceTerrainMixin",
+    "DhSsaoTimingMixin",
+    "DhLodTaaMixin",
     "DhSurfaceUniformMixin"
   ],
   "injectors": {

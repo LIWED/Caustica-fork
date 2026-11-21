@@ -1,5 +1,9 @@
 # Bug 记录
 
+## WG-134 DH 质量预设升档后回跳
+
+- 2026-11-21 用户在 43c63 复现 High 跳回 Medium。逐帧抗锯齿 API 覆写触发 DH 配置监听，使待应用的预设被旧档位替换。f85d8 将抑制移到渲染读取点，实机确认 High 和 Medium 均能保存生效。[复测记录](compatibility/2026-11-21-dh-native-preset/README.md#wg-134-预设从-high-跳回-medium)
+
 ## WG-133 天空贴图描述符重叠
 
 - 2026-11-21 b7325 已把普通和体积云 miss 的图集改到 binding 10。包内绑定测试与 RTX 4060 普通云模式管线校验通过。游戏内的日月表现待核对。[验证](performance/2026-11-21-version-performance-regression/near-only.md)
@@ -26,6 +30,7 @@
 
 ## WG-129 关闭 DH 后性能仍低于适配前
 
+- 2026-11-21 扩展纯近景 Shader 到只开启普通 DH。f85d8 同包 2560×1411 对照中，Medium 与 High 分别为 44.5 和 23.8 真实 FPS。不透明 DH 地形相差 19.59 ms，间接光照阶段约 7.1–7.3 ms。[按阶段记录](compatibility/2026-11-21-dh-native-preset/README.md#同包预设实测)
 - 2026-11-21 已启用 b7325。关闭普通 DH 的同包实测中，纯近景真实 FPS 由 34.4 升到 43.2，间接 GPU 耗时由 14.73 降到 9.70 ms。该场景此前 a7bd7 为 38.1 FPS，接入 DH 前 0.5 为 49.5 FPS。关闭 DH 的性能差距已缩小，仍低于接入前。[实机对照](performance/2026-11-21-version-performance-regression/near-only.md)
 - 2026-11-21 关闭 DH 路径的离线裁剪使 RTX 4060 主光线与间接组栈分别少 96 B 和 224 B。单独裁去光照取证分支只减少 111 条间接 SPIR-V 指令。接入 DH 前已加入发光方块的 RIS 采样和两段派发。[源码与驱动取证](performance/2026-11-21-version-performance-regression/compiler-study.md)
 - 2026-11-21 同一实例、镜头、驱动与内部尺寸复现。0.1.1 实际 62.8 FPS，接入 DH 前 0.5 为 49.5，关闭 DH 的 a7bd7 为 38.1。关闭路径跳过远景采集，仍加载含远景分支的光追 Shader。离线常量化四个空地址可减少主光线约 25.5%、间接约 23.4% 的 SPIR-V 指令，帧率效果待测。[复现记录](performance/2026-11-21-version-performance-regression/README.md)
@@ -41,6 +46,7 @@
 
 ## WG-113 调大窗口后持续低功耗与低帧率
 
+- 2026-11-21 普通 DH 的旧包低帧样本记录到 43.3 ms 的 Reflex 等待窗口中位数。f85d8 将现有长等待保护覆盖普通 DH，升档时记录约 49.6 ms 并成功回退。换窗后的持续低功耗仍待独立对照。[记录](compatibility/2026-11-21-dh-native-preset/README.md)
 - 2026-11-21 afaf4 实录 11:43:22 在输出调整后再次于 `NgxLibrary.createDlssg` 原生创建阶段触发访问异常，记录 `hs_err_pid34680.log`。旧修复的显存不足重试限制覆盖特定失败状态，这次创建前的触发条件仍待核对。
 
 - 2026-11-19 用户确认 bf70b 缩回后基本恢复。1293×861 首次往返的呈现帧率中位数为 44.9 和 42.85。多次显存不足和重建后，最后一次缩回 1354×838 时在 `NgxLibrary.createDlssg` 原生调用中发生 0xc0000005，bf70b 已撤回。修改后显存不足只允许明显缩小后的单次恢复。2560×1411 性能档实测约 5.8 实际 FPS，仍待优化。[实机复测](compatibility/2026-11-19-rt-resize-recovery/README.md#实机复测)

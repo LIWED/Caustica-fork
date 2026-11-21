@@ -1,6 +1,8 @@
 package dev.comfyfluffy.caustica.rt;
 
 import com.mojang.blaze3d.buffers.GpuFence;
+import com.mojang.blaze3d.systems.CommandEncoder;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vulkan.VulkanDevice;
 import com.mojang.blaze3d.vulkan.VulkanQueryPool;
 import dev.comfyfluffy.caustica.CausticaConfig;
@@ -21,10 +23,9 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
 
 /**
- * Render-thread diagnostics for raw composite (stage 0) and raw DLSSG (stage 1) GPU elapsed time.
- * These regions exclude CPU waits, HUDless capture and WSI; they do not measure scanout FPS.
- * Reset/write commands belong to the supplied raw command buffer, never the encoder's other buffer.
- * Call submitted only after encoder.execute succeeds; its snapshot fence must refer to that submit.
+ * Render-thread diagnostics for raw composite, DLSSG and native DH capture.
+ * Raw regions record into the supplied command buffer and use the fence snapshot after encoder.execute.
+ * Native regions use the game encoder, which also records DH's draws and transfer commands.
  */
 public final class RtGpuFrameTimings {
     public static final RtGpuFrameTimings INSTANCE = new RtGpuFrameTimings();
@@ -35,6 +36,10 @@ public final class RtGpuFrameTimings {
     static final int DH_COMPOSITE_STAGE = 10;
     private static final String[] STAGES = {"composite", "dlssg", "tlas", "primary", "indirect", "rr",
             "exposure", "display", "copy", "cloudEnvironment", "dhComposite"};
+    public enum DistantStage { CAPTURE, OPAQUE, SSAO, TRANSPARENT, OPAQUE_SNAPSHOT }
+    private static final DistantStage[] DISTANT_STAGES = DistantStage.values();
+    public interface Scope extends AutoCloseable { @Override void close(); }
+    private static final Scope NO_SCOPE = () -> {};
     private static final RtGpuTimingOptions OPTIONS = requestedOptions();
     private final RtGpuTimingState state = new RtGpuTimingState(SLOT_COUNT);
     private final Sample[] samples = new Sample[SLOT_COUNT];
@@ -51,6 +56,8 @@ public final class RtGpuFrameTimings {
     private long compositeFrame;
     private FrameSize size = FrameSize.EMPTY;
     private FrameContext context = FrameContext.EMPTY;
+    private DistantCapture distantCapture;
+    private DistantWork terrainWork;
 
     private RtGpuFrameTimings() {}
 
@@ -58,6 +65,65 @@ public final class RtGpuFrameTimings {
     public boolean enabled() { return OPTIONS.enabled() && !disabled; }
 
     public boolean detailedEnabled() { return OPTIONS.stages() && !disabled && pool != null; }
+
+    /** Use the same encoder as DH. Its timestamps may span existing submits without adding one. */
+    public Scope beginDistantCapture(long frame, int width, int height, int displayWidth, int displayHeight,
+                                     boolean distantRays) {
+        if (!detailedEnabled() || (frame & 15L) != 0L) return NO_SCOPE;
+        try {
+            distantCapture = new DistantCapture(RenderSystem.getDevice().createCommandEncoder(), frame,
+                    new FrameSize(width, height, displayWidth, displayHeight, CausticaConfig.Rt.Hdr.enabled()), distantRays);
+            Scope capture = beginDistantStage(DistantStage.CAPTURE);
+            return () -> {
+                distantCapture = null;
+                terrainWork = null;
+                capture.close();
+            };
+        } catch (RuntimeException | LinkageError failure) {
+            distantCapture = null;
+            disable("DH capture timestamp setup failed", failure);
+            return NO_SCOPE;
+        }
+    }
+
+    /** Call outside a render pass, so a diagnostic cannot change how a pass is submitted. */
+    public Scope beginDistantStage(DistantStage stage) {
+        DistantCapture active = distantCapture;
+        if (active == null || disabled) return NO_SCOPE;
+        int token = state.reserve();
+        if (token < 0) { busySkipped++; return NO_SCOPE; }
+        try {
+            DistantWork work = new DistantWork();
+            Key key = key(STAGES.length + stage.ordinal(), active.size(), FrameContext.EMPTY, active.distantRays());
+            samples[token] = new Sample(key, active.frame(), System.nanoTime(), work);
+            active.encoder().writeTimestamp(pool, token * 2);
+            if (stage == DistantStage.OPAQUE || stage == DistantStage.TRANSPARENT) terrainWork = work;
+            return () -> endDistantStage(active.encoder(), token, work);
+        } catch (RuntimeException | LinkageError failure) {
+            cancel(token);
+            disable("DH start timestamp failed", failure);
+            return NO_SCOPE;
+        }
+    }
+
+    private void endDistantStage(CommandEncoder encoder, int token, DistantWork work) {
+        if (terrainWork == work) terrainWork = null;
+        if (disabled || !state.end(token)) return;
+        try {
+            work.cpuNanos = System.nanoTime() - samples[token].cpuBeginNs();
+            encoder.writeTimestamp(pool, token * 2 + 1);
+            submitted(token, encoder.createFence());
+        } catch (RuntimeException | LinkageError failure) {
+            disable("DH end timestamp failed", failure);
+        }
+    }
+
+    public void recordDistantDraw(int count, boolean indexed) {
+        if (terrainWork != null && count > 0) {
+            terrainWork.draws++;
+            if (indexed) terrainWork.indices += count;
+        }
+    }
 
     private static RtGpuTimingOptions requestedOptions() {
         Properties properties = new Properties();
@@ -146,11 +212,7 @@ public final class RtGpuFrameTimings {
         int token = state.reserve();
         if (token < 0) { busySkipped++; return -1; }
         try {
-            FrameSize currentSize = size;
-            Key key = new Key(stage, CausticaConfig.Rt.DlssRr.QUALITY.value(),
-                    CausticaConfig.Rt.DlssRr.ENABLED.value(), RtFramePresenter.INSTANCE.isActive(),
-                    CausticaConfig.Rt.Fg.ENABLED.value(), currentSize, context);
-            samples[token] = new Sample(key, compositeFrame, System.nanoTime());
+            samples[token] = new Sample(key(stage, size, context, false), compositeFrame, System.nanoTime(), null);
             commands[token] = cmd.address();
             VK10.vkCmdResetQueryPool(cmd, pool.handle(), token * 2, 2);
             write(cmd, token * 2);
@@ -160,6 +222,12 @@ public final class RtGpuFrameTimings {
             disable("start timestamp failed", failure);
             return -1;
         }
+    }
+
+    private static Key key(int stage, FrameSize size, FrameContext context, boolean distantRays) {
+        return new Key(stage, CausticaConfig.Rt.DlssRr.QUALITY.value(),
+                CausticaConfig.Rt.DlssRr.ENABLED.value(), RtFramePresenter.INSTANCE.isActive(),
+                CausticaConfig.Rt.Fg.ENABLED.value(), size, context, distantRays);
     }
 
     public void end(VkCommandBuffer cmd, int token) {
@@ -216,6 +284,16 @@ public final class RtGpuFrameTimings {
                 Key key = entry.getKey();
                 Aggregate a = entry.getValue();
                 FrameSize s = key.size();
+                if (key.stage() >= STAGES.length) {
+                    CausticaMod.LOGGER.info(String.format(Locale.ROOT,
+                            "[DH GPU] stage=%s capture=%dx%d display=%dx%d distantRt=%s samples=%d gpuMeanMs=%.3f gpuMaxMs=%.3f "
+                                    + "cpuMeanMs=%.3f drawsMean=%.1f indicesMean=%.1f frameIdFirst=%d frameIdLast=%d busySkipped=%d",
+                            DISTANT_STAGES[key.stage() - STAGES.length], s.rw(), s.rh(), s.dw(), s.dh(), key.distantRays(),
+                            a.window.count(), a.window.mean(), a.window.max(), a.cpuNanos / (1e6 * a.window.count()),
+                            (double) a.draws / a.window.count(),
+                            (double) a.indices / a.window.count(), a.firstFrame, a.lastFrame, busySkipped));
+                    continue;
+                }
                 FrameContext c = key.context();
                 CausticaMod.LOGGER.info(String.format(Locale.ROOT,
                         "[RT GPU raw] stage=%s rrQuality=%d rrEnabled=%s presenterActive=%s fgRequested=%s "
@@ -253,6 +331,8 @@ public final class RtGpuFrameTimings {
         busySkipped = metadataSkipped = logStartNs = 0;
         size = FrameSize.EMPTY;
         context = FrameContext.EMPTY;
+        distantCapture = null;
+        terrainWork = null;
     }
 
     private void close(GpuFence fence) {
@@ -272,15 +352,26 @@ public final class RtGpuFrameTimings {
         RawPool(VulkanDevice device, int count) { super(device, count); }
         long handle() { return vkQueryPool(); }
     }
-    private record Sample(Key key, long frameId, long cpuBeginNs) {}
+    private record DistantCapture(CommandEncoder encoder, long frame, FrameSize size, boolean distantRays) {}
+    private static final class DistantWork {
+        long cpuNanos, draws, indices;
+    }
+    private record Sample(Key key, long frameId, long cpuBeginNs, DistantWork distantWork) {}
     private static final class Aggregate {
         final RtGpuTimingState.Window window = new RtGpuTimingState.Window();
         long firstFrame = Long.MAX_VALUE, lastFrame = Long.MIN_VALUE;
         long firstCpu = Long.MAX_VALUE, lastCpu = Long.MIN_VALUE;
+        long cpuNanos, draws, indices;
         void add(Sample sample, double milliseconds) {
             window.add(milliseconds);
             firstFrame = Math.min(firstFrame, sample.frameId()); lastFrame = Math.max(lastFrame, sample.frameId());
             firstCpu = Math.min(firstCpu, sample.cpuBeginNs()); lastCpu = Math.max(lastCpu, sample.cpuBeginNs());
+            DistantWork work = sample.distantWork();
+            if (work != null) {
+                cpuNanos += work.cpuNanos;
+                draws += work.draws;
+                indices += work.indices;
+            }
         }
     }
 }

@@ -1,0 +1,192 @@
+{
+  "testDate": "2026-11-21",
+  "packageSha256": "f85d85be5b589a8162e49770f027f3a042b929636f8a2376ebf01c9fb36a3e2f",
+  "driver": "1.4.357 NVIDIA 621.24",
+  "renderShapes": [
+    [
+      0,
+      "1280x706",
+      "2560x1411"
+    ]
+  ],
+  "worldShaderMode": [
+    "NEAR_ONLY",
+    "true",
+    "true",
+    "false"
+  ],
+  "publishedLights": [
+    14721
+  ],
+  "gpuStageContexts": [
+    {
+      "rrEnabled": "true",
+      "presenterActive": "true",
+      "fgRequested": "true",
+      "hdr": "false",
+      "candidates": "12",
+      "spp": "1",
+      "bounces": "8",
+      "fogMask": "128"
+    }
+  ],
+  "reflexFallback": {
+    "localTime": "21:40:18",
+    "waitMs": 49.5946
+  },
+  "observations": {
+    "high": {
+      "startedAt": "2026-11-21T21:41:05.467490+08:00",
+      "endedAt": "2026-11-21T21:41:28.506517+08:00",
+      "dhPresetSettings": {
+        "enableAntiAliasing": "true",
+        "enableSsao": "true",
+        "enableCaveCulling": "false",
+        "maxHorizontalResolution": "BLOCK",
+        "verticalQuality": "HIGH",
+        "lodChunkRenderDistanceRadius": "256",
+        "horizontalQuality": "HIGH"
+      },
+      "gpuTelemetryMedian": {
+        "powerWatts": 77.61,
+        "gpuUtilizationPct": 100.0,
+        "memoryUsedMiB": 7566.0,
+        "memoryTotalMiB": 8188.0,
+        "graphicsClockMHz": 2520.0
+      },
+      "realFps": {
+        "median": 23.8,
+        "min": 23.5,
+        "max": 27.9
+      },
+      "submittedFpsMedian": 47.7,
+      "gpuStageGroupMedianMs": {
+        "tlas": 0.15,
+        "primary": 2.371,
+        "indirect": 7.301,
+        "rr": 4.784,
+        "dhComposite": 0.336,
+        "exposure": 0.111,
+        "display": 0.08,
+        "copy": 0.035
+      },
+      "nativeCapture": {
+        "CAPTURE": {
+          "gpuMeanMs": 21.916,
+          "cpuMeanMs": 0.564,
+          "drawsMean": 0.0,
+          "indicesMean": 0.0
+        },
+        "OPAQUE": {
+          "gpuMeanMs": 20.995,
+          "cpuMeanMs": 0.209,
+          "drawsMean": 334.0,
+          "indicesMean": 41001336.0
+        },
+        "SSAO": {
+          "gpuMeanMs": 0.684,
+          "cpuMeanMs": 0.027,
+          "drawsMean": 0.0,
+          "indicesMean": 0.0
+        },
+        "TRANSPARENT": {
+          "gpuMeanMs": 0.208,
+          "cpuMeanMs": 0.13,
+          "drawsMean": 270.0,
+          "indicesMean": 265050.0
+        }
+      },
+      "nativeCaptureSampling": {
+        "capture": [
+          "2560x1411"
+        ],
+        "distantRt": [
+          "false"
+        ],
+        "windows": 11,
+        "samples": 34,
+        "busySkipped": 0.0
+      },
+      "reflexSuspendedAtCapture": true,
+      "foregroundGameChecks": 88
+    },
+    "medium": {
+      "startedAt": "2026-11-21T21:42:45.080909+08:00",
+      "endedAt": "2026-11-21T21:43:08.172221+08:00",
+      "dhPresetSettings": {
+        "enableAntiAliasing": "true",
+        "enableSsao": "true",
+        "enableCaveCulling": "true",
+        "maxHorizontalResolution": "BLOCK",
+        "verticalQuality": "MEDIUM",
+        "lodChunkRenderDistanceRadius": "256",
+        "horizontalQuality": "MEDIUM"
+      },
+      "gpuTelemetryMedian": {
+        "powerWatts": 109.49,
+        "gpuUtilizationPct": 100.0,
+        "memoryUsedMiB": 6655.0,
+        "memoryTotalMiB": 8188.0,
+        "graphicsClockMHz": 2520.0
+      },
+      "realFps": {
+        "median": 44.5,
+        "min": 44.4,
+        "max": 44.6
+      },
+      "submittedFpsMedian": 89.1,
+      "gpuStageGroupMedianMs": {
+        "tlas": 0.179,
+        "primary": 2.933,
+        "indirect": 7.074,
+        "rr": 4.796,
+        "dhComposite": 0.261,
+        "exposure": 0.112,
+        "display": 0.076,
+        "copy": 0.035
+      },
+      "nativeCapture": {
+        "CAPTURE": {
+          "gpuMeanMs": 1.961,
+          "cpuMeanMs": 0.344,
+          "drawsMean": 0.0,
+          "indicesMean": 0.0
+        },
+        "OPAQUE": {
+          "gpuMeanMs": 1.4025,
+          "cpuMeanMs": 0.0985,
+          "drawsMean": 124.0,
+          "indicesMean": 8457727.0
+        },
+        "SSAO": {
+          "gpuMeanMs": 0.4755,
+          "cpuMeanMs": 0.023,
+          "drawsMean": 0.0,
+          "indicesMean": 0.0
+        },
+        "TRANSPARENT": {
+          "gpuMeanMs": 0.039,
+          "cpuMeanMs": 0.0625,
+          "drawsMean": 120.0,
+          "indicesMean": 157290.0
+        }
+      },
+      "nativeCaptureSampling": {
+        "capture": [
+          "2560x1411"
+        ],
+        "distantRt": [
+          "false"
+        ],
+        "windows": 12,
+        "samples": 67,
+        "busySkipped": 0.0
+      },
+      "reflexSuspendedAtCapture": true,
+      "foregroundGameChecks": 88
+    }
+  },
+  "estimatedFrameTimeGapMs": 19.545,
+  "opaqueGpuTimeGapMs": 19.593,
+  "previousPackageComparisonConfoundedByDhPresetChange": true
+}

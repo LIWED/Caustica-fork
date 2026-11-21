@@ -12,6 +12,7 @@ import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.enums.EDhDirection;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.rt.RtContext;
+import dev.comfyfluffy.caustica.rt.RtGpuFrameTimings;
 import net.minecraft.resources.Identifier;
 import org.joml.Vector4f;
 import org.joml.Vector4fc;
@@ -68,11 +69,13 @@ public final class DhSurfaceCapture {
     public static void terrainEnd(){
         if(!scoped||!terrain)return;
         if(opaque&&resources!=null&&nativeDepth!=null) {
-            var encoder=RenderSystem.getDevice().createCommandEncoder();
-            encoder.copyTextureToTexture(resources.textures[0],resources.textures[2],0,0,0,0,0,resources.width,resources.height);
-            encoder.copyTextureToTexture(resources.textures[1],resources.textures[3],0,0,0,0,0,resources.width,resources.height);
-            encoder.copyTextureToTexture(nativeDepth.texture(),resources.textures[4],0,0,0,0,0,resources.width,resources.height);
-            opaqueSeen=true;
+            try (var ignored = RtGpuFrameTimings.INSTANCE.beginDistantStage(RtGpuFrameTimings.DistantStage.OPAQUE_SNAPSHOT)) {
+                var encoder=RenderSystem.getDevice().createCommandEncoder();
+                encoder.copyTextureToTexture(resources.textures[0],resources.textures[2],0,0,0,0,0,resources.width,resources.height);
+                encoder.copyTextureToTexture(resources.textures[1],resources.textures[3],0,0,0,0,0,resources.width,resources.height);
+                encoder.copyTextureToTexture(nativeDepth.texture(),resources.textures[4],0,0,0,0,0,resources.width,resources.height);
+                opaqueSeen=true;
+            }
         }
         terrain=false;
     }

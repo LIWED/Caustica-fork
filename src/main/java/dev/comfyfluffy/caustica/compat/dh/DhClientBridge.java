@@ -17,7 +17,6 @@ import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhAp
 import com.seibel.distanthorizons.api.objects.DhApiResult;
 import com.seibel.distanthorizons.api.objects.math.DhApiMat4f;
 import com.seibel.distanthorizons.core.api.internal.ClientApi;
-import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.render.RenderThreadTaskHandler;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftRenderWrapper;
@@ -86,17 +85,13 @@ public final class DhClientBridge implements FarTerrainSource {
             return null;
         }
 
-        // DH's temporal jitter cannot be paired with Caustica's reconstruction history.
-        Boolean previousAaOverride = Config.Client.Advanced.Graphics.enableAntiAliasing.getApiValue();
+        // The terrain and TAA mixins suppress DH's jitter during capture without writing its settings.
         DhSurfaceCapture.begin(sequence,CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING.value());
         try {
-            Config.Client.Advanced.Graphics.enableAntiAliasing.setApiValue(false);
             ClientApi.INSTANCE.renderLods();
             if (proxy.getDeferTransparentRendering()) ClientApi.INSTANCE.renderDeferredLodsForShaders();
         } catch(RuntimeException|Error failure) {
             DhSurfaceCapture.abort();throw failure;
-        } finally {
-            Config.Client.Advanced.Graphics.enableAntiAliasing.setApiValue(previousAaOverride);
         }
         var surface=DhSurfaceCapture.finish();
         // The pinned 26.2 Blaze renderer uses reverse-Z / [0, 1]; these getters

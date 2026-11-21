@@ -106,8 +106,8 @@ public final class RtPipeline {
             this.volumeClouds = volumeClouds;
         }
 
-        public static Variant select(boolean distantEnabled, boolean volumeClouds, boolean forceGeneral) {
-            if (distantEnabled || forceGeneral) {
+        public static Variant select(boolean distantRaysRequested, boolean volumeClouds, boolean forceGeneral) {
+            if (distantRaysRequested || forceGeneral) {
                 return volumeClouds ? GENERAL_VOLUME : GENERAL;
             }
             return volumeClouds ? NEAR_ONLY_VOLUME : NEAR_ONLY;
@@ -115,6 +115,10 @@ public final class RtPipeline {
 
         public boolean volumeClouds() {
             return volumeClouds;
+        }
+
+        public boolean usesDistantSurface() {
+            return this == GENERAL || this == GENERAL_VOLUME;
         }
 
         String[] raygenShaders(boolean ser) {
@@ -527,7 +531,8 @@ public final class RtPipeline {
     public void trace(VkCommandBuffer cmd, int width, int height, ByteBuffer pushConstants, int raygenIndex,
                       Variant variant, long cloudSet, long nativeSet) {
         if (destroyed) throw new IllegalStateException("pipeline is destroyed");
-        if (nativeDescriptorLayout != 0L && nativeSet == 0L) {
+        boolean bindDistantSurface = variant.usesDistantSurface() && nativeDescriptorLayout != 0L;
+        if (bindDistantSurface && nativeSet == 0L) {
             throw new IllegalArgumentException("native surface descriptor missing");
         }
         ShaderProgram program = programs.get(variant);
@@ -546,7 +551,7 @@ public final class RtPipeline {
                     : bindlessSet != 0L ? stack.longs(descriptorSets[currentSet], bindlessSet)
                     : stack.longs(descriptorSets[currentSet]);
             VK10.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pipelineLayout, 0, boundSets, null);
-            if (nativeDescriptorLayout != 0L) {
+            if (bindDistantSurface) {
                 VK10.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pipelineLayout, 3,
                         stack.longs(nativeSet), null);
             }

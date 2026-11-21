@@ -5,7 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vulkan.VulkanDevice;
 
-import dev.comfyfluffy.caustica.CausticaConfig;
+import dev.comfyfluffy.caustica.rt.RtComposite;
 import dev.comfyfluffy.caustica.rt.RtReflex;
 import dev.comfyfluffy.caustica.rt.RtUiOverlay;
 
@@ -46,8 +46,7 @@ public abstract class MinecraftMixin {
 		}
 		Minecraft game = (Minecraft) (Object) this;
 		boolean watchForDhStall = game.level != null && game.isWindowActive() && !game.isPaused()
-				&& CausticaConfig.Rt.Composite.DISTANT_HORIZONS.value()
-				&& CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING.value();
+				&& RtComposite.distantHorizonsEnabled();
 		RtReflex.INSTANCE.sleep(device.vkDevice(), swapchain, watchForDhStall);
 		RtReflex.INSTANCE.beginSimulationFrame();
 		RtReflex.INSTANCE.marker(device.vkDevice(), swapchain, RtReflex.MARKER_SIMULATION_START);

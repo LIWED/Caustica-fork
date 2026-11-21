@@ -30,15 +30,28 @@ class RtWorldShaderVariantTest {
     void nearRaygensOmitDistantSurfaceDescriptorsForBothSerModes() throws IOException {
         for (boolean ser : new boolean[]{false, true}) {
             for (var mode : new RtPipeline.Variant[]{NEAR_ONLY, NEAR_ONLY_VOLUME}) {
+                assertFalse(mode.usesDistantSurface());
                 for (String shader : mode.raygenShaders(ser)) {
                     assertFalse(hasDescriptorSet(shader(shader), 3), shader);
                 }
             }
             for (var mode : new RtPipeline.Variant[]{GENERAL, GENERAL_VOLUME}) {
+                assertTrue(mode.usesDistantSurface());
                 String[] shaderNames = mode.raygenShaders(ser);
                 assertTrue(hasDescriptorSet(shader(shaderNames[0]), 3), shaderNames[0]);
                 assertTrue(hasDescriptorSet(shader(shaderNames[1]), 3), shaderNames[1]);
             }
+        }
+    }
+
+    @Test
+    void nearPrimaryStillProtectsNearPixelsWhenCompositingNativeDistantTerrain() throws IOException {
+        for (var mode : new RtPipeline.Variant[]{NEAR_ONLY, NEAR_ONLY_VOLUME}) {
+            String name = mode.raygenShaders(false)[0];
+            ByteBuffer module = shader(name);
+            int protection = idNamed(module, "gPrimaryProtection");
+            assertEquals(0, decoration(module, protection, DESCRIPTOR_SET), name);
+            assertEquals(9, decoration(module, protection, BINDING), name);
         }
     }
 

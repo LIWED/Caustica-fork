@@ -83,7 +83,7 @@ final class RtGpuTimingState {
     }
 
     record Key(int stage, int quality, boolean rr, boolean presenterActive, boolean fgRequested,
-               FrameSize size, FrameContext context) {}
+               FrameSize size, FrameContext context, boolean distantRays) {}
 
     static final class Window {
         private long count;
