@@ -27,6 +27,7 @@ import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
 import org.lwjgl.vulkan.VkPhysicalDeviceOpacityMicromapFeaturesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceOpacityMicromapPropertiesEXT;
 import org.lwjgl.vulkan.VkPhysicalDevicePresentIdFeaturesKHR;
+import org.lwjgl.vulkan.VkPhysicalDevicePresentTimingFeaturesEXT;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
 import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
 
@@ -50,6 +51,10 @@ import static org.lwjgl.vulkan.EXTOpacityMicromap.VK_STRUCTURE_TYPE_PHYSICAL_DEV
 import static org.lwjgl.vulkan.NVLowLatency2.VK_NV_LOW_LATENCY_2_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRPresentId.VK_KHR_PRESENT_ID_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRPresentId.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR;
+import static org.lwjgl.vulkan.EXTPresentTiming.VK_EXT_PRESENT_TIMING_EXTENSION_NAME;
+import static org.lwjgl.vulkan.EXTPresentTiming.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_TIMING_FEATURES_EXT;
+import static org.lwjgl.vulkan.KHRCalibratedTimestamps.VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;
+import static org.lwjgl.vulkan.KHRPresentId2.VK_KHR_PRESENT_ID_2_EXTENSION_NAME;
 import static org.lwjgl.vulkan.EXTRayTracingInvocationReorder.VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME;
 import static org.lwjgl.vulkan.EXTRayTracingInvocationReorder.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_INVOCATION_REORDER_FEATURES_EXT;
 
@@ -146,6 +151,9 @@ public final class RtDeviceBringup {
     private static final VulkanPNextStruct PRESENT_ID_FEATURES_STRUCT = new VulkanPNextStruct(
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR,
             VkPhysicalDevicePresentIdFeaturesKHR.SIZEOF);
+    private static final VulkanPNextStruct PRESENT_TIMING_FEATURES_STRUCT = new VulkanPNextStruct(
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_TIMING_FEATURES_EXT,
+            VkPhysicalDevicePresentTimingFeaturesEXT.SIZEOF);
 
     private static final VulkanFeature BUFFER_DEVICE_ADDRESS_FEATURE = new VulkanFeature(
             VulkanBackend.VK12_FEATURES_STRUCT, "bufferDeviceAddress",
@@ -182,6 +190,10 @@ public final class RtDeviceBringup {
             OMM_FEATURES_STRUCT, "micromap", VkPhysicalDeviceOpacityMicromapFeaturesEXT.MICROMAP);
     private static final VulkanFeature PRESENT_ID_FEATURE = new VulkanFeature(
             PRESENT_ID_FEATURES_STRUCT, "presentId", VkPhysicalDevicePresentIdFeaturesKHR.PRESENTID);
+    private static final VulkanFeature PRESENT_TIMING_FEATURE = new VulkanFeature(
+            PRESENT_TIMING_FEATURES_STRUCT, "presentTiming", VkPhysicalDevicePresentTimingFeaturesEXT.PRESENTTIMING);
+    private static final VulkanFeature RELATIVE_PRESENT_TIME_FEATURE = new VulkanFeature(
+            PRESENT_TIMING_FEATURES_STRUCT, "presentAtRelativeTime", VkPhysicalDevicePresentTimingFeaturesEXT.PRESENTATRELATIVETIME);
     private static final VulkanFeature WIDE_LINES_FEATURE = new VulkanFeature(
             VulkanBackend.VK10_FEATURES_STRUCT, "wideLines", VkPhysicalDeviceFeatures.WIDELINES);
 
@@ -217,7 +229,7 @@ public final class RtDeviceBringup {
     }
 
     private record FeatureSupport(List<String> missingRequired, SerBackend serBackend,
-                                  boolean omm, boolean presentId, boolean wideLines) {
+                                  boolean omm, boolean presentId, boolean relativePresentTiming, boolean wideLines) {
         boolean supportsRt() {
             return missingRequired.isEmpty();
         }
@@ -420,6 +432,11 @@ public final class RtDeviceBringup {
                 supported.add(VK_KHR_PRESENT_ID_EXTENSION_NAME);
             }
         }
+        if (support.relativePresentTiming) {
+            supported.add(VK_EXT_PRESENT_TIMING_EXTENSION_NAME);
+            supported.add(VK_KHR_PRESENT_ID_2_EXTENSION_NAME);
+            supported.add(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+        }
         return supported;
     }
 
@@ -456,6 +473,13 @@ public final class RtDeviceBringup {
             if (queryPresentId) {
                 PRESENT_ID_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
             }
+            boolean queryPresentTiming = physicalDevice.vkPhysicalDevice().getInstance().getCapabilities().VK_KHR_get_surface_capabilities2
+                    && physicalDevice.hasDeviceExtension(VK_EXT_PRESENT_TIMING_EXTENSION_NAME)
+                    && physicalDevice.hasDeviceExtension(VK_KHR_PRESENT_ID_2_EXTENSION_NAME)
+                    && physicalDevice.hasDeviceExtension(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+            if (queryPresentTiming) {
+                PRESENT_TIMING_FEATURES_STRUCT.findOrCreateStructInPNextChain(available, stack);
+            }
             WIDE_LINES_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
 
             VK12.vkGetPhysicalDeviceFeatures2(physicalDevice.vkPhysicalDevice(), available);
@@ -471,6 +495,7 @@ public final class RtDeviceBringup {
             return new FeatureSupport(missing, supportedSer,
                     queryOmm && OMM_FEATURE.get(available),
                     queryPresentId && PRESENT_ID_FEATURE.get(available),
+                    queryPresentTiming && PRESENT_TIMING_FEATURE.get(available) && RELATIVE_PRESENT_TIME_FEATURE.get(available),
                     WIDE_LINES_FEATURE.get(available));
         }
     }
@@ -589,6 +614,10 @@ public final class RtDeviceBringup {
         presentIdEnabled = reflexEnabled && support.presentId;
         if (presentIdEnabled) {
             features.add(PRESENT_ID_FEATURE);
+        }
+        if (support.relativePresentTiming) {
+            features.add(PRESENT_TIMING_FEATURE);
+            features.add(RELATIVE_PRESENT_TIME_FEATURE);
         }
 
         args.set(2, features);

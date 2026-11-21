@@ -1,0 +1,28 @@
+{
+  "sha256": "b0eb72f7c981b58331356c90c1f82d5b0e25ea852ece5ead469d46b21e3476e4",
+  "version": "0.5",
+  "minecraft": "26.2",
+  "junit": {
+    "tests": 293,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 64
+  },
+  "compiledEntries": {
+    ".class": 420,
+    ".spv": 28
+  },
+  "featureGate": "Relative FG timing on supported FIFO swapchains; DH low resolution stays opt-in",
+  "shaderEmbeddedSourcesEqualCurrentSnapshot": true,
+  "nativeLibrariesUnchangedFromAcceptedBase": true,
+  "allCompiledEntriesEqualToBuildOutputs": true,
+  "previousPackage": "caustica-0.5-dh-resolution-option-test.jar.disabled",
+  "activationTime": "2026-11-21T12:13:33.7415802+08:00",
+  "verifiedHardwareFeatures": {
+    "NVIDIA GeForce RTX 4060 Laptop GPU": {
+      "presentTiming": true,
+      "presentAtRelativeTime": true
+    }
+  }
+}

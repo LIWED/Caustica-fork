@@ -58,11 +58,13 @@ public final class RtFramePresenter {
     private long[] acquireSemaphores = new long[0];
     private int acquireCursor;
     private boolean failed;
+    private final RtFrameCadence cadence = new RtFrameCadence();
 
     // Frames acquired + recorded this frame, awaiting present at present() HEAD (after MC's submit flush).
     private int[] pendingImageIndex = new int[0];
     private long[] pendingPresentSem = new long[0];
     private int pendingCount;
+    private int requestedExtraFrames;
 
     // Present-rate diagnostics: real vs generated vkQueuePresentKHR calls per second, independent of MC's own
     // fps counter (which only counts rendered/simulated frames, not our extra presents).
@@ -75,6 +77,8 @@ public final class RtFramePresenter {
     private long interpolateNsInWindow;
     private long acquireNsInWindow;
     private long presentNsInWindow;
+    private int pacedGroupsInWindow;
+    private long spacingNsInWindow;
 
     private RtFramePresenter() {
         if(RtFgPresentDiagnostics.DUPLICATE) {
@@ -107,6 +111,7 @@ public final class RtFramePresenter {
             long backbufferView, long srcImage, int srcW, int srcH, int generatedCount, boolean hdrBackbuffer) {
         long prepareStart = System.nanoTime();
         pendingCount = 0;
+        requestedExtraFrames = generatedCount;
         if (failed || swapchain == 0L || srcImage == 0L || generatedCount <= 0) {
             return;
         }
@@ -170,8 +175,12 @@ public final class RtFramePresenter {
      * {@code submit()} has flushed — so the present semaphores are signaled — and before MC presents the real
      * frame, giving generated-then-real order).
      */
-    public void flushPendingPresents(long swapchain, VkQueue presentQueue) {
+    public long flushPendingPresents(long swapchain, VkQueue presentQueue, long timingDomain) {
         int presentedThisFrame = 0;
+        int expected = pendingCount;
+        int pacedFrames = !failed && timingDomain != RtPresentTiming.UNAVAILABLE && expected == requestedExtraFrames
+                ? expected : 0;
+        long spacing = cadence.spacing(swapchain, System.nanoTime(), pacedFrames);
         if (!failed && pendingCount != 0) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 for (int i = 0; i < pendingCount; i++) {
@@ -181,9 +190,12 @@ public final class RtFramePresenter {
                     present.pSwapchains(stack.longs(swapchain));
                     present.pImageIndices(stack.ints(pendingImageIndex[i]));
                     long presentStart = System.nanoTime();
-                    KHRSwapchain.vkQueuePresentKHR(presentQueue, present);
+                    int result = RtPresentTiming.present(presentQueue, present, timingDomain,
+                            presentedThisFrame == 0 ? 0L : spacing);
                     presentNsInWindow += System.nanoTime() - presentStart;
-                    presentedThisFrame++;
+                    if (result == VK10.VK_SUCCESS || result == KHRSwapchain.VK_SUBOPTIMAL_KHR) {
+                        presentedThisFrame++;
+                    }
                 }
             } catch (Throwable t) {
                 failed = true;
@@ -192,9 +204,15 @@ public final class RtFramePresenter {
                 pendingCount = 0;
             }
         }
+        long realSpacing = !failed && expected > 0 && presentedThisFrame == expected ? spacing : 0L;
+        if (realSpacing > 0L) {
+            pacedGroupsInWindow++;
+            spacingNsInWindow += realSpacing;
+        }
         if (RtDlssFg.enabled()) {
             logPresentRate(presentedThisFrame);
         }
+        return realSpacing;
     }
 
     /**
@@ -221,14 +239,16 @@ public final class RtFramePresenter {
         CausticaMod.LOGGER.info(
                 "[FG present-rate] real={} gen={} realFps={} totalPresentFps={} configuredMultiFrameCount={} "
                         + "interpOk={} interpFallbackDuplicate={} avgPrepareMs={} avgInterpolateMs={} "
-                        + "avgAcquireMs={} avgGeneratedPresentMs={}",
+                        + "avgAcquireMs={} avgGeneratedPresentMs={} pacedGroups={} targetSpacingMs={}",
                 realFramesInWindow, generatedFramesInWindow,
                 String.format("%.1f", realFps), String.format("%.1f", totalFps),
                 RtDlssFg.INSTANCE.effectiveMultiFrameCount(), interpOkInWindow, interpFallbackInWindow,
                 String.format("%.1f", prepareNsInWindow / (1_000_000.0 * realFramesInWindow)),
                 String.format("%.1f", interpolateNsInWindow / (1_000_000.0 * realFramesInWindow)),
                 String.format("%.1f", acquireNsInWindow / (1_000_000.0 * realFramesInWindow)),
-                String.format("%.1f", presentNsInWindow / (1_000_000.0 * realFramesInWindow)));
+                String.format("%.1f", presentNsInWindow / (1_000_000.0 * realFramesInWindow)),
+                pacedGroupsInWindow,
+                String.format("%.2f", spacingNsInWindow / (1_000_000.0 * Math.max(pacedGroupsInWindow, 1))));
         logWindowStartNs = now;
         realFramesInWindow = 0;
         generatedFramesInWindow = 0;
@@ -238,6 +258,8 @@ public final class RtFramePresenter {
         interpolateNsInWindow = 0L;
         acquireNsInWindow = 0L;
         presentNsInWindow = 0L;
+        pacedGroupsInWindow = 0;
+        spacingNsInWindow = 0L;
     }
 
     private void recordBlit(VulkanCommandEncoder enc, long srcImage, long dstImage, int copyW, int copyH,
