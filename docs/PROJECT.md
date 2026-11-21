@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-11-21 IterationRP 0.8.15 同位置 F3 读数为 Medium 89、High 74、Extreme 58 FPS。Medium 与 High 的帧间隔相差约 2.28 ms，Caustica 先前的同档差约 19.55 ms。测试使用约 2/3 宽高的 FSR2 光栅区域。保持全尺寸的原生光照采样后移候选完成离线校验，GPU 收益待实测。[路径对照](performance/2026-11-21-iterationrp-dh-comparison.md)
+
 - 2026-11-21 只读复查 High 的地形开销。固定纵向上限，横向升档使缓存层数指标为 2.32 倍。固定 High 横向，纵向升档再为 1.53 倍。合成透视检查验证了提交前裁剪首尾整段背面可行，实际索引节省和 GPU 收益待测。[研究记录](performance/2026-11-21-dh-native-geometry-study.md)
 
 - 2026-11-21 已启用 f85d8。单开普通 DH 时沿用纯近景 Shader，并加入原生分阶段计时、High 预设回跳修复和普通 DH 的 Reflex 长等待保护。同包同镜头全尺寸测得 Medium 44.5、High 23.8 真实 FPS，差异集中在原生不透明地形。用户确认可升档并已切回 Medium。[实机验证](compatibility/2026-11-21-dh-native-preset/README.md)

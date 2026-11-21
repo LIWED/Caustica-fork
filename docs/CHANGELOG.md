@@ -1,5 +1,9 @@
 # 更新日志
 
+## 排查（IterationRP 与原生 DH 路径） - 2026-11-21
+
+- 比较两套已安装的 DH 档位、IterationRP 实际 FSR2 设置及原生 OPAQUE 成本，离线验证可将每顶点光照图采样后移到片元阶段。[研究记录](performance/2026-11-21-iterationrp-dh-comparison.md)
+
 ## 排查（DH 质量与原生几何） - 2026-11-21
 
 - 以已安装的 DH 枚举和只读缓存拆分横向、纵向质量成本，核对 16 位索引的批次下界并离线验证整段背面裁剪。[研究记录](performance/2026-11-21-dh-native-geometry-study.md)
