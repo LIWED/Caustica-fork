@@ -1,5 +1,9 @@
 # Bug 记录
 
+## WG-133 天空贴图描述符重叠
+
+- 2026-11-21 `c2da9f7` 后保护图占用 set 0 binding 9，Java 的日月图集移到 binding 10，世界 miss 仍声明 binding 9。用包内 Shader 创建试验管线可复现校验错误。离线调整至 binding 10 后通过，实机影响待测。[管线校验记录](performance/2026-11-21-version-performance-regression/compiler-study.md#wg-133-天空贴图描述符重叠)
+
 ## WG-131 高提交帧率时转向仍感觉卡顿
 
 - 2026-11-21 a7bd7 晴天同路线默认/8 线程组的 CPU P99 约为 4.64/5.24 ms，实际帧率约为 33.66/27.03。8 线程上限未采用。雨天最慢样本的 CPU 帧包络约 57.92 ms，天气阶段约 51.30 ms，值得细化该阶段计时。[复测记录](performance/2026-11-21-worker-cap-ab/README.md)
@@ -21,6 +25,7 @@
 
 ## WG-129 关闭 DH 后性能仍低于适配前
 
+- 2026-11-21 关闭 DH 路径的离线裁剪使 RTX 4060 主光线与间接组栈分别少 96 B 和 224 B。单独裁去光照取证分支只减少 111 条间接 SPIR-V 指令。接入 DH 前已加入发光方块的 RIS 采样和两段派发。[源码与驱动取证](performance/2026-11-21-version-performance-regression/compiler-study.md)
 - 2026-11-21 同一实例、镜头、驱动与内部尺寸复现。0.1.1 实际 62.8 FPS，接入 DH 前 0.5 为 49.5，关闭 DH 的 a7bd7 为 38.1。关闭路径跳过远景采集，仍加载含远景分支的光追 Shader。离线常量化四个空地址可减少主光线约 25.5%、间接约 23.4% 的 SPIR-V 指令，帧率效果待测。[复现记录](performance/2026-11-21-version-performance-regression/README.md)
 - 2026-11-20 同镜头分开关闭两个开关。实际帧率 17.3→19.5→32.1，原生 DH 自身开关对应约 20.1 ms 每帧差。afaf4 对齐内部尺寸后表面附件约从 69 降到 17 MiB，实际仍为 16.6 FPS。长期低帧保持开放，后续按原生渲染阶段与绘制数定位。[本轮对照](compatibility/2026-11-20-dh-native-resolution/README.md)
 

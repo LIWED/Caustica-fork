@@ -1,5 +1,9 @@
 # 更新日志
 
+## 排查（关闭 DH 的管线开销） - 2026-11-21
+
+- 匹配三版包内世界 Shader 的历史，取得 RTX 4060 驱动栈查询结果。登记 WG-133 天空贴图绑定冲突，离线验证绑定修正。[研究记录](performance/2026-11-21-version-performance-regression/compiler-study.md)
+
 ## 实机对照（三版本性能回退） - 2026-11-21
 
 - 同一实例的原始 0.1.1、接入 DH 前的 0.5 和当前 a7bd7 中位数分别为 62.8、49.5、38.1 真实 FPS。对照包已禁用保留，恢复 a7bd7。[帧率与离线 Shader 检查](performance/2026-11-21-version-performance-regression/README.md)

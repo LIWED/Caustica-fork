@@ -1,0 +1,109 @@
+{
+  "date": "2026-11-21",
+  "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "displayDriver": "1.4.357 NVIDIA 621.24",
+  "installedPackageSha256": "a7bd78a52e95bdcb96a5667234029140258cce44b252c7214a4e08b8aef0498e",
+  "priorDhOffGpuStageGroupMedianMs": {
+    "tlas": 0.199,
+    "primary": 3.819,
+    "indirect": 11.8335,
+    "rr": 4.8635,
+    "exposure": 0.104,
+    "display": 0.077,
+    "copy": 0.038
+  },
+  "matchedShaderSources": {
+    "0.1.1": {
+      "tree": "9ac4901995a360bff141068922a14143455b33b4",
+      "files": 2
+    },
+    "0.5 before DH": {
+      "tree": "54c3adcba4136dedaed8e77d088ea08346e883f2",
+      "files": 7
+    },
+    "a7bd7": {
+      "tree": "8688f69007b8a96e91ad886db3835676f99674f3",
+      "files": 8
+    }
+  },
+  "sharedLightingSlangBlobBoth05": "0789b4f87a945c4cd1b4f72ca566ed5c0407c9be",
+  "pipelineQuery": {
+    "operations": [
+      "createPipeline",
+      "queryExecutableProperties",
+      "queryShaderGroupStackSizes"
+    ],
+    "raygenGroups": 2,
+    "missGroups": 2,
+    "triangleHitGroups": 16,
+    "maxRayRecursionDepth": 1,
+    "validationLayer": "VK_LAYER_KHRONOS_validation",
+    "ser": "EXT",
+    "opacityMicromapEnabled": true,
+    "comparableRaygenVariants": {
+      "stock": "Recompiled stock a7bd7 raygen source",
+      "near_only": "Same sources with lodTableAddr, lodCoverageAddr, nativeSurfaceAddr and lodShadowAddr reads set to zero"
+    },
+    "executableCounts": {
+      "stock": 0,
+      "near_only": 0
+    },
+    "raygenStackBytes": {
+      "stock": {
+        "primary": 672,
+        "indirectSer": 672
+      },
+      "near_only": {
+        "primary": 576,
+        "indirectSer": 448
+      }
+    },
+    "otherShaderGroupStackBytes": {
+      "stock": 0,
+      "near_only": 0
+    },
+    "layoutIssue": {
+      "introducedIn": "c2da9f7",
+      "atlasDescriptorSet": 0,
+      "atlasBindingInPackagedMiss": 9,
+      "atlasBindingInPipelineLayout": 10,
+      "packagedMissSha256": "e85ae06b769db45aff1e4725832aee0068daa4bf0e1d45d897dfaf830da307f1",
+      "correctedScratchMissSha256": "8b5f8086f0522f1d6f7d08eef7696611aa76f405fc4ce7cfc627859a62ed09b6",
+      "validationErrorsBefore": [
+        "VUID-VkRayTracingPipelineCreateInfoKHR-layout-07988",
+        "VUID-VkRayTracingPipelineCreateInfoKHR-layout-07988"
+      ],
+      "validationErrorsAfter": [],
+      "scratchSourceCompileAndSpirvValidationVariants": [
+        "normal",
+        "volume"
+      ]
+    }
+  },
+  "compileWithoutLightingCapture": {
+    "probe-off": {
+      "primary": {
+        "control": 86529,
+        "candidate": 86529,
+        "removed": 0
+      },
+      "indirect_ser": {
+        "control": 88015,
+        "candidate": 87904,
+        "removed": 111
+      }
+    },
+    "near-only-probe-off": {
+      "primary": {
+        "control": 64462,
+        "candidate": 64462,
+        "removed": 0
+      },
+      "indirect_ser": {
+        "control": 67410,
+        "candidate": 67299,
+        "removed": 111
+      }
+    }
+  }
+}
