@@ -1,0 +1,187 @@
+{
+  "radiusBlocks": 4096,
+  "sectionWidthColumns": 64,
+  "cachedColumnsPerTile": 3844,
+  "caveCullingHeight": 60,
+  "modeledAllDirectionsWithoutFrustumOrZoom": true,
+  "thresholdsBlocks": {
+    "MEDIUM": [
+      384.0,
+      768.0,
+      1536.0,
+      3072.0
+    ],
+    "HIGH": [
+      563.2,
+      1239.04,
+      2725.888,
+      5996.954
+    ]
+  },
+  "models": {
+    "MEDIUM": {
+      "total": {
+        "tiles": 406,
+        "cached": 406,
+        "nonEmptyColumns": 1560664,
+        "rawSpans": 13473799,
+        "cappedMedium": 7833881,
+        "cappedHigh": 12454106,
+        "overMediumCapColumns": 1077452
+      },
+      "levels": {
+        "0": {
+          "tiles": 108,
+          "cached": 108,
+          "nonEmptyColumns": 415152,
+          "rawSpans": 3750025,
+          "cappedMedium": 2345741,
+          "cappedHigh": 3698696,
+          "overMediumCapColumns": 303477
+        },
+        "1": {
+          "tiles": 89,
+          "cached": 89,
+          "nonEmptyColumns": 342116,
+          "rawSpans": 3036410,
+          "cappedMedium": 1899291,
+          "cappedHigh": 2960738,
+          "overMediumCapColumns": 233575
+        },
+        "2": {
+          "tiles": 83,
+          "cached": 83,
+          "nonEmptyColumns": 319052,
+          "rawSpans": 2389645,
+          "cappedMedium": 1669709,
+          "cappedHigh": 2237945,
+          "overMediumCapColumns": 165252
+        },
+        "3": {
+          "tiles": 88,
+          "cached": 88,
+          "nonEmptyColumns": 338272,
+          "rawSpans": 2914841,
+          "cappedMedium": 1340163,
+          "cappedHigh": 2585188,
+          "overMediumCapColumns": 256428
+        },
+        "4": {
+          "tiles": 38,
+          "cached": 38,
+          "nonEmptyColumns": 146072,
+          "rawSpans": 1382878,
+          "cappedMedium": 578977,
+          "cappedHigh": 971539,
+          "overMediumCapColumns": 118720
+        }
+      }
+    },
+    "HIGH": {
+      "total": {
+        "tiles": 909,
+        "cached": 909,
+        "nonEmptyColumns": 3494196,
+        "rawSpans": 29432245,
+        "cappedMedium": 18159637,
+        "cappedHigh": 27862133,
+        "overMediumCapColumns": 2272550
+      },
+      "levels": {
+        "0": {
+          "tiles": 252,
+          "cached": 252,
+          "nonEmptyColumns": 968688,
+          "rawSpans": 8778946,
+          "cappedMedium": 5463818,
+          "cappedHigh": 8646161,
+          "overMediumCapColumns": 707249
+        },
+        "1": {
+          "tiles": 233,
+          "cached": 233,
+          "nonEmptyColumns": 895652,
+          "rawSpans": 6946090,
+          "cappedMedium": 4784003,
+          "cappedHigh": 6829132,
+          "overMediumCapColumns": 508132
+        },
+        "2": {
+          "tiles": 278,
+          "cached": 278,
+          "nonEmptyColumns": 1068632,
+          "rawSpans": 8635819,
+          "cappedMedium": 5692116,
+          "cappedHigh": 7931467,
+          "overMediumCapColumns": 608916
+        },
+        "3": {
+          "tiles": 146,
+          "cached": 146,
+          "nonEmptyColumns": 561224,
+          "rawSpans": 5071390,
+          "cappedMedium": 2219700,
+          "cappedHigh": 4455373,
+          "overMediumCapColumns": 448253
+        }
+      }
+    }
+  },
+  "caveSample": {
+    "0": {
+      "tiles": 24,
+      "rawSpans": 827212,
+      "explicitAirSpans": 194530,
+      "candidateDarkAirSpans": 51286,
+      "columnsWithCandidate": 37944
+    },
+    "1": {
+      "tiles": 24,
+      "rawSpans": 680640,
+      "explicitAirSpans": 141490,
+      "candidateDarkAirSpans": 27399,
+      "columnsWithCandidate": 22064
+    },
+    "2": {
+      "tiles": 24,
+      "rawSpans": 745511,
+      "explicitAirSpans": 140678,
+      "candidateDarkAirSpans": 19779,
+      "columnsWithCandidate": 15781
+    },
+    "3": {
+      "tiles": 24,
+      "rawSpans": 875031,
+      "explicitAirSpans": 129077,
+      "candidateDarkAirSpans": 11822,
+      "columnsWithCandidate": 9735
+    }
+  },
+  "inputSchema": "FullData format 2, Zstd block 4, 62x62 interior columns",
+  "modelRatios": {
+    "horizontalOnlyAtMediumVertical": 2.3181,
+    "verticalOnlyAtHighHorizontal": 1.5343,
+    "pairedPresetRatioWithoutCaveModel": 3.5566
+  },
+  "nativeIndexRangeProof": {
+    "syntheticQuadsPerView": 98304,
+    "views": 15,
+    "projectedTriangleChecks": 2949120,
+    "frontFacingQuadLosses": 0,
+    "originalDrawsPerView": 38,
+    "remainingDrawsRange": [
+      14,
+      37
+    ],
+    "trimmedQuadsRange": [
+      16384,
+      49152
+    ]
+  },
+  "uint16DrawCountLowerBound": {
+    "maxQuadsPerDraw": 16384,
+    "highObservedDraws": 334,
+    "highObservedIndices": 41001336,
+    "minimumDraws": 418
+  }
+}

@@ -30,6 +30,7 @@
 
 ## WG-129 关闭 DH 后性能仍低于适配前
 
+- 2026-11-21 High 的原生不透明地形开销已做离线分解。High 把一格精度保留到约 563 格，Medium 约 384 格。同一缓存模型的横纵预设合计使层数指标为 3.56 倍。保留原索引的背面区间裁剪通过合成检查，实机收益仍待测。[几何复查](performance/2026-11-21-dh-native-geometry-study.md)
 - 2026-11-21 扩展纯近景 Shader 到只开启普通 DH。f85d8 同包 2560×1411 对照中，Medium 与 High 分别为 44.5 和 23.8 真实 FPS。不透明 DH 地形相差 19.59 ms，间接光照阶段约 7.1–7.3 ms。[按阶段记录](compatibility/2026-11-21-dh-native-preset/README.md#同包预设实测)
 - 2026-11-21 已启用 b7325。关闭普通 DH 的同包实测中，纯近景真实 FPS 由 34.4 升到 43.2，间接 GPU 耗时由 14.73 降到 9.70 ms。该场景此前 a7bd7 为 38.1 FPS，接入 DH 前 0.5 为 49.5 FPS。关闭 DH 的性能差距已缩小，仍低于接入前。[实机对照](performance/2026-11-21-version-performance-regression/near-only.md)
 - 2026-11-21 关闭 DH 路径的离线裁剪使 RTX 4060 主光线与间接组栈分别少 96 B 和 224 B。单独裁去光照取证分支只减少 111 条间接 SPIR-V 指令。接入 DH 前已加入发光方块的 RIS 采样和两段派发。[源码与驱动取证](performance/2026-11-21-version-performance-regression/compiler-study.md)
