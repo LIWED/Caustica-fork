@@ -1,0 +1,31 @@
+{
+  "sha256": "56dd64e9f712933a5ff676a4e48e1ef0e3a790b95790c6bb9955291809c78bb3",
+  "version": "0.5",
+  "minecraft": "26.2",
+  "junit": {
+    "tests": 293,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 64
+  },
+  "compiledEntries": {
+    ".class": 421,
+    ".spv": 28
+  },
+  "featureGate": "Relative FG timing on supported FIFO swapchains; DH low resolution stays opt-in",
+  "shaderEmbeddedSourcesEqualCurrentSnapshot": true,
+  "nativeLibrariesUnchangedFromAcceptedBase": true,
+  "allCompiledEntriesEqualToBuildOutputs": true,
+  "previousPackage": "caustica-0.5-paced-present-test.jar.disabled",
+  "activationTime": "2026-11-21T12:22:27.6330329+08:00",
+  "hiddenSurfaceProbe": {
+    "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "relativeTiming": true,
+    "absoluteTiming": false,
+    "supportedStages": "0x5",
+    "fifoAndFifoRelaxedCreateResult": 0,
+    "availableTimeDomain": "VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT",
+    "selectedStage": "VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT"
+  }
+}

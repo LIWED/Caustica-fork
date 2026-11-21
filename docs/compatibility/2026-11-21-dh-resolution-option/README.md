@@ -13,6 +13,8 @@
 
 2560×1411、DLSS 性能档、补帧开启时，PresentMon 采到约 15.8 秒的 377 次呈现，显示模式为 Hardware Composed Independent Flip。188 对相邻显示间隔均出现长短不均，较短间隔中位数 1.47 ms，较长间隔中位数 81.83 ms，所有显示间隔的 P95 为 88.47 ms。该组约 24 次呈现每秒。[大窗口显示采样](display-cadence-baseline.json)
 
-`b0eb7` 对支持相对呈现时间的 Vulkan FIFO 与 FIFO Relaxed 交换链，将连续的生成帧和真实帧安排到独立时间点。时距根据最近两段真实帧间隔估计，交换链重建、暂停及生成帧空档会重置计时。RTX 4060 Laptop 已通过物理设备特性查询。293 项 JUnit、28 份 SPIR-V 和整包核验通过，已启用并保留 `a7bd7`。实机后需要核对交换链的定时支持、调度日志、观感与显示间隔。[包核验](paced-verification.json) · [Vulkan 相对呈现时间](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentTimingInfoFlagBitsEXT.html)
+`b0eb7` 首次实现相对呈现时间，实机日志显示调度未激活。独立 Win32 交换链探测确认，RTX 4060 Laptop 支持相对时间，提供交换链本地时间域，支持的呈现阶段掩码为 `0x5`。[首版包核验](paced-verification.json)
+
+`56dd6` 选用交换链本地时间域及 `IMAGE_FIRST_PIXEL_OUT` 阶段。在支持相对时间的 FIFO 和 FIFO Relaxed 交换链中，按近两段真实帧估计同组间隔，重建交换链或中断补帧时重新估计。实机日志记录 `active=true stage=0x4`，并持续发出有目标间隔的补帧组。293 项 JUnit、28 份 SPIR-V 和整包核验通过，已启用并保留 `b0eb7`。[包核验](local-clock-verification.json) · [实机调度记录](local-clock-runtime.json) · [Vulkan 相对呈现时间](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentTimingInfoFlagBitsEXT.html)
 
 这一轮开始时，旧包在 11:43:22 随输出调整再现 `NgxLibrary.createDlssg` 的原生访问异常，记录在 WG-113。显示节奏采样采用固定窗口尺寸。

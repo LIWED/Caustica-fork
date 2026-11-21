@@ -175,10 +175,10 @@ public final class RtFramePresenter {
      * {@code submit()} has flushed — so the present semaphores are signaled — and before MC presents the real
      * frame, giving generated-then-real order).
      */
-    public long flushPendingPresents(long swapchain, VkQueue presentQueue, long timingDomain) {
+    public long flushPendingPresents(long swapchain, VkQueue presentQueue, RtPresentTiming.Clock clock) {
         int presentedThisFrame = 0;
         int expected = pendingCount;
-        int pacedFrames = !failed && timingDomain != RtPresentTiming.UNAVAILABLE && expected == requestedExtraFrames
+        int pacedFrames = !failed && clock != null && expected == requestedExtraFrames
                 ? expected : 0;
         long spacing = cadence.spacing(swapchain, System.nanoTime(), pacedFrames);
         if (!failed && pendingCount != 0) {
@@ -190,7 +190,7 @@ public final class RtFramePresenter {
                     present.pSwapchains(stack.longs(swapchain));
                     present.pImageIndices(stack.ints(pendingImageIndex[i]));
                     long presentStart = System.nanoTime();
-                    int result = RtPresentTiming.present(presentQueue, present, timingDomain,
+                    int result = RtPresentTiming.present(presentQueue, present, clock,
                             presentedThisFrame == 0 ? 0L : spacing);
                     presentNsInWindow += System.nanoTime() - presentStart;
                     if (result == VK10.VK_SUCCESS || result == KHRSwapchain.VK_SUBOPTIMAL_KHR) {

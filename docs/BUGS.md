@@ -2,7 +2,7 @@
 
 ## WG-131 高提交帧率时转向仍感觉卡顿
 
-- 2026-11-21 2560×1411 性能档的 PresentMon 采样约 16 秒 377 次呈现。188 对相邻显示间隔的短、长中位数分别为 1.47 ms 和 81.83 ms。b0eb7 已启用相对显示时间调度，等候实机验证。[显示间隔](compatibility/2026-11-21-dh-resolution-option/display-cadence-baseline.json)
+- 2026-11-21 2560×1411 性能档的 PresentMon 采样约 16 秒 377 次呈现。188 对相邻显示间隔的短、长中位数分别为 1.47 ms 和 81.83 ms。b0eb7 因仅有本地时间域而回退，56dd6 实机已发出带目标间隔的补帧组。[显示间隔](compatibility/2026-11-21-dh-resolution-option/display-cadence-baseline.json) · [实机调度记录](compatibility/2026-11-21-dh-resolution-option/local-clock-runtime.json)
 - 2026-11-21 854×480 输出的实录区间中，真实帧约 84.9 FPS，生成加真实呈现提交约 170 FPS。用户报告高帧时仍觉得卡顿。现有代码连续提交两类画面，物理显示间隔与真实渲染长帧需在同场景核对。[帧呈现取证](compatibility/2026-11-21-dh-resolution-option/README.md#帧呈现)
 
 ## WG-132 DH 内部尺寸造成远景模糊

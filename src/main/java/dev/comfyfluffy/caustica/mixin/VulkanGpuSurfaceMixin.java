@@ -101,7 +101,7 @@ public abstract class VulkanGpuSurfaceMixin {
 	@Unique
 	private int caustica$colorSpace = 0;
 	@Unique
-	private long caustica$presentTimeDomain = RtPresentTiming.UNAVAILABLE;
+	private RtPresentTiming.Clock caustica$presentClock;
 	@Unique
 	private long caustica$realPresentSpacing;
 
@@ -167,7 +167,7 @@ public abstract class VulkanGpuSurfaceMixin {
 		int originalFlags = pCreateInfo.flags();
 		boolean reflex = RtDeviceBringup.reflexEnabled();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
-			boolean timedPresent = RtPresentTiming.enableSwapchain(device, pCreateInfo, stack);
+			int timingStage = RtPresentTiming.enableSwapchain(device, pCreateInfo, stack);
 			if (reflex) {
 				VkSwapchainLatencyCreateInfoNV latency = VkSwapchainLatencyCreateInfoNV.calloc(stack).sType$Default();
 				latency.pNext(originalChain);
@@ -179,13 +179,12 @@ public abstract class VulkanGpuSurfaceMixin {
 				if (reflex) {
 					RtReflex.INSTANCE.swapchainRecreated();
 				}
-				this.caustica$presentTimeDomain = timedPresent
-						? RtPresentTiming.timeDomain(device, pSwapchain.get(pSwapchain.position()), stack)
-						: RtPresentTiming.UNAVAILABLE;
+				this.caustica$presentClock = timingStage == 0 ? null
+						: RtPresentTiming.timeDomain(device, pSwapchain.get(pSwapchain.position()), timingStage, stack);
 				this.caustica$realPresentSpacing = 0L;
 				if (device.getCapabilities().VK_EXT_present_timing) {
-					CausticaMod.LOGGER.info("DLSS-FG relative display timing: active={}",
-							this.caustica$presentTimeDomain != RtPresentTiming.UNAVAILABLE);
+					CausticaMod.LOGGER.info("DLSS-FG relative display timing: active={} stage=0x{}",
+							this.caustica$presentClock != null, Integer.toHexString(timingStage));
 				}
 			}
 			return result;
@@ -232,7 +231,7 @@ public abstract class VulkanGpuSurfaceMixin {
 		this.caustica$realPresentSpacing = 0L;
 		boolean reflexActive = RtReflex.enabled() && this.swapchain == RtReflex.INSTANCE.appliedSwapchain();
 		if (!reflexActive) {
-			return RtPresentTiming.present(queue, presentInfo, this.caustica$presentTimeDomain, spacing);
+			return RtPresentTiming.present(queue, presentInfo, this.caustica$presentClock, spacing);
 		}
 		VkDevice vkDevice = this.device.vkDevice();
 		// Own counter (not currentSimFrameId()): Minecraft can present outside the normal tick loop (e.g.
@@ -252,13 +251,13 @@ public abstract class VulkanGpuSurfaceMixin {
 						.pPresentIds(stack.longs(presentId));
 				presentInfo.pNext(vkPresentId.address());
 				try {
-					result = RtPresentTiming.present(queue, presentInfo, this.caustica$presentTimeDomain, spacing);
+					result = RtPresentTiming.present(queue, presentInfo, this.caustica$presentClock, spacing);
 				} finally {
 					presentInfo.pNext(originalChain);
 				}
 			}
 		} else {
-			result = RtPresentTiming.present(queue, presentInfo, this.caustica$presentTimeDomain, spacing);
+			result = RtPresentTiming.present(queue, presentInfo, this.caustica$presentClock, spacing);
 		}
 		RtReflex.INSTANCE.marker(vkDevice, this.swapchain, RtReflex.MARKER_PRESENT_END);
 		return result;
@@ -360,6 +359,6 @@ public abstract class VulkanGpuSurfaceMixin {
 	@Inject(method = "present", at = @At("HEAD"))
 	private void caustica$flushGeneratedPresents(CallbackInfo ci) {
 		this.caustica$realPresentSpacing = RtFramePresenter.INSTANCE.flushPendingPresents(this.swapchain,
-				this.presentQueue, this.caustica$presentTimeDomain);
+				this.presentQueue, this.caustica$presentClock);
 	}
 }

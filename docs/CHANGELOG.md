@@ -3,7 +3,7 @@
 ## 开发中（Vulkan 补帧呈现节奏） - 2026-11-21
 
 - 在具备相对显示时间的 Vulkan FIFO 交换链上，按真实帧间隔安排同组生成帧与真实帧。保留 Reflex 的标记和现有 GPU 提交。
-- b0eb7 已在测试实例启用。293 项 JUnit 和 28 份 SPIR-V 通过，保留分辨率开关包 a7bd7。[显示间隔基线](compatibility/2026-11-21-dh-resolution-option/README.md#帧呈现)
+- 56dd6 使用交换链本地时钟，实机确认已启用调度。293 项 JUnit 和 28 份 SPIR-V 通过，保留上一测试包 b0eb7。[显示间隔基线与实机触发](compatibility/2026-11-21-dh-resolution-option/README.md#帧呈现)
 
 ## 开发中（可选 DH 低分辨率） - 2026-11-21
 
