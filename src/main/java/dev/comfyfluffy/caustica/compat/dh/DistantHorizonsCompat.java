@@ -38,7 +38,7 @@ public final class DistantHorizonsCompat {
         }
     }
 
-    public static FarTerrainSource.Frame capture(int renderWidth, int renderHeight) {
+    public static FarTerrainSource.Frame capture(int renderWidth, int renderHeight, boolean internalResolution) {
         if (failed) return null;
         ownsRenderFrame = true;
         try {
@@ -58,8 +58,8 @@ public final class DistantHorizonsCompat {
             }
             if (source == null) return null;
             postProcessGuardSeen = false;
-            captureWidth = renderWidth;
-            captureHeight = renderHeight;
+            captureWidth = internalResolution ? renderWidth : 0;
+            captureHeight = internalResolution ? renderHeight : 0;
             capturing = true;
             FarTerrainSource.Frame frame = source.capture();
             if (frame != null && (loggedWidth != frame.width() || loggedHeight != frame.height())) {
@@ -85,11 +85,13 @@ public final class DistantHorizonsCompat {
 
     /** The size override is scoped to DH's own offscreen capture on the render thread. */
     public static int viewportWidth(int targetWidth) {
-        return capturing && RenderSystem.isOnRenderThread() ? Math.min(captureWidth, targetWidth) : targetWidth;
+        return capturing && captureWidth > 0 && RenderSystem.isOnRenderThread()
+                ? Math.min(captureWidth, targetWidth) : targetWidth;
     }
 
     public static int viewportHeight(int targetHeight) {
-        return capturing && RenderSystem.isOnRenderThread() ? Math.min(captureHeight, targetHeight) : targetHeight;
+        return capturing && captureHeight > 0 && RenderSystem.isOnRenderThread()
+                ? Math.min(captureHeight, targetHeight) : targetHeight;
     }
 
     public static void markPostProcessGuardSeen() { if (capturing) postProcessGuardSeen = true; }

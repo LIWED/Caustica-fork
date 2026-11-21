@@ -309,6 +309,7 @@ public final class RtComposite {
     private final RtLodScene lodScene=new RtLodScene();
     private LodMeshSource.Frame lodMeshes=LodMeshSource.Frame.empty(0);
     private boolean lodProjectionActive;
+    private boolean distantLowResolutionActive;
     private float lodProjectionFar=10000f;
     private final RtExposure exposure = new RtExposure();
 
@@ -573,9 +574,13 @@ public final class RtComposite {
             refreshMaterialBindingsIfNeeded(ctx);
             boolean distantEnabled = CausticaConfig.Rt.Composite.DISTANT_HORIZONS.value() && debugView() == 0;
             boolean lodRequested=distantEnabled&&CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING.value();
+            boolean distantLowResolution = distantEnabled && CausticaConfig.Rt.Composite.DISTANT_LOW_RESOLUTION.value()
+                    && (renderW < displayW || renderH < displayH);
+            boolean distantResolutionChanged = distantLowResolutionActive != distantLowResolution;
+            distantLowResolutionActive = distantLowResolution;
             DistantLodBridge.setEnabled(lodRequested);
             try (RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.dhNative")) {
-                distantFrame = distantEnabled ? DistantHorizonsCompat.capture(renderW, renderH) : null;
+                distantFrame = distantEnabled ? DistantHorizonsCompat.capture(renderW, renderH, distantLowResolution) : null;
             }
             // Release the previous frame's optional raw-payload references before the provider
             // admits another batch. Renderer decode leases travel with the demand separately.
@@ -584,7 +589,8 @@ public final class RtComposite {
             float projectionFar=RtLodProjection.retainFar(RtNativeSurface.farLimit(distantFrame),lodProjectionActive?lodProjectionFar:10000f);
             boolean projectionExtended=lodRequested&&lodMeshes.epoch()!=0&&RtLodProjection.extend(frameProjection,projectionFar);
             boolean lodModeChanged = lodProjectionActive != projectionExtended;
-            if (lodModeChanged || (projectionExtended && Float.compare(lodProjectionFar, projectionFar) != 0)) {
+            if (lodModeChanged || distantResolutionChanged
+                    || (projectionExtended && Float.compare(lodProjectionFar, projectionFar) != 0)) {
                 lodProjectionFar = projectionFar;
                 mvHasPrev = false;
                 fgReset = true;

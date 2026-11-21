@@ -537,6 +537,8 @@ public final class CausticaConfig {
                     bool("caustica.rt.distantHorizons", "composite.distant-horizons", true);
             public static final BooleanSetting DISTANT_RAY_TRACING =
                     bool("caustica.rt.distantRayTracing", "composite.distant-ray-tracing", false);
+            public static final BooleanSetting DISTANT_LOW_RESOLUTION =
+                    bool("caustica.rt.distantLowResolution", "composite.distant-low-resolution", false);
             public static final BooleanSetting DEPTH_OF_FIELD =
                     bool("caustica.rt.depthOfField", "composite.depth-of-field", false);
             public static final FloatSetting DEPTH_OF_FIELD_STRENGTH =

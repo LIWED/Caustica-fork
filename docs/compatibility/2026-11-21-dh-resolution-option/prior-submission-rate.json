@@ -1,0 +1,92 @@
+{
+  "sourceDate": "2026-11-21",
+  "scope": "One-second app submission-rate samples. Physical display history unavailable for this session.",
+  "reportedOutput": [
+    854,
+    480
+  ],
+  "firstLocalTime": "11:39:11",
+  "lastLocalTime": "11:39:22",
+  "realMedianFps": 84.9,
+  "submissionMedianFps": 169.85,
+  "fastestWindow": {
+    "line": 973,
+    "localTime": "11:39:20",
+    "real": 89.7,
+    "submitted": 179.3
+  },
+  "windows": [
+    {
+      "line": 824,
+      "localTime": "11:39:11",
+      "real": 0.2,
+      "submitted": 0.5
+    },
+    {
+      "line": 826,
+      "localTime": "11:39:12",
+      "real": 32.8,
+      "submitted": 65.7
+    },
+    {
+      "line": 863,
+      "localTime": "11:39:13",
+      "real": 64.6,
+      "submitted": 129.2
+    },
+    {
+      "line": 864,
+      "localTime": "11:39:14",
+      "real": 69.1,
+      "submitted": 138.2
+    },
+    {
+      "line": 899,
+      "localTime": "11:39:15",
+      "real": 88.6,
+      "submitted": 177.1
+    },
+    {
+      "line": 900,
+      "localTime": "11:39:16",
+      "real": 85.4,
+      "submitted": 170.8
+    },
+    {
+      "line": 934,
+      "localTime": "11:39:17",
+      "real": 83.5,
+      "submitted": 167.0
+    },
+    {
+      "line": 938,
+      "localTime": "11:39:18",
+      "real": 88.6,
+      "submitted": 177.2
+    },
+    {
+      "line": 972,
+      "localTime": "11:39:19",
+      "real": 89.6,
+      "submitted": 179.2
+    },
+    {
+      "line": 973,
+      "localTime": "11:39:20",
+      "real": 89.7,
+      "submitted": 179.3
+    },
+    {
+      "line": 984,
+      "localTime": "11:39:21",
+      "real": 87.9,
+      "submitted": 175.8
+    },
+    {
+      "line": 986,
+      "localTime": "11:39:22",
+      "real": 84.4,
+      "submitted": 168.9
+    }
+  ]
+}

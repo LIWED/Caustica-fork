@@ -36,7 +36,8 @@ public final class RtVideoOptions {
     public static List<Section> runtimeSections() {
         return List.of(
             new Section("caustica.options.rt.group.render", new OptionInstance<?>[] {
-                spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), fgEnabled(), distantHorizons(), distantRayTracing(),
+                spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), fgEnabled(),
+                distantHorizons(), distantRayTracing(), distantLowResolution(),
             }),
             new Section("caustica.options.rt.group.materials", new OptionInstance<?>[] {
                 parallax(), parallaxDepth(), sunSize(),
@@ -94,6 +95,10 @@ public final class RtVideoOptions {
     }
     private static OptionInstance<Boolean> distantRayTracing() {
         return bool("caustica.options.rt.distantRayTracing", CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING);
+    }
+
+    private static OptionInstance<Boolean> distantLowResolution() {
+        return bool("caustica.options.rt.distantLowResolution", CausticaConfig.Rt.Composite.DISTANT_LOW_RESOLUTION);
     }
 
     private static OptionInstance<Integer> manualEv() {
