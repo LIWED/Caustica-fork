@@ -2,6 +2,7 @@
 
 ## WG-131 高提交帧率时转向仍感觉卡顿
 
+- 2026-11-21 a7bd7 晴天同路线默认/8 线程组的 CPU P99 约为 4.64/5.24 ms，实际帧率约为 33.66/27.03。8 线程上限未采用。雨天最慢样本的 CPU 帧包络约 57.92 ms，天气阶段约 51.30 ms，值得细化该阶段计时。[复测记录](performance/2026-11-21-worker-cap-ab/README.md)
 - 2026-11-21 56dd6 激活调度后，用户反馈明显一顿一顿。12:28:37 交换链重建后统计窗口中补帧准备平均 176.7 ms，实际帧率约 3.5。已恢复 a7bd7，用户复测确认明显顿挫减轻。原先的高帧卡顿继续记录。[回退记录](compatibility/2026-11-21-dh-resolution-option/rollback-observation.json)
 - 2026-11-21 2560×1411 性能档的 PresentMon 采样约 16 秒 377 次呈现。188 对相邻显示间隔的短、长中位数分别为 1.47 ms 和 81.83 ms。b0eb7 因仅有本地时间域而回退，56dd6 实机已发出带目标间隔的补帧组。[显示间隔](compatibility/2026-11-21-dh-resolution-option/display-cadence-baseline.json) · [实机调度记录](compatibility/2026-11-21-dh-resolution-option/local-clock-runtime.json)
 - 2026-11-21 854×480 输出的实录区间中，真实帧约 84.9 FPS，生成加真实呈现提交约 170 FPS。用户报告高帧时仍觉得卡顿。现有代码连续提交两类画面，物理显示间隔与真实渲染长帧需在同场景核对。[帧呈现取证](compatibility/2026-11-21-dh-resolution-option/README.md#帧呈现)

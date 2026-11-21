@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-11-21 以 a7bd7 实测同路线晴天的默认与 8 线程组，分别约 33.66 和 27.03 实际 FPS。CPU P95 略降、P99 上升，保持默认线程数。雨天前测定位到 51.30 ms 的天气阶段尖峰。临时设置已恢复。[本轮取证](performance/2026-11-21-worker-cap-ab/README.md)
+
 - 2026-11-21 用户确认「DH 低分辨率渲染」有效，关闭后远景清楚。56dd6 的相对显示调度实机出现明显顿挫，已恢复带分辨率开关的 a7bd7。用户复测确认顿挫减轻。[本轮实机与回退](compatibility/2026-11-21-dh-resolution-option/README.md)
 
 - 2026-11-20 2560×1411 性能档同镜头实测，开启远景光追 17.3 实际 FPS，只关远景光追 19.5，再关普通 DH 32.1。已启用 afaf4，实录确认 DH 离屏采集为 1280×706，额外表面附件约 17 MiB，真实帧率仍为 16.6。[本轮记录](compatibility/2026-11-20-dh-native-resolution/README.md) · [整体性能审查](performance/2026-11-20-caustica-renderer-audit.md)
