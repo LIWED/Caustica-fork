@@ -1,5 +1,9 @@
 # 更新日志
 
+## 实机对照（三版本性能回退） - 2026-11-21
+
+- 同一实例的原始 0.1.1、接入 DH 前的 0.5 和当前 a7bd7 中位数分别为 62.8、49.5、38.1 真实 FPS。对照包已禁用保留，恢复 a7bd7。[帧率与离线 Shader 检查](performance/2026-11-21-version-performance-regression/README.md)
+
 ## 实机对照（Minecraft 后台线程数） - 2026-11-21
 
 - 使用同一 a7bd7 包比较默认线程数与 8 线程。在测试路线未观察到值得启用 8 线程上限的稳定收益，临时参数和逐帧采样已恢复。[对照数据](performance/2026-11-21-worker-cap-ab/README.md)
