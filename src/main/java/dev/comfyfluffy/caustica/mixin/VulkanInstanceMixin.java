@@ -13,7 +13,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import static org.lwjgl.vulkan.KHRGetSurfaceCapabilities2.VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME;
 
 /**
  * HDR Phase 3 groundwork: enable {@code VK_EXT_swapchain_colorspace} at instance creation when the platform
@@ -38,9 +37,6 @@ public abstract class VulkanInstanceMixin {
 	@Inject(method = "<init>", at = @At(value = "INVOKE", target = "Ljava/util/Set;size()I"))
 	private void caustica$addColorSpaceExtension(int debugVerbosity, boolean wantsDebugLabels, boolean validation,
 			CallbackInfo ci, @Local(ordinal = 0) Set<String> availableExtensions) {
-		if (availableExtensions.contains(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)) {
-			this.enabledExtensions.add(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
-		}
 		if (availableExtensions.contains(SWAPCHAIN_COLORSPACE)) {
 			if (this.enabledExtensions.add(SWAPCHAIN_COLORSPACE)) {
 				CausticaMod.LOGGER.info("Enabling instance extension {} for HDR swapchain color spaces", SWAPCHAIN_COLORSPACE);

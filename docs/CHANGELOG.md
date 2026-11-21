@@ -1,9 +1,13 @@
 # 更新日志
 
+## 实机反馈（撤回补帧调度试验） - 2026-11-21
+
+- 56dd6 实机激活后用户反馈明显卡顿。已恢复 a7bd7，用户复测确认顿挫减轻，分支运行源码与该包对应提交一致。DH 低分辨率开关默认关闭且实机往返验收通过。[回退记录](compatibility/2026-11-21-dh-resolution-option/README.md#帧呈现)
+
 ## 开发中（Vulkan 补帧呈现节奏） - 2026-11-21
 
 - 在具备相对显示时间的 Vulkan FIFO 交换链上，按真实帧间隔安排同组生成帧与真实帧。保留 Reflex 的标记和现有 GPU 提交。
-- 56dd6 使用交换链本地时钟，实机确认已启用调度。293 项 JUnit 和 28 份 SPIR-V 通过，保留上一测试包 b0eb7。[显示间隔基线与实机触发](compatibility/2026-11-21-dh-resolution-option/README.md#帧呈现)
+- 56dd6 使用交换链本地时钟，实机确认已启用调度。293 项 JUnit 和 28 份 SPIR-V 通过。该版本之后已回退。[显示间隔基线与实机触发](compatibility/2026-11-21-dh-resolution-option/README.md#帧呈现)
 
 ## 开发中（可选 DH 低分辨率） - 2026-11-21
 

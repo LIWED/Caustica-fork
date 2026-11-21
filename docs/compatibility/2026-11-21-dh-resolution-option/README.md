@@ -15,6 +15,8 @@
 
 `b0eb7` 首次实现相对呈现时间，实机日志显示调度未激活。独立 Win32 交换链探测确认，RTX 4060 Laptop 支持相对时间，提供交换链本地时间域，支持的呈现阶段掩码为 `0x5`。[首版包核验](paced-verification.json)
 
-`56dd6` 选用交换链本地时间域及 `IMAGE_FIRST_PIXEL_OUT` 阶段。在支持相对时间的 FIFO 和 FIFO Relaxed 交换链中，按近两段真实帧估计同组间隔，重建交换链或中断补帧时重新估计。实机日志记录 `active=true stage=0x4`，并持续发出有目标间隔的补帧组。293 项 JUnit、28 份 SPIR-V 和整包核验通过，已启用并保留 `b0eb7`。[包核验](local-clock-verification.json) · [实机调度记录](local-clock-runtime.json) · [Vulkan 相对呈现时间](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentTimingInfoFlagBitsEXT.html)
+`56dd6` 选用交换链本地时间域及 `IMAGE_FIRST_PIXEL_OUT` 阶段。实机日志记录 `active=true stage=0x4`，并持续发出有目标间隔的补帧组。293 项 JUnit、28 份 SPIR-V 和整包核验通过。[包核验](local-clock-verification.json) · [实机调度记录](local-clock-runtime.json) · [Vulkan 相对呈现时间](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentTimingInfoFlagBitsEXT.html)
+
+用户反馈 `56dd6` 明显一顿一顿。12:28:37 的样本包含交换链重建，随后窗口统计为约 3.5 实际 FPS，补帧准备平均 176.7 ms。12:29 已恢复用户核对过画质开关的 `a7bd7`，禁用保留 `56dd6`。回退后用户确认明显顿挫减轻，分支运行源码与 `a7bd7` 对应提交一致。[回退记录](rollback-observation.json)
 
 这一轮开始时，旧包在 11:43:22 随输出调整再现 `NgxLibrary.createDlssg` 的原生访问异常，记录在 WG-113。显示节奏采样采用固定窗口尺寸。
