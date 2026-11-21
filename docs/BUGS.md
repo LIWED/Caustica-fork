@@ -26,7 +26,7 @@
 
 ## WG-129 关闭 DH 后性能仍低于适配前
 
-- 2026-11-21 已启用 b7325。关闭普通 DH 后使用已裁去远景表面和列阴影路径的纯近景 Shader。普通云 SER 间接阶段从 88,019 降到 67,410 条 SPIR-V 指令，驱动组栈从 672 降到 448 B。性能回退保持开放，待同包实测。[优化候选](performance/2026-11-21-version-performance-regression/near-only.md)
+- 2026-11-21 已启用 b7325。关闭普通 DH 的同包实测中，纯近景真实 FPS 由 34.4 升到 43.2，间接 GPU 耗时由 14.73 降到 9.70 ms。该场景此前 a7bd7 为 38.1 FPS，接入 DH 前 0.5 为 49.5 FPS。关闭 DH 的性能差距已缩小，仍低于接入前。[实机对照](performance/2026-11-21-version-performance-regression/near-only.md)
 - 2026-11-21 关闭 DH 路径的离线裁剪使 RTX 4060 主光线与间接组栈分别少 96 B 和 224 B。单独裁去光照取证分支只减少 111 条间接 SPIR-V 指令。接入 DH 前已加入发光方块的 RIS 采样和两段派发。[源码与驱动取证](performance/2026-11-21-version-performance-regression/compiler-study.md)
 - 2026-11-21 同一实例、镜头、驱动与内部尺寸复现。0.1.1 实际 62.8 FPS，接入 DH 前 0.5 为 49.5，关闭 DH 的 a7bd7 为 38.1。关闭路径跳过远景采集，仍加载含远景分支的光追 Shader。离线常量化四个空地址可减少主光线约 25.5%、间接约 23.4% 的 SPIR-V 指令，帧率效果待测。[复现记录](performance/2026-11-21-version-performance-regression/README.md)
 - 2026-11-20 同镜头分开关闭两个开关。实际帧率 17.3→19.5→32.1，原生 DH 自身开关对应约 20.1 ms 每帧差。afaf4 对齐内部尺寸后表面附件约从 69 降到 17 MiB，实际仍为 16.6 FPS。长期低帧保持开放，后续按原生渲染阶段与绘制数定位。[本轮对照](compatibility/2026-11-20-dh-native-resolution/README.md)

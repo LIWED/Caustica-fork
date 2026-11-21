@@ -4,6 +4,7 @@
 
 - 关闭普通 DH 或未装 DH 时，世界主光线和间接光照共用纯近景 Shader 变体。保留通用、体积云和无 SER 驱动的对应模块。首次需要某套管线才创建，随后复用其 SBT。
 - 普通和体积云的日月图集修正至绑定 10。添加包内 SPIR-V 绑定与远景资源裁剪回归。[测试包与对照方法](performance/2026-11-21-version-performance-regression/near-only.md)
+- b7325 实机同包对照中，纯近景约增加 25.6% 真实 FPS。两组均关闭 DH，固定镜头、分辨率和 DLSS 档位。临时对照参数已恢复。[实机数据](performance/2026-11-21-version-performance-regression/near-only-runtime.json)
 
 ## 排查（关闭 DH 的管线开销） - 2026-11-21
 

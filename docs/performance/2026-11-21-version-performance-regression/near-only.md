@@ -21,4 +21,14 @@
 
 ## 实机对照
 
-保持同一 JAR、镜头、天气、时间、2560×1411 窗口、DLSS 性能档和补帧设置，关闭普通 DH。默认日志为 `[RT world shader] variant=NEAR_ONLY` 或 `NEAR_ONLY_VOLUME`。在对照启动中加入 `-Dcaustica.rt.forceGeneralWorldShaders=true`，确认日志为 `GENERAL` 或 `GENERAL_VOLUME`。等待各自载入和管线编译结束，比较真实帧率、主光线、间接光照和帧时间。当前只有编译与驱动数据，实机场景收益待测。
+同一 JAR 的两段实测分别进行约 23 秒。两段全程前台，玩家回到同一镜头。普通 DH 关闭，输出 2560×1411，内部 1280×706，DLSS 性能档、2× 补帧、EXT SER、12 个 RIS 候选与 14,454 个已发布光源。通用组由 `-Dcaustica.rt.forceGeneralWorldShaders=true` 选择，两组都核对到各自的 `[RT world shader]` 标记。[采样数据](near-only-runtime.json)
+
+| 指标 | 通用 | 纯近景 |
+| --- | ---: | ---: |
+| 真实 FPS 中位数 | 34.4 | 43.2 |
+| 含补帧的呈现提交中位数 | 68.9 | 86.4 |
+| 主光线 GPU 组均值中位数 | 3.86 ms | 3.17 ms |
+| 间接光照 GPU 组均值中位数 | 14.73 ms | 9.70 ms |
+| DLSS 光线重建 GPU 组均值中位数 | 4.79 ms | 4.80 ms |
+
+同包对照真实 FPS 提升 25.6%，间接光照减少约 5.03 ms。先前的 a7bd7 跨包样本为 38.1 FPS，接入 DH 前的 0.5 为 49.5 FPS。跨包样本用于追踪整体回退，Shader 裁剪收益取同包对照。已恢复 PCL2 原启动参数，当前保留纯近景测试包。开启普通 DH 时的帧率仍待后续优化。
