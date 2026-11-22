@@ -41,7 +41,18 @@ class DhSurfaceMrtCompilerTest {
         return result;
     }
     @Test void actualMinecraftCompilerKeepsLitAlbedoAndMetadataInTheirAttachments()throws Exception {
-        var adapted=DhSurfaceShaders.adapt(resource("vert.vsh"),resource("frag.fsh"));
+        verify(DhSurfaceShaders.adapt(resource("vert.vsh"), resource("frag.fsh")), 9,
+                Map.of("fragColor", 0, "causticaSurfaceAlbedo", 1, "causticaSurfaceMeta", 2));
+    }
+
+    @Test void packedOpaqueLinksInBothCaptureModes() throws Exception {
+        var nativeSources = DhSurfaceShaders.nativeSources(resource("vert.vsh"), resource("frag.fsh"));
+        verify(DhSurfaceShaders.packOpaque(nativeSources), 4, Map.of("fragColor", 0));
+        verify(DhSurfaceShaders.packOpaque(DhSurfaceShaders.adapt(nativeSources)), 7,
+                Map.of("fragColor", 0, "causticaSurfaceAlbedo", 1, "causticaSurfaceMeta", 2));
+    }
+
+    private static void verify(DhSurfaceShaders.Sources adapted, int inputCount, Map<String, Integer> attachments) throws Exception {
         try(var compiler=new GlslCompiler();var vertex=compiler.createIntermediary("dh-mrt-vs",adapted.vertex(),ShaderType.VERTEX);
             var fragment=compiler.createIntermediary("dh-mrt-fs",adapted.fragment(),ShaderType.FRAGMENT)) {
             // GlslCompiler.compile builds this name list and rebinds the fragment before GPU module creation.
@@ -53,10 +64,11 @@ class DhSurfaceMrtCompilerTest {
             }
             fragment.rebind(names,bindings);
             var outputs=locations(vertex.spirv(),3);var inputs=locations(fragment.spirv(),1);
-            assertEquals(9,inputs.size());
+            assertEquals(inputCount,inputs.size());
+            assertEquals(inputCount,outputs.size());
             for(var input:inputs.entrySet())assertEquals(outputs.get(input.getKey()),input.getValue(),"Stage interface: "+input.getKey());
-            assertEquals(Map.of("fragColor",0,"causticaSurfaceAlbedo",1,"causticaSurfaceMeta",2),locations(fragment.spirv(),3),
-                    "The real compiled MRT must preserve native lit color0, independent unlit albedo1 and metadata2");
+            assertEquals(attachments, locations(fragment.spirv(),3));
+            assertTrue(added.contains("uLightMap") && added.contains("uBlockAtlas"));
         }
     }
 }

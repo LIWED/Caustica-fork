@@ -110,7 +110,11 @@ public final class RtGpuFrameTimings {
         if (terrainWork == work) terrainWork = null;
         if (disabled || !state.end(token)) return;
         try {
-            work.cpuNanos = System.nanoTime() - samples[token].cpuBeginNs();
+            Sample sample = samples[token];
+            work.cpuNanos = System.nanoTime() - sample.cpuBeginNs();
+            if (work.packedOpaqueTerrain) {
+                samples[token] = new Sample(sample.key().withPackedOpaqueTerrain(), sample.frameId(), sample.cpuBeginNs(), work);
+            }
             encoder.writeTimestamp(pool, token * 2 + 1);
             submitted(token, encoder.createFence());
         } catch (RuntimeException | LinkageError failure) {
@@ -123,6 +127,10 @@ public final class RtGpuFrameTimings {
             terrainWork.draws++;
             if (indexed) terrainWork.indices += count;
         }
+    }
+
+    public void recordPackedOpaqueShader() {
+        if (terrainWork != null) terrainWork.packedOpaqueTerrain = true;
     }
 
     private static RtGpuTimingOptions requestedOptions() {
@@ -227,7 +235,7 @@ public final class RtGpuFrameTimings {
     private static Key key(int stage, FrameSize size, FrameContext context, boolean distantRays) {
         return new Key(stage, CausticaConfig.Rt.DlssRr.QUALITY.value(),
                 CausticaConfig.Rt.DlssRr.ENABLED.value(), RtFramePresenter.INSTANCE.isActive(),
-                CausticaConfig.Rt.Fg.ENABLED.value(), size, context, distantRays);
+                CausticaConfig.Rt.Fg.ENABLED.value(), size, context, distantRays, false);
     }
 
     public void end(VkCommandBuffer cmd, int token) {
@@ -285,13 +293,15 @@ public final class RtGpuFrameTimings {
                 Aggregate a = entry.getValue();
                 FrameSize s = key.size();
                 if (key.stage() >= STAGES.length) {
+                    DistantStage stage = DISTANT_STAGES[key.stage() - STAGES.length];
+                    String opaqueShader = stage == DistantStage.OPAQUE ? (key.packedOpaqueTerrain() ? "packed" : "original") : "n/a";
                     CausticaMod.LOGGER.info(String.format(Locale.ROOT,
                             "[DH GPU] stage=%s capture=%dx%d display=%dx%d distantRt=%s samples=%d gpuMeanMs=%.3f gpuMaxMs=%.3f "
-                                    + "cpuMeanMs=%.3f drawsMean=%.1f indicesMean=%.1f frameIdFirst=%d frameIdLast=%d busySkipped=%d",
-                            DISTANT_STAGES[key.stage() - STAGES.length], s.rw(), s.rh(), s.dw(), s.dh(), key.distantRays(),
+                                    + "cpuMeanMs=%.3f drawsMean=%.1f indicesMean=%.1f frameIdFirst=%d frameIdLast=%d busySkipped=%d opaqueShader=%s",
+                            stage, s.rw(), s.rh(), s.dw(), s.dh(), key.distantRays(),
                             a.window.count(), a.window.mean(), a.window.max(), a.cpuNanos / (1e6 * a.window.count()),
                             (double) a.draws / a.window.count(),
-                            (double) a.indices / a.window.count(), a.firstFrame, a.lastFrame, busySkipped));
+                            (double) a.indices / a.window.count(), a.firstFrame, a.lastFrame, busySkipped, opaqueShader));
                     continue;
                 }
                 FrameContext c = key.context();
@@ -355,6 +365,7 @@ public final class RtGpuFrameTimings {
     private record DistantCapture(CommandEncoder encoder, long frame, FrameSize size, boolean distantRays) {}
     private static final class DistantWork {
         long cpuNanos, draws, indices;
+        boolean packedOpaqueTerrain;
     }
     private record Sample(Key key, long frameId, long cpuBeginNs, DistantWork distantWork) {}
     private static final class Aggregate {

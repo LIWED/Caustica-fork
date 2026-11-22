@@ -1,0 +1,107 @@
+{
+  "measuredJarSha256": "dff6354077705bdbf1ae4082566f392be76d46299a7d5f0b1cae27cf38a96764",
+  "installedDefaultOriginalJarSha256": "f1ffddb9af2bfe3842689a3ece3f8b29acff4c1ac01130d3fac98ceaa33d95cd",
+  "installedJunit": {
+    "tests": 298,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "originalLauncherSettingsRestoredExactly": true,
+  "framebuffer": [
+    2560,
+    1411
+  ],
+  "comparisonSampling": "Measured on the first frame of each 16-frame alternation phase",
+  "installedFutureComparisonSampling": "Eight frames after the last change of Shader variant",
+  "results": {
+    "plain": {
+      "startedAt": "2026-11-22T12:42:29.242779+08:00",
+      "endedAt": "2026-11-22T12:42:55.489843+08:00",
+      "quality": {
+        "verticalQuality": "HIGH",
+        "horizontalQuality": "HIGH"
+      },
+      "foregroundChecks": {
+        "game": 100
+      },
+      "samplesByShader": {
+        "packed": 17,
+        "original": 18
+      },
+      "gameFpsMedianAcrossBothVariants": 19.9,
+      "matchedPairs": 14,
+      "matchedGpuMs": {
+        "packed": 28.9745,
+        "original": 28.785
+      },
+      "matchedSavedMs": -0.2305,
+      "matchedOpaqueDraws": 341.0,
+      "matchedOpaqueIndices": 42487116.0
+    },
+    "mrt": {
+      "startedAt": "2026-11-22T12:44:32.991090+08:00",
+      "endedAt": "2026-11-22T12:44:59.091735+08:00",
+      "quality": {
+        "verticalQuality": "HIGH",
+        "horizontalQuality": "HIGH"
+      },
+      "foregroundChecks": {
+        "game": 100
+      },
+      "samplesByShader": {
+        "packed": 13,
+        "original": 13
+      },
+      "gameFpsMedianAcrossBothVariants": 17.0,
+      "matchedPairs": 12,
+      "matchedGpuMs": {
+        "packed": 28.8875,
+        "original": 28.994500000000002
+      },
+      "matchedSavedMs": 0.1095,
+      "matchedOpaqueDraws": 347.0,
+      "matchedOpaqueIndices": 43485504.0
+    }
+  },
+  "windowFields": [
+    "localTime",
+    "draws",
+    "indices",
+    "originalMs",
+    "packedMs",
+    "originalMinusPackedMs"
+  ],
+  "pairedWindows": {
+    "plain": [
+      ["12:42:29", 341.0, 42487116.0, 28.879, 29.018, -0.139],
+      ["12:42:31", 341.0, 42487116.0, 28.474, 29.138, -0.664],
+      ["12:42:33", 341.0, 42487116.0, 28.838, 28.8, 0.038],
+      ["12:42:35", 341.0, 42487116.0, 28.995, 28.973, 0.022],
+      ["12:42:37", 341.0, 42487116.0, 29.214, 28.822, 0.392],
+      ["12:42:39", 341.0, 42487116.0, 28.535, 29.019, -0.484],
+      ["12:42:41", 341.0, 42487116.0, 28.672, 29.261, -0.589],
+      ["12:42:43", 341.0, 42487116.0, 28.616, 28.976, -0.36],
+      ["12:42:45", 341.0, 42487116.0, 28.389, 28.948, -0.559],
+      ["12:42:47", 341.0, 42487116.0, 29.131, 28.937, 0.194],
+      ["12:42:49", 341.0, 42487116.0, 28.688, 29.01, -0.322],
+      ["12:42:51", 341.0, 42487116.0, 28.732, 29.144, -0.412],
+      ["12:42:53", 341.0, 42487116.0, 28.95, 28.788, 0.162],
+      ["12:42:55", 341.0, 42487116.0, 28.877, 28.831, 0.046]
+    ],
+    "mrt": [
+      ["12:44:34", 347.0, 43485504.0, 29.052, 28.741, 0.311],
+      ["12:44:36", 347.0, 43485504.0, 29.042, 29.078, -0.036],
+      ["12:44:38", 347.0, 43485504.0, 28.724, 29.504, -0.78],
+      ["12:44:40", 347.0, 43485504.0, 28.865, 28.878, -0.013],
+      ["12:44:42", 347.0, 43485504.0, 29.015, 28.783, 0.232],
+      ["12:44:44", 347.0, 43485504.0, 28.974, 29.09, -0.116],
+      ["12:44:47", 347.0, 43485504.0, 28.528, 28.71, -0.182],
+      ["12:44:49", 347.0, 43485504.0, 31.661, 29.344, 2.317],
+      ["12:44:51", 347.0, 43485504.0, 28.938, 28.655, 0.283],
+      ["12:44:53", 347.0, 43485504.0, 28.554, 28.897, -0.343],
+      ["12:44:55", 347.0, 43485504.0, 29.392, 28.908, 0.484],
+      ["12:44:57", 347.0, 43485504.0, 29.019, 28.691, 0.328]
+    ]
+  }
+}

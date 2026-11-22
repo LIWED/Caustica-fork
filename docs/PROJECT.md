@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-11-22 High 海岸的同进程实测完成。精简 Shader 在普通 DH 配对约慢 0.23 ms，在 MRT 约快 0.11 ms。常规启动恢复原始 Shader，当前启用 f1ffd 并保留对照入口。PCL2 参数已恢复，298 项 JUnit 与整包核验通过。[实机对照](compatibility/2026-11-22-dh-opaque-packing/README.md)
+
 - 2026-11-22 RTX 4060 同几何离屏对照。保留原生贴图并精简顶点输出，High 全尺寸由近到远耗时 8.62→6.39 ms，两轮像素读回逐字节一致。光照采样后移未见稳定收益。实机场景待测。[GPU 对照](performance/2026-11-22-dh-opaque-gpu-study.md)
 
 - 2026-11-21 IterationRP 0.8.15 同位置 F3 读数为 Medium 89、High 74、Extreme 58 FPS。Medium 与 High 的帧间隔相差约 2.28 ms，Caustica 先前的同档差约 19.55 ms。测试使用约 2/3 宽高的 FSR2 光栅区域。保持全尺寸的原生光照采样后移候选完成离线校验，GPU 收益待实测。[路径对照](performance/2026-11-21-iterationrp-dh-comparison.md)

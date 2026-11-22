@@ -9,9 +9,17 @@ public final class DhSurfaceShaders {
     public record Sources(String vertex,String fragment) {}
     private DhSurfaceShaders() {}
     public static Sources adapt(byte[] vertex,byte[] fragment) {
+        return adapt(nativeSources(vertex, fragment));
+    }
+
+    static Sources nativeSources(byte[] vertex, byte[] fragment) {
         if(!sha(vertex).equals("cdb0176608a8c2587d2bc123cb42b7c907e0a9473d9a1e44b2a192787a8d9179")
                 ||!sha(fragment).equals("89e4781896678e2bc83e1f7dcee859727c5cb6bac4ef0b83738d4afaaa6adeaf"))throw new IllegalArgumentException("Unsupported DH terrain shader source identity");
-        String vs=new String(vertex,StandardCharsets.UTF_8),fs=new String(fragment,StandardCharsets.UTF_8);
+        return new Sources(new String(vertex, StandardCharsets.UTF_8), new String(fragment, StandardCharsets.UTF_8));
+    }
+
+    static Sources adapt(Sources nativeShaders) {
+        String vs = nativeShaders.vertex(), fs = nativeShaders.fragment();
         String declarations="""
                 layout(location=8) out vec4 causticaUnlitColor;
                 layout(location=9) flat out uint causticaSurfaceTag;
@@ -56,6 +64,37 @@ public final class DhSurfaceShaders {
         fs=insertBefore(fs,"layout (std140) uniform fragUniformBlock",fragmentDecl);
         return new Sources(vs,fs);
     }
+
+    /** The pinned terrain inputs carry an unsigned byte normal and unsigned short tile ID. */
+    static Sources packOpaque(Sources shaders) {
+        String vertex = packDeclarations(shaders.vertex(), "out");
+        vertex = replaceOne(vertex, "    vBlockPos = vec3(vPosition.xyz);\n", "");
+        vertex = replaceOne(vertex, "    vNormalIndex = uint(irisNormal);\n    vTextureTileId = textureTile;",
+                "    packedNormalAndTile = irisNormal | (textureTile << 8u);");
+
+        String fragment = packDeclarations(shaders.fragment(), "in");
+        fragment = replaceOne(fragment, "fract(vBlockPos)", "fract(vPos)")
+                .replaceAll("\\bvNormalIndex\\b", "(packedNormalAndTile & 255u)")
+                .replaceAll("\\bvTextureTileId\\b", "(packedNormalAndTile >> 8u)");
+        return new Sources(vertex, fragment);
+    }
+
+    private static String packDeclarations(String source, String direction) {
+        source = source.replace("\r\n", "\n");
+        source = replaceOne(source, "layout(location = 3) " + direction + " vec3 vBlockPos;", "");
+        source = replaceOne(source, "layout(location = 4) flat " + direction + " uint vNormalIndex;",
+                "layout(location = 4) flat " + direction + " uint packedNormalAndTile;");
+        return replaceOne(source, "layout(location = 5) flat " + direction + " uint vTextureTileId;", "");
+    }
+
+    private static String replaceOne(String source, String anchor, String replacement) {
+        int start = source.indexOf(anchor);
+        if (start < 0 || source.indexOf(anchor, start + 1) >= 0) {
+            throw new IllegalArgumentException("Unexpected native shader declaration: " + anchor);
+        }
+        return source.substring(0, start) + replacement + source.substring(start + anchor.length());
+    }
+
     private static String insertBefore(String source,String anchor,String text){
         int i=source.indexOf(anchor);if(i<0||source.indexOf(anchor,i+1)>=0)throw new IllegalArgumentException("Ambiguous native shader anchor: "+anchor);
         return source.substring(0,i)+text+source.substring(i);

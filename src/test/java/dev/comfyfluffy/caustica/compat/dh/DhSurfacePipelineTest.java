@@ -20,4 +20,37 @@ class DhSurfacePipelineTest {
         assertSame(original.getVertexFormatBinding(0),surface.getVertexFormatBinding(0));assertEquals(3,surface.getColorTargetStates().length);
         assertTrue(surface.getColorTargetStates()[1].blendFunction().isEmpty());assertTrue(surface.getColorTargetStates()[2].blendFunction().isEmpty());
     }
+
+    @Test void ordinaryPackedKeepsSingleTargetAndOriginalBindingLayout() {
+        var bindings = BindGroupLayout.builder().withSampler("uLightMap").withSampler("uBlockAtlas").build();
+        var original = RenderPipeline.builder().withLocation(Identifier.parse("distanthorizons:opaque_terrain"))
+                .withVertexShader(Identifier.parse("distanthorizons:terrain/blaze/vert"))
+                .withFragmentShader(Identifier.parse("distanthorizons:terrain/blaze/frag"))
+                .withBindGroupLayout(bindings)
+                .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN, true))
+                .withColorTargetState(ColorTargetState.DEFAULT).withCull(true)
+                .withPrimitiveTopology(PrimitiveTopology.TRIANGLES).withVertexBinding(0, DefaultVertexFormat.POSITION_COLOR).build();
+        var ordinaryPacked = DhSurfacePipeline.buildPacked(original, false);
+        var mrtPacked = DhSurfacePipeline.buildPacked(original, true);
+        assertArrayEquals(original.getColorTargetStates(), ordinaryPacked.getColorTargetStates());
+        assertEquals(original.getBindGroupLayouts(), ordinaryPacked.getBindGroupLayouts());
+        assertEquals(original.getDepthStencilState(), ordinaryPacked.getDepthStencilState());
+        assertArrayEquals(original.getVertexFormatBindings(), ordinaryPacked.getVertexFormatBindings());
+        assertEquals(original.isCull(), ordinaryPacked.isCull());
+        assertEquals(3, mrtPacked.getColorTargetStates().length);
+        assertNotEquals(ordinaryPacked.getVertexShader(), mrtPacked.getVertexShader());
+        assertNotEquals(DhSurfacePipeline.build(original).getVertexShader(), mrtPacked.getVertexShader());
+    }
+
+    @Test void compareAlternatesAtTheActualSampledFrameIds() {
+        assertTrue(DistantHorizonsCompat.packedOpaqueForFrame("packed", 16));
+        assertFalse(DistantHorizonsCompat.packedOpaqueForFrame("original", 32));
+        assertTrue(DistantHorizonsCompat.packedOpaqueForFrame("compare", 0));
+        assertFalse(DistantHorizonsCompat.packedOpaqueForFrame("compare", 16));
+        assertTrue(DistantHorizonsCompat.packedOpaqueForFrame("compare", 32));
+        assertTrue(DistantHorizonsCompat.packedOpaqueForFrame("compare", 7));
+        assertFalse(DistantHorizonsCompat.packedOpaqueForFrame("compare", 8));
+        assertFalse(DistantHorizonsCompat.packedOpaqueForFrame("compare", 23));
+        assertTrue(DistantHorizonsCompat.packedOpaqueForFrame("compare", 24));
+    }
 }

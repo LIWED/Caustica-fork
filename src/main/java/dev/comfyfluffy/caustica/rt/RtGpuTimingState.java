@@ -83,7 +83,11 @@ final class RtGpuTimingState {
     }
 
     record Key(int stage, int quality, boolean rr, boolean presenterActive, boolean fgRequested,
-               FrameSize size, FrameContext context, boolean distantRays) {}
+               FrameSize size, FrameContext context, boolean distantRays, boolean packedOpaqueTerrain) {
+        Key withPackedOpaqueTerrain() {
+            return new Key(stage, quality, rr, presenterActive, fgRequested, size, context, distantRays, true);
+        }
+    }
 
     static final class Window {
         private long count;

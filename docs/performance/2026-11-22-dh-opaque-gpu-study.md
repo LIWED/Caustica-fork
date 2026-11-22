@@ -28,6 +28,8 @@
 
 Minecraft 的实际 `GlslCompiler` 已验证普通捕获和现有 MRT 捕获都能链接精简变体。普通路径的顶点到片元变量从 6 个变为 4 个，MRT 从 9 个变为 7 个。MRT 的原生颜色、独立反照率和表面元数据仍对应附件 0、1、2。两套均保留光照图与方块图集。
 
-测试实例仍启用 `f85d8`。本轮比较优先支持保留图集、精简原生地形的顶点输出。实机性能、动态视角和远景光追的表面捕获观感仍待对照。
+离屏阶段的参考包是 `f85d8`。这一结果支持在保留图集时实测原生地形的顶点输出精简。
 
 本地程序、编译脚本与两阶段原始日志保存在 `build/dh-opaque-gpu-study`。`smoke-extended.log` 的扩展用例通过 Vulkan 校验，`minecraft-compiler.log` 记录隔离的编译验证。
+
+[后续同进程实机对照](../compatibility/2026-11-22-dh-opaque-packing/README.md)已经完成。普通 DH 和 MRT 实测差均约在 0.3 ms 内，常规启动采用原始 Shader。

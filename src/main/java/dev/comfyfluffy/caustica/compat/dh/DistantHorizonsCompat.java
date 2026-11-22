@@ -7,10 +7,12 @@ import net.fabricmc.loader.api.FabricLoader;
 /** Keeps every DH class reference behind a verified optional-mod boundary. Render-thread only. */
 public final class DistantHorizonsCompat {
     private static final String SUPPORTED_VERSION = "3.3.0";
+    private static final String OPAQUE_SHADER = System.getProperty("caustica.rt.dhOpaqueShader", "original");
     private static FarTerrainSource source;
     private static boolean checked;
     private static boolean failed;
     private static boolean capturing;
+    private static boolean packedOpaqueRequested;
     private static int captureWidth;
     private static int captureHeight;
     private static boolean ownsRenderFrame;
@@ -38,7 +40,7 @@ public final class DistantHorizonsCompat {
         }
     }
 
-    public static FarTerrainSource.Frame capture(int renderWidth, int renderHeight, boolean internalResolution) {
+    public static FarTerrainSource.Frame capture(int renderWidth, int renderHeight, boolean internalResolution, long frameId) {
         if (failed) return null;
         ownsRenderFrame = true;
         try {
@@ -60,6 +62,7 @@ public final class DistantHorizonsCompat {
             postProcessGuardSeen = false;
             captureWidth = internalResolution ? renderWidth : 0;
             captureHeight = internalResolution ? renderHeight : 0;
+            packedOpaqueRequested = packedOpaqueForFrame(OPAQUE_SHADER, frameId);
             capturing = true;
             FarTerrainSource.Frame frame = source.capture();
             if (frame != null && (loggedWidth != frame.width() || loggedHeight != frame.height())) {
@@ -82,6 +85,17 @@ public final class DistantHorizonsCompat {
 
     /** Used only by optional DH post-processing guards. */
     public static boolean isCapturing() { return capturing; }
+
+    static boolean packedOpaqueRequested() { return capturing && packedOpaqueRequested; }
+
+    static boolean packedOpaqueForFrame(String variant, long frameId) {
+        // Stage timings sample at multiples of 16. Switch eight frames before each sample.
+        return switch (variant) {
+            case "packed" -> true;
+            case "compare" -> ((frameId + 8L) & 16L) == 0L;
+            default -> false;
+        };
+    }
 
     /** The size override is scoped to DH's own offscreen capture on the render thread. */
     public static int viewportWidth(int targetWidth) {

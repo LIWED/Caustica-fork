@@ -592,7 +592,7 @@ public final class RtComposite {
                     timings.ensureResources(ctx);
                     try (var ignored = timings.beginDistantCapture(frameCounter, distantLowResolution ? renderW : displayW,
                             distantLowResolution ? renderH : displayH, displayW, displayH, lodRequested)) {
-                        distantFrame = DistantHorizonsCompat.capture(renderW, renderH, distantLowResolution);
+                        distantFrame = DistantHorizonsCompat.capture(renderW, renderH, distantLowResolution, frameCounter);
                     }
                 }
             }
