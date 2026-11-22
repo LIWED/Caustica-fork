@@ -1,0 +1,123 @@
+{
+  "runs": 2,
+  "timedSamplesPerCasePerRun": 11,
+  "counterSamplesPerCasePerRun": 1,
+  "resolution": {
+    "full": [
+      2560,
+      1411
+    ],
+    "twoThirds": [
+      1706,
+      940
+    ]
+  },
+  "geometry": {
+    "mediumQuads": 1409621,
+    "mediumDraws": 124,
+    "highQuads": 6833556,
+    "highDraws": 334
+  },
+  "readbackFields": [
+    "nonzeroBaselineComponents",
+    "changedComponents",
+    "maximum8BitDifference"
+  ],
+  "readbackTextureRgba8": [
+    2560,
+    1411
+  ],
+  "imageResults": {
+    "fragment": [
+      [
+        14448640,
+        24,
+        1
+      ],
+      [
+        14448640,
+        24,
+        1
+      ]
+    ],
+    "one_position": [
+      [
+        14448640,
+        0,
+        0
+      ],
+      [
+        14448640,
+        0,
+        0
+      ]
+    ],
+    "packed": [
+      [
+        14448640,
+        0,
+        0
+      ],
+      [
+        14448640,
+        0,
+        0
+      ]
+    ]
+  },
+  "system": {
+    "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "driver": "621.24",
+    "api": "Vulkan 1.3",
+    "referencePackageSha256": "f85d85be5b589a8162e49770f027f3a042b929636f8a2376ebf01c9fb36a3e2f"
+  },
+  "validationSmokePassed": true,
+  "highTimingsSavedMs": {
+    "packedNearFirst": 2.2239,
+    "packedFarFirst": 2.1917,
+    "samePositionNearFirst": 1.9712,
+    "samePositionFarFirst": 1.7263,
+    "scaleNearFirst": 0.1958,
+    "scaleFarFirst": 1.1107,
+    "skipAtlasNearFirst": 2.1644,
+    "skipAtlasFarFirst": 2.2809,
+    "moveLightMapNearFirst": 0.0454,
+    "moveLightMapFarFirst": -0.5028
+  },
+  "minecraftCompilerCheck": {
+    "passed": true,
+    "ordinaryVaryingCount": [6, 4],
+    "mrtVaryingCount": [9, 7],
+    "mrtColorAlbedoMetadataAttachments": [0, 1, 2]
+  },
+  "caseFields": [
+    "name",
+    "gpuMedianMs",
+    "runMediansMs",
+    "gpuIqrMs",
+    "inputIndices",
+    "vertexInvocations",
+    "clippedPrimitivesOut",
+    "fragmentInvocations"
+  ],
+  "caseRows": [
+    ["medium_full_vertex", 1.9293, [1.9547, 1.9289], [1.6943, 2.0142], 8457726, 5638484, 2819242, 3614720],
+    ["medium_full_fragment", 1.7362, [1.7361, 1.7365], [1.7334, 2.1588], 8457726, 5638484, 2819242, 3614720],
+    ["medium_two_thirds_vertex", 1.6093, [1.6104, 1.6082], [1.6068, 1.9509], 8457726, 5638484, 2819242, 1603640],
+    ["medium_two_thirds_fragment", 1.6428, [1.6435, 1.642], [1.6418, 1.9692], 8457726, 5638484, 2819242, 1603640],
+    ["high_full_vertex", 8.6186, [8.7414, 8.551], [8.5143, 8.7814], 41001336, 27334224, 13667112, 3642880],
+    ["high_full_fragment", 8.5732, [8.5746, 8.5719], [8.4258, 8.8022], 41001336, 27334224, 13667112, 3642880],
+    ["high_two_thirds_vertex", 8.4228, [8.4236, 8.3936], [8.2279, 8.6866], 41001336, 27334224, 13667112, 1603640],
+    ["high_two_thirds_fragment", 8.4457, [8.6746, 8.4181], [8.1962, 8.6884], 41001336, 27334224, 13667112, 1603640],
+    ["high_full_vertex_far_first", 10.0836, [10.086, 10.0785], [9.901, 10.3753], 41001336, 27334224, 13667112, 47081430],
+    ["high_full_fragment_far_first", 10.5864, [10.5898, 10.5812], [10.571, 10.7402], 41001336, 27334224, 13667112, 47081430],
+    ["high_full_vertex_atlasless", 6.4542, [6.6198, 6.4189], [6.3824, 6.8566], 41001336, 27334224, 13667112, 3642880],
+    ["high_full_vertex_atlasless_far_first", 7.8027, [7.7992, 7.8509], [7.6046, 8.1724], 41001336, 27334224, 13667112, 47081430],
+    ["high_two_thirds_vertex_far_first", 8.9729, [8.9823, 8.7642], [8.5032, 9.0915], 41001336, 27334224, 13667112, 20901552],
+    ["high_two_thirds_fragment_far_first", 9.217, [9.202, 9.2321], [9.1129, 9.4685], 41001336, 27334224, 13667112, 20901552],
+    ["high_full_one_position", 6.6474, [6.6546, 6.6402], [6.4306, 6.865], 41001336, 27334224, 13667112, 3642880],
+    ["high_full_one_position_far_first", 8.3573, [8.3483, 8.3664], [8.1257, 8.649], 41001336, 27334224, 13667112, 47081430],
+    ["high_full_packed", 6.3947, [6.4516, 6.3875], [6.3841, 6.6836], 41001336, 27334224, 13667112, 3642880],
+    ["high_full_packed_far_first", 7.8919, [7.8802, 7.9035], [7.6329, 8.1207], 41001336, 27334224, 13667112, 47081430]
+  ]
+}

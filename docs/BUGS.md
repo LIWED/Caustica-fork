@@ -30,6 +30,7 @@
 
 ## WG-129 关闭 DH 后性能仍低于适配前
 
+- 2026-11-22 同等 High 索引量在 RTX 4060 独立 GPU 测试中，合并重复位置和打包两个平坦传值使不透明阶段由 8.62 降到 6.39 ms，保留贴图且读回一致。缩小渲染区域在两种绘制顺序分别节省 0.20 和 1.11 ms。待实机同镜头回放。[研究记录](performance/2026-11-22-dh-opaque-gpu-study.md)
 - 2026-11-21 用户报告 IterationRP 的 DH 档位差更小。核实其 Medium、High 参数一致，但本机 FSR2 约 2/3 宽高且 DH 参与统一升频。Caustica High 的原生不透明阶段每百万索引成本仍约为 Medium 的 3.08 倍。全尺寸路径的光照采样后移通过离线着色器及插值检查。[对照记录](performance/2026-11-21-iterationrp-dh-comparison.md)
 - 2026-11-21 High 的原生不透明地形开销已做离线分解。High 把一格精度保留到约 563 格，Medium 约 384 格。同一缓存模型的横纵预设合计使层数指标为 3.56 倍。保留原索引的背面区间裁剪通过合成检查，实机收益仍待测。[几何复查](performance/2026-11-21-dh-native-geometry-study.md)
 - 2026-11-21 扩展纯近景 Shader 到只开启普通 DH。f85d8 同包 2560×1411 对照中，Medium 与 High 分别为 44.5 和 23.8 真实 FPS。不透明 DH 地形相差 19.59 ms，间接光照阶段约 7.1–7.3 ms。[按阶段记录](compatibility/2026-11-21-dh-native-preset/README.md#同包预设实测)

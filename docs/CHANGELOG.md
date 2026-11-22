@@ -1,5 +1,9 @@
 # 更新日志
 
+## 排查（DH 原生不透明地形 GPU 对照） - 2026-11-22
+
+- 以固定几何测量顶点输出、光照采样位置、图集路径和渲染面积。保留全尺寸及贴图的顶点输出精简在两种绘制顺序均节省约 2.2 ms，合成场景像素一致。[对照结果](performance/2026-11-22-dh-opaque-gpu-study.md)
+
 ## 排查（IterationRP 与原生 DH 路径） - 2026-11-21
 
 - 比较两套已安装的 DH 档位、IterationRP 实际 FSR2 设置及原生 OPAQUE 成本，离线验证可将每顶点光照图采样后移到片元阶段。[研究记录](performance/2026-11-21-iterationrp-dh-comparison.md)
