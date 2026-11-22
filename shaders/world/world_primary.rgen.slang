@@ -57,14 +57,8 @@ public PathSegment tracePrimary(PathSegment seg,
         PathSegment terminal = makePathSegment(ro, rd, throughput, medium,
                                                rayConeWidth, rayConeSpread, seed, bounce,
                                                showCelestial);
-#ifdef CAUSTICA_VOLUME_CLOUDS
-        // Pass A consumes hit/material guides, never this first sky radiance.
-        // Avoid marching clouds/atmosphere here only to discard and retrace in B.
+        // The first miss supplies fixed sky guides. Pass B evaluates its radiance.
         traceCameraGuide(ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
-#else
-        traceCameraRadiance(ro, 0.0, rd, 10000.0,
-                      showCelestial, rayConeWidth, rayConeSpread);
-#endif
         if (bounce == 0) capturePrimaryLodSource(payload.flags);
         bool firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
         terminal.firstPerson = firstPerson;

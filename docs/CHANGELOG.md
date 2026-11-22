@@ -1,5 +1,9 @@
 # 更新日志
 
+## 26.3 性能 - 2026-11-22
+
+- 第一遍相机射线统一使用 guide miss，天空辐射由第二遍着色。同进程配对验证了近景和普通 DH 的平视收益，并复测俯视及远景光追。[实测记录](performance/2026-11-22-orion-native-architecture.md)
+
 ## 0.5+mc26.3 - 2026-11-22
 
 - 迁移到 Minecraft 26.3、Fabric Loader 0.19.5、Fabric API 0.161.0+26.3 与 Gradle 9.6.0。适配 RenderPearl Vulkan 设备、命令提交、世界和手部渲染、界面合成及 SDL 输入。

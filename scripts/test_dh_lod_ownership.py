@@ -81,7 +81,7 @@ if classifier_marker in guide_source:
     primary=(source/'shaders/world/world_primary.rgen.slang').read_text(encoding='utf-8')
     trace=body(primary,'public PathSegment tracePrimary(')
     capture=trace.index('capturePrimaryLodSource(payload.flags)')
-    assert max(trace.index('traceCameraGuide('),trace.index('traceCameraRadiance(')) < capture < trace.index('bool firstPerson ='), 'First-hit origin must be captured before other probes'
+    assert trace.index('traceCameraGuide(') < capture < trace.index('bool firstPerson ='), 'First-hit origin must be captured before other probes'
 declarations = []
 for name, fallback in [('PAYLOAD_LOD', 1 << 27), ('PAYLOAD_FIRST_PERSON', 1 << 25),
                        ('PAYLOAD_MATERIAL_MASK', 3), ('MATERIAL_OPAQUE', 0), ('MATERIAL_WATER', 1)]:

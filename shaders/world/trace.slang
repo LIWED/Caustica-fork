@@ -63,8 +63,7 @@ public Payload makeRadiancePayload(uint flags, uint rayCone) {
     return p;
 }
 
-// Ordinary radiance trace for latency-sensitive, coherent work such as Pass A. It invokes hit/miss
-// shaders directly and therefore requires no invocation-reorder capability.
+// Ordinary radiance trace for paths that shade without invocation reordering.
 public void traceRadiance(uint cullMask, float3 ro, float tmin, float3 rd, float tmax,
                     bool showCelestial, float rayConeWidth, float rayConeSpread, bool includeDistant = true) {
 #ifdef CAUSTICA_VOLUME_CLOUDS

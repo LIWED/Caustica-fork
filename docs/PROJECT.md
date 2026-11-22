@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-11-22 完成 26.3 与 Orion 后端对照，第一遍射线改用轻量的天空 miss 记录。同进程平视配对节省 0.55 至 0.64 ms 的主光线 GPU 时间，渲染帧率增加约 5 FPS。冻结俯视的 P50 改善约 0.22 ms，P95 波动。普通 DH 与远景光追已实机复验。[架构与实测](performance/2026-11-22-orion-native-architecture.md)
+
 - 2026-11-22 `codex/mc26.3` 从 `449b742` 移植。独立实例使用 Windows x64 运行 JAR，在 RTX 4060 上验证普通 DH、远景 MRT 与两类远景代理、DLSS 光线重建、实生成补帧、Reflex 和 HDR10。窗口 854×480 到 1100×650 往返后恢复出画。构建依赖 Java 25、Gradle 9.6.0、Vulkan SDK 和 DLSS SDK，`CAUSTICA_DH_JAR` 指向 DH 3.3.2 的 26.3 JAR。26.2 测试实例继续使用其原包。
 - 26.3 运行包为 `build/libs/caustica-0.5+mc26.3.jar`。299 项 JUnit 通过，包内 34 份 SPIR-V 和 3 份 Windows x64 NGX 库已核验。最终包默认 SDR 独立实机通过普通 DH、远景光追、补帧和窗口往返，正常退出。
 
