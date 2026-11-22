@@ -1,0 +1,150 @@
+{
+  "evidence": {
+    "test_jar_sha256": "70af1507795acef64ccc1abff37dee06a6dc8a6926dace5d57066e2f803336ed",
+    "presentmon_version": "2.6.0",
+    "capture": "display-20261122-170008.csv",
+    "jfr_capture": "session-20261122-170008-game.jfr",
+    "foreground_start": "2026-11-22T17:00:35.5005076+08:00",
+    "foreground_end": "2026-11-22T17:00:55.5778850+08:00",
+    "foreground_checks": 160,
+    "foreground_checks_passed": 160,
+    "display_events": 1444,
+    "dropped_events": 0,
+    "displayed_hz": 84.5442,
+    "native_real_start_after_generated_return_median_ms": 0.0083,
+    "output": "2560x1411",
+    "internal": "1280x706",
+    "lights": 14721,
+    "distant_horizons": true,
+    "distant_ray_tracing": false
+  },
+  "trace": {
+    "matched_pairs": 711,
+    "skipped": {
+      "ambiguous desktop window": 10
+    },
+    "real_present_ids_observed": 711,
+    "counts_in_window": {
+      "PRESENT_GENERATED": 722,
+      "PRESENT_REAL": 722,
+      "REFLEX_SLEEP": 722,
+      "ACQUIRE_REAL": 722,
+      "RECORD_GENERATED": 722,
+      "ACQUIRE_GENERATED": 722,
+      "SUBMIT": 722,
+      "FRAME": 722
+    },
+    "metrics": {
+      "application_acquire_generated": {
+        "count": 722,
+        "median_ms": 0.0049,
+        "p95_ms": 0.0069
+      },
+      "application_acquire_real": {
+        "count": 722,
+        "median_ms": 0.0081,
+        "p95_ms": 0.0108
+      },
+      "application_frame": {
+        "count": 721,
+        "median_ms": 13.2681,
+        "p95_ms": 20.8361
+      },
+      "application_record_generated": {
+        "count": 722,
+        "median_ms": 0.2237,
+        "p95_ms": 0.2878
+      },
+      "application_reflex_sleep": {
+        "count": 722,
+        "median_ms": 9.0797,
+        "p95_ms": 18.7703
+      },
+      "application_submit": {
+        "count": 721,
+        "median_ms": 10.3998,
+        "p95_ms": 18.0093
+      },
+      "desktop_generated_to_real": {
+        "count": 711,
+        "median_ms": 16.4833,
+        "p95_ms": 17.1274
+      },
+      "desktop_real_to_next_generated": {
+        "count": 705,
+        "median_ms": 7.3403,
+        "p95_ms": 9.1298
+      },
+      "desktop_to_display_generated": {
+        "count": 711,
+        "median_ms": 16.1866,
+        "p95_ms": 16.83
+      },
+      "desktop_to_display_real": {
+        "count": 711,
+        "median_ms": 7.1654,
+        "p95_ms": 8.9311
+      },
+      "display_generated_to_real": {
+        "count": 711,
+        "median_ms": 7.4372,
+        "p95_ms": 9.1639
+      },
+      "display_real_to_next_generated": {
+        "count": 705,
+        "median_ms": 16.3578,
+        "p95_ms": 16.984
+      },
+      "native_generated_to_real": {
+        "count": 711,
+        "median_ms": 0.1255,
+        "p95_ms": 0.4186
+      },
+      "native_present_api_generated": {
+        "count": 711,
+        "median_ms": 0.1161,
+        "p95_ms": 0.4045
+      },
+      "native_present_api_real": {
+        "count": 711,
+        "median_ms": 0.0458,
+        "p95_ms": 0.203
+      },
+      "native_real_to_next_generated": {
+        "count": 705,
+        "median_ms": 23.3199,
+        "p95_ms": 24.0504
+      },
+      "native_to_desktop_generated": {
+        "count": 711,
+        "median_ms": 2.3019,
+        "p95_ms": 3.0435
+      },
+      "native_to_desktop_real": {
+        "count": 711,
+        "median_ms": 18.5155,
+        "p95_ms": 19.4797
+      }
+    },
+    "qpc_frequency": 10000000,
+    "foreground_seconds_analyzed": 17.0771
+  },
+  "crosscheck": {
+    "paired_wait_frames": 721,
+    "sum_submit_and_reflex_ms": {
+      "p50": 19.6601,
+      "p95": 21.1376
+    },
+    "reflex_ms": {
+      "p50": 9.0904,
+      "p95": 18.7704
+    },
+    "submit_ms": {
+      "p50": 10.3998,
+      "p95": 18.0093
+    },
+    "number_of_generated_duplicates": 0,
+    "csv_sha256": "d395bc8f7dd23b9c8351079cf870859cc6af2ee32a8b463183761c5ef11abcea",
+    "jfr_sha256": "1dcf8f8b5a66ae22540361d6db377c1a4c5f37aacb2f712a8e18fc5bf7b5ee2d"
+  }
+}
