@@ -1,10 +1,10 @@
 package dev.comfyfluffy.caustica.rt;
 
-import com.mojang.blaze3d.vulkan.VulkanGpuTexture;
-import com.mojang.blaze3d.GpuFormat;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuTexture;
+import com.mojang.renderpearl.api.GpuFormat;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import com.mojang.blaze3d.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTexture;
 import dev.comfyfluffy.caustica.compat.dh.FarTerrainSource;
 import dev.comfyfluffy.caustica.rt.accel.*;
 import dev.comfyfluffy.caustica.rt.gen.WorldPushData;

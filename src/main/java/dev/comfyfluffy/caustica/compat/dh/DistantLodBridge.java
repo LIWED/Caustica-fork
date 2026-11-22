@@ -14,7 +14,7 @@ public final class DistantLodBridge {
             if(enabled && !checked) {
                 checked=true;
                 var mod=FabricLoader.getInstance().getModContainer("distanthorizons");
-                if(mod.isEmpty() || !"3.3.0".equals(mod.get().getMetadata().getVersion().getFriendlyString()))return;
+                if(mod.isEmpty() || !DistantHorizonsCompat.SUPPORTED_VERSION.equals(mod.get().getMetadata().getVersion().getFriendlyString()))return;
                 source=(LodMeshSource)Class.forName("dev.comfyfluffy.caustica.compat.dh.DhLodMeshes").getConstructor().newInstance();
             }
             if(source!=null)source.setEnabled(enabled);

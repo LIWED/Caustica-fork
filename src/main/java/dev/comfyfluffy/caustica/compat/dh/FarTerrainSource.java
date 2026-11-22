@@ -1,7 +1,7 @@
 package dev.comfyfluffy.caustica.compat.dh;
 
-import com.mojang.blaze3d.textures.GpuTexture;
-import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import org.joml.Matrix4f;
 
 /** Renderer-independent boundary for an optional, camera-aligned distant terrain pass. */

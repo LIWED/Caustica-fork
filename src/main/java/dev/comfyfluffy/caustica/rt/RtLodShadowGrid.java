@@ -1,7 +1,7 @@
 package dev.comfyfluffy.caustica.rt;
 
 import dev.comfyfluffy.caustica.compat.dh.LodMeshSource.ShadowLeaf;
-import com.mojang.blaze3d.vulkan.VulkanCommandEncoder;
+import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;

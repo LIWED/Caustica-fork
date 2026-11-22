@@ -6,7 +6,6 @@
   "client": [
     "DhPostProcessGuardMixin",
     "DhCaptureViewportMixin",
-    "Dh330LegacyChunkMixin",
     "DhLodMeshCaptureMixin",
     "DhLodBuildScopeMixin",
     "DhLodShadeCaptureMixin",
@@ -19,5 +18,5 @@
   "injectors": {
     "defaultRequire": 0
   },
-  "plugin": "dev.comfyfluffy.caustica.compat.dh.Dh330LegacyChunkPlugin"
+  "plugin": "dev.comfyfluffy.caustica.compat.dh.DhMixinPlugin"
 }

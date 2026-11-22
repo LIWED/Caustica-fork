@@ -1,25 +1,51 @@
 package dev.comfyfluffy.caustica.compat.dh;
 
-import com.mojang.blaze3d.shaders.ShaderType;
-import com.mojang.blaze3d.vulkan.glsl.GlslCompiler;
-import com.mojang.blaze3d.vulkan.glsl.IntermediaryShaderModule;
-import com.mojang.blaze3d.vulkan.VulkanBindGroupLayout.Entry;
-import com.mojang.blaze3d.vulkan.VulkanBindGroupLayout.VulkanBindGroupEntryType;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.device.DeviceInfo;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.device.HintsAndWorkarounds;
+import com.mojang.renderpearl.api.pipeline.ShaderType;
+import com.mojang.renderpearl.api.pipeline.ShaderSource;
+import com.mojang.renderpearl.frontend.shaders.GlslCompiler;
+import net.minecraft.client.renderer.ShaderDefines;
+import net.minecraft.resources.Identifier;
+import java.lang.reflect.Proxy;
 import java.nio.*;
 import java.util.*;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Minecraft's real compiler rewrites locations; source declarations alone do not prove the MRT ABI. */
+/** Compile the ports with RenderPearl and verify the MRT attachment locations and stage inputs. */
 class DhSurfaceMrtCompilerTest {
+    private java.lang.reflect.Field deviceField;
+    private Object previousDevice;
+
+    @BeforeEach
+    void setCompilerDeviceHints() throws ReflectiveOperationException {
+        deviceField = RenderSystem.class.getDeclaredField("DEVICE");
+        deviceField.setAccessible(true);
+        previousDevice = deviceField.get(null);
+        var info = new DeviceInfo("Shader test", "", "", true, "Vulkan", 1.0f, null, null, Set.of(),
+                new HintsAndWorkarounds(false, false, false, false), null);
+        // RenderPearl reads the current device workarounds before compiling GLSL.
+        deviceField.set(null, Proxy.newProxyInstance(GpuDevice.class.getClassLoader(), new Class<?>[]{GpuDevice.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("getDeviceInfo")) return info;
+                    throw new UnsupportedOperationException(method.getName());
+                }));
+    }
+
+    @AfterEach
+    void restoreCompilerDevice() throws IllegalAccessException {
+        if (deviceField != null) deviceField.set(null, previousDevice);
+    }
+
     private static byte[] resource(String name)throws Exception {
         try(var in=DhSurfaceMrtCompilerTest.class.getResourceAsStream("/fixtures/dh-native/"+name)) {
             assertNotNull(in);return in.readAllBytes();
         }
-    }
-    private static String name(Object record)throws Exception {
-        var method=record.getClass().getMethod("name");method.setAccessible(true);
-        return (String)method.invoke(record);
     }
     private static Map<String,Integer> locations(ByteBuffer source,int storage) {
         var words=source.duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
@@ -53,22 +79,27 @@ class DhSurfaceMrtCompilerTest {
     }
 
     private static void verify(DhSurfaceShaders.Sources adapted, int inputCount, Map<String, Integer> attachments) throws Exception {
-        try(var compiler=new GlslCompiler();var vertex=compiler.createIntermediary("dh-mrt-vs",adapted.vertex(),ShaderType.VERTEX);
-            var fragment=compiler.createIntermediary("dh-mrt-fs",adapted.fragment(),ShaderType.FRAGMENT)) {
-            // GlslCompiler.compile builds this name list and rebinds the fragment before GPU module creation.
-            List<String> names=new ArrayList<>();for(Object output:vertex.outputs())names.add(name(output));
-            List<Entry> bindings=new ArrayList<>();Set<String> added=new HashSet<>();
-            for(IntermediaryShaderModule module:List.of(vertex,fragment)) {
-                for(Object uniform:module.uniformBuffers()){String n=name(uniform);if(added.add(n))bindings.add(new Entry(VulkanBindGroupEntryType.UNIFORM_BUFFER,n,null));}
-                for(Object sampler:module.samplers()){String n=name(sampler);if(added.add(n))bindings.add(new Entry(VulkanBindGroupEntryType.SAMPLED_IMAGE,n,null));}
+        ShaderSource source = new ShaderSource() {
+            @Override public String getShader(Identifier id, ShaderType type) {
+                return type == ShaderType.VERTEX ? adapted.vertex() : adapted.fragment();
             }
-            fragment.rebind(names,bindings);
-            var outputs=locations(vertex.spirv(),3);var inputs=locations(fragment.spirv(),1);
-            assertEquals(inputCount,inputs.size());
-            assertEquals(inputCount,outputs.size());
-            for(var input:inputs.entrySet())assertEquals(outputs.get(input.getKey()),input.getValue(),"Stage interface: "+input.getKey());
-            assertEquals(attachments, locations(fragment.spirv(),3));
-            assertTrue(added.contains("uLightMap") && added.contains("uBlockAtlas"));
+            @Override public CachedIncludeSource getInclude(Identifier id) { return null; }
+            @Override public void close() {}
+        };
+        try (var compiler = new GlslCompiler(true, true);
+             var vertex = compiler.compileToSpv("dh-mrt-vs", adapted.vertex(), ShaderType.VERTEX, ShaderDefines.EMPTY, source);
+             var fragment = compiler.compileToSpv("dh-mrt-fs", adapted.fragment(), ShaderType.FRAGMENT, ShaderDefines.EMPTY, source)) {
+            var outputs = locations(vertex.spv(), 3);
+            var inputs = locations(fragment.spv(), 1);
+            assertEquals(inputCount, inputs.size());
+            assertEquals(inputCount, outputs.size());
+            // RenderPearl's PipelineBuilder links the two varying interfaces by name.
+            assertEquals(outputs.keySet(), inputs.keySet(), "Stage interface");
+            assertEquals(attachments, locations(fragment.spv(), 3));
+            Set<String> uniforms = new HashSet<>();
+            vertex.reflect().descriptors().forEach(descriptor -> uniforms.add(descriptor.name()));
+            fragment.reflect().descriptors().forEach(descriptor -> uniforms.add(descriptor.name()));
+            assertTrue(uniforms.contains("uLightMap") && uniforms.contains("uBlockAtlas"));
         }
     }
 }

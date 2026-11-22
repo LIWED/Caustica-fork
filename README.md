@@ -6,7 +6,7 @@
 
 # Caustica 0.5
 
-Caustica is a ray tracing mod for Minecraft 26.2. This fork keeps the original mod's ray tracing, DLSS Ray Reconstruction, Frame Generation, and HDR features, and adds water, weather, material, and camera effects with more options for everyday play and architectural photography.
+Caustica is a ray tracing mod for Minecraft 26.3. This fork keeps the original mod's ray tracing, DLSS Ray Reconstruction, Frame Generation, and HDR features, and adds water, weather, material, and camera effects with more options for everyday play and architectural photography.
 
 ## Features added or improved in this fork
 
@@ -45,13 +45,13 @@ These in-game screenshots were taken with this fork. Appearance also depends on 
 
 ## Download and installation
 
-The mod JAR and source archive for this fork are available from [GitHub Releases](https://github.com/LIWED/Caustica-fork/releases).
-
-1. Use **Minecraft 26.2** and **Java 25 or newer**.
-2. Install **Fabric Loader 0.19.3 or newer** and the matching **Fabric API**.
-3. Put `caustica-0.5.jar` in your game's `mods` folder and remove or disable older Caustica JARs.
+1. Use **Minecraft 26.3** and **Java 25 or newer**.
+2. Install **Fabric Loader 0.19.5 or newer** and **Fabric API 0.161.0+26.3**.
+3. Put `caustica-0.5+mc26.3.jar` in your 26.3 instance's `mods` folder and disable older Caustica JARs in that instance.
 4. Launch the game with the **Vulkan graphics backend**.
 5. Open Video Settings to adjust ray tracing, water, weather, and camera options.
+
+For distant terrain, install the optional **Distant Horizons 3.3.2 for Minecraft 26.3**.
 
 The source archive is for inspecting and modifying the project; it cannot be installed as a mod. Material depth effects require a LabPBR resource pack that includes height information.
 
@@ -89,7 +89,7 @@ NVIDIA DLSS/NGX components bundled with releases are governed by NVIDIA's own li
 
 # Caustica 0.5
 
-Caustica 是用于 Minecraft 26.2 的光线追踪渲染 Mod。本分支保留原 Mod 的光线追踪、DLSS 光线重建、帧生成和 HDR 功能，在此基础上增加水体、天气、材质和镜头效果，让日常游玩与建筑摄影有更多可调选项。
+Caustica 是用于 Minecraft 26.3 的光线追踪渲染 Mod。本分支保留原 Mod 的光线追踪、DLSS 光线重建、帧生成和 HDR 功能，在此基础上增加水体、天气、材质和镜头效果，让日常游玩与建筑摄影有更多可调选项。
 
 ## 在原 Mod 基础上添加与改进的功能
 
@@ -128,13 +128,13 @@ Caustica 是用于 Minecraft 26.2 的光线追踪渲染 Mod。本分支保留原
 
 ## 下载与安装
 
-本分支的 Mod JAR 与源码压缩包通过 [GitHub Releases](https://github.com/LIWED/Caustica-fork/releases) 提供。
-
-1. 使用 **Minecraft 26.2** 和 **Java 25 或更新版本**。
-2. 安装 **Fabric Loader 0.19.3 或更新版本**及对应的 **Fabric API**。
-3. 将 `caustica-0.5.jar` 放入游戏实例的 `mods` 文件夹，移除或禁用旧版 Caustica JAR。
+1. 使用 **Minecraft 26.3** 和 **Java 25 或更新版本**。
+2. 安装 **Fabric Loader 0.19.5 或更新版本**及 **Fabric API 0.161.0+26.3**。
+3. 将 `caustica-0.5+mc26.3.jar` 放入 26.3 实例的 `mods` 文件夹，禁用该实例中的旧版 Caustica JAR。
 4. 使用 **Vulkan 图形后端**启动游戏。
 5. 在视频设置中调整光线追踪、水体、天气和镜头选项。
+
+使用远景功能时，另装 **Distant Horizons 3.3.2 的 Minecraft 26.3 版**。
 
 源码压缩包用于查看和修改项目，不能作为 Mod 安装。想使用材质凹凸效果，需要搭配包含高度信息的 LabPBR 资源包。
 

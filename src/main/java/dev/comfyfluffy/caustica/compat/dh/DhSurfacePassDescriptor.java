@@ -1,7 +1,7 @@
 package dev.comfyfluffy.caustica.compat.dh;
-import com.mojang.blaze3d.systems.RenderPassDescriptor;
-import com.mojang.blaze3d.systems.RenderPass;
-import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import org.joml.Vector4fc;
 import java.util.*;
 import java.util.function.Supplier;
@@ -9,9 +9,11 @@ import java.util.function.Supplier;
 final class DhSurfacePassDescriptor {
     static RenderPassDescriptor create(Supplier<String> name,GpuTextureView color,Optional<Vector4fc> clear,
             GpuTextureView depth,OptionalDouble clearDepth,GpuTextureView albedo,GpuTextureView metadata,Optional<Vector4fc> surfaceClear){
-        return RenderPassDescriptor.create(name).withColorAttachment(color,clear)
-                .withColorAttachment(albedo,surfaceClear).withColorAttachment(metadata,surfaceClear)
-                .withDepthAttachment(depth,clearDepth)
-                .withRenderArea(new RenderPass.RenderArea(0,0,color.getWidth(0),color.getHeight(0)));
+        return new RenderPassDescriptor(name, List.of(
+                new RenderPassDescriptor.Attachment<>(color, clear),
+                new RenderPassDescriptor.Attachment<>(albedo, surfaceClear),
+                new RenderPassDescriptor.Attachment<>(metadata, surfaceClear)),
+                new RenderPassDescriptor.Attachment<>(depth, clearDepth),
+                new RenderPass.RenderArea(0, 0, color.getWidth(0), color.getHeight(0)));
     }
 }

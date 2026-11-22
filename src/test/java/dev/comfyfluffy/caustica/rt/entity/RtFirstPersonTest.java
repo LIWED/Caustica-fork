@@ -71,7 +71,7 @@ final class RtFirstPersonTest {
 
     @Test
     void bakedItemCarriesStateEmissionWithoutChangingItsTextureMaterialOrGeometry() {
-        var info = new BakedQuad.MaterialInfo(null, ChunkSectionLayer.SOLID, null, -1, true, 0);
+        var info = new BakedQuad.MaterialInfo(null, ChunkSectionLayer.SOLID, null, null, null, -1, null, 0);
         var quad = new BakedQuad(new Vector3f(0, 0, 0), new Vector3f(1, 0, 0),
                 new Vector3f(1, 1, 0), new Vector3f(0, 1, 0),
                 0L, 0L, 0L, 0L, Direction.SOUTH, info);

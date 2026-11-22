@@ -8,7 +8,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** DH 3.3.0 has no public event for these passes, both of which read vanilla frame buffers. */
+/** DH's fade passes read vanilla frame buffers that the hardware RT path omits. */
 @Pseudo
 @Mixin(targets = {
         "com.seibel.distanthorizons.common.render.blaze.postProcessing.BlazeDhFarFadeRenderer",

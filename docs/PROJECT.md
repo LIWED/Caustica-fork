@@ -1,5 +1,8 @@
 # Caustica 项目状态
 
+- 2026-11-22 `codex/mc26.3` 从 `449b742` 移植。独立实例使用 Windows x64 运行 JAR，在 RTX 4060 上验证普通 DH、远景 MRT 与两类远景代理、DLSS 光线重建、实生成补帧、Reflex 和 HDR10。窗口 854×480 到 1100×650 往返后恢复出画。构建依赖 Java 25、Gradle 9.6.0、Vulkan SDK 和 DLSS SDK，`CAUSTICA_DH_JAR` 指向 DH 3.3.2 的 26.3 JAR。26.2 测试实例继续使用其原包。
+- 26.3 运行包为 `build/libs/caustica-0.5+mc26.3.jar`。299 项 JUnit 通过，包内 34 份 SPIR-V 和 3 份 Windows x64 NGX 库已核验。最终包默认 SDR 独立实机通过普通 DH、远景光追、补帧和窗口往返，正常退出。
+
 - 2026-11-22 已启用 70af1 时序诊断包，299 项测试、34 份 Shader 与三份原生库核验通过。实机配对 711 组，应用的两次 Vulkan 呈现调用只隔约 0.13 ms，显示间隔变为 7.44 / 16.36 ms，后续查 Vulkan 交接后的呈现节奏。[诊断记录](compatibility/2026-11-22-fg-present-trace/README.md)
 
 - 2026-11-22 完成同进程补帧开关对照。打开时为 41.9 真实 FPS、83.8 次显示更新每秒，间隔约 7.30 / 16.65 ms 成对交替。关闭后显示约 51.7 次每秒，用户反馈更卡并恢复开启。下一步按真实帧和生成帧追踪呈现时间。[实机对照](compatibility/2026-11-22-fg-display-ab/README.md)

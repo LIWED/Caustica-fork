@@ -1,6 +1,6 @@
 package dev.comfyfluffy.caustica.rt;
 
-import com.mojang.blaze3d.vulkan.VulkanCommandEncoder;
+import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.comfyfluffy.caustica.CausticaMod;

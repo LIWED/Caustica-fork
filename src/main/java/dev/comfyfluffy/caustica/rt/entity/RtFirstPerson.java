@@ -41,7 +41,8 @@ public final class RtFirstPerson {
     boolean capture(Minecraft mc, RtEntityCapture output, RtEntityCollector sink,
                     Matrix4fc worldProjection, Matrix4fc view) {
         if (mc.player == null || mc.gameRenderer == null) return false;
-        CameraRenderState camera = mc.gameRenderer.gameRenderState().levelRenderState.cameraRenderState;
+        var level = mc.gameRenderer.gameRenderState().levelRenderState;
+        CameraRenderState camera = level.cameraRenderState;
         output.reset();
         try {
             float aspect = (float) mc.getWindow().getWidth() / Math.max(mc.getWindow().getHeight(), 1);
@@ -50,8 +51,8 @@ public final class RtFirstPerson {
             sink.begin(output, false);
             submissionFailure = null;
             collector = sink;
-            ((GameRendererInvoker) mc.gameRenderer).caustica$submitFirstPerson(camera,
-                    mc.getDeltaTracker().getGameTimeDeltaPartialTick(false), view);
+            ((GameRendererInvoker) mc.gameRenderer).caustica$submitFirstPerson(camera, level.playerRenderState,
+                    mc.gameRenderer.mainRenderTarget().getDepthTextureView());
             if (submissionFailure != null) throw submissionFailure;
             output.requireCompleteQuads("first-person hand");
             if (output.isEmpty()) return false;

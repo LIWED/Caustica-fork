@@ -4,21 +4,22 @@ import java.util.Optional;
 
 import org.joml.Vector4f;
 
-import com.mojang.blaze3d.GpuFormat;
-import com.mojang.blaze3d.PrimitiveTopology;
-import com.mojang.blaze3d.pipeline.BlendFunction;
-import com.mojang.blaze3d.pipeline.ColorTargetState;
-import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
-import com.mojang.blaze3d.systems.CommandEncoder;
-import com.mojang.blaze3d.systems.RenderPass;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.FilterMode;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.resources.Identifier;
 
 /**
  * HDR Phase 2 (step A) — transparent final-UI overlay. World-space overlay features and the vanilla GUI/HUD
@@ -45,7 +46,7 @@ public final class RtUiOverlay {
 
     /** Fullscreen blit that composites the premultiplied overlay over the destination (premultiplied-over). */
     private static final RenderPipeline COMPOSITE_PIPELINE = RenderPipeline.builder(RenderPipelines.GLOBALS_SNIPPET)
-            .withLocation("pipeline/caustica_ui_overlay_composite")
+            .withLocation(Identifier.fromNamespaceAndPath("caustica", "pipeline/ui_overlay_composite"))
             .withVertexShader("core/screenquad")
             .withFragmentShader("core/blit_screen")
             .withBindGroupLayout(BindGroupLayouts.IN_SAMPLER)
@@ -74,7 +75,12 @@ public final class RtUiOverlay {
      * GUI on the normal path.
      */
     public static boolean enabled() {
-        return !compositeFailed && Minecraft.getInstance().isGameLoadFinished();
+        return !compositeFailed && Minecraft.getInstance().isGameLoadFinished()
+                && RenderSystem.getCompiledPipelineNullable(COMPOSITE_PIPELINE) != null;
+    }
+
+    public static RenderPipeline compositePipeline() {
+        return COMPOSITE_PIPELINE;
     }
 
     /** Whether the overlay holds this frame's UI (for the HDR present path to composite + consume). */
@@ -100,7 +106,7 @@ public final class RtUiOverlay {
         if (overlay == null || overlay.getColorTextureView() == null) {
             return 0L;
         }
-        if (overlay.getColorTextureView() instanceof com.mojang.blaze3d.vulkan.VulkanGpuTextureView v) {
+        if (overlay.getColorTextureView() instanceof com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView v) {
             return v.vkImageView();
         }
         return 0L;
@@ -112,7 +118,7 @@ public final class RtUiOverlay {
         if (overlay == null || overlay.getColorTexture() == null) {
             return 0L;
         }
-        if (overlay.getColorTexture() instanceof com.mojang.blaze3d.vulkan.VulkanGpuTexture t) {
+        if (overlay.getColorTexture() instanceof com.mojang.renderpearl.backend.vulkan.VulkanGpuTexture t) {
             return t.vkImage();
         }
         return 0L;
@@ -149,7 +155,7 @@ public final class RtUiOverlay {
         TextureTarget target = ensureSized(main);
         if (!overlayClearedThisFrame) {
             CommandEncoder enc = RenderSystem.getDevice().createCommandEncoder();
-            if (target.useDepth && target.getDepthTexture() != null) {
+            if (target.getDepthTexture() != null) {
                 enc.clearColorAndDepthTextures(target.getColorTexture(), TRANSPARENT, target.getDepthTexture(), 0.0);
             } else {
                 enc.clearColorTexture(target.getColorTexture(), TRANSPARENT);
@@ -158,24 +164,6 @@ public final class RtUiOverlay {
         }
         usedThisFrame = true;
         return target;
-    }
-
-    /**
-     * HDR mode: redirect a world-space overlay render (the held-item/hand, then the fire/underwater/
-     * view-blocking screen effects) into the overlay so it composites over the HDR world at paper white,
-     * via the render-system output overrides honoured by {@code PreparedRenderType}. Both share the overlay's
-     * color+depth (cleared once per frame), matching vanilla where hand and screen effects share the main
-     * target's depth without a clear between them. Must be paired with {@link #endOutputRedirect()}.
-     */
-    public static void beginOutputRedirect(RenderTarget main) {
-        TextureTarget target = prepare(main);
-        RenderSystem.outputColorTextureOverride = target.getColorTextureView();
-        RenderSystem.outputDepthTextureOverride = target.getDepthTextureView();
-    }
-
-    public static void endOutputRedirect() {
-        RenderSystem.outputColorTextureOverride = null;
-        RenderSystem.outputDepthTextureOverride = null;
     }
 
     /**
@@ -200,9 +188,9 @@ public final class RtUiOverlay {
         }
         CommandEncoder enc = RenderSystem.getDevice().createCommandEncoder();
         try (RenderPass pass = enc.createRenderPass(() -> "UI overlay composite", main.getColorTextureView(), Optional.empty())) {
-            pass.setPipeline(COMPOSITE_PIPELINE);
+            pass.setPipeline(RenderSystem.getCompiledPipeline(COMPOSITE_PIPELINE));
             RenderSystem.bindDefaultUniforms(pass);
-            pass.bindTexture("InSampler", overlay.getColorTextureView(),
+            pass.setUniform("InSampler", overlay.getColorTextureView(),
                     RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
             pass.draw(3, 1, 0, 0);
         } catch (Throwable t) {
@@ -214,7 +202,8 @@ public final class RtUiOverlay {
 
     private static TextureTarget ensureSized(RenderTarget main) {
         if (overlay == null) {
-            overlay = new TextureTarget("caustica UI overlay", main.width, main.height, true, GpuFormat.RGBA8_UNORM);
+            overlay = new TextureTarget("caustica UI overlay", main.width, main.height,
+                    GpuFormat.RGBA8_UNORM, GpuFormat.D32_FLOAT);
             overlayClearedThisFrame = false;
         } else if (overlay.width != main.width || overlay.height != main.height) {
             overlay.resize(main.width, main.height);
@@ -226,8 +215,6 @@ public final class RtUiOverlay {
     }
 
     public static void destroy() {
-        RenderSystem.outputColorTextureOverride = null;
-        RenderSystem.outputDepthTextureOverride = null;
         usedThisFrame = false;
         overlayClearedThisFrame = false;
         if (overlay != null) {

@@ -1,5 +1,10 @@
 # 更新日志
 
+## 0.5+mc26.3 - 2026-11-22
+
+- 迁移到 Minecraft 26.3、Fabric Loader 0.19.5、Fabric API 0.161.0+26.3 与 Gradle 9.6.0。适配 RenderPearl Vulkan 设备、命令提交、世界和手部渲染、界面合成及 SDL 输入。
+- 保留 DLSS 光线重建、补帧、Reflex 和 HDR。远景适配 Distant Horizons 3.3.2（26.3，API 7.2），迁移原生地形捕获、MRT 与远景几何桥接。
+
 ## 排查（补帧呈现时序诊断） - 2026-11-22
 
 - 增加默认关闭的 JFR 呈现事件，按应用帧关联真实帧与生成帧的 Vulkan 调用。为同一次 PresentMon 采样保留进程级纳秒时间戳。[诊断记录](compatibility/2026-11-22-fg-present-trace/README.md)

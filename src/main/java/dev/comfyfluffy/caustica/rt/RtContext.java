@@ -1,8 +1,8 @@
 package dev.comfyfluffy.caustica.rt;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vulkan.VulkanDevice;
-import com.mojang.blaze3d.vulkan.VulkanQueue;
+import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
+import com.mojang.renderpearl.backend.vulkan.VulkanQueue;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.mixin.GpuDeviceAccessor;
 import org.lwjgl.PointerBuffer;
@@ -278,19 +278,16 @@ public final class RtContext {
                 bci.sharingMode(VK10.VK_SHARING_MODE_CONCURRENT)
                         .pQueueFamilyIndices(stack.ints(graphicsQueue.queueFamilyIndex(), computeQueue.queueFamilyIndex()));
             }
-            VmaAllocationCreateInfo aci = VmaAllocationCreateInfo.calloc(stack).usage(hostVisible
-                    ? Vma.VMA_MEMORY_USAGE_AUTO
-                    : Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE);
+            VmaAllocationCreateInfo aci = VmaAllocationCreateInfo.calloc(stack)
+                    .usage(hostVisible ? Vma.VMA_MEMORY_USAGE_AUTO : Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE)
+                    .minAlignment(addressAlignment);
             if (hostVisible) {
                 aci.flags(hostAccessFlags | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
             }
             LongBuffer pBuf = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
             VmaAllocationInfo info = VmaAllocationInfo.calloc(stack);
-            int createResult = addressAlignment == 0L
-                    ? Vma.vmaCreateBuffer(vma, bci, aci, pBuf, pAlloc, info)
-                    : Vma.vmaCreateBufferWithAlignment(vma, bci, aci, addressAlignment, pBuf, pAlloc, info);
-            check(createResult, addressAlignment == 0L ? "vmaCreateBuffer" : "vmaCreateBufferWithAlignment");
+            check(Vma.vmaCreateBuffer(vma, bci, aci, pBuf, pAlloc, info), "vmaCreateBuffer");
             handle = pBuf.get(0);
             allocation = pAlloc.get(0);
             RtMemoryTypeProbe.observe(this, allocation, info, size, bci.usage(), hostVisible, hostAccessFlags, aci.usage(), label);

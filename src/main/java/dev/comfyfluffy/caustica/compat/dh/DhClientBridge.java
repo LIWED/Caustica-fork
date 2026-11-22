@@ -1,7 +1,7 @@
 package dev.comfyfluffy.caustica.compat.dh;
 
-import com.mojang.blaze3d.textures.GpuTexture;
-import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.blaze3d.systems.RenderSystem;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import com.seibel.distanthorizons.api.DhApi;
@@ -35,8 +35,8 @@ public final class DhClientBridge implements FarTerrainSource {
     private long sequence;
 
     public DhClientBridge() {
-        if (DhApi.getApiMajorVersion() != 7 || DhApi.getApiMinorVersion() != 1) {
-            throw new IllegalStateException("Expected Distant Horizons API 7.1");
+        if (DhApi.getApiMajorVersion() != 7 || DhApi.getApiMinorVersion() != 2) {
+            throw new IllegalStateException("Expected Distant Horizons API 7.2");
         }
         requireRegistration(DhApiEventRegister.on(DhApiBeforeApplyShaderRenderEvent.class,
                 new DhApiBeforeApplyShaderRenderEvent() {
@@ -94,8 +94,7 @@ public final class DhClientBridge implements FarTerrainSource {
             DhSurfaceCapture.abort();throw failure;
         }
         var surface=DhSurfaceCapture.finish();
-        // The pinned 26.2 Blaze renderer uses reverse-Z / [0, 1]; these getters
-        // were not public until API 7.2, so do not link against the newer API.
+        // The pinned Vulkan renderer uses reverse-Z with depth in [0, 1].
         if (!applySeen || !DistantHorizonsCompat.wasPostProcessGuardSeen()) return null;
 
         var colorResult = proxy.getDhColorTextureBlazeWrapper();
@@ -112,7 +111,7 @@ public final class DhClientBridge implements FarTerrainSource {
                 nearClip, farClip, worldYOffset, color.width, color.height, sequence,surface);
     }
 
-    @Override public void release(){DhSurfaceCapture.release();}
+    @Override public void release(){DhSurfaceCapture.releaseAll();}
 
     private void copyRenderParameters(DhApiRenderParam parameters) {
         // DH reuses the parameter and matrix instances after firing this event.

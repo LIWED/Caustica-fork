@@ -6,7 +6,6 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
-import org.lwjgl.glfw.GLFW;
 
 /** Toggle a narrower world field of view without changing the HUD or the held item. */
 public final class RtZoom {
@@ -20,7 +19,7 @@ public final class RtZoom {
 
     public static void register() {
         toggleKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
-                "key.caustica.zoom", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_C, KeyMapping.Category.MISC));
+                "key.caustica.zoom", InputConstants.Type.KEYBOARD, InputConstants.KEY_C, KeyMapping.Category.MISC));
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (toggleKey.consumeClick()) {
                 if (client.level != null && client.mouseHandler.isMouseGrabbed()

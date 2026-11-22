@@ -2,11 +2,11 @@ package dev.comfyfluffy.caustica.rt;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.GpuTexture;
-import com.mojang.blaze3d.textures.GpuTextureView;
-import com.mojang.blaze3d.vulkan.VulkanCommandEncoder;
-import com.mojang.blaze3d.vulkan.VulkanGpuTexture;
-import com.mojang.blaze3d.vulkan.VulkanGpuTextureView;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuTexture;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.compat.dh.DistantHorizonsCompat;
@@ -1536,11 +1536,11 @@ public final class RtComposite {
         int skyFlashTime = level != null ? ((ClientLevelInvoker) level).caustica$getSkyFlashTime() : 0;
         float lightningFlash = Mth.clamp(skyFlashTime / 2.0f, 0.0f, 1.0f);
         float cloudTime = level != null ? (float) ((level.getGameTime() + partial) / 20.0 % 3600.0) : 0.0f;
-        int packedFog = probe.getValue(EnvironmentAttributes.FOG_COLOR, partial);
-        int packedCloud = probe.getValue(EnvironmentAttributes.CLOUD_COLOR, partial);
+        var fog = probe.getValue(EnvironmentAttributes.FOG_COLOR, partial);
+        var cloud = probe.getValue(EnvironmentAttributes.CLOUD_COLOR, partial);
         float cloudHeight = probe.getValue(EnvironmentAttributes.CLOUD_HEIGHT, partial);
-        Float3 fogColor = linearColor(packedFog);
-        Float3 cloudColor = linearColor(packedCloud);
+        Float3 fogColor = linearColor(fog.x(), fog.y(), fog.z());
+        Float3 cloudColor = linearColor(cloud.x(), cloud.y(), cloud.z());
         // Cap the cloud-colour share hard. weatherColor also drives the air fog's radiance (air_volume),
         // and CLOUD_COLOR goes near-black in a thunderstorm, so a full blend erased the fog exactly when
         // the weather should be thickest. The extra darkening for rain/thunder comes from the
@@ -1615,15 +1615,11 @@ public final class RtComposite {
                 wetness);
     }
 
-    private static Float3 linearColor(int packedRgb) {
-        return new Float3(
-                srgbToLinear((packedRgb >> 16) & 0xFF),
-                srgbToLinear((packedRgb >> 8) & 0xFF),
-                srgbToLinear(packedRgb & 0xFF));
+    private static Float3 linearColor(float r, float g, float b) {
+        return new Float3(srgbToLinear(r), srgbToLinear(g), srgbToLinear(b));
     }
 
-    private static float srgbToLinear(int channel) {
-        float encoded = channel / 255.0f;
+    private static float srgbToLinear(float encoded) {
         return encoded <= 0.04045f
                 ? encoded / 12.92f
                 : (float) Math.pow((encoded + 0.055f) / 1.055f, 2.4f);

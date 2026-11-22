@@ -6,7 +6,7 @@ import net.fabricmc.loader.api.FabricLoader;
 
 /** Keeps every DH class reference behind a verified optional-mod boundary. Render-thread only. */
 public final class DistantHorizonsCompat {
-    private static final String SUPPORTED_VERSION = "3.3.0";
+    static final String SUPPORTED_VERSION = "3.3.2";
     private static final String OPAQUE_SHADER = System.getProperty("caustica.rt.dhOpaqueShader", "original");
     private static FarTerrainSource source;
     private static boolean checked;

@@ -1,18 +1,23 @@
 package dev.comfyfluffy.caustica.compat.dh;
 
-import com.mojang.blaze3d.GpuFormat;
-import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.blaze3d.pipeline.*;
-import com.mojang.blaze3d.shaders.ShaderType;
-import com.mojang.blaze3d.shaders.UniformType;
+import com.mojang.renderpearl.api.pipeline.*;
+import com.mojang.renderpearl.api.pipeline.ShaderType;
+import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.mojang.blaze3d.systems.*;
-import com.mojang.blaze3d.textures.*;
+import com.mojang.renderpearl.api.commands.*;
+import com.mojang.renderpearl.api.device.*;
+import com.mojang.renderpearl.api.textures.*;
 import com.seibel.distanthorizons.core.api.internal.ClientApi;
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.enums.EDhDirection;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtGpuFrameTimings;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.ShaderManager;
 import net.minecraft.resources.Identifier;
 import org.joml.Vector4f;
 import org.joml.Vector4fc;
@@ -23,9 +28,9 @@ import java.util.function.Supplier;
 
 /** Same native draws, extra unlit MRT attachments. No CPU geometry capture or BLAS prerequisite. */
 public final class DhSurfaceCapture {
-    private static final Map<RenderPipeline,RenderPipeline> PIPELINES=new IdentityHashMap<>();
-    private static final Map<RenderPipeline, RenderPipeline> PACKED_COLOR_PIPELINES = new IdentityHashMap<>();
-    private static final Map<RenderPipeline, RenderPipeline> PACKED_MRT_PIPELINES = new IdentityHashMap<>();
+    private static final Map<RenderPipeline, CompiledRenderPipeline> PIPELINES = new IdentityHashMap<>();
+    private static final Map<RenderPipeline, CompiledRenderPipeline> PACKED_COLOR_PIPELINES = new IdentityHashMap<>();
+    private static final Map<RenderPipeline, CompiledRenderPipeline> PACKED_MRT_PIPELINES = new IdentityHashMap<>();
     private static final Identifier NATIVE_VERTEX_SHADER = Identifier.parse("distanthorizons:terrain/blaze/vert");
     private static final Identifier NATIVE_FRAGMENT_SHADER = Identifier.parse("distanthorizons:terrain/blaze/frag");
     private static final int TEXTURE_USAGE=GpuTexture.USAGE_RENDER_ATTACHMENT|GpuTexture.USAGE_TEXTURE_BINDING|GpuTexture.USAGE_COPY_SRC|GpuTexture.USAGE_COPY_DST;
@@ -104,8 +109,8 @@ public final class DhSurfaceCapture {
         resources=new Resources(RenderSystem.getDevice(),w,h,owner,shade,depthFormat);
         if(!reported){reported=true;CausticaMod.LOGGER.info("[DH surface] Native unlit MRT {}x{}; {} MiB owned attachments, no raw/BLAS dependency",w,h,(long)w*h*20/1048576);}
     }
-    public static RenderPipeline pipeline(RenderPipeline original){
-        if (!terrain) return original;
+    public static CompiledRenderPipeline pipeline(RenderPipeline original) {
+        if (!terrain) return RenderSystem.getCompiledPipeline(original);
         boolean mrt = scoped && resources != null;
         if (opaque && !packingRejected && DistantHorizonsCompat.packedOpaqueRequested()) {
             var packed = packedPipeline(original, mrt);
@@ -114,24 +119,21 @@ public final class DhSurfaceCapture {
                 return packed;
             }
         }
-        if (!mrt) return original;
-        RenderPipeline result=PIPELINES.computeIfAbsent(original,DhSurfacePipeline::build);
+        if (!mrt) return RenderSystem.getCompiledPipeline(original);
         if (shaders == null) shaders = DhSurfaceShaders.adapt(nativeShaders());
-        precompile(result, shaders);
-        return result;
+        return PIPELINES.computeIfAbsent(original, pipeline -> compile(DhSurfacePipeline.build(pipeline), shaders));
     }
 
-    private static RenderPipeline packedPipeline(RenderPipeline original, boolean mrt) {
+    private static CompiledRenderPipeline packedPipeline(RenderPipeline original, boolean mrt) {
         try {
-            if (!NATIVE_VERTEX_SHADER.equals(original.getVertexShader()) || !NATIVE_FRAGMENT_SHADER.equals(original.getFragmentShader())
-                    || !original.getShaderDefines().isEmpty() || original.getColorTargetStates().length != 1) {
+            if (!NATIVE_VERTEX_SHADER.equals(original.getShaders().get(ShaderType.VERTEX))
+                    || !NATIVE_FRAGMENT_SHADER.equals(original.getShaders().get(ShaderType.FRAGMENT))
+                    || !original.getShaderDefines().isEmpty() || original.getColorTargetStates().size() != 1) {
                 throw new IllegalArgumentException("Unsupported DH opaque terrain pipeline " + original.getLocation());
             }
             var pipelines = mrt ? PACKED_MRT_PIPELINES : PACKED_COLOR_PIPELINES;
-            RenderPipeline result = pipelines.computeIfAbsent(original, p -> DhSurfacePipeline.buildPacked(p, mrt));
-            if (!precompile(result, packedShaders(mrt))) {
-                throw new IllegalStateException("Packed DH opaque shader failed to compile");
-            }
+            var result = pipelines.computeIfAbsent(original,
+                    pipeline -> compile(DhSurfacePipeline.buildPacked(pipeline, mrt), packedShaders(mrt)));
             if (mrt ? !packedMrtLogged : !packedColorLogged) {
                 CausticaMod.LOGGER.info("[DH opaque shader] Packed {} pipeline ready", mrt ? "MRT" : "color");
                 if (mrt) packedMrtLogged = true;
@@ -155,9 +157,24 @@ public final class DhSurfaceCapture {
         return packedColorShaders;
     }
 
-    private static boolean precompile(RenderPipeline pipeline, DhSurfaceShaders.Sources sources) {
-        return RenderSystem.getDevice().precompilePipeline(pipeline,
-                (id, type) -> type == ShaderType.VERTEX ? sources.vertex() : sources.fragment()).isValid();
+    private static CompiledRenderPipeline compile(RenderPipeline pipeline, DhSurfaceShaders.Sources sources) {
+        var includes = ShaderManager.listAllIncludes(Minecraft.getInstance().getResourceManager());
+        ShaderSource source = new ShaderSource() {
+            @Override
+            public String getShader(Identifier id, ShaderType type) {
+                return type == ShaderType.VERTEX ? sources.vertex() : sources.fragment();
+            }
+
+            @Override
+            public CachedIncludeSource getInclude(Identifier id) {
+                return includes.get(id);
+            }
+
+            @Override
+            public void close() {}
+        };
+        return Objects.requireNonNull(RenderSystem.getDevice().compilePipeline(pipeline, source, Runnable::run)
+                .join().finishCompile(), "DH terrain shader compilation returned no pipeline");
     }
     public static void bindShade(RenderPass pass,Object uniform){
         if(!scoped||!terrain||resources==null)return;
@@ -180,8 +197,30 @@ public final class DhSurfaceCapture {
         return new FarTerrainSource.Surface(resources.views[0],resources.views[1],resources.views[2],resources.views[3],resources.views[4],resources.width,resources.height,sequence,completeMetadata);
     }
     public static void abort(){scoped=false;terrain=false;opaqueSeen=false;failed=true;}
-    public static void release(){
-        abort();if(resources==null)return;RenderSystem.getDevice().createCommandEncoder().submit();var ctx=RtContext.currentOrNull();if(ctx!=null)ctx.waitIdle();
-        resources.close();resources=null;owner=null;
+    public static void release() {
+        release(false);
+    }
+
+    public static void releaseAll() {
+        release(true);
+    }
+
+    private static void release(boolean closePipelines) {
+        abort();
+        boolean compiled = closePipelines
+                && !(PIPELINES.isEmpty() && PACKED_COLOR_PIPELINES.isEmpty() && PACKED_MRT_PIPELINES.isEmpty());
+        if (resources == null && !compiled) return;
+        RenderSystem.getDevice().createCommandEncoder().submit();
+        var ctx = RtContext.currentOrNull();
+        if (ctx != null) ctx.waitIdle();
+        if (resources != null) resources.close();
+        resources = null;
+        owner = null;
+        if (compiled) {
+            for (var cache : List.of(PIPELINES, PACKED_COLOR_PIPELINES, PACKED_MRT_PIPELINES)) {
+                cache.values().forEach(CompiledRenderPipeline::close);
+                cache.clear();
+            }
+        }
     }
 }

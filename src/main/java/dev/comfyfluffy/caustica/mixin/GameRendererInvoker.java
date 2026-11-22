@@ -1,8 +1,9 @@
 package dev.comfyfluffy.caustica.mixin;
 
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
-import org.joml.Matrix4fc;
+import net.minecraft.client.renderer.state.level.PlayerRenderState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Invoker;
 
@@ -10,5 +11,5 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 public interface GameRendererInvoker {
     /** Runs vanilla visibility/pose submission; the capture scope intercepts its draw dispatcher. */
     @Invoker("renderItemInHand")
-    void caustica$submitFirstPerson(CameraRenderState camera, float partialTick, Matrix4fc view);
+    void caustica$submitFirstPerson(CameraRenderState camera, PlayerRenderState player, GpuTextureView depth);
 }

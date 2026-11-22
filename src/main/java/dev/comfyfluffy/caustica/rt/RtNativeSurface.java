@@ -1,5 +1,5 @@
 package dev.comfyfluffy.caustica.rt;
-import com.mojang.blaze3d.vulkan.VulkanGpuTextureView;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
 import dev.comfyfluffy.caustica.compat.dh.FarTerrainSource;
 import dev.comfyfluffy.caustica.rt.accel.*;
 import org.joml.Matrix4f;
@@ -50,7 +50,7 @@ public final class RtNativeSurface {
         long[] views={dummy.view,dummy.view,dummy.view,dummy.view,dummy.view,dummy.view};boolean valid=false;
         var surface=frame==null?null:frame.surface();
         if(surface!=null&&surface.sequence()==frame.sequence()&&surface.width()==frame.width()&&surface.height()==frame.height()) {
-            var input=new com.mojang.blaze3d.textures.GpuTextureView[]{surface.albedo(),surface.metadata(),frame.depthView(),surface.opaqueAlbedo(),surface.opaqueMetadata(),surface.opaqueDepth()};
+            var input=new com.mojang.renderpearl.api.textures.GpuTextureView[]{surface.albedo(),surface.metadata(),frame.depthView(),surface.opaqueAlbedo(),surface.opaqueMetadata(),surface.opaqueDepth()};
             valid=true;for(int i=0;i<6;i++){if(!(input[i] instanceof VulkanGpuTextureView v)||v.isClosed()){valid=false;break;}views[i]=v.vkImageView();}
         }
         if(!valid)java.util.Arrays.fill(views,dummy.view);
