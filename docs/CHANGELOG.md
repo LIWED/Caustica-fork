@@ -1,5 +1,9 @@
 # 更新日志
 
+## 排查（补帧呈现时序诊断） - 2026-11-22
+
+- 增加默认关闭的 JFR 呈现事件，按应用帧关联真实帧与生成帧的 Vulkan 调用。为同一次 PresentMon 采样保留进程级纳秒时间戳。[诊断记录](compatibility/2026-11-22-fg-present-trace/README.md)
+
 ## 实机对照（补帧显示间隔） - 2026-11-22
 
 - 用同进程 QPC 对齐 PresentMon 数据和前台采样，确认开启补帧时的显示频率增益和长短间隔，以及关闭后的主观变化。[实机结果](compatibility/2026-11-22-fg-display-ab/README.md)

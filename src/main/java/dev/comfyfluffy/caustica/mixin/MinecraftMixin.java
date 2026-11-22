@@ -2,10 +2,13 @@ package dev.comfyfluffy.caustica.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vulkan.VulkanDevice;
 
 import dev.comfyfluffy.caustica.rt.RtComposite;
+import dev.comfyfluffy.caustica.rt.RtPresentTrace;
 import dev.comfyfluffy.caustica.rt.RtReflex;
 import dev.comfyfluffy.caustica.rt.RtUiOverlay;
 
@@ -55,10 +58,22 @@ public abstract class MinecraftMixin {
 	@WrapMethod(method = "renderFrame")
 	private void caustica$reflexRenderScope(boolean advanceGameTime, Operation<Void> original) {
 		long scope = RtReflex.INSTANCE.enterRenderScope();
+		RtPresentTrace.Frame trace = RtPresentTrace.beginFrame();
 		try {
 			original.call(advanceGameTime);
 		} finally {
 			RtReflex.INSTANCE.endRenderScope(scope);
+			RtPresentTrace.endFrame(trace);
+		}
+	}
+
+	@WrapOperation(method = "renderFrame",
+			at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/systems/CommandEncoder;submit()V"))
+	private void caustica$traceFrameSubmit(CommandEncoder encoder, Operation<Void> original) {
+		long start = RtPresentTrace.start();
+		original.call(encoder);
+		if (start != 0) {
+			RtPresentTrace.record(RtPresentTrace.Step.SUBMIT, start, System.nanoTime(), 0L, 0L, -1, 0, 0);
 		}
 	}
 

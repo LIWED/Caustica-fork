@@ -1,5 +1,7 @@
 package dev.comfyfluffy.caustica.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.systems.CommandEncoderBackend;
 import com.mojang.blaze3d.systems.GpuSurface;
 import com.mojang.blaze3d.textures.GpuTextureView;
@@ -12,6 +14,7 @@ import dev.comfyfluffy.caustica.rt.RtComposite;
 import dev.comfyfluffy.caustica.rt.RtDeviceBringup;
 import dev.comfyfluffy.caustica.rt.RtFramePresenter;
 import dev.comfyfluffy.caustica.rt.RtHdr;
+import dev.comfyfluffy.caustica.rt.RtPresentTrace;
 import dev.comfyfluffy.caustica.rt.RtReflex;
 import it.unimi.dsi.fastutil.longs.LongList;
 import org.lwjgl.system.MemoryStack;
@@ -36,6 +39,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import java.nio.IntBuffer;
 import java.nio.LongBuffer;
 
 /**
@@ -209,7 +213,7 @@ public abstract class VulkanGpuSurfaceMixin {
 	private int caustica$presentWithReflex(VkQueue queue, VkPresentInfoKHR presentInfo) {
 		boolean reflexActive = RtReflex.enabled() && this.swapchain == RtReflex.INSTANCE.appliedSwapchain();
 		if (!reflexActive) {
-			return KHRSwapchain.vkQueuePresentKHR(queue, presentInfo);
+			return caustica$traceRealPresent(queue, presentInfo, 0L);
 		}
 		VkDevice vkDevice = this.device.vkDevice();
 		// Own counter (not currentSimFrameId()): Minecraft can present outside the normal tick loop (e.g.
@@ -227,12 +231,40 @@ public abstract class VulkanGpuSurfaceMixin {
 						.swapchainCount(1)
 						.pPresentIds(stack.longs(presentId));
 				presentInfo.pNext(vkPresentId.address());
-				result = KHRSwapchain.vkQueuePresentKHR(queue, presentInfo);
+				result = caustica$traceRealPresent(queue, presentInfo, presentId);
 			}
 		} else {
-			result = KHRSwapchain.vkQueuePresentKHR(queue, presentInfo);
+			result = caustica$traceRealPresent(queue, presentInfo, 0L);
 		}
 		RtReflex.INSTANCE.marker(vkDevice, this.swapchain, RtReflex.MARKER_PRESENT_END);
+		return result;
+	}
+
+	@Unique
+	private int caustica$traceRealPresent(VkQueue queue, VkPresentInfoKHR presentInfo, long presentId) {
+		long start = RtPresentTrace.start();
+		int result = KHRSwapchain.vkQueuePresentKHR(queue, presentInfo);
+		if (start != 0) {
+			RtPresentTrace.record(RtPresentTrace.Step.PRESENT_REAL, start, System.nanoTime(), this.swapchain,
+					presentId, this.currentImageIndex, 0, result);
+		}
+		return result;
+	}
+
+	@WrapOperation(method = "acquireNextTexture",
+			at = @At(value = "INVOKE",
+					target = "Lorg/lwjgl/vulkan/KHRSwapchain;vkAcquireNextImageKHR(Lorg/lwjgl/vulkan/VkDevice;JJJJLjava/nio/IntBuffer;)I"))
+	private int caustica$traceRealAcquire(VkDevice vkDevice, long swapchain, long timeout, long semaphore,
+			long fence, IntBuffer image, Operation<Integer> original) {
+		long start = RtPresentTrace.start();
+		int result = original.call(vkDevice, swapchain, timeout, semaphore, fence, image);
+		if (start != 0) {
+			long end = System.nanoTime();
+			int index = result == VK10.VK_SUCCESS || result == KHRSwapchain.VK_SUBOPTIMAL_KHR
+					? image.get(image.position()) : -1;
+			RtPresentTrace.record(RtPresentTrace.Step.ACQUIRE_REAL, start, end, swapchain,
+					0L, index, 0, result);
+		}
 		return result;
 	}
 

@@ -119,7 +119,10 @@ public final class RtFramePresenter {
                 long interpolateStart = System.nanoTime();
                 RtImage interp = RtComposite.INSTANCE.fgInterpolate(enc, backbufferView, srcImage,
                         swapW, swapH, i + 1, generatedCount, hdrBackbuffer);
-                interpolateNsInWindow += System.nanoTime() - interpolateStart;
+                long interpolateEnd = System.nanoTime();
+                interpolateNsInWindow += interpolateEnd - interpolateStart;
+                RtPresentTrace.record(RtPresentTrace.Step.RECORD_GENERATED, interpolateStart, interpolateEnd,
+                        swapchain, 0L, -1, i + 1, interp != null ? 0 : -1);
                 if (RtDlssFg.INSTANCE.setupBlockedByMemory()) return;
                 if (interp != null) {
                     interpOkInWindow++;
@@ -142,11 +145,15 @@ public final class RtFramePresenter {
                     IntBuffer pIndex = stack.callocInt(1);
                     long acquireStart = System.nanoTime();
                     int r = KHRSwapchain.vkAcquireNextImageKHR(device.vkDevice(), swapchain, ACQUIRE_TIMEOUT_NS, acquireSem, 0L, pIndex);
-                    acquireNsInWindow += System.nanoTime() - acquireStart;
-                    if (r != VK10.VK_SUCCESS && r != 1000001003 /* SUBOPTIMAL */) {
+                    long acquireEnd = System.nanoTime();
+                    acquireNsInWindow += acquireEnd - acquireStart;
+                    boolean acquired = r == VK10.VK_SUCCESS || r == KHRSwapchain.VK_SUBOPTIMAL_KHR;
+                    imageIndex = acquired ? pIndex.get(0) : -1;
+                    RtPresentTrace.record(RtPresentTrace.Step.ACQUIRE_GENERATED, acquireStart, acquireEnd,
+                            swapchain, 0L, imageIndex, i + 1, r);
+                    if (!acquired) {
                         return; // out-of-date/timeout: present what we have, let MC recover
                     }
-                    imageIndex = pIndex.get(0);
                 }
                 long dstImage = swapchainImages.getLong(imageIndex);
                 long presentSem = presentSemaphores[imageIndex];
@@ -181,8 +188,11 @@ public final class RtFramePresenter {
                     present.pSwapchains(stack.longs(swapchain));
                     present.pImageIndices(stack.ints(pendingImageIndex[i]));
                     long presentStart = System.nanoTime();
-                    KHRSwapchain.vkQueuePresentKHR(presentQueue, present);
-                    presentNsInWindow += System.nanoTime() - presentStart;
+                    int result = KHRSwapchain.vkQueuePresentKHR(presentQueue, present);
+                    long presentEnd = System.nanoTime();
+                    presentNsInWindow += presentEnd - presentStart;
+                    RtPresentTrace.record(RtPresentTrace.Step.PRESENT_GENERATED, presentStart, presentEnd,
+                            swapchain, 0L, pendingImageIndex[i], i + 1, result);
                     presentedThisFrame++;
                 }
             } catch (Throwable t) {

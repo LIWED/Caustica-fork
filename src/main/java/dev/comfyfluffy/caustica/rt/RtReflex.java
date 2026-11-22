@@ -199,6 +199,8 @@ public final class RtReflex {
             CausticaMod.LOGGER.error("Reflex: sleep failed; Reflex disabled for session", t);
         } finally {
             long finished = System.nanoTime();
+            RtPresentTrace.record(RtPresentTrace.Step.REFLEX_SLEEP, started, finished, swapchain,
+                    0L, -1, 0, waited ? 0 : -1);
             long elapsed = finished - started;
             recordSleep(elapsed);
             if (pacingGuard.observe(started, finished, waited && watchForDhStall && lastMinIntervalUs == 0)) {
