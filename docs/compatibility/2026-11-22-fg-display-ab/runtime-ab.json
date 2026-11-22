@@ -1,0 +1,185 @@
+{
+  "qpc_column": "QPCTime",
+  "capture": "display-20261122-162901.csv",
+  "phases": [
+    {
+      "marker": {
+        "phase": "fg-on",
+        "start": "2026-11-22T16:29:32.3955872+08:00",
+        "end": "2026-11-22T16:29:50.4108133+08:00",
+        "startQpc": 973241652642,
+        "endQpc": 973421806802,
+        "checks": 144,
+        "foregroundChecks": 144,
+        "longestForegroundGapSeconds": 0.0
+      },
+      "display": {
+        "window_seconds": 15.015,
+        "captured_rows": 1258,
+        "displayed_frames": 1258,
+        "dropped_rows": 0,
+        "displayed_hz": 83.7685,
+        "capture_submit_hz": 83.7806,
+        "interval_ms": {
+          "p10": 6.78348,
+          "p50": 13.4413,
+          "p95": 17.0248,
+          "p99": 17.49096
+        },
+        "submit_interval_ms": {
+          "p10": 6.6364,
+          "p50": 13.389,
+          "p95": 17.1623,
+          "p99": 17.58604
+        },
+        "present_delay_ms": {
+          "p10": 0.17147,
+          "p50": 0.20325,
+          "p95": 0.36237,
+          "p99": 0.48997
+        },
+        "pair_short_ms": 7.3016,
+        "pair_long_ms": 16.6531,
+        "alternating_fraction": 0.9984,
+        "modes": {
+          "Hardware Composed: Independent Flip": 1258
+        },
+        "sync_interval": {
+          "0": 1258
+        }
+      },
+      "render": {
+        "rate_windows": 15,
+        "real_fps": 41.9,
+        "submit_fps": 83.7,
+        "counter_fps_windows": 7,
+        "frame_counter_fps": 41.7506,
+        "generated": 630,
+        "genuine_generated": 630,
+        "duplicated_generated": 0,
+        "avg_acquire_ms": 0.0,
+        "avg_interpolate_ms": 0.2,
+        "gpu_stage_median_ms": {
+          "copy": 0.034,
+          "dhComposite": 0.353,
+          "display": 0.074,
+          "exposure": 0.1085,
+          "indirect": 8.27,
+          "primary": 2.7295,
+          "rr": 4.754,
+          "tlas": 0.1635
+        },
+        "settings": [
+          {
+            "render": "1280x706",
+            "display": "2560x1411",
+            "rrQuality": "0",
+            "rrEnabled": "true",
+            "hdr": "false",
+            "lights": "14721",
+            "candidates": "12",
+            "spp": "1",
+            "bounces": "8",
+            "fogMask": "128",
+            "presenterActive": "true",
+            "fgRequested": "true",
+            "samples": 8
+          }
+        ]
+      }
+    },
+    {
+      "marker": {
+        "phase": "fg-off",
+        "start": "2026-11-22T16:30:52.3726545+08:00",
+        "end": "2026-11-22T16:31:10.4198348+08:00",
+        "startQpc": 974041417905,
+        "endQpc": 974221900625,
+        "checks": 144,
+        "foregroundChecks": 144,
+        "longestForegroundGapSeconds": 0.0
+      },
+      "display": {
+        "window_seconds": 15.048,
+        "captured_rows": 779,
+        "displayed_frames": 779,
+        "dropped_rows": 0,
+        "displayed_hz": 51.7494,
+        "capture_submit_hz": 51.7667,
+        "interval_ms": {
+          "p10": 18.071,
+          "p50": 19.3117,
+          "p95": 21.18935,
+          "p99": 22.43592
+        },
+        "submit_interval_ms": {
+          "p10": 18.06398,
+          "p50": 19.3036,
+          "p95": 21.10038,
+          "p99": 22.35706
+        },
+        "present_delay_ms": {
+          "p10": 0.1935,
+          "p50": 0.2204,
+          "p95": 0.34422,
+          "p99": 0.4476
+        },
+        "pair_short_ms": 18.5846,
+        "pair_long_ms": 19.6281,
+        "alternating_fraction": 0.7941,
+        "modes": {
+          "Hardware Composed: Independent Flip": 779
+        },
+        "sync_interval": {
+          "0": 779
+        }
+      },
+      "render": {
+        "rate_windows": 0,
+        "real_fps": null,
+        "submit_fps": null,
+        "counter_fps_windows": 6,
+        "frame_counter_fps": 51.4907,
+        "generated": 0,
+        "genuine_generated": 0,
+        "duplicated_generated": 0,
+        "avg_acquire_ms": null,
+        "avg_interpolate_ms": null,
+        "gpu_stage_median_ms": {
+          "copy": 0.034,
+          "dhComposite": 0.362,
+          "display": 0.074,
+          "exposure": 0.1065,
+          "indirect": 8.943,
+          "primary": 2.3035,
+          "rr": 4.7155,
+          "tlas": 0.1855
+        },
+        "settings": [
+          {
+            "render": "1280x706",
+            "display": "2560x1411",
+            "rrQuality": "0",
+            "rrEnabled": "true",
+            "hdr": "false",
+            "lights": "14721",
+            "candidates": "12",
+            "spp": "1",
+            "bounces": "8",
+            "fogMask": "128",
+            "presenterActive": "false",
+            "fgRequested": "false",
+            "samples": 8
+          }
+        ]
+      }
+    }
+  ],
+  "evidence": {
+    "presentmon": "2.6.0",
+    "capture_sha256": "b8894cc95f968dba23ad31084fe2b2d3d197b5517137139ae156669558b015e4",
+    "test_jar_sha256": "f1ffddb9af2bfe3842689a3ece3f8b29acff4c1ac01130d3fac98ceaa33d95cd",
+    "feedback_fg_off": "more stutter",
+    "fg_reenabled": true
+  }
+}
