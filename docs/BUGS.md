@@ -11,6 +11,7 @@
 
 ## WG-131 高提交帧率时转向仍感觉卡顿
 
+- 2026-11-22 核对 RTX Remix for Minecraft 由 Vulkan 运行时统一呈现。本机 RTX 实例保存了轻量补帧预设。下一轮需对齐 FG 开关下的实际显示间隔、acquire 与 Reflex 帧 ID，确认顿挫来源。[框架对照](performance/2026-11-22-caustica-rtx-remix-framework.md#2-用实际显示间隔定位补帧顿挫)
 - 2026-11-21 a7bd7 晴天同路线默认/8 线程组的 CPU P99 约为 4.64/5.24 ms，实际帧率约为 33.66/27.03。8 线程上限未采用。雨天最慢样本的 CPU 帧包络约 57.92 ms，天气阶段约 51.30 ms，值得细化该阶段计时。[复测记录](performance/2026-11-21-worker-cap-ab/README.md)
 - 2026-11-21 56dd6 激活调度后，用户反馈明显一顿一顿。12:28:37 交换链重建后统计窗口中补帧准备平均 176.7 ms，实际帧率约 3.5。已恢复 a7bd7，用户复测确认明显顿挫减轻。原先的高帧卡顿继续记录。[回退记录](compatibility/2026-11-21-dh-resolution-option/rollback-observation.json)
 - 2026-11-21 2560×1411 性能档的 PresentMon 采样约 16 秒 377 次呈现。188 对相邻显示间隔的短、长中位数分别为 1.47 ms 和 81.83 ms。b0eb7 因仅有本地时间域而回退，56dd6 实机已发出带目标间隔的补帧组。[显示间隔](compatibility/2026-11-21-dh-resolution-option/display-cadence-baseline.json) · [实机调度记录](compatibility/2026-11-21-dh-resolution-option/local-clock-runtime.json)
@@ -30,6 +31,7 @@
 
 ## WG-129 关闭 DH 后性能仍低于适配前
 
+- 2026-11-22 确认纯近景的续射阶段会再次追踪天空和普通不透明面的相机射线。历史探针指向次级命中的发光候选访存。先以保持提议概率的候选预采样复测当前成本。[框架对照](performance/2026-11-22-caustica-rtx-remix-framework.md#1-降低每个真实帧的次级光照工作)
 - 2026-11-22 High 的不透明 Shader 精简在 26 个同几何窗口中未见稳定实机收益。普通 DH 约慢 0.23 ms，MRT 约快 0.11 ms。常规模式采用原始 Shader，保留对照开关和两种捕获接口的回归检查。[实测对照](compatibility/2026-11-22-dh-opaque-packing/README.md)
 - 2026-11-22 同等 High 索引量在 RTX 4060 独立 GPU 测试中，合并重复位置和打包两个平坦传值使不透明阶段由 8.62 降到 6.39 ms，保留贴图且读回一致。缩小渲染区域在两种绘制顺序分别节省 0.20 和 1.11 ms。待实机同镜头回放。[研究记录](performance/2026-11-22-dh-opaque-gpu-study.md)
 - 2026-11-21 用户报告 IterationRP 的 DH 档位差更小。核实其 Medium、High 参数一致，但本机 FSR2 约 2/3 宽高且 DH 参与统一升频。Caustica High 的原生不透明阶段每百万索引成本仍约为 Medium 的 3.08 倍。全尺寸路径的光照采样后移通过离线着色器及插值检查。[对照记录](performance/2026-11-21-iterationrp-dh-comparison.md)
@@ -50,6 +52,7 @@
 
 ## WG-113 调大窗口后持续低功耗与低帧率
 
+- 2026-11-22 当前日志中 PBR 页占 1408 MiB，VMA 使用估算预算。换窗再次复现时需同时核对实际堆预算、NGX 状态和队列等待。[框架对照](performance/2026-11-22-caustica-rtx-remix-framework.md#3-给换窗和大场景保留显存余量)
 - 2026-11-21 普通 DH 的旧包低帧样本记录到 43.3 ms 的 Reflex 等待窗口中位数。f85d8 将现有长等待保护覆盖普通 DH，升档时记录约 49.6 ms 并成功回退。换窗后的持续低功耗仍待独立对照。[记录](compatibility/2026-11-21-dh-native-preset/README.md)
 - 2026-11-21 afaf4 实录 11:43:22 在输出调整后再次于 `NgxLibrary.createDlssg` 原生创建阶段触发访问异常，记录 `hs_err_pid34680.log`。旧修复的显存不足重试限制覆盖特定失败状态，这次创建前的触发条件仍待核对。
 

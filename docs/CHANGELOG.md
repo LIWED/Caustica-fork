@@ -1,5 +1,9 @@
 # 更新日志
 
+## 排查（Caustica 与 RTX Remix 框架） - 2026-11-22
+
+- 对照已安装的 NVIDIA Java Mod 和公开接入源码，核对次级光照工作、呈现所有权、显存分配和 DH 原生几何的实测依据。[研究记录](performance/2026-11-22-caustica-rtx-remix-framework.md)
+
 ## 实机试验（DH 顶点传值精简） - 2026-11-22
 
 - 接入普通与 MRT 不透明 Shader 变体，同进程按实际变体计时。High 的实机对照未复现离屏收益。f1ffd 默认使用原始 Shader，保留可选对照模式。[实测结果](compatibility/2026-11-22-dh-opaque-packing/README.md)

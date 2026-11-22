@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-11-22 核对本机 RTX Remix for Minecraft 0.1.0 的稀疏光照、保留式区块提交和 Vulkan 呈现。Caustica 本体下一项优先测发光候选访存，补帧按显示间隔测，换窗按驱动显存预算取证。[框架对照](performance/2026-11-22-caustica-rtx-remix-framework.md)
+
 - 2026-11-22 High 海岸的同进程实测完成。精简 Shader 在普通 DH 配对约慢 0.23 ms，在 MRT 约快 0.11 ms。常规启动恢复原始 Shader，当前启用 f1ffd 并保留对照入口。PCL2 参数已恢复，298 项 JUnit 与整包核验通过。[实机对照](compatibility/2026-11-22-dh-opaque-packing/README.md)
 
 - 2026-11-22 RTX 4060 同几何离屏对照。保留原生贴图并精简顶点输出，High 全尺寸由近到远耗时 8.62→6.39 ms，两轮像素读回逐字节一致。光照采样后移未见稳定收益。实机场景待测。[GPU 对照](performance/2026-11-22-dh-opaque-gpu-study.md)
