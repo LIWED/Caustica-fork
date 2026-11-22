@@ -1,5 +1,9 @@
 # 更新日志
 
+## 排查（发光方块候选预采样） - 2026-11-22
+
+- 在 RTX 4060 上保持 12 个候选和原混合概率，实测 64、256 项池的候选耗时、建表与局部照度波动。当前小池的稳定性与大池的吞吐量都有实测限制。[验证记录](performance/2026-11-22-ris-presampling.md)
+
 ## 排查（Caustica 与 RTX Remix 框架） - 2026-11-22
 
 - 对照已安装的 NVIDIA Java Mod 和公开接入源码，核对次级光照工作、呈现所有权、显存分配和 DH 原生几何的实测依据。[研究记录](performance/2026-11-22-caustica-rtx-remix-framework.md)
