@@ -80,7 +80,7 @@ public struct WorldPush {
     public float4   fogWave0;         // noise coordinate row, rebased offset (512-cell period)
     public float4   fogWave1;
     public float4   fogWave2;
-    public float4   fogFeatures;      // patch amplitude 0..2, sunset red-halo strength 0..2, reserved
+    public float4   fogFeatures;      // patch amplitude, sunset red-halo strength, two-point diffuse fog, reserved
     public uint64_t fogExposureAddr;  // optional cold local-exposure field; 0 keeps the analytic outdoor path
     public float4   fogExposureOrigin;// rebased field origin, reserved
     public int4     fogExposureDims;  // voxel dimensions, reserved

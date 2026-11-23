@@ -116,6 +116,7 @@ public struct AirFogMedium {
     public float4 wave1;
     public float4 wave2;
     public float patchAmount;
+    public bool twoPointPuffs;
 };
 
 // Independent, world-anchored coarse shapes with warped/eroded detail. Smooth
@@ -126,8 +127,8 @@ public float airPuffDensity(float3 p, float4 layer, float4 row0, float4 row1, fl
 }
 
 public float airPuffOpticalDepth(float3 ro, float3 rd, float distance, float4 layer,
-                                 float4 row0, float4 row1, float4 row2) {
-    return fogPuffIntegral(ro, rd, distance, layer, row0, row1, row2);
+                                 float4 row0, float4 row1, float4 row2, bool twoPointPuffs) {
+    return fogPuffIntegral(ro, rd, distance, layer, row0, row1, row2, twoPointPuffs);
 }
 
 public float airMediumOpticalDepth(float3 ro, float3 rd, float distance, AirFogMedium medium) {
@@ -135,7 +136,8 @@ public float airMediumOpticalDepth(float3 ro, float3 rd, float distance, AirFogM
     if (medium.patchAmount <= 0.0 || medium.patchLayer.x <= 0.0) return smooth;
     float4 patches = medium.patchLayer;
     patches.x *= medium.patchAmount;
-    return min(smooth + airPuffOpticalDepth(ro, rd, distance, patches, medium.wave0, medium.wave1, medium.wave2), 32.0);
+    return min(smooth + airPuffOpticalDepth(ro, rd, distance, patches,
+            medium.wave0, medium.wave1, medium.wave2, medium.twoPointPuffs), 32.0);
 }
 
 public float airMediumDensity(float3 p, AirFogMedium medium) {

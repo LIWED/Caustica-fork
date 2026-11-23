@@ -1,5 +1,7 @@
 package dev.comfyfluffy.caustica.rt;
 
+import com.electronwill.nightconfig.core.CommentedConfig;
+import dev.comfyfluffy.caustica.CausticaConfig;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -10,6 +12,30 @@ final class RtAirFogTest {
     }
 
     private static final RtAirFog.Settings DEFAULT = settings(1, 1, 768, true);
+
+    @Test
+    void indirectPuffQualityDefaultsToHighAndPersistsIndependentlyOfFogVisibility() {
+        var quality = CausticaConfig.Rt.Composite.AIR_FOG_INDIRECT_QUALITY;
+        var patches = CausticaConfig.Rt.Composite.AIR_FOG_PATCHES;
+        int previousQuality = quality.value();
+        boolean previousPatches = patches.value();
+        try {
+            assertEquals(1, quality.defaultValue());
+            assertEquals("caustica.rt.airFogIndirectQuality", quality.key());
+            patches.set(false);
+            quality.set(0);
+            var config = CommentedConfig.inMemory();
+            quality.writeToFile(config);
+            patches.writeToFile(config);
+            assertEquals(Integer.valueOf(0), config.get("composite.air-fog-indirect-quality"));
+            assertEquals(Boolean.FALSE, config.get("composite.air-fog-patches"));
+            quality.set(null);
+            assertEquals(1, quality.value());
+        } finally {
+            quality.set(previousQuality);
+            patches.set(previousPatches);
+        }
+    }
 
     @Test
     void dawnDuskNoonAndNightHaveIndependentWeights() {

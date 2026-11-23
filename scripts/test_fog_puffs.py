@@ -17,9 +17,12 @@ import numpy as np
 
 ROOT=Path(__file__).resolve().parent.parent
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--legacy',action='store_true')
+modes=parser.add_mutually_exclusive_group()
+modes.add_argument('--legacy',action='store_true')
+modes.add_argument('--two-point',action='store_true')
 args=parser.parse_args()
-OUT=ROOT/'build'/('fog-puffs-legacy' if args.legacy else 'fog-puffs')
+suffix='-legacy' if args.legacy else '-two-point' if args.two_point else ''
+OUT=ROOT/'build'/('fog-puffs'+suffix)
 OUT.mkdir(parents=True,exist_ok=True)
 SDK=Path(os.environ['VULKAN_SDK'])
 modules=OUT/'modules';modules.mkdir(exist_ok=True)
@@ -52,7 +55,7 @@ def case(origin,direction,distance,low=.002,amount=.61,exposure=15,phase=0.0):
     w0=(.819*k,.155*k,.553*k,phase+.4)
     w1=(-.571*k,.117*k,.812*k,phase+2.1)
     samples.append([(*origin,distance),(*direction,0),(.002,.004,64,0),
-                    (low,.0625,64,.012),w0,w1,(amount,exposure,0,0)])
+                    (low,.0625,64,.012),w0,w1,(amount,exposure,float(args.two_point),0)])
 
 case((0,64,0),(1,0,0),24,low=0)
 case((0,64,0),(1,0,0),24,low=0,phase=math.pi)
@@ -138,10 +141,18 @@ for i in range(len(samples)):
     assert abs(b.x-reference[i,2])<max(4e-5,reference[i,2]*8e-4),(i,'smooth analytic/off path')
     assert b.z<=512 and b.w==0,(i,'exposure traversal bounds')
     assert all(math.isfinite(getattr(v,n)) for v in (a,b,puff,rebase) for n in ('x','y','z','w'))
+if args.two_point:
+    two_point_depths=[outputs[i*4].x for i in range(grid_start)]
+    for i in range(len(samples)):
+        inputs[i*7+6].z=0.0
+    run('fogPuffTests',len(samples))
+    assert any(abs(value-outputs[i*4].x)>1e-6 for i,value in enumerate(two_point_depths)), \
+        'The two-point rule must change the puff integral on at least one nonuniform path'
 report={'cases':len(samples),'reference_point_queries':len(queries),
         'max_transmittance_error':max_error,'transmittance_budget':.003,
         'max_optical_depth_error':max_tau_error,'low_layer_off_patch_density':float(patches.max()),
         'patch_density_std':float(patches.std()),'upper_layer_ratio':float(upper.max()/patches.max()),
-        'legacy':args.legacy,'meanings':'actual nonlinear point field, independent fine quadrature; not terrain-following fog'}
+        'legacy':args.legacy,'two_point':args.two_point,
+        'meanings':'actual nonlinear point field with independent fine quadrature'}
 (OUT/'checks.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
 print('PASS:',json.dumps(report))

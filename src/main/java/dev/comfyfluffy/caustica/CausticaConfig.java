@@ -603,6 +603,8 @@ public final class CausticaConfig {
                     clampedInt("caustica.rt.airFogLayerThickness", "composite.air-fog-layer-thickness", 16, 2, 128);
             public static final BooleanSetting AIR_FOG_PATCHES =
                     bool("caustica.rt.airFogPatches", "composite.air-fog-patches", true);
+            public static final IntSetting AIR_FOG_INDIRECT_QUALITY =
+                    clampedInt("caustica.rt.airFogIndirectQuality", "composite.air-fog-indirect-quality", 1, 0, 1);
             public static final FloatSetting AIR_FOG_PATCH_STRENGTH =
                     clampedFloat("caustica.rt.airFogPatchStrength", "composite.air-fog-patch-strength", 0.55f, 0.0f, 2.0f);
             public static final IntSetting AIR_FOG_PATCH_SCALE =

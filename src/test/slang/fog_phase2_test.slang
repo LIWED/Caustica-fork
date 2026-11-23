@@ -27,6 +27,7 @@ AirFogMedium testMedium(uint i) {
     m.patchLayer=float4(m.layer.w,m.layer.y*4.0,m.layer.z,0.0);
     m.wave0=cases[i*7u+4u]; m.wave1=cases[i*7u+5u]; m.wave2=cases[i*7u+6u];
     m.patchAmount=cases[i*7u+1u].w;
+    m.twoPointPuffs=false;
     return m;
 }
 

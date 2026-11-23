@@ -65,7 +65,7 @@ public float2 fogPuffSidePlan(float3 ro, float3 rd, float distance, float4 layer
 }
 
 float fogPuffSide(float3 ro, float3 rd, float distance, float active, float4 layer,
-                  float4 row0, float4 row1, float4 row2, int bins) {
+                  float4 row0, float4 row1, float4 row2, int bins, bool twoPointPuffs) {
     if(!(active>0.0)||bins<=0) return 0.0;
     float a=ro.y-layer.z, b=a+rd.y*distance;
     bool forward=abs(a)<=abs(b);
@@ -77,27 +77,35 @@ float fogPuffSide(float3 ro, float3 rd, float distance, float active, float4 lay
     float exponent=k*width;
     float fraction=-fogExpm1(-exponent);
     float mass=peak*width*(exponent<1e-4 ? 1.0-exponent*0.5+exponent*exponent/6.0 : fraction/exponent);
+    // Both Gauss rules use the same exponential profile. The offsets are constant across bins.
+    float4 nodes = twoPointPuffs
+            ? float4(0.2113248654, 0.7886751346, 0.0, 0.0)
+            : float4(0.0694318442, 0.3300094782, 0.6699905218, 0.9305681558);
+    float4 offsets = exponent < 1e-4 ? nodes * width : -log(max(1.0 - nodes * fraction, 1e-30)) / k;
+    float4 weights = twoPointPuffs
+            ? float4(0.5, 0.5, 0.0, 0.0)
+            : float4(0.1739274226, 0.3260725774, 0.3260725774, 0.1739274226);
+    float attenuation = exp(-exponent);
     float total=0.0;
     [loop] for(int i=0;i<bins;i++) {
         // Upper bound of all unvisited profile mass; no scene/noise reads outside the layer.
         float remaining=exponent<1e-4 ? mass*float(bins-i)
                 : mass*(-fogExpm1(-exponent*float(bins-i)))/max(fraction,1e-20);
         if(remaining<1e-5) break;
-        float sampleMean=0.0;
-        [unroll] for(int j=0;j<4;j++) {
-            float u=j==0 ? 0.0694318442 : j==1 ? 0.3300094782 : j==2 ? 0.6699905218 : 0.9305681558;
-            float w=(j==0||j==3) ? 0.1739274226 : 0.3260725774;
-            float local=exponent<1e-4 ? u*width : -log(max(1.0-u*fraction,1e-30))/k;
-            sampleMean+=w*fogPuffShape(origin+direction*(float(i)*width+local),row0,row1,row2);
+        float start = float(i) * width;
+        float sampleMean = 0.0;
+        [unroll] for (int j = 0; j < 4; ++j) {
+            if (j >= 2 && twoPointPuffs) break;
+            sampleMean += weights[j] * fogPuffShape(origin + direction * (start + offsets[j]), row0, row1, row2);
         }
         total+=mass*sampleMean;
-        mass*=exp(-exponent);
+        mass*=attenuation;
     }
     return total;
 }
 
 public float fogPuffIntegral(float3 ro, float3 rd, float distance, float4 layer,
-                             float4 row0, float4 row1, float4 row2) {
+                             float4 row0, float4 row1, float4 row2, bool twoPointPuffs) {
     if(!(distance>0.0)||!(layer.x>0.0)) return 0.0;
     float rate=max(length(row0.xyz),max(length(row1.xyz),length(row2.xyz)));
     float a=ro.y-layer.z, b=a+rd.y*distance;
@@ -111,11 +119,11 @@ public float fogPuffIntegral(float3 ro, float3 rd, float distance, float4 layer,
             n0=clamp(int(round(64.0*plan0.y/(plan0.y+plan1.y))),1,63);
             n1=64-n0;
         }
-        total=fogPuffSide(ro,rd,first,plan0.x,layer,row0,row1,row2,n0)
-                +fogPuffSide(ro+rd*first,rd,distance-first,plan1.x,layer,row0,row1,row2,n1);
+        total=fogPuffSide(ro,rd,first,plan0.x,layer,row0,row1,row2,n0,twoPointPuffs)
+                +fogPuffSide(ro+rd*first,rd,distance-first,plan1.x,layer,row0,row1,row2,n1,twoPointPuffs);
     } else {
         float2 plan=fogPuffSidePlan(ro,rd,distance,layer,rate);
-        total=fogPuffSide(ro,rd,distance,plan.x,layer,row0,row1,row2,int(plan.y));
+        total=fogPuffSide(ro,rd,distance,plan.x,layer,row0,row1,row2,int(plan.y),twoPointPuffs);
     }
     return clamp(total,0.0,32.0);
 }

@@ -87,6 +87,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
     // prefix is outside this SSS quality budget.
     int indirectDepth = 0;
     bool firstPerson = seg.firstPerson;
+    bool twoPointFogPuffs = seg.bounce == 0 && worldPush.fogFeatures.z > 0.5;
     for (int bounce = seg.bounce; bounce <= maxBounces; bounce++) {
         // Radiance SBT records run any-hit only for true alpha cutout. Translucent/water go straight to
         // closest-hit for dielectric handling. Geometry is double-sided; the chit flips the normal.
@@ -133,7 +134,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         float segmentDistance = payload.hitT < 0.0 ? 10000.0 : payload.hitT;
         bool skipConsumedCameraSegment = airVolumeConsumed && bounce == 0;
         if (mediumIsAir(medium.current) && !skipConsumedCameraSegment) {
-            AirVolumeResult air = integrateAirVolume(ro, rd, segmentDistance, false, seed);
+            AirVolumeResult air = integrateAirVolume(ro, rd, segmentDistance, false, seed,
+                    twoPointFogPuffs && bounce > 0 && !firstPerson);
             float3 contribution=throughput*air.radiance;L+=contribution;lightingProbeAdd(6u,contribution);
             throughput *= air.transmittance;
         }
@@ -194,6 +196,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         // (payloadDielectricEntering), so a stray or missing face cannot desync the medium for the rest
         // of the path.
         if (material == MATERIAL_WATER || material == MATERIAL_DIELECTRIC) {
+            twoPointFogPuffs = false;
             // A dielectric has no local shading term. At the path cap its continuation cannot be traced,
             // so avoid computing an unused Fresnel choice, medium update, and roulette step.
             if (bounce >= maxBounces) {
@@ -459,6 +462,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                        ? 1.0
                        : clamp(luminance(F0) / (luminance(F0) + luminance(diffAlb) + 1.0e-4), 0.1, 0.9);
         if (rndf(seed) < ps) {
+            twoPointFogPuffs = false;
             float3 l;
             if (exactSpecular) {
                 // Authored zero is a delta distribution, not a narrow finite GGX lobe. This avoids the

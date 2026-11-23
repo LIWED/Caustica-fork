@@ -56,7 +56,7 @@ public final class RtVideoOptions {
                 airFog(), airFogStrength(), airFogVisibility(), airFogBase(),
                 airFogMorning(), airFogNoon(), airFogEvening(), airFogNight(), airFogRain(), airFogThunder(),
                 airFogLowLayer(), airFogLayerStrength(), airFogLayerHeight(), airFogLayerThickness(),
-                airFogPatches(), airFogPatchStrength(), airFogPatchScale(), airFogPatchSpeed(),
+                airFogPatches(), airFogIndirectQuality(), airFogPatchStrength(), airFogPatchScale(), airFogPatchSpeed(),
                 airFogShelter(), sunsetHalo(),
                 volumetricLight(), volumetricAbsorption(),
             }),
@@ -380,6 +380,17 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Boolean> airFogPatches() {
         return bool("caustica.options.rt.airFogPatches", CausticaConfig.Rt.Composite.AIR_FOG_PATCHES);
+    }
+
+    private static OptionInstance<Integer> airFogIndirectQuality() {
+        IntSetting setting = CausticaConfig.Rt.Composite.AIR_FOG_INDIRECT_QUALITY;
+        String key = "caustica.options.rt.airFogIndirectQuality";
+        return new OptionInstance<>(key,
+            OptionInstance.cachedConstantTooltip(Component.translatable(key + ".tooltip")),
+            (caption, value) -> Component.translatable(key + "." + value),
+            new OptionInstance.Enum<>(List.of(1, 0), Codec.INT),
+            setting.value(),
+            setting::set);
     }
 
     private static OptionInstance<Integer> airFogPatchStrength() {

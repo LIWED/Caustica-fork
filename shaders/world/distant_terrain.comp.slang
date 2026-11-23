@@ -59,6 +59,7 @@ float3 applyDistantFog(float3 radiance, float3 point) {
     medium.patchLayer = float4(parameters.fogLayer.w, parameters.fogLayer.y * 4.0, parameters.fogLayer.z, 0.0);
     medium.wave0 = parameters.fogWave0; medium.wave1 = parameters.fogWave1; medium.wave2 = parameters.fogWave2;
     medium.patchAmount = parameters.fogOptions.x;
+    medium.twoPointPuffs = false;
     float opticalDepth;
     if (parameters.fogExposureAddress == 0u) {
         opticalDepth = airMediumOpticalDepth(ro, rd, distance, medium);

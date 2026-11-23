@@ -20,7 +20,7 @@ struct FogDeviceReader : IAirFieldReader {
     uint load(uint index) { return ConstPtr<uint>(address)[index]; }
 };
 
-float airSceneOpticalDepth(float3 ro, float3 rd, float distance) {
+float airSceneOpticalDepth(float3 ro, float3 rd, float distance, bool twoPointPuffs = false) {
     AirFogMedium medium;
     medium.haze = worldPush.airVolume;
     medium.layer = worldPush.airLayer;
@@ -32,6 +32,7 @@ float airSceneOpticalDepth(float3 ro, float3 rd, float distance) {
     medium.wave1 = worldPush.fogWave1;
     medium.wave2 = worldPush.fogWave2;
     medium.patchAmount = worldPush.fogFeatures.x;
+    medium.twoPointPuffs = twoPointPuffs;
     if (worldPush.fogExposureAddr == 0) return airMediumOpticalDepth(ro, rd, distance, medium);
     FogDeviceReader reader;
     reader.address = worldPush.fogExposureAddr;
@@ -50,7 +51,8 @@ public static const float AIR_VOLUME_AMBIENT = 0.55;
 public static const float AIR_VOLUME_DIRECTIONAL = 0.80;
 public static const float AIR_VOLUME_SHAFT_DISTANCE = 96.0;
 
-public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, bool sampleShafts, uint seed) {
+public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, bool sampleShafts, uint seed,
+                                           bool twoPointPuffs = false) {
     AirVolumeResult result;
     result.transmittance = float3(1.0, 1.0, 1.0);
     result.radiance = float3(0.0, 0.0, 0.0);
@@ -76,7 +78,7 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     if (baseDensity + layerDensity + patchDensity <= 0.0) return result;
     float3 fogColor = max(worldPush.weatherColor.xyz, 0.0);
     if (fogEnabled) {
-        float opticalDepth = airSceneOpticalDepth(ro, rd, safeDistance);
+        float opticalDepth = airSceneOpticalDepth(ro, rd, safeDistance, twoPointPuffs);
         float transmittance = exp(-opticalDepth);
         result.transmittance = float3(transmittance, transmittance, transmittance);
         float ambientLightningLift = 1.0 + 0.35 * clamp(worldPush.weather.z, 0.0, 1.0);

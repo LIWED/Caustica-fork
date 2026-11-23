@@ -27,6 +27,7 @@ void fogPuffTests(uint3 tid : SV_DispatchThreadID) {
     m.layer=cases[i*7u+3u];
 #ifndef LEGACY_PUFF
     m.patchLayer=float4(m.layer.w,m.layer.y*4.0,m.layer.z,0.0);
+    m.twoPointPuffs=cases[i*7u+6u].z!=0.0;
 #endif
     m.wave0=cases[i*7u+4u]; m.wave1=cases[i*7u+5u];
     m.wave2=float4(-0.063/64.0,0.981/64.0,-0.114/64.0,4.7);

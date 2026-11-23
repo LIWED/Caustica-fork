@@ -30,6 +30,16 @@
 
 优先验证两点求积在普通漫反射路径上的效果，第一遍、镜面和折射路径用四点，混合遮蔽格继续用原积分。白天俯视的研究版在第二遍的所有适用区间运行两点，收窄之后需要重测收益。验收镜头包含低空平移、阴雨浓雾、穿门窗和水面倒影。接下来再独立测提前漫反射轮盘，避免把两项收益相加估计。实验数据保存在本机 `build/research-indirect`，其中 `indirect-summary.json`、`fog/fog-summary.json` 和 `fog/followup/followup-summary.json` 包含各测量区间、阶段样本数和配对差值。
 
+## 质量设置与底层对照
+
+26.3 的「视频设置 → 雾气与体积光 → 间接雾团采样质量」提供高质量和性能。默认高质量是四点，性能档对纯漫反射链上的空气雾段采用两点。视线、手部、镜面与介质路径使用四点。两种积分共用采样循环，沿用既有 WorldPush 布局与运行时切换。实机核验了菜单组、缺项默认值和 TOML 保存。[质量选项](../../src/main/java/dev/comfyfluffy/caustica/client/RtVideoOptions.java) · [续射选档](../../shaders/world/world.rgen.slang)
+
+最终 JAR 在同一 1080p 俯视镜头做了三组交错。性能档间接阶段少 0.425 ms，渲染帧率增加 1.00 FPS，帧间隔 P50 和 P95 分别少 0.303 和 0.318 ms。此前 1.70 ms 的研究版覆盖第二遍更多路径。这里的帧率结果来自关闭 DH 与补帧的固定镜头。
+
+前次 26.2 同镜头对照先从原始 0.1.1 的 62.8 FPS 降到接入 DH 前的 49.5 FPS，再降到关闭 DH 的 38.1 FPS。原版采用单遍世界射线，后来引入单独的引导阶段与发光方块 RIS。当前 26.3 关闭雾、体积光、云、水面与水雾效果、视差、景深及 DH 时，首遍、间接、TLAS 和 DLSS 重建约为 1.04、5.88、0.19、2.90 ms。再关 RIS 的同包对照，间接阶段少 1.07 ms。两次实验分别使用各自的 Minecraft 版本与镜头。[26.2 历史基线](2026-11-21-version-performance-regression/README.md) · [单遍与双遍源码对照](2026-11-21-version-performance-regression/compiler-study.md)
+
+同一 26.3 Vulkan 进程中，两组都关闭雾与体积光，保留 8 个 RIS 候选。将雾积分在编译期替换成相同的恒等输出后，首遍和间接的非调试 SPIR-V 指令数从 128582 和 135423 降至 36451 和 43315。三组实机差值的中位数分别为首遍 −0.245 ms、间接 −0.682 ms、帧间隔 P50 −0.861 ms、渲染帧率 +8.725 FPS。这验证了本镜头里运行时关闭功能仍有结构开销。优先验证受控的 Shader 专用化和缓存，其次量重复首命中与材质解析。原始对照保存在本机 `build/indirect-fog-quality` 的 `live-final-summary.json` 和 `core-ab-summary.json`。[Khronos 专用化常量说明](https://docs.vulkan.org/samples/latest/samples/performance/specialization_constants/README.html)
+
 ## 1. 保留 RIS 胜出样本已算出的贡献
 
 `risInitial` 逐个计算候选的未遮挡 RGB 贡献和目标权重，选中时保存位置、灯法线、亮度和面积。`shadeReservoir` 随即用同一接收点和同一灯样本重算 RGB，再发一条遮挡射线。可将胜出样本的 RGB 随位置保留，替换随后只供重算使用的灯法线、亮度和面积字段。保持候选数、局部与全局混合 PDF、随机数调用、SSS 和粒子双面分支，以及最终阴影偏移和透射计算。这一步既适用于普通表面也适用于粒子。每个有效 reservoir 省一次几何项和 BRDF 或 SSS 求值，收益取决于有效 reservoir 数和编译后寄存器占用。[候选求值](../../shaders/world/lighting.slang#L43) · [胜出样本](../../shaders/world/lighting.slang#L263) · [最终阴影](../../shaders/world/lighting.slang#L297) · [粒子调用](../../shaders/world/world.rgen.slang#L293) · [表面调用](../../shaders/world/world.rgen.slang#L411)
