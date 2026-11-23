@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-11-23 定位 26.3 俯视镜头的间接阶段开销。停用流动雾团的消融约省 4.47 ms，反弹上限 4→3 的消融约省 4.1 ms，并提前了轮盘。保留雾团的两点求积原型在白天省 1.70 ms，增加约 5.8 FPS。先验证普通漫反射路径的适用范围与阴雨画面。[研究与实测](performance/2026-11-23-indirect-optimization.md)
+
 - 2026-11-22 完成 26.3 与 Orion 后端对照，第一遍射线改用轻量的天空 miss 记录。同进程平视配对节省 0.55 至 0.64 ms 的主光线 GPU 时间，渲染帧率增加约 5 FPS。冻结俯视的 P50 改善约 0.22 ms，P95 波动。普通 DH 与远景光追已实机复验。[架构与实测](performance/2026-11-22-orion-native-architecture.md)
 
 - 2026-11-22 `codex/mc26.3` 从 `449b742` 移植。独立实例使用 Windows x64 运行 JAR，在 RTX 4060 上验证普通 DH、远景 MRT 与两类远景代理、DLSS 光线重建、实生成补帧、Reflex 和 HDR10。窗口 854×480 到 1100×650 往返后恢复出画。构建依赖 Java 25、Gradle 9.6.0、Vulkan SDK 和 DLSS SDK，`CAUSTICA_DH_JAR` 指向 DH 3.3.2 的 26.3 JAR。26.2 测试实例继续使用其原包。
