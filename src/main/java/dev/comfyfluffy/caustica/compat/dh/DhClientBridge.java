@@ -19,12 +19,15 @@ import com.seibel.distanthorizons.api.objects.math.DhApiMat4f;
 import com.seibel.distanthorizons.core.api.internal.ClientApi;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.render.RenderThreadTaskHandler;
+import com.seibel.distanthorizons.core.util.math.DhMat4f;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftRenderWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftSharedWrapper;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 
 /** Version-pinned adapter. This class is loaded only after the optional-mod/version gate. */
 public final class DhClientBridge implements FarTerrainSource {
+    private final DhMat4f captureModelView = new DhMat4f();
     private Matrix4f projection;
     private Matrix4f modelView;
     private Matrix4f inverseModelViewProjection;
@@ -71,13 +74,13 @@ public final class DhClientBridge implements FarTerrainSource {
     }
 
     @Override
-    public Frame capture() {
+    public Frame capture(Matrix4fc viewRotation) {
         applySeen = false;
         sequence++;
         var proxy = DhApi.Delayed.renderProxy;
+        var renderState = ClientApi.RENDER_STATE;
         if (proxy == null || DhApi.Delayed.configs == null
-                || ClientApi.RENDER_STATE.clientLevelWrapper == null
-                || ClientApi.RENDER_STATE.partialTickTime < 0) return null;
+                || renderState.clientLevelWrapper == null || renderState.partialTickTime < 0) return null;
         try {
             if (proxy.getRenderingEngine() != EDhApiRenderingEngine.BLAZE_3D
                     || proxy.getRenderingApi() != EDhApiRenderingApi.VULKAN) return null;
@@ -85,13 +88,20 @@ public final class DhClientBridge implements FarTerrainSource {
             return null;
         }
 
-        // The terrain and TAA mixins suppress DH's jitter during capture without writing its settings.
-        DhSurfaceCapture.begin(sequence,CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING.value());
+        // Full RT skips the vanilla translucent stage where DH normally captures the view matrix.
+        captureModelView.set(viewRotation);
+        var previousModelView = renderState.mcModelViewMatrix;
+        renderState.mcModelViewMatrix = captureModelView;
         try {
+            // DH's terrain and TAA hooks suppress jitter while capturing the surface.
+            DhSurfaceCapture.begin(sequence, CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING.value());
             ClientApi.INSTANCE.renderLods();
             if (proxy.getDeferTransparentRendering()) ClientApi.INSTANCE.renderDeferredLodsForShaders();
-        } catch(RuntimeException|Error failure) {
-            DhSurfaceCapture.abort();throw failure;
+        } catch (RuntimeException | Error failure) {
+            DhSurfaceCapture.abort();
+            throw failure;
+        } finally {
+            renderState.mcModelViewMatrix = previousModelView;
         }
         var surface=DhSurfaceCapture.finish();
         // The pinned Vulkan renderer uses reverse-Z with depth in [0, 1].

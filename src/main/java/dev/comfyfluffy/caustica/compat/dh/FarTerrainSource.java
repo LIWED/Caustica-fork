@@ -3,11 +3,12 @@ package dev.comfyfluffy.caustica.compat.dh;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 
 /** Renderer-independent boundary for an optional, camera-aligned distant terrain pass. */
 public interface FarTerrainSource {
-    /** Returns only a freshly rendered frame; null means the source cannot contribute this frame. */
-    Frame capture();
+    /** Renders with the current camera rotation. Returns null when the source cannot contribute. */
+    Frame capture(Matrix4fc viewRotation);
 
     /** Runs already queued resource maintenance without rendering or enabling the source. */
     default void maintenance() {}

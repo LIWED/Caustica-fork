@@ -3,6 +3,7 @@ package dev.comfyfluffy.caustica.compat.dh;
 import com.mojang.blaze3d.systems.RenderSystem;
 import dev.comfyfluffy.caustica.CausticaMod;
 import net.fabricmc.loader.api.FabricLoader;
+import org.joml.Matrix4fc;
 
 /** Keeps every DH class reference behind a verified optional-mod boundary. Render-thread only. */
 public final class DistantHorizonsCompat {
@@ -40,7 +41,8 @@ public final class DistantHorizonsCompat {
         }
     }
 
-    public static FarTerrainSource.Frame capture(int renderWidth, int renderHeight, boolean internalResolution, long frameId) {
+    public static FarTerrainSource.Frame capture(Matrix4fc viewRotation, int renderWidth, int renderHeight,
+                                                boolean internalResolution, long frameId) {
         if (failed) return null;
         ownsRenderFrame = true;
         try {
@@ -64,7 +66,7 @@ public final class DistantHorizonsCompat {
             captureHeight = internalResolution ? renderHeight : 0;
             packedOpaqueRequested = packedOpaqueForFrame(OPAQUE_SHADER, frameId);
             capturing = true;
-            FarTerrainSource.Frame frame = source.capture();
+            FarTerrainSource.Frame frame = source.capture(viewRotation);
             if (frame != null && (loggedWidth != frame.width() || loggedHeight != frame.height())) {
                 loggedWidth = frame.width();
                 loggedHeight = frame.height();
