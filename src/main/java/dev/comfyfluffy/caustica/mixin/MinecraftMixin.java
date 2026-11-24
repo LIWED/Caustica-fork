@@ -8,6 +8,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 
 import dev.comfyfluffy.caustica.rt.RtComposite;
+import dev.comfyfluffy.caustica.rt.RtFramePresenter;
 import dev.comfyfluffy.caustica.rt.RtPresentTrace;
 import dev.comfyfluffy.caustica.rt.RtReflex;
 import dev.comfyfluffy.caustica.rt.RtUiOverlay;
@@ -15,8 +16,11 @@ import dev.comfyfluffy.caustica.rt.RtUiOverlay;
 import net.minecraft.client.Minecraft;
 
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
@@ -35,6 +39,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(Minecraft.class)
 public abstract class MinecraftMixin {
+	@Shadow private boolean windowSurfaceNeedsReconfiguring;
+	@Unique private boolean caustica$fgUsesFifo;
+
 	@Inject(method = "close", at = @At("HEAD"))
 	private void caustica$destroyUiOverlayBeforeRendererShutdown(CallbackInfo ci) {
 		RtUiOverlay.destroy();
@@ -57,6 +64,14 @@ public abstract class MinecraftMixin {
 
 	@WrapMethod(method = "renderFrame")
 	private void caustica$reflexRenderScope(boolean advanceGameTime, Operation<Void> original) {
+		boolean fgUsesFifo = RtFramePresenter.INSTANCE.isActive();
+		if (caustica$fgUsesFifo != fgUsesFifo) {
+			caustica$fgUsesFifo = fgUsesFifo;
+			// Reconfigure on hot toggles. Vanilla already selects FIFO with VSync enabled.
+			if (!((Minecraft) (Object) this).options.enableVsync().get()) {
+				windowSurfaceNeedsReconfiguring = true;
+			}
+		}
 		long scope = RtReflex.INSTANCE.enterRenderScope();
 		RtPresentTrace.Frame trace = RtPresentTrace.beginFrame();
 		try {
@@ -65,6 +80,13 @@ public abstract class MinecraftMixin {
 			RtReflex.INSTANCE.endRenderScope(scope);
 			RtPresentTrace.endFrame(trace);
 		}
+	}
+
+	@ModifyArg(method = "renderFrame", index = 1, at = @At(value = "INVOKE",
+			target = "Lcom/mojang/renderpearl/api/device/GpuSurface$PresentMode;getSupportedVsyncMode"
+					+ "(Ljava/util/Collection;Z)Lcom/mojang/renderpearl/api/device/GpuSurface$PresentMode;"))
+	private boolean caustica$selectFifoForFrameGeneration(boolean vsync) {
+		return vsync || caustica$fgUsesFifo;
 	}
 
 	@WrapOperation(method = "renderFrame",
