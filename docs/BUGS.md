@@ -5,6 +5,10 @@
 - 2026-11-24 用户看到森林对照场景的光线有波动。计时探针交错启停提前终止，省略了对应的间接辐亮度。两态截图的局部亮度绝对差 P95 为 6.10%。原安装包在同一固定镜头的 8 帧全画面亮度均值峰峰差为 0.095%，局部峰峰差 P95 为 1.41%。[对照与测试范围](performance/2026-11-24-sharc-primary-sources.md#实机对照)
 - 2026-11-25 真实缓存原型在灯具移除后仍有亮度差。保留当前命中点的显式照明，采样区域均值的偏差由 6.93% 降至 5.65%，稳态局部差未见同步改善。以上来自固定镜头的隔离原型。[原型记录](performance/2026-11-24-sharc-primary-sources.md#2026-11-25-独立缓存原型)
 
+## RIS 入选样本重复计算
+
+- 2026-11-25 核对到 `risInitial` 与 `shadeReservoir` 在同一接收点计算相同的入选样本贡献。隔离原型直接复用，数值对照通过。GPU 耗时待测。[离线验证](performance/2026-11-25-orion-upstream-ris.md#caustica-隔离对照)
+
 ## 26.3 热开启补帧后仍用即时呈现
 
 - 2026-11-24 复查用户复现日志，发现垂直同步关闭时补帧在 IMMEDIATE 交换链上继续提交。隔离测试在同一模式的采样窗口记录到 161 次生成帧提交。实际显示端采样受 Windows ETW 权限限制。[Vulkan 呈现模式说明](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentModeKHR.html)
