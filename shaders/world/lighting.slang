@@ -10,9 +10,7 @@ import trace;
 
 public struct Reservoir {
     public float3 pos;  // light sample point (rebased world space)
-    public float3 lnrm; // emitter outward normal
-    public float3 le;   // emitter radiance
-    public float area;  // emitter rectangle area (the area-light pdf factor)
+    public float3 contribution; // unoccluded RGB of the selected candidate
     public float M;
     public float W;
     public float wSum;
@@ -22,9 +20,7 @@ public struct Reservoir {
 public Reservoir resEmpty() {
     Reservoir r;
     r.pos = float3(0.0, 0.0, 0.0);
-    r.lnrm = float3(0.0, 0.0, 0.0);
-    r.le = float3(0.0, 0.0, 0.0);
-    r.area = 0.0;
+    r.contribution = float3(0.0, 0.0, 0.0);
     r.M = 0.0;
     r.W = 0.0;
     r.wSum = 0.0;
@@ -270,7 +266,7 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
         float3 lightNormal = lightGeometricNormal(lg);
         float area = lightArea(lg);
         float phat;
-        evalSampleContrib(sp, lightNormal, le, area, hitPos, n, v, rd,
+        float3 contribution = evalSampleContrib(sp, lightNormal, le, area, hitPos, n, v, rd,
                 diffAlb, F0, rough, twoSided, sss, phat);
         if (phat <= 0.0) {
             continue;
@@ -280,9 +276,7 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
         r.wSum += w;
         if (rndf(seed) * r.wSum < w) { // weighted reservoir update
             r.pos = sp;
-            r.lnrm = lightNormal;
-            r.le = le;
-            r.area = area;
+            r.contribution = contribution;
             r.phat = phat;
         }
     }
@@ -290,19 +284,12 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
     return r;
 }
 
-// Shade a finalized reservoir: recompute the survivor's contribution at (hitPos,n,v), cast ONE shadow
-// ray, and return throughput-free radiance contrib*vis*W. The one ray serves whichever term fired for
+// Shade the selected candidate using its stored contribution and current visibility.
+// The one ray serves whichever term fired for
 // the survivor (front BRDF, twoSided billboard, or SSS backscatter) — the origin is biased toward the
 // sample's side of the surface.
-public float3 shadeReservoir(Reservoir s, float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb,
-                      float3 F0, float rough, bool twoSided, float sss) {
+public float3 shadeReservoir(Reservoir s, float3 hitPos, float3 n) {
     if (s.W <= 0.0 || s.phat <= 0.0) {
-        return float3(0.0, 0.0, 0.0);
-    }
-    float phat;
-    float3 contrib = evalSampleContrib(s.pos, s.lnrm, s.le, s.area, hitPos, n, v, rd,
-            diffAlb, F0, rough, twoSided, sss, phat);
-    if (phat <= 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
     // Pick the shadow-ray origin on the sample's side of the surface FIRST, then measure the ray from
@@ -316,7 +303,7 @@ public float3 shadeReservoir(Reservoir s, float3 hitPos, float3 n, float3 v, flo
     // Stop just short of the sample point so the ray doesn't self-occlude on the emitter's own face.
     VisibilityResult shadow = visibility(origin, toL / dist, dist * 0.999);
     float3 vis = shadow.transmittance;
-    return contrib * vis * s.W;
+    return s.contribution * vis * s.W;
 }
 
 // TLAS instance-mask bits (set on the Java side, ANDed against these per-ray cull masks):

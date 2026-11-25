@@ -7,7 +7,7 @@
 
 ## RIS 入选样本重复计算
 
-- 2026-11-25 核对到 `risInitial` 与 `shadeReservoir` 在同一接收点计算相同的入选样本贡献。隔离原型直接复用，数值对照通过。GPU 耗时待测。[离线验证](performance/2026-11-25-orion-upstream-ris.md#caustica-隔离对照)
+- 2026-11-25 `risInitial` 与 `shadeReservoir` 在同一接收点重复计算入选样本贡献。已改为保留入选 RGB，沿用同一权重与遮挡查询。数值等价对照通过，室内与森林实测的间接阶段各省约 0.28 ms。[实机验证](performance/2026-11-25-orion-upstream-ris.md#rtx-4060-实机对照)
 
 ## 26.3 热开启补帧后仍用即时呈现
 
