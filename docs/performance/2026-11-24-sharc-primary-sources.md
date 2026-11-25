@@ -50,3 +50,15 @@ RTX 4060 Laptop，1920×1080 输出、960×540 DLSS-RR 输入，1 SPP、4 次反
 - 实装后沿用固定俯视镜头和灯房的同进程交错对照，另测薄墙、快速移动和灯的增删。稳态先预热，重基、传送与灯变另测恢复帧数。用长时间平均的线性 HDR 间接亮度和 RR 后画面检查漏光、偏色与残影，补帧关闭时另记渲染帧间隔 P50/P95。[26.3 既有对照](2026-11-23-indirect-optimization.md#同进程实机定位) · [RTXPT 验证场景](https://github.com/NVIDIA-RTX/RTXPT/blob/main/Docs/intro/step-5.md#what-to-look-for)
 - 从 `2^18` 或 `2^20` 槽和 4% 稀疏 Update 起测。记录缓存占用、失败原因、逐深度查询资格与命中率、实际少发的续射和遮挡射线，以及冷启动与稳定 GPU 时间。现有 Stage 时间戳可扩展到清理、Update、Resolve 与 Query 加剩余追踪，合计与原 `indirect` 比较，再看全帧时间与 RR。另做一组只保留 Update 和 Resolve 的测量验证它们的固定成本，计时组关闭详细计数。分辨率越低，全表 Resolve 的固定开销越可能主导。以 960×540 为例，5×5 更新约 20,736 条路径，`2^20` 仍扫描约 105 万槽。[Caustica GPU 计时插入点](../../src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java#L1340) · [Vulkan 时间戳](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdWriteTimestamp2.html)
 - NVIDIA 白皮书在 RTX 5090、1080p 原生、RTXGI2 样例的单场景中报告全帧 4.30 → 3.69 ms，下降 14.2%，其中 Update 0.69 ms、Query 2.56 ms。Caustica 的通过条件是配对全帧耗时实降且接受画质，统计时保留 Minecraft 植被等现有透明裁剪。其收益随可缓存路径长尾、光照变化和 GPU 而变。[NVIDIA 白皮书表 6](https://github.com/NVIDIA-RTX/Whitepapers/blob/main/pt_performance_whitepaper/README.md#sharc-update-regime-optimization)
+
+## 2026-11-25 独立缓存原型
+
+在隔离客户端实现了独立的 Slang 世界空间缓存。256K 个 16 B 槽合计 4 MiB。64 位键存重基后的体素位置和朝向，64 位值一次原子提交 RGB9E5 辐亮度、样本数和帧龄。稀疏训练复用主遍的路径记录，每 5×5 像素选择一条，随后正常派发查询和剩余追踪。两者使用 Vulkan 缓冲区依赖排序。设备特性按需启用，实际 RTX 4060 日志确认可用。[Vulkan 64 位原子](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceShaderAtomicInt64Features.html)
+
+同一进程五个交错窗口测开关，1080p 输出、960×540 DLSS-RR、1 SPP、4 弹、8 RIS 候选，固定时间和曝光，关闭 DH 和补帧。统计间接阶段的总时间，包含训练派发、缓冲同步、查询和原路径中的剩余工作。命中率按符合条件的查询抽样。首版从第二个表面命中开始缓存包含该面的局部着色。灯房两组配对分别减少 3.75 和 2.41 ms，符合条件的查询命中率 98.52%。森林分别增加 3.13 和 1.73 ms，命中率 5.54%。
+
+首版在灯房启用时，采样区域的显示亮度均值增加 2.96%，32×32 像素块绝对差 P95 为 15.31%。移除 36 个海晶灯后，光源表从 2170 减至 2082，缓存重置并重新学习。移除后第 4 秒的缓存图和第 7 秒的参考图相比，亮度均值仍高 6.93%。这是不同帧的近似误差和时间变化的合计，尚不足以确认缓存里残留了旧灯的历史。原始 JFR、日志及对照截图保存在本机 `build/radiance-prototype/room-a` 和 `build/radiance-prototype/forest-a`。
+
+第二版将体素边长减到四分之一方块，查询前照常计算命中面的直射和 RIS，缓存从下一条射线开始的辐亮度。训练和查询分别编译。灯房命中率 96.77%，两个间接阶段配对分别省 0.84 ms 和增加 0.14 ms。固定曝光下，静态画面采样区域的亮度均值比参考高 3.15%，局部差 P95 为 18.60%。移除灯后按第 4 秒和第 7 秒对照，均值仍高 5.65%。两版的绝对基线时长有漂移，判断以同进程配对为准。第二版样本在 `build/radiance-prototype/room-tail`。
+
+用字节校验与安装包相同的 JAR 做空开关对照。间接耗时约 14.06 ms，两个同态配对差为 −0.02 和 +0.33 ms。移除灯后的两次截图亮度均值只差 0.17%，局部差 P95 为 5.45%。这些对照支持将第二版保留在隔离实验中。正式包的基准样本在 `build/radiance-prototype/room-stock`。
