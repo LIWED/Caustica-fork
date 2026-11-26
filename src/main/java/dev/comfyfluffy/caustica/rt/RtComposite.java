@@ -1435,6 +1435,11 @@ public final class RtComposite {
                 // reprojection is an identity and the depth test rejects its own history.
                 float motionScaleX = renderW > 0 ? (float) displayW / (float) renderW : 1f;
                 float motionScaleY = renderH > 0 ? (float) displayH / (float) renderH : 1f;
+                float cameraTravelSquared = mvCamDeltaX * mvCamDeltaX + mvCamDeltaY * mvCamDeltaY
+                        + mvCamDeltaZ * mvCamDeltaZ;
+                float motionBlurStrength = debugView == 0 && cameraTravelSquared < 16f * 16f
+                        && CausticaConfig.Rt.Composite.MOTION_BLUR.value()
+                        ? CausticaConfig.Rt.Composite.MOTION_BLUR_STRENGTH.value() : 0f;
                 displayPipeline.dispatch(cmd, displayW, displayH, displayHasHdr,
                         CausticaConfig.Rt.Hdr.paperWhiteNits(), CausticaConfig.Rt.Hdr.headroom(),
                         dofEnabled,
@@ -1443,7 +1448,7 @@ public final class RtComposite {
                         CausticaConfig.Rt.Composite.DEPTH_OF_FIELD_MODE.value(), focusDepth, farDepth,
                         CausticaConfig.Rt.Composite.DEPTH_OF_FIELD_FOREGROUND_QUALITY.value(),
                         dofEnabled && dofHistoryValid, (int) frameCounter,
-                        motionScaleX, motionScaleY);
+                        motionScaleX, motionScaleY, motionBlurStrength);
                 if (dofEnabled) {
                     dofHistoryImage = historyWrite;
                     dofHistoryOutImage = historyRead;

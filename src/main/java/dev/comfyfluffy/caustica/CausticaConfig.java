@@ -551,6 +551,10 @@ public final class CausticaConfig {
                     clampedInt("caustica.rt.depthOfFieldFocusDistance", "composite.depth-of-field-focus-distance", 96, 8, 512);
             public static final IntSetting DEPTH_OF_FIELD_FOREGROUND_QUALITY =
                     clampedInt("caustica.rt.depthOfFieldForegroundQuality", "composite.depth-of-field-foreground-quality", 1, 0, 5);
+            public static final BooleanSetting MOTION_BLUR =
+                    bool("caustica.rt.motionBlur", "composite.motion-blur", false);
+            public static final FloatSetting MOTION_BLUR_STRENGTH =
+                    clampedFloat("caustica.rt.motionBlurStrength", "composite.motion-blur-strength", 1.0f, 0.0f, 2.0f);
             public static final FloatSetting ZOOM_FACTOR =
                     clampedFloat("caustica.rt.zoomFactor", "composite.zoom-factor", 3.0f, 1.0f, 8.0f);
             public static final BooleanSetting PARALLAX =

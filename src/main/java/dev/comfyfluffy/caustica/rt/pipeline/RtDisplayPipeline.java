@@ -33,15 +33,14 @@ public final class RtDisplayPipeline {
     private static final String SHADER_DIR = "/caustica/rt/";
     /**
      * HDR settings, depth-of-field controls, the current projection's depth terms and the temporal
-     * accumulation state: the original 40 bytes of scalars plus the accumulation flags and the motion
-     * scale (mirrors {@code Push} in display.comp). Reprojection consumes the motion-vector image
-     * instead of taking matrices, which keeps the block small.
+     * Accumulation state, motion scale and motion blur strength mirror {@code Push} in display.comp.
      */
-    private static final int PUSH_BYTES = 56;
+    private static final int PUSH_BYTES = 60;
     /** Byte offsets of the fields appended after the original 40-byte block. */
     private static final int PUSH_TEMPORAL_ENABLED = 40;
     private static final int PUSH_FRAME_INDEX = 44;
     private static final int PUSH_MOTION_SCALE = 48;
+    private static final int PUSH_MOTION_BLUR_STRENGTH = 56;
 
     private final RtContext ctx;
     private final long descriptorSetLayout;
@@ -208,7 +207,7 @@ public final class RtDisplayPipeline {
                          float depthOfFieldStrength, int depthOfFieldQuality, int depthOfFieldMode,
                          float depthOfFieldFocusDepth, float depthOfFieldFarDepth,
                          int depthOfFieldForegroundQuality, boolean temporalEnabled, int frameIndex,
-                         float motionScaleX, float motionScaleY) {
+                         float motionScaleX, float motionScaleY, float motionBlurStrength) {
         try (MemoryStack stack = MemoryStack.stackPush(); RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "display compute")) {
             VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
             VK10.vkCmdBindDescriptorSets(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, stack.longs(descriptorSet), null);
@@ -227,6 +226,7 @@ public final class RtDisplayPipeline {
             push.putInt(PUSH_FRAME_INDEX, frameIndex);
             push.putFloat(PUSH_MOTION_SCALE, motionScaleX);
             push.putFloat(PUSH_MOTION_SCALE + Float.BYTES, motionScaleY);
+            push.putFloat(PUSH_MOTION_BLUR_STRENGTH, motionBlurStrength);
             VK10.vkCmdPushConstants(cmd, pipelineLayout, VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
             VK10.vkCmdDispatch(cmd, (width + 15) / 16, (height + 15) / 16, 1);
         }

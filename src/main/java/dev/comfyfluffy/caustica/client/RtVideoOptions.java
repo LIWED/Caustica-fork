@@ -46,6 +46,7 @@ public final class RtVideoOptions {
                 exposureMode(), manualEv(), hdrEnabled(), hdrPaperWhite(), hdrPeak(),
             }),
             new Section("caustica.options.rt.group.camera", new OptionInstance<?>[] {
+                motionBlur(), motionBlurStrength(),
                 depthOfField(), depthOfFieldMode(), depthOfFieldFocusDistance(), depthOfFieldStrength(),
                 depthOfFieldQuality(), depthOfFieldForegroundQuality(), zoomFactor(),
             }),
@@ -177,6 +178,21 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Boolean> depthOfField() {
         return bool("caustica.options.rt.depthOfField", CausticaConfig.Rt.Composite.DEPTH_OF_FIELD);
+    }
+
+    private static OptionInstance<Boolean> motionBlur() {
+        return bool("caustica.options.rt.motionBlur", CausticaConfig.Rt.Composite.MOTION_BLUR);
+    }
+
+    private static OptionInstance<Integer> motionBlurStrength() {
+        FloatSetting setting = CausticaConfig.Rt.Composite.MOTION_BLUR_STRENGTH;
+        return new OptionInstance<>(
+            "caustica.options.rt.motionBlurStrength",
+            OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.motionBlurStrength.tooltip")),
+            (caption, percent) -> Options.genericValueLabel(caption, Component.literal(percent + "%")),
+            new OptionInstance.IntRange(0, 200),
+            Math.clamp(Math.round(setting.value() * 100.0f), 0, 200),
+            percent -> setting.set(percent / 100.0f));
     }
 
     private static OptionInstance<Integer> depthOfFieldMode() {

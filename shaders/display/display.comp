@@ -12,7 +12,7 @@ layout(binding = 4, set = 0, r32f) uniform readonly image2D depthImage; // rende
 layout(binding = 5, set = 0, rgba16f) uniform readonly image2D historyImage;
 layout(binding = 6, set = 0, rgba16f) uniform writeonly image2D historyOutImage;
 // Render-res motion vectors (the same image DLSS-RR consumes as low-res MVs): screen displacement in
-// render pixels, from the previous frame to this one, including object motion. Using these instead of
+// render pixels, from the current position to the previous one, including object motion. Using these instead of
 // rebuilding a position from depth is what makes the accumulation survive camera translation: the
 // world shaders derive them from the actual primary hit, so they carry no perspective-divide error,
 // they are the exact vectors RR reconstructs the display-res image with, and they cover moving
@@ -39,6 +39,7 @@ layout(push_constant) uniform Push {
     int temporalEnabled;   // 0 = refresh history only, 1 = also blend with it
     int frameIndex;        // drives the per-frame rotation of the sample pattern
     vec2 motionScale;      // display pixels per motion-vector unit (display size / render size)
+    float motionBlurStrength;
 } pc;
 
 // Tonemap seam: map HDR RT radiance to displayable LDR before copying back to the main target.
@@ -431,6 +432,46 @@ vec2 motionLinear(vec2 center, ivec2 displaySize) {
     return mix(mix(m00, m10, f.x), mix(m01, m11, f.x), f.y) * pc.motionScale;
 }
 
+vec3 applyMotionBlur(ivec2 pixel, ivec2 size, vec3 sharpColor, vec3 color, float focusWeight) {
+    vec2 velocity = motionLinear(vec2(pixel), size);
+    if (any(isnan(velocity)) || any(isinf(velocity))) {
+        return color;
+    }
+    // A 135-degree shutter at 100% strength. Sample both sides of the current pixel.
+    vec2 span = velocity * (0.1875 * pc.motionBlurStrength);
+    float radius = length(span);
+    if (radius < 0.5) {
+        return color;
+    }
+    span *= min(1.0, min(20.0, float(size.y) * 0.025) / radius);
+
+    float centerDepth = sceneDepth(pixel, size) - pc.depthOfFieldFarDepth;
+    vec3 sum = sharpColor;
+    float weightSum = 1.0;
+    for (int i = -3; i <= 3; ++i) {
+        if (i == 0) {
+            continue;
+        }
+        ivec2 samplePixel = pixel + ivec2(round(span * (float(i) / 3.0)));
+        if (all(equal(samplePixel, pixel)) || any(lessThan(samplePixel, ivec2(0)))
+                || any(greaterThanEqual(samplePixel, size))) {
+            continue;
+        }
+        float sampleDepth = sceneDepth(samplePixel, size) - pc.depthOfFieldFarDepth;
+        float difference = abs(centerDepth - sampleDepth) / max(max(centerDepth, sampleDepth), 1.0e-5);
+        // Limit foreground/background bleeding where reprojection crosses a depth discontinuity.
+        float weight = (1.0 - 0.18 * abs(float(i))) * (1.0 - smoothstep(0.06, 0.18, difference));
+        if (weight > 0.0) {
+            sum += imageLoad(rtImage, samplePixel).rgb * weight;
+            weightSum += weight;
+        }
+    }
+    if (weightSum <= 1.0) {
+        return color;
+    }
+    return mix(color, sum / weightSum, focusWeight * smoothstep(0.5, 1.5, radius));
+}
+
 // Colour range of the sharp input around this pixel. The blurred result is a weighted average of that
 // neighbourhood, so its values stay inside this range; clipping history into it removes the long
 // streaks a slightly-off reprojection would otherwise accumulate. It is looser than a range built from
@@ -473,7 +514,7 @@ vec3 resolveTemporal(ivec2 pixel, ivec2 size, vec3 current, float centerDepth) {
 // several display pixels; with a nearest lookup a whole run of pixels inside a near silhouette
 // inherits the *background* texel's depth, classifies itself as in focus and is returned unblurred:
 // that is the flat "film" seen inside defocused near geometry, with a hard and flickering seam.
-vec3 applyDepthOfField(ivec2 pixel, ivec2 size, float centerDepth, vec3 centerColor) {
+vec3 applyDepthOfField(ivec2 pixel, ivec2 size, float centerDepth, vec3 centerColor, out float spreadCoc) {
     float focusDepth = pc.depthOfFieldMode == 1
             ? pc.depthOfFieldFocusDepth : autofocusDepth(size);
     float centerCoc = circleOfConfusion(centerDepth, focusDepth, size);
@@ -481,7 +522,7 @@ vec3 applyDepthOfField(ivec2 pixel, ivec2 size, float centerDepth, vec3 centerCo
     // this pixel's own CoC: a sharp pixel in front of a defocused foreground surface has to take on
     // that surface's radius. The spread search and the gather then share one weight model, so there
     // is no separate "foreground coverage" blend with its own clamped transition any more.
-    float spreadCoc = spreadCircleOfConfusion(pixel, size, centerDepth, focusDepth, centerCoc);
+    spreadCoc = spreadCircleOfConfusion(pixel, size, centerDepth, focusDepth, centerCoc);
     return gatherDepthOfField(pixel, size, centerColor, centerDepth, focusDepth, centerCoc, spreadCoc);
 }
 
@@ -494,15 +535,23 @@ void main() {
 
     vec4 rt = imageLoad(rtImage, pix);
     vec3 color = rt.rgb;
+    float defocusRadius = 0.0;
     if (pc.depthOfField != 0) {
         float centerDepth = sceneDepthLinear(vec2(pix), size);
         if (pc.depthOfFieldStrength > 0.0) {
-            color = applyDepthOfField(pix, size, centerDepth, color);
+            color = applyDepthOfField(pix, size, centerDepth, color, defocusRadius);
         }
         if (pc.temporalEnabled != 0) {
             color = resolveTemporal(pix, size, color, centerDepth);
         }
         imageStore(historyOutImage, pix, vec4(color, centerDepth));
+    }
+    if (pc.motionBlurStrength > 0.0) {
+        // Keep the motion gather out of the temporal history and preserve strong defocus.
+        float focusWeight = 1.0 - smoothstep(0.75, 3.0, defocusRadius);
+        if (focusWeight > 0.0) {
+            color = applyMotionBlur(pix, size, rt.rgb, color, focusWeight);
+        }
     }
 
     float exposure = max(imageLoad(exposureImage, ivec2(0)).r, 0.0);
