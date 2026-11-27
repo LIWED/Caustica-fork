@@ -70,6 +70,7 @@ static TestWorldPush worldPush;
 static SpecSurface gv_spec;
 static bool gv_primaryOpaqueLod=false;
 static bool gv_primaryWaterLod=false;
+static bool gv_primaryNativeSurface=false;
 static float3 gv_hitCamRel, gv_previousHitCamRel, gv_normal, gv_albedo, gv_motionObjDisp;
 static float gv_rough;
 static bool gv_motionUseRefracted;
@@ -79,7 +80,7 @@ static float capturedDepth;
 static float4 capturedProtection;
 """ + sky_constant.group() + """
 float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
-        float2 jndc, float2 size, float spread, out float3 albedo) {
+        float2 size, float spread, out float3 albedo) {
     albedo = SKY_SPEC_ALBEDO;
     return float2(0.0, 0.0);
 }

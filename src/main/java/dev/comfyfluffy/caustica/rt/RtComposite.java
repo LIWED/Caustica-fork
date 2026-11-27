@@ -297,6 +297,7 @@ public final class RtComposite {
     private final RtFgCamera fgCamera = new RtFgCamera();
     private float fgGuideJitterX;
     private float fgGuideJitterY;
+    private boolean mirrorPsrLastFrame;
     // Guide buffers (first-hit attributes for DLSS-RR): normal+roughness, albedo, depth, motion,
     // specular albedo, and reflection motion.
     private RtImage gNormal;
@@ -1083,6 +1084,21 @@ public final class RtComposite {
             // now, so that bit is unused rather than reassigned, to avoid a stale reader elsewhere.
             int flags = 0;
             if (distantFrame != null) flags |= 1 << 13;
+            // P0 reuses the ordinary RR guides. Do not send virtual geometry to consumers
+            // expecting physical depth/motion until their images are separated from RR.
+            boolean mirrorPsr = (rrPath || (RtDlssRr.enabled() && debugView != 0))
+                    && CausticaConfig.Rt.DlssRr.MIRROR_PSR.value()
+                    && !CausticaConfig.Rt.Fg.ENABLED.value()
+                    && !RtFramePresenter.INSTANCE.isActive()
+                    && !distantHorizonsEnabled()
+                    && distantFrame == null
+                    && !CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value()
+                    && !CausticaConfig.Rt.Composite.MOTION_BLUR.value();
+            if (mirrorPsr) flags |= 1 << 15;
+            if (mirrorPsr != mirrorPsrLastFrame) {
+                RtDlssRr.INSTANCE.requestHistoryReset();
+                mirrorPsrLastFrame = mirrorPsr;
+            }
             if(debugView==0&&distantTerrain!=null&&distantTerrain.prepareLightingProbe(distantFrame))flags|=RtNativeSurfaceProbe.LIGHTING_FLAG;
             var level = Minecraft.getInstance().level;
             if (level != null) {

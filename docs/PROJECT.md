@@ -1,5 +1,21 @@
 # Caustica 项目状态
 
+- 2026-11-27 P0.4a 用户实测：植物镜中倒影明显改善，仅同一方块轮廓仍轻微波动。保留已验证 PSR 基线；P0.4b 镂空覆盖率过滤独立实验，不改变默认画质。
+
+- 2026-11-27 P0.4a：P0.3 用户反馈普通方块轮廓细微闪烁无明显改善，提高 SPP/切换质量档也无明显收益。已在 Pass B 放行非发光、非 delta、不透明薄片 SSS 终点，使用实际命中六项 Guide，黄绿色区分 SSS 成功；不修改光照或透明度。20 组实际写入、22 组数学、796 组 DH Guide CPU 回归通过。P0.4b 待研究：any-hit 镂空固定 Mip 0 与 closest-hit ray cone LOD 不一致，不能直接换低 Mip 而忽略覆盖率，需独立验证。8 个间接 raygen SPIR-V 变体通过 Vulkan 校验，基于 P0.3 定向替换 8 个条目重新打包，其余 514 个条目逐字节一致；已部署 `caustica-0.5+mc26.3-psr-p0.4a-test.jar`，P0.3 已禁用，SHA-256 `ba3a36deeca7eb7dca50c4f9dc6e6afefd47e7e10556554609f6efe92edc6a36`。未执行全量 Gradle/JUnit，游戏动态画质待实测。
+
+- 2026-11-27 PSR P0.3：将虚像 Guide 的所有权移至 Pass B，仅第一个未拆分相机样本的真实 delta 金属反射终点可覆盖 Pass A 物理回退。消除独立探测与压缩队列方向差异对 PSR 替换的影响；保留旧反射探测作回退、48B 队列及采样预算。22 组数学、12 组真实 Guide 写入/回退 CPU 检查、796 组 DH Guide 回归、12 个 raygen SPIR-V 变体通过；其余 22 个 Shader 与 P0.2 一致。定向构建并校验成功，已部署 `caustica-0.5+mc26.3-psr-p0.3-test.jar`，旧 P0.2 已禁用；SHA-256 `3a87d42867dc4e9ddbd3324abb7f04c62f5ed4726f396a2c53648d5a7ea71b1c`。游戏内稳定性及 GPU 帧时待实测，未重跑完整 JUnit。仍不支持植物 SSS、玻璃、多级 delta 终点。
+
+- 2026-11-27 P0.2 用户实测：移动时普通倒影明显改善且优于关闭 PSR，回退视图大面积绿色；远处方块边缘仍波动，植物、玻璃、镜中镜波动强。下一阶段优先 P0.3 光路一致性和边缘稳定性，再做植物 Guide、P1 镜面链、P2 透明层。后续验证成功的测试 JAR 直接部署到指定 26.3 实例，旧 Caustica 包改名禁用。
+
+  测试部署：python scripts/deploy_test_mod.py <已验证测试JAR>，默认目标 E:\Minecraft\.minecraft\versions\26.3-Fabric 0.19.5\mods；关闭游戏后部署，核对 Fabric ID、MC 版本、SHA-256，仅禁用旧 Caustica JAR（保留 .disabled），不修改其他 Mod。当前 P0.2 已由用户安装并核对一致。
+
+- 2026-11-27 PSR P0.1/P0.2：根据移动时倒影波动及黑白遮罩跳变反馈，新增彩色回退原因，移除终点金属度和 alpha>=0.25 的人为限制，保留 delta/发光/SSS/非不透明回退；PSR 探测对齐 Pass B 的偏移、tmin、累计 ray cone。22 组 Slang 数值及 796 组 DH Guide 回归通过，4 个主射线变体 SPIR-V 校验通过；其余 30 个 Shader 与 P0 包一致。定向构建及包内校验成功：`build/psr-p0-stability/caustica-0.5+mc26.3-psr-p0.2-test.jar`。两阶段仍独立 trace，未部署、未重跑完整 JUnit，实机时域效果待验证。
+
+- 2026-11-27 26.3 实现单次纯金属理想镜面 PSR P0，默认关闭；RR 专用实验模式暂不与 FG、DH、景深、动态模糊同时工作。现有反射探测命中粗糙非金属表面时替换虚像 Guide；增加 PSR 命中遮罩。19 组 Slang 数值、796 组 DH Guide、4 个主射线 SPIR-V 变体通过；其余 30 个 Shader 二进制与基线一致。定向构建 `assemble -x compileShaders` 成功，测试包 `build/psr-p0/caustica-0.5+mc26.3-psr-p0-test.jar` 与 `PSR-P0-test-materials.zip` 已校验；保留 `baseline-before-psr.jar`。未部署或实测，完整 JUnit 未重跑。
+
+- 2026-11-27 26.3 修正 RR 反射 Guide：按实际偏移射线起点重建命中点，分别投影两帧虚像；天空反射按无限远方向处理，拒绝无效和 RG16F 溢出运动向量。10 组生产 Slang 数值回归、796 组 DH 遮挡 Guide 检查及主路径 Shader 的 SPIR-V 校验通过。全量 Shader 重编译已主动中止，未生成新 JAR 或部署。未增加射线数，折射 Guide、暗部采样和游戏内效果仍待验证。
+
 - 2026-11-27 在 OSHACRA 同镜头拆分 26.3 补帧成本。仅垂直同步约 52 真实 FPS，保留额外呈现而旁路插帧约 39，正常补帧约 36。缩小信号量等待范围未改善吞吐或慢帧。[对照记录](performance/2026-11-26-port-and-fg-cost.md)
 
 - 2026-11-26 26.3 已加入默认关闭的动态模糊和 0–200% 强度。显示阶段沿屏幕运动矢量采样，固定转头对照验证 0%、100% 和 200%，静止与界面保持清晰。300 项 JUnit 通过。

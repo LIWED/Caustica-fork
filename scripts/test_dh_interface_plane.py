@@ -24,7 +24,9 @@ vector='RWTexture2D<float4> gPrimaryProtection' in core
 images={'gNormal':'capturedNormal','gAlbedo':'capturedAlbedo','gDepth':'capturedDepth','gMotion':'capturedMotion','gSpecAlbedo':'capturedSpecAlbedo','gSpecMotion':'capturedSpecMotion','gPrimaryProtection':('capturedInterface' if vector else 'capturedLegacyProtection')}
 for image,var in images.items():
  function,count=re.subn(r'\b'+image+r'\s*\[\s*pix\s*\]',var,function);assert count==1,(image,count)
-constants='\n'.join(re.search(r'public static const uint '+name+r'\s*=.*?;',common).group() for name in ['PAYLOAD_LOD','PAYLOAD_FIRST_PERSON','PAYLOAD_MATERIAL_MASK','MATERIAL_OPAQUE','MATERIAL_WATER'])
+constant_names=['PAYLOAD_LOD','PAYLOAD_FIRST_PERSON','PAYLOAD_MATERIAL_MASK','MATERIAL_OPAQUE','MATERIAL_WATER']
+if 'PAYLOAD_NATIVE_SURFACE' in guides:constant_names.append('PAYLOAD_NATIVE_SURFACE')
+constants='\n'.join(re.search(r'public static const uint '+name+r'\s*=.*?;',common).group() for name in constant_names)
 sky=re.search(r'public static const float3 SKY_SPEC_ALBEDO\s*=\s*[^;]+;',core).group()
 harness=r"""
 RWStructuredBuffer<float4> results;StructuredBuffer<float4> cases;
@@ -32,13 +34,16 @@ struct SpecSurface {float3 normal;float3 camRel;float3 biasNormal;};
 struct TestWorldPush {float4x4 curViewProj;float4x4 prevViewProj;float3 camDelta;uint flags;};
 static TestWorldPush worldPush;static SpecSurface gv_spec;
 static bool gv_primaryOpaqueLod=false;static bool gv_primaryWaterLod=false;
+static bool gv_primaryNativeSurface=false;
 static float3 gv_hitCamRel,gv_previousHitCamRel,gv_normal,gv_albedo,gv_motionObjDisp;
 static float gv_rough;static bool gv_motionUseRefracted;
 static float4 capturedNormal,capturedAlbedo,capturedSpecAlbedo,capturedInterface;
 static float2 capturedMotion,capturedSpecMotion;static float capturedDepth,capturedLegacyProtection;
 float2 resolveSpecularGuides(SpecSurface surface,float3 dir,float2 ndc,float2 size,float spread,out float3 albedo){albedo=SKY_SPEC_ALBEDO;return float2(0);}
 """
-harness=harness.replace('float2 resolveSpecularGuides(',sky+'\nfloat2 resolveSpecularGuides(')
+harness=harness.replace('float2 resolveSpecularGuides(',sky+'\nfloat2 resolveSpecularGuides(',1)
+# Both signatures allow the same fixture to run against pre-fix baseline sources.
+harness+='float2 resolveSpecularGuides(SpecSurface surface,float3 dir,float2 size,float spread,out float3 albedo){albedo=SKY_SPEC_ALBEDO;return float2(0);}\n'
 harness+=constants+'\n'+body(guides,'public void capturePrimaryLodSource(')+'\n'+body(maths,'public bool distantVisible(')+'\n'
 if 'public bool distantVisibleWithInterface(' in maths:harness+=body(maths,'public bool distantVisibleWithInterface(')+'\n'
 else:harness+='bool distantVisibleWithInterface(float d,float r,float f,float3 p,float a,float4 g){return distantVisible(d,r,f,length(p),a,g.w); }\n'

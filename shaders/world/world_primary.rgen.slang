@@ -29,6 +29,7 @@ import cloud_nubis_math;
 import cloud_volume;
 #endif
 import guides;
+import rr_guide_math;
 import rain_surface;
 
 public PathSegment tracePrimary(PathSegment seg,
@@ -157,6 +158,27 @@ public PathSegment tracePrimary(PathSegment seg,
                     gv_spec = makeSpecSurface(gv_hitCamRel, n, previousNormal, n,
                                               float3(payload.motionPrev), rough,
                                               rrSpecularAlbedo(payload.f0, rough, dot(n, v)));
+                    // Align the fallback reflection probe with the radiance ray.
+                    // Only Pass B can replace the physical guide tuple.
+                    gv_psrEligible = (worldPush.flags & (1u << 15u)) != 0u
+                            && worldPush.maxBounces > 0u
+                            && psrMirrorEligible(material == MATERIAL_OPAQUE, exactSpecular,
+                                    metal, payloadEmission(), payloadSss(), mediumIsAir(medium.current),
+                                    firstPerson);
+                    if ((worldPush.flags & (1u << 15u)) != 0u) {
+                        gv_psrReason = metal < 1.0 ? PSR_PRIMARY_NONMETAL
+                                : (!exactSpecular ? PSR_PRIMARY_NOT_DELTA : PSR_PRIMARY_UNSUPPORTED);
+                        if (gv_psrEligible) {
+                            // Pass B starts from the packed terminal's cone, then adds
+                            // the camera hit's travelled distance before the first reflection.
+                            float2 packedCone = unpackHalf2(packHalf2(float2(rayConeWidth, rayConeSpread)));
+                            gv_psrProbeSpread = max(packedCone.y, RAY_CONE_MIN_SPREAD);
+                            gv_psrProbeWidth = max(packedCone.x + gv_psrProbeSpread * max(payload.hitT, 0.0),
+                                    RAY_CONE_MIN_WIDTH);
+                            gv_psrProbeOrigin = hitPos + n * SURF_BIAS;
+                            gv_psrReason = PSR_INVALID_GEOMETRY; // until probe succeeds
+                        }
+                    }
                 }
             }
 

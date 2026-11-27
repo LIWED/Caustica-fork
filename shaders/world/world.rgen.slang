@@ -1,9 +1,8 @@
 // Indirect pass (pass B of the wavefront split — see docs/WAVEFRONT_PLAN.md).
 //
 // Resumes the continuations the primary pass queued and runs the bounce loop: NEE toward the sun, RIS
-// emitter lighting, thin-surface SSS, BSDF continuation and Russian roulette. It captures no guides and
-// owns no motion vectors — guides and primary are deliberately absent from the include list
-// below, so guide state cannot leak into this pass by accident.
+// emitter lighting, thin-surface SSS, BSDF continuation and Russian roulette. Pass A supplies
+// fallback guides; the first actual deterministic mirror bounce may replace them for RR (PSR).
 //
 // Lighting is iterative here rather than recursive from closest-hit, so maxRayRecursionDepth stays 1.
 // At each surface vertex:
@@ -43,6 +42,8 @@ import lod_emission_policy;
 import lod;
 import lod_shadow_math;
 import native_surface;
+import psr_actual;
+import rr_guide_math;
 
 public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVolumeConsumed, uint opticalRecord) {
     float3 L = float3(0.0, 0.0, 0.0);
@@ -87,6 +88,15 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
     // prefix is outside this SSS quality budget.
     int indirectDepth = 0;
     bool firstPerson = seg.firstPerson;
+    // Only the first sample of the unsplit camera leaf may replace guide images.
+    // All other SPP/optical leaves leave them untouched.
+    bool capturePsr = (worldPush.flags & (1u << 15u)) != 0u
+            && seg.bounce == 0 && sampleIndex == 0u;
+    bool psrDebug = pc.debugView != 0u;
+    bool psrPending = false;
+    PsrActualMirror psrMirror = {};
+    float2 psrSize = float2(DispatchRaysDimensions().xy);
+    if (psrDebug && !capturePsr) return outImage[int2(pix)].xyz;
     bool twoPointFogPuffs = seg.bounce == 0 && worldPush.fogFeatures.z > 0.5;
     for (int bounce = seg.bounce; bounce <= maxBounces; bounce++) {
         // Radiance SBT records run any-hit only for true alpha cutout. Translucent/water go straight to
@@ -130,6 +140,33 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                     columnReflection);
         }
         if (bounce == 0) firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
+
+        // At bounce 1 use the actual radiance hit BEFORE any shading can change the payload.
+        if (psrPending && bounce == 1) {
+            uint reason = writeActualPsrGuides(int2(pix), psrSize, psrMirror, ro, rd);
+            psrPending = false;
+            if (psrDebug) return actualPsrDebugColor(int2(pix), reason);
+        }
+        if (capturePsr && bounce == 0) {
+            uint reason = psrActualPrimaryReason(firstPerson, mediumIsAir(medium.current), uint(maxBounces));
+            if (reason == PSR_APPLIED) {
+                psrMirror = captureActualMirror(ro + rd * payload.hitT, rd);
+                if (psrDebug) {
+                    // A pure delta metal has exactly one continuation; the same origin, direction
+                    // and cone are used by the normal lighting branch below, without evaluating NEE.
+                    rayConeWidth = max(rayConeWidth + rayConeSpread * max(payload.hitT, 0.0), RAY_CONE_MIN_WIDTH);
+                    ro = ro + rd * payload.hitT + psrMirror.normal * SURF_BIAS;
+                    rd = reflect(rd, psrMirror.normal);
+                    showCelestial = true;
+                    indirectDepth++;
+                    psrPending = true;
+                    continue;
+                }
+            } else if (psrDebug) {
+                return actualPsrDebugColor(int2(pix), reason);
+            }
+            capturePsr = reason == PSR_APPLIED;
+        }
 
         float segmentDistance = payload.hitT < 0.0 ? 10000.0 : payload.hitT;
         bool skipConsumedCameraSegment = airVolumeConsumed && bounce == 0;
@@ -469,6 +506,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 // degenerate VNDF at alpha=0 and preserves a genuinely sharp reflection without a floor.
                 l = reflect(rd, n);
                 throughput *= fresnelSchlick(clamp(dot(n, v), 0.0, 1.0), F0) / ps;
+                // Arm only after the real BSDF selected the deterministic reflection.
+                if (capturePsr && bounce == 0 && ps == 1.0) psrPending = true;
             } else {
                 float3 h = sampleGGXVNDF(n, v, rough, seed);
                 l = reflect(rd, h); // rd = -v: reflect the incoming ray about the microfacet normal
@@ -507,15 +546,22 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
 [shader("raygeneration")]
 void main() {
     worldPush = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
-    if (pc.debugView != 0u) {
-        return; // pass A owns guide visualization output
-    }
+    if (pc.debugView != 0u && (worldPush.flags & (1u << 15u)) == 0u) return;
     uint2 dispatchIndex = DispatchRaysIndex().xy;
     uint2 dimensions = DispatchRaysDimensions().xy;
     int2 pix = int2(dispatchIndex);
     uint spp = max(worldPush.spp, 1u);
     uint pixelIndex = dispatchIndex.y * dimensions.x + dispatchIndex.x;
     ConstPtr<PackedPathSegment> queue = ConstPtr<PackedPathSegment>(pc.pathQueueAddr);
+    if (pc.debugView != 0u) {
+        PackedPathSegment debugRecord = queue[pixelIndex];
+        if ((debugRecord.pathFlags & 15u) == 0u) {
+            float3 dbg = tracePath(unpackPathSegment(debugRecord), uint2(pix), 0u,
+                    true, PATH_NO_NEXT);
+            outImage[pix] = float4(dbg, 1.0);
+        }
+        return;
+    }
     float3 prefixRadiance = outImage[pix].xyz;
     float3 frameRadiance = float3(0.0, 0.0, 0.0);
     uint recordIndex = pixelIndex;

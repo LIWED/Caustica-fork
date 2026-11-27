@@ -36,7 +36,7 @@ public final class RtVideoOptions {
     public static List<Section> runtimeSections() {
         return List.of(
             new Section("caustica.options.rt.group.render", new OptionInstance<?>[] {
-                spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), fgEnabled(),
+                spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), mirrorPsr(), fgEnabled(),
                 distantHorizons(), distantRayTracing(), distantLowResolution(),
             }),
             new Section("caustica.options.rt.group.materials", new OptionInstance<?>[] {
@@ -524,6 +524,10 @@ public final class RtVideoOptions {
         return bool("caustica.options.rt.dlssRr", CausticaConfig.Rt.DlssRr.ENABLED);
     }
 
+    private static OptionInstance<Boolean> mirrorPsr() {
+        return bool("caustica.options.rt.mirrorPsr", CausticaConfig.Rt.DlssRr.MIRROR_PSR);
+    }
+
     private static OptionInstance<Integer> dlssQuality() {
         IntSetting setting = CausticaConfig.Rt.DlssRr.QUALITY;
         int initialQuality = DLSS_QUALITY_ORDER.contains(setting.value()) ? setting.value() : 0;
@@ -576,8 +580,8 @@ public final class RtVideoOptions {
             // CycleButton (used for Enum values) already prepends "caption: " itself (DisplayState.
             // NAME_AND_VALUE), so this must return only the value's text, not caption + value again.
             (caption, value) -> Component.translatable("caustica.options.rt.debugView." + value),
-            new OptionInstance.Enum<>(List.of(0, 1, 2, 3, 4, 5, 6, 7), Codec.INT),
-            Math.clamp(setting.value(), 0, 7),
+            new OptionInstance.Enum<>(List.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), Codec.INT),
+            Math.clamp(setting.value(), 0, 9),
             setting::set);
     }
 

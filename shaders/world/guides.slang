@@ -12,6 +12,7 @@ import medium;
 import water;
 import trace;
 import water_volume;
+import rr_guide_math;
 
 public static float3 gv_normal = float3(0.0, 0.0, 0.0);
 public static float3 gv_albedo = float3(0.0, 0.0, 0.0);
@@ -35,6 +36,11 @@ public struct SpecSurface {
     public float3 albedo;         // specular albedo fed to DLSS-RR for demodulation (0 = pure diffuse)
 };
 public static SpecSurface gv_spec = {};
+public static bool gv_psrEligible = false;
+public static uint gv_psrReason = PSR_OFF;
+public static float3 gv_psrProbeOrigin = float3(0.0);
+public static float gv_psrProbeWidth = 0.0;
+public static float gv_psrProbeSpread = 0.0;
 public static bool gv_primaryOpaqueLod = false;
 public static bool gv_primaryWaterLod = false;
 public static bool gv_primaryNativeSurface = false;
@@ -74,41 +80,19 @@ public SpecSurface makeSpecSurface(float3 camRel, float3 normal, float3 motionPr
                             float roughness, float3 albedo) {
     return makeSpecSurface(camRel, normal, normal, normal, motionPrev, roughness, albedo);
 }
-// angle can land behind the eye even though the reflector itself is comfortably in view.
-public float2 projectPrevNdc(float3 worldPos, out bool valid) {
-    float4 clip = mul(worldPush.prevViewProj, float4(worldPos - worldPush.camOffset + worldPush.camDelta, 1.0));
-    valid = clip.w > 0.0;
-    return valid ? clip.xy / clip.w : float2(0.0, 0.0);
-}
-
-// Previous-frame screen position of a planar reflection. The reflected image of a world point P seen
-// in a planar reflector is the MIRROR image V = mirror(P) across the surface plane: the eye sees V
-// along a straight line, so the reflection appears at proj(V). Project the mirror image directly.
-// Gotcha: intersecting a reflection ray with the surface plane divides by dot(mirrorDir, n), which
-// explodes at grazing angles and produces non-zero MV in a static scene. Mirroring is division-free, so
-// static MV is bit-exact zero at any incidence. The reflector is assumed static (terrain / water);
-// reflectedMotionPrev carries the reflected content's own displacement.
-public float2 previousReflectionNdc(float3 surfacePos, float3 surfaceNormal, float3 surfaceMotionPrev,
-                             float3 reflectedWorldPos, float3 reflectedMotionPrev, out bool valid) {
-    float3 n = normalize(surfaceNormal); // mirror(P) is orientation-independent, so no viewer flip needed
-    float3 previousSurfacePos = surfacePos - surfaceMotionPrev;
-    float3 prevHit = reflectedWorldPos - reflectedMotionPrev;
-    float3 mirroredHit = prevHit - 2.0 * n * dot(prevHit - previousSurfacePos, n);
-    return projectPrevNdc(mirroredHit, valid);
-}
-
 // Reflection guides remain owned by the physical foreground interface even when transmission later
 // replaces the ordinary guide tuple. The same non-SER probe resolves both motion and, for exact
 // mirrors, the reflected terminal's diffuse content. Destinations without a stable diffuse albedo keep
 // the foreground material reflectance: sky, emissive surfaces, metals, and another dielectric/mirror
 // would otherwise give RR a zero or recursively defined demodulation signal.
 public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
-                             float2 currentNdc, float2 size, float primaryConeSpread,
+                             float2 size, float primaryConeSpread,
                              out float3 specAlbedo) {
     specAlbedo = surface.albedo;
     if (length(surface.normal) < 0.5
             || max(surface.albedo.r, max(surface.albedo.g, surface.albedo.b)) <= 0.001
             || surface.roughness > SPEC_MOTION_ALPHA_MAX) {
+        if (gv_psrEligible) gv_psrReason = PSR_INVALID_GEOMETRY;
         return float2(0.0, 0.0);
     }
 
@@ -118,19 +102,30 @@ public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
 
     // Pass A stops radiance traversal at the first split, so reflection motion keeps one dedicated,
     // deterministic guide probe.
-    traceCameraContinuationGuide(CULL_SECONDARY,
-            offsetSurfaceOrigin(surfacePos, surface.biasNormal, specDir, SURF_BIAS),
+    float3 probeOrigin = offsetSurfaceOrigin(surfacePos, surface.biasNormal, specDir, SURF_BIAS);
+    if (gv_psrEligible) {
+        // Match Pass B's delta continuation (same shading-normal bias, tmin and
+        // accumulated cone). DH/native optics are excluded by the host PSR gate.
+        probeOrigin = gv_psrProbeOrigin;
+        traceGuide(CULL_SECONDARY, probeOrigin, 0.0, specDir, 10000.0,
+                gv_psrProbeWidth, gv_psrProbeSpread);
+    } else {
+        traceCameraContinuationGuide(CULL_SECONDARY,
+            probeOrigin,
             RAY_TMIN, specDir, 10000.0,
             max(length(surface.camRel) * primaryConeSpread, RAY_CONE_MIN_WIDTH),
             max(primaryConeSpread, RAY_CONE_MIN_SPREAD));
-    float3 reflectedHit;
-    float3 reflectedMotionPrev;
+    }
+    float3 previousN = length(surface.previousNormal) >= 0.5
+            ? normalize(surface.previousNormal) : n;
     if (payload.hitT > 0.0) {
-        reflectedHit = surfacePos + specDir * payload.hitT;
+        // hitT is measured from probeOrigin, not from the unshifted reflecting surface.
+        float3 reflectedHit = (probeOrigin - worldPush.camOffset) + specDir * payload.hitT;
         uint reflectedMaterial = payloadMaterial();
         // Closest-hit writes motionPrev for every material. Terrain/water are zero; dynamic opaque and
         // dielectric entities carry their per-vertex/object displacement.
-        reflectedMotionPrev = payload.motionPrev;
+        float3 reflectedMotionPrev = payload.motionPrev;
+        // Keep the physical fallback tuple. Only Pass B can commit a replacement.
         if (surface.roughness <= MIRROR_ALPHA_MAX
                 && (reflectedMaterial == MATERIAL_OPAQUE
                     || reflectedMaterial == MATERIAL_PARTICLE)
@@ -142,17 +137,16 @@ public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
                 specAlbedo = surface.albedo * reflectedDiffuse;
             }
         }
-    } else {
-        reflectedHit = surfacePos + specDir * 1.0e6;
-        reflectedMotionPrev = float3(0.0, 0.0, 0.0);
+        // Compare the same feature in both frames, not the primary sample's NDC.
+        return reflectionHitMotion(worldPush.curViewProj, worldPush.prevViewProj,
+                surface.camRel, n, previousN, surface.motionPrev, reflectedHit,
+                reflectedMotionPrev, worldPush.camDelta, size);
     }
-    float3 previousN = length(surface.previousNormal) >= 0.5
-            ? normalize(surface.previousNormal) : n;
-    bool prevValid;
-    float2 prevNdc = previousReflectionNdc(
-            surfacePos, previousN, surface.motionPrev,
-            reflectedHit, reflectedMotionPrev, prevValid);
-    return prevValid ? (prevNdc - currentNdc) * 0.5 * size : float2(0.0, 0.0);
+    // Sky is a direction at infinity, not a point one million blocks away.
+    if (gv_psrEligible) gv_psrReason = PSR_ENDPOINT_SKY;
+    // w=0 removes camera/reflector translation, but preserves camera and wave rotation.
+    return reflectionSkyMotion(worldPush.curViewProj, worldPush.prevViewProj,
+            specDir, n, previousN, size);
 }
 
 public void setTransmissionGuide(float3 hitCamRel, float3 previousHitCamRel,
@@ -310,7 +304,7 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
     // tuple with the transmitted destination.
     float3 specAlbedo;
     float2 specMotion = resolveSpecularGuides(
-            gv_spec, primaryDir, jndc, size, primaryConeSpread, specAlbedo);
+            gv_spec, primaryDir, size, primaryConeSpread, specAlbedo);
 
     // Hardware (non-linear, reversed-Z) depth for DLSS-RR + Frame Generation: project the camera-relative
     // primary hit through the forward view-projection and take ndc z/w — exactly the value a rasterizer
@@ -396,6 +390,10 @@ public void writeDebugView(int2 pix) {
         dbg = gSpecAlbedo[pix].rgb;
     } else if (pc.debugView == 7u) {
         dbg = float3(clamp(0.5 + gSpecMotion[pix] * 0.05, 0.0, 1.0), 0.5);
+    } else if (pc.debugView == 8u) {
+        dbg = float3(0.0); // Pass B owns the actual PSR coverage visualization
+    } else if (pc.debugView == 9u) {
+        dbg = psrReasonColor(gv_psrReason);
     } else {
         dbg = float3(clamp(0.5 + gMotion[pix] * 0.05, 0.0, 1.0), 0.5);
     }

@@ -1,0 +1,172 @@
+"""CPU regression of actual Pass B PSR writes, with mocked GPU bindings.
+
+The production guide function and reflectance functions are compiled unchanged
+except for redirecting image accesses to captured values. No RT traversal is emulated.
+"""
+import ctypes
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+WORLD = ROOT / "shaders/world"
+OUT = ROOT / "build/psr-actual-tests"
+OUT.mkdir(parents=True, exist_ok=True)
+
+
+def function(source, signature):
+    start = source.index(signature)
+    end = source.index("{", start) + 1
+    depth = 1
+    while depth:
+        depth += (source[end] == "{") - (source[end] == "}")
+        end += 1
+    return source[start:end]
+
+
+actual = (WORLD / "psr_actual.slang").read_text(encoding="utf-8")
+actual = re.sub(r"^import (?!rr_guide_math;).+;\n", "", actual, flags=re.M)
+images = ("gDepth", "gNormal", "gMotion", "gAlbedo", "gSpecAlbedo", "gSpecMotion", "outImage")
+for name in images:
+    actual = actual.replace(name + "[pix]", name)
+core = (WORLD / "world_core.slang").read_text(encoding="utf-8")
+math = (WORLD / "math.slang").read_text(encoding="utf-8")
+delta = re.search(r"public static const float MIRROR_ALPHA_MAX\s*=\s*[^;]+;", core).group()
+stub = """
+struct TestPayload { float hitT; float3 normal; float3 motionPrev; float3 albedo; float3 f0; };
+struct TestPush { float3 camOffset; float3 camDelta; float4x4 curViewProj; float4x4 prevViewProj; };
+struct TestPc { uint debugView; };
+static TestPayload payload;
+static TestPush worldPush;
+static TestPc pc = {};
+static uint material;
+static float metal, roughness, emission, sss;
+static const uint MATERIAL_OPAQUE = 0u;
+static float gDepth;
+static float4 gNormal, gAlbedo, gSpecAlbedo;
+static float4 outImage = float4(0.0);
+static float2 gMotion, gSpecMotion;
+uint payloadMaterial(){return material;}
+float payloadMetalness(){return metal;}
+float payloadRoughness(){return roughness;}
+float payloadEmission(){return emission;}
+float payloadSss(){return sss;}
+"""
+tests = """
+RWStructuredBuffer<float2> data;
+bool untouched() {
+    return gDepth == -7 && all(gNormal == float4(-7)) && all(gAlbedo == float4(-7))
+        && all(gSpecAlbedo == float4(-7)) && all(gMotion == float2(-7))
+        && all(gSpecMotion == float2(-7));
+}
+[shader("compute")]
+[numthreads(1,1,1)]
+void psrActualTests(uint3 id : SV_DispatchThreadID) {
+    float4x4 vp = float4x4(1,0,0,0, 0,1,0,0, 0,0,0,1, 0,0,1,0);
+    worldPush.curViewProj=vp; worldPush.prevViewProj=vp;
+    worldPush.camOffset=float3(100,0,20); worldPush.camDelta=float3(0);
+    material=MATERIAL_OPAQUE; metal=1; roughness=0; emission=0; sss=0;
+    payload.hitT=4; payload.normal=float3(0,0,-1); payload.motionPrev=float3(0);
+    payload.albedo=float3(0.8); payload.f0=float3(0.8);
+    PsrActualMirror mirror=captureActualMirror(float3(100,0,24),float3(0,0,1));
+    uint primary=psrActualPrimaryReason(false,true,4);
+    if(id.x==9) { data[id.x]=float2(primary, mirror.weight.x); return; }
+    if(id.x==10) { roughness=0.1; data[id.x]=float2(psrActualPrimaryReason(false,true,4),psrActualPrimaryReason(true,true,4)); return; }
+    if(id.x==11) { data[id.x]=float2(psrActualPrimaryReason(true,true,4),psrActualPrimaryReason(false,true,0)); return; }
+    metal=0; roughness=0.5;
+    payload.hitT=1.995; payload.normal=float3(0,0,1);
+    payload.albedo=float3(0.5,0.25,0.1); payload.f0=float3(0.04);
+    gDepth=-7; gNormal=float4(-7); gAlbedo=float4(-7); gSpecAlbedo=float4(-7);
+    gMotion=float2(-7); gSpecMotion=float2(-7);
+    if(id.x==1) { worldPush.camDelta=float3(1,0,0); payload.motionPrev=float3(0.6,0,0); }
+    if(id.x==2) { metal=1; roughness=0.1; }
+    if(id.x==3) payload.hitT=-1;
+    if(id.x==4) material=8;
+    if(id.x==5) roughness=0;
+    if(id.x==6) emission=1;
+    if(id.x==7 || id.x==12 || id.x==13 || id.x==14 || id.x==15 || id.x==16) sss=0.5;
+    if(id.x==8) worldPush.camDelta=float3(0,0,-20);
+    if(id.x==12) emission=1;
+    if(id.x==13) material=8;
+    if(id.x==14) roughness=0;
+    if(id.x==15) { worldPush.camDelta=float3(1,0,0); payload.motionPrev=float3(0.6,0,0); }
+    if(id.x==16) sss=-0.1;
+    if(id.x==17) { data[id.x]=float2(float(actualPsrApplied(PSR_APPLIED_THIN_SSS)),float(actualPsrApplied(PSR_ENDPOINT_EMISSION_SSS))); return; }
+    if(id.x==18) { pc.debugView=8; data[id.x]=float2(actualPsrDebugColor(int2(0),PSR_APPLIED_THIN_SSS).x,actualPsrDebugColor(int2(0),PSR_ENDPOINT_EMISSION_SSS).x); return; }
+    if(id.x==19) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_THIN_SSS).xy; return; }
+    uint reason=writeActualPsrGuides(int2(0),float2(1000,800),mirror,
+        float3(100,0,23.995),float3(0,0,-1));
+    if(id.x==0 || id.x==7) {
+        bool ok=abs(gDepth-1.0/6.0)<1e-5 && abs(gNormal.z+1)<1e-5
+            && gNormal.w==0.5 && abs(gAlbedo.x-0.4)<1e-5
+            && abs(gAlbedo.y-0.2)<1e-5 && all(gMotion==float2(0))
+            && all(gSpecMotion==gMotion) && all(isfinite(gSpecAlbedo));
+        data[id.x]=float2(reason,float(ok)); return;
+    }
+    if(id.x==1 || id.x==15) { data[id.x]=float2(reason,gMotion.x); return; }
+    if(id.x==2) { data[id.x]=float2(reason,float(all(gAlbedo.xyz==float3(0)) && gNormal.w==0.1)); return; }
+    data[id.x]=float2(reason,float(untouched()));
+}
+"""
+source = OUT / "actual_cpu.slang"
+source.write_text(stub + delta + "\n" + function(core, "public bool isDeltaAlpha(") + "\n"
+                  + function(math, "public float3 fresnelSchlick(") + "\n"
+                  + function(math, "public float3 rrSpecularAlbedo(") + "\n"
+                  + actual + "\n" + tests, encoding="utf-8")
+sdk = os.environ.get("VULKAN_SDK")
+slang = str(Path(sdk) / "Bin/slangc.exe") if sdk else shutil.which("slangc")
+cpp = OUT / "actual_cpu.cpp"
+lib = OUT / ("actual_cpu.dll" if os.name == "nt" else "actual_cpu.so")
+lib.unlink(missing_ok=True)
+subprocess.run([slang, str(source), "-I", str(WORLD), "-target", "cpp", "-o", str(cpp)], check=True)
+flags = ["-static-libgcc", "-static-libstdc++"] if os.name == "nt" else ["-fPIC"]
+subprocess.run([shutil.which("g++"), "-std=c++17", "-O2", "-shared", *flags,
+                str(cpp), "-o", str(lib)], check=True)
+
+
+class Float2(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_float), ("y", ctypes.c_float)]
+
+
+class Dispatch(ctypes.Structure):
+    _fields_ = [("start", ctypes.c_uint32 * 3), ("end", ctypes.c_uint32 * 3)]
+
+
+class Globals(ctypes.Structure):
+    _fields_ = [("data", ctypes.POINTER(Float2)), ("count", ctypes.c_size_t)]
+
+
+cases = [
+    ("all six guides match actual endpoint", (1, 1)),
+    ("actual endpoint motion", (1, 500 * 0.4 / 6)),
+    ("glossy metal endpoint", (1, 1)),
+    ("sky fallback untouched", (4, 1)),
+    ("nonopaque fallback untouched", (5, 1)),
+    ("delta chain fallback untouched", (6, 1)),
+    ("emission fallback untouched", (7, 1)),
+    ("thin SSS writes same six geometric/material guides", (10, 1)),
+    ("invalid projection fallback untouched", (8, 1)),
+    ("primary Fresnel reflectance", (1, 0.8)),
+    ("rough primary rejected", (2, 2)),
+    ("first-person and bounce-limit rejection", (3, 3)),
+    ("emissive SSS terminal still falls back", (7, 1)),
+    ("transparent SSS terminal still falls back", (5, 1)),
+    ("delta SSS terminal still falls back", (6, 1)),
+    ("thin SSS endpoint motion", (10, 500 * 0.4 / 6)),
+    ("invalid SSS fallback untouched", (8, 1)),
+    ("thin SSS success classification", (1, 0)),
+    ("thin SSS coverage white", (1, 0)),
+    ("thin SSS reason lime", (0.55, 1)),
+]
+values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
+globals_ = Globals(values, len(cases))
+entry = ctypes.CDLL(str(lib)).psrActualTests
+entry.argtypes = [ctypes.POINTER(Dispatch), ctypes.c_void_p, ctypes.POINTER(Globals)]
+entry.restype = None
+entry(ctypes.byref(Dispatch((0, 0, 0), (len(cases), 1, 1))), None, ctypes.byref(globals_))
+for (name, expected), value in zip(cases, values):
+    assert abs(value.x - expected[0]) < 0.001 and abs(value.y - expected[1]) < 0.001, (name, value.x, value.y, expected)
+    print(f"{name}: passed")
+print(f"{len(cases)} actual production PSR write/fallback checks passed")

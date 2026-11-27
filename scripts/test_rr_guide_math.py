@@ -1,0 +1,93 @@
+"""Compile and execute the actual reflection-guide Slang math on the CPU."""
+import ctypes
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+root = Path(__file__).resolve().parents[1]
+sdk = os.environ.get("VULKAN_SDK")
+slangc = str(Path(sdk) / "Bin" / "slangc.exe") if sdk else shutil.which("slangc")
+cxx = shutil.which("g++")
+if not slangc or not cxx:
+    raise SystemExit("VULKAN_SDK/slangc and g++ are required")
+out = root / "build" / "rr-guide-tests"
+out.mkdir(parents=True, exist_ok=True)
+cpp = out / "rr-guide.cpp"
+lib = out / ("rr-guide.dll" if os.name == "nt" else "rr-guide.so")
+cpp.unlink(missing_ok=True)
+lib.unlink(missing_ok=True)
+subprocess.run([slangc, str(root / "src/test/slang/rr_guide_math_test.slang"),
+                "-I", str(root / "shaders/world"), "-target", "cpp", "-o", str(cpp)], check=True)
+flags = ["-static-libgcc", "-static-libstdc++"] if os.name == "nt" else ["-fPIC"]
+subprocess.run([cxx, "-std=c++17", "-O2", "-shared", *flags, str(cpp), "-o", str(lib)], check=True)
+
+class Float2(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_float), ("y", ctypes.c_float)]
+
+class Dispatch(ctypes.Structure):
+    _fields_ = [("start", ctypes.c_uint32 * 3), ("end", ctypes.c_uint32 * 3)]
+
+class Globals(ctypes.Structure):
+    _fields_ = [("data", ctypes.POINTER(Float2)), ("count", ctypes.c_size_t)]
+
+# Independently calculated from x/z, y/z and previous-minus-current pixel scale.
+cases = [
+    ("static mirror", (0, 0)),
+    ("camera translation", (500 / 6, 0)),
+    ("reflected object displacement", (-50, 0)),
+    ("moving mirror", (500 * (1 / 5 - 1 / 6), 0)),
+    ("static sky", (0, 0)),
+    ("sky translation invariant", (0, 0)),
+    ("camera rotation", (-100, 80)),
+    ("behind camera", (0, 0)),
+    ("RG16F overflow", (0, 0)),
+    ("previous water normal", (500, 0)),
+    ("PSR virtual depth and reflected normal", (6, -1)),
+    ("PSR previous virtual position", (0.4, 5)),
+    ("PSR pure metal vs mixed metal", (1, 0)),
+    ("PSR rough mirror and nonopaque rejection", (0, 0)),
+    ("PSR emissive and first person rejection", (0, 0)),
+    ("PSR non-delta endpoint accepted vs delta chain", (1, 6)),
+    ("PSR emissive and nonopaque endpoint reasons", (7, 5)),
+    ("PSR projection valid vs behind camera", (1, 0)),
+    ("PSR overflow and underwater rejection", (0, 0)),
+    ("PSR SSS and invalid normal reasons", (7, 8)),
+    ("PSR applied color green", (0, 1)),
+    ("PSR invalid projection color red", (1, 0)),
+]
+values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
+globals_ = Globals(values, len(cases))
+entry = ctypes.CDLL(str(lib)).rrGuideTests
+entry.argtypes = [ctypes.POINTER(Dispatch), ctypes.c_void_p, ctypes.POINTER(Globals)]
+entry.restype = None
+entry(ctypes.byref(Dispatch((0, 0, 0), (len(cases), 1, 1))), None, ctypes.byref(globals_))
+for (name, expected), actual in zip(cases, values):
+    assert abs(actual.x - expected[0]) < 0.001 and abs(actual.y - expected[1]) < 0.001, (name, actual.x, actual.y, expected)
+    print(f"{name}: ({actual.x:.5f}, {actual.y:.5f})")
+guides = (root / "shaders/world/guides.slang").read_text(encoding="utf-8")
+assert "traceCameraContinuationGuide(CULL_SECONDARY,\n            probeOrigin," in guides
+assert "traceGuide(CULL_SECONDARY, probeOrigin, 0.0, specDir, 10000.0," in guides
+assert "dbg = psrReasonColor(gv_psrReason);" in guides
+assert "(probeOrigin - worldPush.camOffset) + specDir * payload.hitT" in guides
+assert "return reflectionHitMotion(worldPush.curViewProj, worldPush.prevViewProj," in guides
+assert "return reflectionSkyMotion(worldPush.curViewProj, worldPush.prevViewProj," in guides
+assert "unfoldMirrorGuide(" not in guides
+actual = (root / "shaders/world/psr_actual.slang").read_text(encoding="utf-8")
+assert "isDeltaAlpha(payloadRoughness()), payloadEmission(), payloadSss()," in actual
+assert "rayDirection * payload.hitT" in actual
+assert "gNormal[pix] = float4(geometry.normal, rough);" in actual
+assert "gMotion[pix] = mv;" in actual and "gSpecMotion[pix] = mv;" in actual
+assert actual.index("if (!psrProjectionValid(") < actual.index("gDepth[pix] =")
+indirect = (root / "shaders/world/world.rgen.slang").read_text(encoding="utf-8")
+assert "seg.bounce == 0 && sampleIndex == 0u" in indirect
+assert "if (capturePsr && bounce == 0 && ps == 1.0) psrPending = true;" in indirect
+assert "writeActualPsrGuides(int2(pix), psrSize, psrMirror, ro, rd)" in indirect
+assert indirect.index("writeActualPsrGuides(") < indirect.index("float segmentDistance =")
+primary = (root / "shaders/world/world_primary.rgen.slang").read_text(encoding="utf-8")
+assert "psrMirrorEligible(material == MATERIAL_OPAQUE, exactSpecular," in primary
+assert "gv_psrProbeOrigin = hitPos + n * SURF_BIAS;" in primary
+composite = (root / "src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java").read_text(encoding="utf-8")
+assert "if (mirrorPsr) flags |= 1 << 15;" in composite
+assert "if (mirrorPsr != mirrorPsrLastFrame)" in composite
+print(f"{len(cases)} production Slang reflection cases and integration checks passed")

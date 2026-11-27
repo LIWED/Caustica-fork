@@ -157,6 +157,8 @@
 	"caustica.options.rt.hdrPeak": "HDR Peak Brightness",
 	"caustica.options.rt.hdrPeak.tooltip": "Absolute brightness (in nits) highlights roll off toward. Set to your display's peak HDR brightness.",
 	"caustica.options.rt.dlssRr": "DLSS Ray Reconstruction",
+	"caustica.options.rt.mirrorPsr": "Mirror PSR (Experimental)",
+	"caustica.options.rt.mirrorPsr.tooltip": "Improves reconstruction in perfect metal mirrors. Requires RR and disables itself with frame generation, DH, depth of field or motion blur. Does not change glass, water or rough reflections. Switching resets RR history.",
 	"caustica.options.rt.dlssRr.tooltip": "Off shows the undenoised ray trace at native resolution. It can be noisy and slower, but helps compare motion ghosting. Switching rebuilds render resources.",
 	"caustica.options.rt.frameGeneration": "DLSS Frame Generation",
 	"caustica.options.rt.frameGeneration.tooltip": "Inserts generated frames between rendered frames. Turn it off temporarily to inspect real frames during motion.",
@@ -176,5 +178,7 @@
 	"caustica.options.rt.debugView.4": "Roughness",
 	"caustica.options.rt.debugView.5": "Motion",
 	"caustica.options.rt.debugView.6": "Specular",
-	"caustica.options.rt.debugView.7": "Specular Motion"
+	"caustica.options.rt.debugView.7": "Specular Motion",
+	"caustica.options.rt.debugView.8": "PSR Coverage Mask",
+	"caustica.options.rt.debugView.9": "PSR Rejection Reasons"
 }
