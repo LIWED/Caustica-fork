@@ -40,7 +40,7 @@ public final class RtVideoOptions {
                 distantHorizons(), distantRayTracing(), distantLowResolution(),
             }),
             new Section("caustica.options.rt.group.materials", new OptionInstance<?>[] {
-                parallax(), parallaxDepth(), sunSize(),
+                parallax(), parallaxDepth(), sunSize(), cutoutCoverage(), opacityMicromap(),
             }),
             new Section("caustica.options.rt.group.display", new OptionInstance<?>[] {
                 exposureMode(), manualEv(), hdrEnabled(), hdrPaperWhite(), hdrPeak(),
@@ -526,6 +526,14 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Boolean> mirrorPsr() {
         return bool("caustica.options.rt.mirrorPsr", CausticaConfig.Rt.DlssRr.MIRROR_PSR);
+    }
+
+    private static OptionInstance<Boolean> cutoutCoverage() {
+        return bool("caustica.options.rt.cutoutCoverage", CausticaConfig.Rt.DlssRr.CUTOUT_COVERAGE);
+    }
+
+    private static OptionInstance<Boolean> opacityMicromap() {
+        return bool("caustica.options.rt.omm", CausticaConfig.Rt.Omm.ENABLED);
     }
 
     private static OptionInstance<Integer> dlssQuality() {

@@ -17,6 +17,7 @@ import rain_streak;
 import lod;
 import lod_math;
 import lighting_probe_math;
+import cutout_coverage;
 
 [[vk::push_constant]] WorldPushConstants pc;
 
@@ -206,8 +207,48 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // Cutout geometry: alpha from the atlas. PrimitiveIndex() restarts at 0 per geometry, so re-add this
     // bucket's triangle base to index the section's packed corner-UV array (3 UVs per triangle).
     ConstPtr<float2> uvs = ConstPtr<float2>(sec.uvAddr);
-    float2 uv = bary.x * uvs[3u * tri + 0u] + bary.y * uvs[3u * tri + 1u] + bary.z * uvs[3u * tri + 2u];
-    if (blockAlbedoAtlas.SampleLevel(uv, 0.0).a < ALPHA_CUTOFF) {
+    float2 uv0 = uvs[3u * tri + 0u];
+    float2 uv1 = uvs[3u * tri + 1u];
+    float2 uv2 = uvs[3u * tri + 2u];
+    float2 uv = bary.x * uv0 + bary.y * uv1 + bary.z * uv2;
+    float centerAlpha = blockAlbedoAtlas.SampleLevel(uv, 0.0).a;
+    bool visible = centerAlpha >= ALPHA_CUTOFF;
+    // Only radiance/guide rays have a meaningful ray cone. Keep shadow, water,
+    // entity and translucent handling identical. Host forbids this flag with OMM.
+    if (bucket == BUCKET_CUTOUT && (RayFlags() & RAY_FLAG_SKIP_CLOSEST_HIT_SHADER) == 0u
+            && !rainQuery) {
+        WorldPush push = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
+        if ((push.flags & 2u) != 0u) {
+            TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[tri];
+            MaterialHeader header = ConstPtr<MaterialHeader>(pc.materialTableAddr)[pr.materialId];
+            uint width, height;
+            blockAlbedoAtlas.GetDimensions(width, height);
+            float2 atlasSize = float2(width, height);
+            float2 lower, upper;
+            float footprint = cutoutFootprint(unpackHalf2(payload.rayCone), RayTCurrent(), atlasSize,
+                    HitTriangleVertexPosition(0), HitTriangleVertexPosition(1), HitTriangleVertexPosition(2),
+                    uv0, uv1, uv2);
+            if (isfinite(footprint) && footprint > 1.0
+                    && cutoutSpriteBounds(header.albedoUv, atlasSize, uv, lower, upper)) {
+                // The same pixel/primitive/frame gets the same stratified samples
+                // in guide and radiance traversal. A different primitive gets a
+                // separate sequence so overlapping leaves do not share opacity.
+                uint2 pixel = DispatchRaysIndex().xy;
+                uint seed = pixel.x * 1973u ^ pixel.y * 9277u
+                        ^ InstanceID() * 26699u ^ tri * 31847u ^ pc.frameIndex * 1013904223u;
+                float4 taps;
+                [unroll]
+                for (uint k = 0u; k < 4u; ++k) {
+                    float jx = rndf(seed);
+                    float jy = rndf(seed);
+                    float2 tapUv = cutoutTapUv(uv, footprint, atlasSize, lower, upper, k, float2(jx,jy));
+                    taps[k] = blockAlbedoAtlas.SampleLevel(tapUv, 0.0).a;
+                }
+                visible = cutoutCoverageAccept(cutoutCoverage(centerAlpha, taps, footprint), rndf(seed));
+            }
+        }
+    }
+    if (!visible) {
         IgnoreHit();
     }
 }

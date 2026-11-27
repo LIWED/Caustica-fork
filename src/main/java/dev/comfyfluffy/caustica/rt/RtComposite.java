@@ -298,6 +298,7 @@ public final class RtComposite {
     private float fgGuideJitterX;
     private float fgGuideJitterY;
     private boolean mirrorPsrLastFrame;
+    private boolean cutoutCoverageLastFrame;
     // Guide buffers (first-hit attributes for DLSS-RR): normal+roughness, albedo, depth, motion,
     // specular albedo, and reflection motion.
     private RtImage gNormal;
@@ -1098,6 +1099,16 @@ public final class RtComposite {
             if (mirrorPsr != mirrorPsrLastFrame) {
                 RtDlssRr.INSTANCE.requestHistoryReset();
                 mirrorPsrLastFrame = mirrorPsr;
+            }
+            // OMM encodes mip-zero binary opacity in the BLAS; changing the any-hit
+            // predicate while OMM is active would silently disagree with traversal.
+            boolean cutoutCoverage = (rrPath || (RtDlssRr.enabled() && debugView != 0))
+                    && CausticaConfig.Rt.DlssRr.CUTOUT_COVERAGE.value()
+                    && !RtDeviceBringup.ommEnabled();
+            if (cutoutCoverage) flags |= 1 << 1;
+            if (cutoutCoverage != cutoutCoverageLastFrame) {
+                RtDlssRr.INSTANCE.requestHistoryReset();
+                cutoutCoverageLastFrame = cutoutCoverage;
             }
             if(debugView==0&&distantTerrain!=null&&distantTerrain.prepareLightingProbe(distantFrame))flags|=RtNativeSurfaceProbe.LIGHTING_FLAG;
             var level = Minecraft.getInstance().level;
