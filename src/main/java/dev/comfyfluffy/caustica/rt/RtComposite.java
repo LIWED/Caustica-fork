@@ -1114,6 +1114,8 @@ public final class RtComposite {
             if ((psrOptions & 192) == 192 && CausticaConfig.Rt.DlssRr.GLASS_TIR_PSR.value()) psrOptions |= 512;
             // Inverse two-plane refraction is independent of the TIR experiment.
             if ((psrOptions & 192) == 192 && CausticaConfig.Rt.DlssRr.GLASS_WEDGE_PSR.value()) psrOptions |= 1024;
+            // Only active for an enabled optical solver; uses the original physical surface tuple.
+            if ((psrOptions & 1536) != 0 && CausticaConfig.Rt.DlssRr.GLASS_EDGE_FALLBACK.value()) psrOptions |= 2048;
             if (mirrorPsr != mirrorPsrLastFrame || psrOptions != psrOptionsLastFrame) {
                 RtDlssRr.INSTANCE.requestHistoryReset();
                 mirrorPsrLastFrame = mirrorPsr;
@@ -1494,7 +1496,7 @@ public final class RtComposite {
                         CausticaConfig.Rt.Composite.DEPTH_OF_FIELD_MODE.value(), focusDepth, farDepth,
                         CausticaConfig.Rt.Composite.DEPTH_OF_FIELD_FOREGROUND_QUALITY.value(),
                         dofEnabled && dofHistoryValid, (int) frameCounter,
-                        motionScaleX, motionScaleY, motionBlurStrength);
+                        motionScaleX, motionScaleY, motionBlurStrength, debugView == 8 || debugView == 9);
                 if (dofEnabled) {
                     dofHistoryImage = historyWrite;
                     dofHistoryOutImage = historyRead;

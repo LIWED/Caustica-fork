@@ -124,4 +124,12 @@ assert "CausticaConfig.Rt.DlssRr.GLASS_WEDGE_PSR.value()) psrOptions |= 1024;" i
 assert "wedgeInverse(prevEye,endpoint,incoming" in guides
 assert "validateWedgePrevious(prevEye,prevIncoming,previous," in guides
 assert guides.count("payload=savedWedgePayload;")==2
+assert "CausticaConfig.Rt.DlssRr.GLASS_EDGE_FALLBACK.value()) psrOptions |= 2048;" in composite
+assert guides.count("if (glassEdgePhysicalFallback(uint(worldPush.fogFeatures.w),reason)) return;")==3
+assert "debugView == 8 || debugView == 9" in composite
+display = (root / "shaders/display/display.comp").read_text(encoding="utf-8")
+display_pipeline = (root / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtDisplayPipeline.java").read_text(encoding="utf-8")
+assert "private static final int PUSH_BYTES = 64;" in display_pipeline
+assert "private static final int PUSH_RAW_DIAGNOSTIC = 60;" in display_pipeline
+assert display.index("if (pc.rawDiagnostic != 0)") < display.index("float exposure = max(imageLoad(exposureImage")
 print(f"{len(cases)} production Slang reflection cases and integration checks passed")

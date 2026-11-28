@@ -40,6 +40,7 @@ layout(push_constant) uniform Push {
     int frameIndex;        // drives the per-frame rotation of the sample pattern
     vec2 motionScale;      // display pixels per motion-vector unit (display size / render size)
     float motionBlurStrength;
+    int rawDiagnostic;     // PSR classification colors are display RGB, not HDR radiance
 } pc;
 
 // Tonemap seam: map HDR RT radiance to displayable LDR before copying back to the main target.
@@ -535,6 +536,14 @@ void main() {
 
     vec4 rt = imageLoad(rtImage, pix);
     vec3 color = rt.rgb;
+    if (pc.rawDiagnostic != 0) {
+        // Bypass exposure, AgX and temporal/post processing for classification.
+        vec3 diagnostic = clamp(color, 0.0, 1.0);
+        imageStore(outputImage, pix, vec4(diagnostic, 1.0));
+        if (pc.hdrEnabled != 0)
+            imageStore(hdrImage, pix, vec4(tonemapHdr(diagnostic, 1.0), 1.0));
+        return;
+    }
     float defocusRadius = 0.0;
     if (pc.depthOfField != 0) {
         float centerDepth = sceneDepthLinear(vec2(pix), size);

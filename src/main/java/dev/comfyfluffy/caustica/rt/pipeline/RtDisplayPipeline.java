@@ -35,12 +35,13 @@ public final class RtDisplayPipeline {
      * HDR settings, depth-of-field controls, the current projection's depth terms and the temporal
      * Accumulation state, motion scale and motion blur strength mirror {@code Push} in display.comp.
      */
-    private static final int PUSH_BYTES = 60;
+    private static final int PUSH_BYTES = 64;
     /** Byte offsets of the fields appended after the original 40-byte block. */
     private static final int PUSH_TEMPORAL_ENABLED = 40;
     private static final int PUSH_FRAME_INDEX = 44;
     private static final int PUSH_MOTION_SCALE = 48;
     private static final int PUSH_MOTION_BLUR_STRENGTH = 56;
+    private static final int PUSH_RAW_DIAGNOSTIC = 60;
 
     private final RtContext ctx;
     private final long descriptorSetLayout;
@@ -207,7 +208,7 @@ public final class RtDisplayPipeline {
                          float depthOfFieldStrength, int depthOfFieldQuality, int depthOfFieldMode,
                          float depthOfFieldFocusDepth, float depthOfFieldFarDepth,
                          int depthOfFieldForegroundQuality, boolean temporalEnabled, int frameIndex,
-                         float motionScaleX, float motionScaleY, float motionBlurStrength) {
+                         float motionScaleX, float motionScaleY, float motionBlurStrength, boolean rawDiagnostic) {
         try (MemoryStack stack = MemoryStack.stackPush(); RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "display compute")) {
             VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
             VK10.vkCmdBindDescriptorSets(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, stack.longs(descriptorSet), null);
@@ -227,6 +228,7 @@ public final class RtDisplayPipeline {
             push.putFloat(PUSH_MOTION_SCALE, motionScaleX);
             push.putFloat(PUSH_MOTION_SCALE + Float.BYTES, motionScaleY);
             push.putFloat(PUSH_MOTION_BLUR_STRENGTH, motionBlurStrength);
+            push.putInt(PUSH_RAW_DIAGNOSTIC, rawDiagnostic ? 1 : 0);
             VK10.vkCmdPushConstants(cmd, pipelineLayout, VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
             VK10.vkCmdDispatch(cmd, (width + 15) / 16, (height + 15) / 16, 1);
         }

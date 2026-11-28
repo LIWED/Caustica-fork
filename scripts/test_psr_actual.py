@@ -35,7 +35,10 @@ direct = "\n".join(function(guides, "public bool " + name + "(") for name in
 direct += "\n" + function(guides, "public struct TransmittedMirrorGuide") + ";\n"
 direct += function(guides, "public uint resolveTransmittedMirrorGuide(")
 direct += "\n" + "\n".join(re.search(r"public static const uint " + name + r"\s*=\s*[^;]+;", guides).group()
-                          for name in ("PSR_TIR_UNRESOLVED", "PSR_TIR_NONPARALLEL"))
+                          for name in ("PSR_TIR_UNRESOLVED", "PSR_TIR_NONPARALLEL",
+                                       "PSR_TIR_CURRENT_PATH", "PSR_TIR_PREVIOUS_PATH",
+                                       "PSR_TIR_CURRENT_SOLVE", "PSR_TIR_PREVIOUS_SOLVE",
+                                       "PSR_TIR_CLIP", "PSR_WEDGE_PREVIOUS_SOLVE"))
 direct += "\n" + function(guides, "public bool tirPlanePathValid(")
 direct += "\n" + function(guides, "public uint resolveSingleTirGuide(")
 direct += "\n" + "\n".join(re.search(r"public static const uint " + name + r"\s*=\s*[^;]+;", guides).group()
@@ -45,6 +48,7 @@ direct += "\n".join(function(guides, "public bool " + name + "(") for name in
                    ("wedgeForward", "wedgeResidual", "wedgeInverse", "wedgeSkyInverse",
                     "wedgeInterfaceMatch", "validateWedgePrevious"))
 direct += "\n" + function(guides, "public uint resolveWedgeGeometry(")
+direct += "\n" + function(guides, "public bool glassEdgePhysicalFallback(")
 images = ("gDepth", "gNormal", "gMotion", "gAlbedo", "gSpecAlbedo", "gSpecMotion", "outImage")
 for name in images:
     actual = actual.replace(name + "[pix]", name)
@@ -214,6 +218,30 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x>=117) {
+        if(id.x<123) {
+            uint reason=id.x==117 ? PSR_TIR_PREVIOUS_PATH :
+                        id.x==118 ? PSR_TIR_CURRENT_PATH :
+                        id.x==119 ? PSR_TIR_PREVIOUS_SOLVE :
+                        id.x==120 ? PSR_WEDGE_VISIBILITY :
+                        id.x==121 ? PSR_WEDGE_PREVIOUS_SOLVE : PSR_TIR_CLIP;
+            data[id.x]=float2(float(glassEdgePhysicalFallback(2048u,reason)),
+                    float(glassEdgePhysicalFallback(1536u,reason))); return;
+        }
+        float3 incoming=normalize(float3(0.5,0,1));
+        float3 axis=float3(0,0,1),side=float3(-1,0,0);
+        float3 inside=refract(incoming,-axis,1.0/1.5);
+        float3 entry=float3(1.5,0,3),tir=entry+inside*0.6;
+        mockScenario=20; mockProbeCount=0;
+        if(id.x==123) worldPush.curViewProj=float4x4(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1);
+        if(id.x==124) worldPush.prevViewProj=float4x4(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1);
+        if(id.x==125) worldPush.prevViewProj=float4x4(1,0,0,0,0,1,0,0,0,0,0,1,0,0,-1,0);
+        TransmittedMirrorGuide result;
+        uint reason=resolveSingleTirGuide(entry+worldPush.camOffset,-axis,tir+worldPush.camOffset,
+                side,inside,incoming,1.5,float3(0),float3(1),
+                fresnelDielectric(dot(incoming,axis),1.0,1.5),0.01,0.001,4u,float2(1000,800),result);
+        data[id.x]=float2(reason,float(untouched())); return;
+    }
     if(id.x>=103) {
         if(id.x>=114) {
             // An actual 90-degree corner can transmit at lower IOR, whereas
@@ -643,7 +671,7 @@ cases = [
     ("single TIR nonparallel exit rejected", (24, 1)),
     ("single TIR nested interface rejected", (19, 1)),
     ("single TIR low transmission rejected", (21, 1)),
-    ("single TIR changed previous plane sequence rejected", (22, 1)),
+    ("single TIR changed previous plane sequence rejected", (28, 1)),
     ("single TIR transparent terminal rejected", (5, 1)),
     ("single TIR insufficient budget no probe", (17, 1)),
     ("nonparallel forward path reproduces exit", (1, 1)),
@@ -660,6 +688,15 @@ cases = [
     ("right angle low IOR transmits", (1, 1)),
     ("right angle conventional IOR falls back", (0, 0)),
     ("right angle low IOR previous endpoint inverse", (1, 1)),
+    ("previous TIR topology fallback opt-in only", (1, 0)),
+    ("current TIR topology does not select fallback", (0, 0)),
+    ("previous TIR solve fallback opt-in only", (1, 0)),
+    ("wedge previous visibility fallback opt-in only", (1, 0)),
+    ("wedge previous solve fallback opt-in only", (1, 0)),
+    ("clip failure does not select fallback", (0, 0)),
+    ("TIR invalid current eye distinct reason", (29, 1)),
+    ("TIR invalid previous eye distinct reason", (30, 1)),
+    ("TIR invalid projection distinct reason", (31, 1)),
 ]
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

@@ -222,6 +222,20 @@ public static const uint PSR_TIR_UNRESOLVED=23u;
 public static const uint PSR_TIR_NONPARALLEL=24u;
 public static const uint PSR_WEDGE_SOLVE=25u;
 public static const uint PSR_WEDGE_VISIBILITY=26u;
+public static const uint PSR_TIR_CURRENT_PATH=27u;
+public static const uint PSR_TIR_PREVIOUS_PATH=28u;
+public static const uint PSR_TIR_CURRENT_SOLVE=29u;
+public static const uint PSR_TIR_PREVIOUS_SOLVE=30u;
+public static const uint PSR_TIR_CLIP=31u;
+public static const uint PSR_WEDGE_PREVIOUS_SOLVE=32u;
+
+// Only previous-path failures qualify. Retaining the physical first-interface
+// tuple is a valid alternative Guide, NOT a per-pixel RR history-reset signal.
+public bool glassEdgePhysicalFallback(uint options,uint reason) {
+    return (options&2048u)!=0u && (reason==PSR_TIR_PREVIOUS_PATH
+            || reason==PSR_TIR_PREVIOUS_SOLVE || reason==PSR_WEDGE_VISIBILITY
+            || reason==PSR_WEDGE_PREVIOUS_SOLVE);
+}
 
 // Two stationary planes, with normals facing each incident segment.
 // The inverse solve uses the current optical path as the initial guess.
@@ -365,9 +379,9 @@ public uint resolveWedgeGeometry(float3 p0,float3 n0,float3 p1,float3 n1,float i
             || length(current.entry-p0)>0.005 || length(current.exit-p1)>0.005)
         return PSR_WEDGE_SOLVE;
     if (sky) {
-        if (dot(current.outgoing,skyDir)<0.999999
-                || !wedgeSkyInverse(prevEye,skyDir,p0,n0,p1,n1,ior,prevIncoming,previous))
-            return PSR_WEDGE_SOLVE;
+        if (dot(current.outgoing,skyDir)<0.999999) return PSR_WEDGE_SOLVE;
+        if (!wedgeSkyInverse(prevEye,skyDir,p0,n0,p1,n1,ior,prevIncoming,previous))
+            return PSR_WEDGE_PREVIOUS_SOLVE;
         geometry.position=incoming; geometry.previousPosition=prevIncoming;
         geometry.normal=float3(0);
         float4 c=mul(worldPush.curViewProj,float4(incoming,0));
@@ -377,9 +391,10 @@ public uint resolveWedgeGeometry(float3 p0,float3 n0,float3 p1,float3 n1,float i
         if (!all(isfinite(mv)) || any(abs(mv)>65504.0)) return PSR_GLASS_PROJECTION;
     } else {
         float3 delta=endpoint-current.exit;
-        if (dot(delta,current.outgoing)<=0.0 || length(normalize(delta)-current.outgoing)>0.001
-                || !wedgeInverse(prevEye,endpoint,incoming,p0,n0,p1,n1,ior,prevIncoming,previous))
+        if (dot(delta,current.outgoing)<=0.0 || length(normalize(delta)-current.outgoing)>0.001)
             return PSR_WEDGE_SOLVE;
+        if (!wedgeInverse(prevEye,endpoint,incoming,p0,n0,p1,n1,ior,prevIncoming,previous))
+            return PSR_WEDGE_PREVIOUS_SOLVE;
         float d0=length(current.entry-eye)+length(current.exit-current.entry)/ior+length(delta);
         float d1=length(previous.entry-prevEye)+length(previous.exit-previous.entry)/ior+length(endpoint-previous.exit);
         geometry.position=eye+incoming*d0;
@@ -465,8 +480,8 @@ public uint resolveSingleTirGuide(float3 entry, float3 entryNormal,
     origin=offsetSurfaceOrigin(exitPoint,exitNormal,outgoing,INSET_TRANSMIT_BIAS);
     traceGuide(CULL_SECONDARY,origin,0.0,outgoing,10000.0,coneWidth,coneSpread);
     float3 curEye,prevEye;
-    if (!glassProjectionEye(worldPush.curViewProj,curEye)
-            || !glassProjectionEye(worldPush.prevViewProj,prevEye)) return PSR_GLASS_PROJECTION;
+    if (!glassProjectionEye(worldPush.curViewProj,curEye)) return PSR_TIR_CURRENT_SOLVE;
+    if (!glassProjectionEye(worldPush.prevViewProj,prevEye)) return PSR_TIR_PREVIOUS_SOLVE;
     prevEye-=worldPush.camDelta;
     float3 curIncoming,prevIncoming;
     if (payload.hitT<0.0) {
@@ -479,9 +494,9 @@ public uint resolveSingleTirGuide(float3 entry, float3 entryNormal,
         float4 cur=mul(worldPush.curViewProj,float4(unfoldedDir,0.0));
         float4 prev=mul(worldPush.prevViewProj,float4(unfoldedDir,0.0));
         if (!all(isfinite(cur)) || !all(isfinite(prev)) || cur.w<=0.0 || prev.w<=0.0)
-            return PSR_GLASS_PROJECTION;
+            return PSR_TIR_CLIP;
         float2 mv=(prev.xy/prev.w-cur.xy/cur.w)*0.5*size;
-        if (!all(isfinite(mv)) || any(abs(mv)>65504.0)) return PSR_GLASS_PROJECTION;
+        if (!all(isfinite(mv)) || any(abs(mv)>65504.0)) return PSR_TIR_CLIP;
         curIncoming=prevIncoming=unfoldedDir;
     } else {
         if ((payload.flags&PAYLOAD_FIRST_PERSON)!=0u) return PSR_GLASS_ENTRY;
@@ -491,9 +506,16 @@ public uint resolveSingleTirGuide(float3 entry, float3 entryNormal,
         float3 hit=origin-worldPush.camOffset+outgoing*payload.hitT;
         PsrVirtualGeometry unfolded=unfoldMirrorGuide(tirLocal,tirNormal,tirNormal,float3(0),
                 hit,float3(payload.motionPrev),float3(payload.normal));
-        if (!directGlassGeometry(worldPush.curViewProj,worldPush.prevViewProj,worldPush.camDelta,
-                entryLocal,unfolded.position,unfolded.position-unfolded.previousPosition,
-                axis,thickness,ior,unfolded.normal,size,result.geometry)) return PSR_GLASS_PROJECTION;
+        float shift,prevShift;
+        if (!psrGlassSlabShift(curEye,entryLocal,unfolded.position,axis,thickness,ior,shift))
+            return PSR_TIR_CURRENT_SOLVE;
+        if (!psrGlassSlabShift(prevEye,entryLocal,unfolded.previousPosition,axis,thickness,ior,prevShift))
+            return PSR_TIR_PREVIOUS_SOLVE;
+        result.geometry=unfolded;
+        result.geometry.position-=axis*shift;
+        result.geometry.previousPosition-=axis*prevShift;
+        if (!psrProjectionValid(worldPush.curViewProj,worldPush.prevViewProj,result.geometry,worldPush.camDelta,size))
+            return PSR_TIR_CLIP;
         result.roughness=clamp(payloadRoughness(),0.0,1.0);
         result.diffuse=filter*float3(payload.albedo)*(1.0-clamp(payloadMetalness(),0.0,1.0));
         result.specular=filter*rrSpecularAlbedo(payload.f0,result.roughness,
@@ -502,11 +524,12 @@ public uint resolveSingleTirGuide(float3 entry, float3 entryNormal,
         prevIncoming=result.geometry.previousPosition-prevEye;
     }
     if (!all(isfinite(result.diffuse)) || !all(isfinite(result.specular))
-            || !all(isfinite(result.geometry.normal))
-            || dot(normalize(curIncoming),incidentDir)<=0.999
-            || !tirPlanePathValid(curEye,curIncoming,entryLocal,axis,tirLocal,tirNormal,thickness,ior)
-            || !tirPlanePathValid(prevEye,prevIncoming,entryLocal,axis,tirLocal,tirNormal,thickness,ior))
-        return PSR_GLASS_PROJECTION;
+            || !all(isfinite(result.geometry.normal))) return PSR_INVALID_GEOMETRY;
+    if (dot(normalize(curIncoming),incidentDir)<=0.999
+            || !tirPlanePathValid(curEye,curIncoming,entryLocal,axis,tirLocal,tirNormal,thickness,ior))
+        return PSR_TIR_CURRENT_PATH;
+    if (!tirPlanePathValid(prevEye,prevIncoming,entryLocal,axis,tirLocal,tirNormal,thickness,ior))
+        return PSR_TIR_PREVIOUS_PATH;
     return PSR_APPLIED;
 }
 
@@ -636,6 +659,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                         float2(DispatchRaysDimensions().xy),rayConeWidth,rayConeSpread,geometry);
                 payload=savedWedgePayload;
                 gv_psrReason=reason;
+                if (glassEdgePhysicalFallback(uint(worldPush.fogFeatures.w),reason)) return;
                 if (actualPsrApplied(reason)) {
                     setTransmissionGuide(geometry.position,geometry.previousPosition,float3(0),
                             float3(0),1.0,guideFilter*SKY_DIFF_ALBEDO);
@@ -691,6 +715,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                         rayConeWidth,rayConeSpread,geometry);
                 payload=savedWedgePayload;
                 gv_psrReason=reason;
+                if (glassEdgePhysicalFallback(uint(worldPush.fogFeatures.w),reason)) return;
                 if (actualPsrApplied(reason)) {
                     setTransmissionGuide(geometry.position,geometry.previousPosition,float3(0),
                             geometry.normal,endpointRoughness,guideFilter*endpointAlbedo);
@@ -832,6 +857,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                     return;
                 }
                 gv_psrReason=reason;
+                if (glassEdgePhysicalFallback(uint(worldPush.fogFeatures.w),reason)) return;
             }
             // Never let a TIR reflection become ordinary diffuse/depth.
             if (!previousOpticalValid) previousInterfacePos = interfacePos;
@@ -986,6 +1012,12 @@ public void writeDebugView(int2 pix) {
         if (gv_psrReason==PSR_WEDGE_SOLVE) dbg=float3(0.95,0.45,0.05);
         if (gv_psrReason==PSR_WEDGE_VISIBILITY) dbg=float3(0.35,0.9,0.15);
         if (gv_wedgeApplied) dbg=float3(0.1,0.8,1.0);
+        if (gv_psrReason==PSR_TIR_CURRENT_PATH) dbg=float3(1.0,0.0,0.35);
+        if (gv_psrReason==PSR_TIR_PREVIOUS_PATH) dbg=float3(1.0,0.55,0.0);
+        if (gv_psrReason==PSR_TIR_CURRENT_SOLVE) dbg=float3(0.55,0.0,0.0);
+        if (gv_psrReason==PSR_TIR_PREVIOUS_SOLVE) dbg=float3(0.7,1.0,0.0);
+        if (gv_psrReason==PSR_TIR_CLIP) dbg=float3(0.7,0.7,1.0);
+        if (gv_psrReason==PSR_WEDGE_PREVIOUS_SOLVE) dbg=float3(0.9,0.8,0.0);
     } else {
         dbg = float3(clamp(0.5 + gMotion[pix] * 0.05, 0.0, 1.0), 0.5);
     }
