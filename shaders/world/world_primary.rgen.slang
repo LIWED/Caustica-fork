@@ -29,6 +29,7 @@ import cloud_nubis_math;
 import cloud_volume;
 #endif
 import guides;
+import psr_actual;
 import rr_guide_math;
 import rain_surface;
 
@@ -262,6 +263,11 @@ public PathSegment tracePrimary(PathSegment seg,
             gv_spec = makeSpecSurface(gv_hitCamRel, n, previousNormal, geometricNormal,
                                       isWater ? float3(0.0, 0.0, 0.0) : float3(payload.motionPrev),
                                       gv_rough, float3(F, F, F));
+            if ((uint(worldPush.fogFeatures.w) & 64u)!=0u && !isWater) {
+                gv_psrReason=(!entering || firstPerson || !mediumIsAir(medium.current))
+                        ? PSR_GLASS_ENTRY : (F>0.25 ? PSR_GLASS_MIXED : PSR_GLASS_EXIT);
+                if (worldPush.maxBounces<2u) gv_psrReason=PSR_GLASS_BUDGET;
+            }
             if (dot(transmittedDir, transmittedDir) > 0.0) {
                 MediumStack guideMedium = medium;
                 if (entering) {
@@ -272,6 +278,7 @@ public PathSegment tracePrimary(PathSegment seg,
                 bool nativeWaterEntry = isWater && entering && !firstPerson && mediumIsAir(medium.current)
                         && geometricNormal.y > 0.5 && (payload.flags & PAYLOAD_NATIVE_SURFACE) != 0u;
                 bool directGlass = (uint(worldPush.fogFeatures.w) & 64u)!=0u
+                        && worldPush.maxBounces>=2u
                         && !isWater && entering && !firstPerson && mediumIsAir(medium.current)
                         && isfinite(etaT) && etaT>=1.0 && etaT<=3.0
                         && all(isfinite(float3(payload.motionPrev)))

@@ -11,10 +11,11 @@ import rr_guide_math;
 
 public uint resolvePsrGlass(int2 pix, float2 size, PsrMirrorChain chain,
         float3 ro, float3 rd, float coneWidth, float coneSpread, uint remaining) {
-    if (remaining == 0u || payload.hitT <= 0.0 || !payloadDielectricEntering()
+    if (remaining == 0u) return PSR_GLASS_BUDGET;
+    if (payload.hitT <= 0.0 || !payloadDielectricEntering()
             || (payload.flags & PAYLOAD_FIRST_PERSON) != 0u
             || !all(isfinite(float3(payload.normal))) || dot(float3(payload.normal),float3(payload.normal)) <= 0.25
-            || any(abs(float3(payload.motionPrev)) > 0.0001)) return PSR_ENDPOINT_NONOPAQUE;
+            || any(abs(float3(payload.motionPrev)) > 0.0001)) return PSR_GLASS_ENTRY;
     float ior = payloadIor();
     float transmission = payloadTransmission();
     if (!isfinite(ior) || ior < 1.0 || ior > 3.0 || !isfinite(transmission)
@@ -22,12 +23,12 @@ public uint resolvePsrGlass(int2 pix, float2 size, PsrMirrorChain chain,
     float3 entry = ro + rd*payload.hitT;
     float3 n = normalize(float3(payload.normal));
     float cosI = dot(-rd,n);
-    if (cosI <= 0.0) return PSR_ENDPOINT_NONOPAQUE;
+    if (cosI <= 0.0) return PSR_GLASS_ENTRY;
     float F = fresnelDielectric(cosI,1.0,ior);
     uint mode = psrGlassMode(F);
     coneWidth = max(coneWidth+coneSpread*payload.hitT,RAY_CONE_MIN_WIDTH);
     if (mode == 2u) {
-        if (chain.count >= psrMirrorLimit()) return PSR_ENDPOINT_NONOPAQUE;
+        if (chain.count >= psrMirrorLimit()) return PSR_GLASS_BUDGET;
         PsrActualMirror glass;
         glass.position=entry-worldPush.camOffset; glass.normal=n;
         glass.motion=float3(payload.motionPrev); glass.weight=float3(F);
@@ -38,9 +39,10 @@ public uint resolvePsrGlass(int2 pix, float2 size, PsrMirrorChain chain,
         uint reason=writeActualPsrGuides(pix,size,chain,origin,dir);
         return actualPsrApplied(reason) ? PSR_APPLIED_GLASS_REFLECTION : reason;
     }
-    if (mode != 1u || remaining < 2u) return PSR_ENDPOINT_NONOPAQUE;
+    if (mode != 1u) return PSR_GLASS_MIXED;
+    if (remaining < 2u) return PSR_GLASS_BUDGET;
     float3 inside = refract(rd,n,1.0/ior);
-    if (dot(inside,inside) <= 0.25) return PSR_ENDPOINT_NONOPAQUE;
+    if (dot(inside,inside) <= 0.25) return PSR_GLASS_NORMAL;
     inside=normalize(inside);
     float3 extinction=volumeExtinction(float3(payload.albedo),transmission);
     float3 insideOrigin=offsetSurfaceOrigin(entry,n,inside,INSET_TRANSMIT_BIAS);
@@ -51,20 +53,21 @@ public uint resolvePsrGlass(int2 pix, float2 size, PsrMirrorChain chain,
             || (payload.flags & PAYLOAD_FIRST_PERSON)!=0u
             || any(abs(float3(payload.motionPrev)) > 0.0001)
             || !all(isfinite(float3(payload.normal))) || dot(float3(payload.normal),float3(payload.normal)) <= 0.25
-            || abs(payloadIor()-ior)>0.002) return PSR_ENDPOINT_NONOPAQUE;
+            || abs(payloadIor()-ior)>0.002) return PSR_GLASS_EXIT;
     float3 exitN=normalize(float3(payload.normal));
-    if (dot(exitN,n)<0.9999) return PSR_ENDPOINT_NONOPAQUE;
+    if (dot(exitN,n)<0.9999) return PSR_GLASS_NORMAL;
     float3 exitPos=insideOrigin+inside*payload.hitT;
     float thickness=dot(exitPos-entry,-n);
-    if (!isfinite(thickness) || thickness<=0.0001 || thickness>4.0) return PSR_ENDPOINT_NONOPAQUE;
+    if (!isfinite(thickness) || thickness<=0.0001 || thickness>4.0) return PSR_GLASS_EXIT;
     float Fexit=fresnelDielectric(clamp(dot(-inside,exitN),0.0,1.0),ior,1.0);
     float3 dir=refract(inside,exitN,ior);
-    if (psrGlassMode(Fexit)!=1u || dot(dir,dir)<=0.25) return PSR_ENDPOINT_NONOPAQUE;
+    if (dot(dir,dir)<=0.25) return PSR_GLASS_NORMAL;
+    if (psrGlassMode(Fexit)!=1u) return PSR_GLASS_MIXED;
     dir=normalize(dir);
-    if (dot(dir,rd)<0.9999) return PSR_ENDPOINT_NONOPAQUE;
+    if (dot(dir,rd)<0.9999) return PSR_GLASS_NORMAL;
     float3 filter=(1.0-F)*(1.0-Fexit)*exp(-extinction*length(exitPos-entry));
     // A heavily absorbing slab may be reflection-dominated even at normal incidence.
-    if (dot(filter,float3(0.2126,0.7152,0.0722)) <= 2.0*F) return PSR_ENDPOINT_NONOPAQUE;
+    if (dot(filter,float3(0.2126,0.7152,0.0722)) <= 2.0*F) return PSR_GLASS_ABSORPTION;
     coneWidth=max(coneWidth+coneSpread*payload.hitT,RAY_CONE_MIN_WIDTH);
     float3 origin=offsetSurfaceOrigin(exitPos,exitN,dir,INSET_TRANSMIT_BIAS);
     traceGuide(CULL_SECONDARY,origin,0.0,dir,10000.0,coneWidth,coneSpread);
@@ -79,7 +82,7 @@ public uint resolvePsrGlass(int2 pix, float2 size, PsrMirrorChain chain,
         float shift,previousShift;
         if (!psrGlassSlabShift(float3(0),currentEntry,currentPoint,axis,thickness,ior,shift)
                 || !psrGlassSlabShift(-worldPush.camDelta,previousEntry,previousPoint,axis,thickness,ior,previousShift))
-            return PSR_INVALID_GEOMETRY;
+            return PSR_GLASS_PROJECTION;
         chain.offset-=axis*shift;
         chain.previousOffset-=axis*previousShift;
     }

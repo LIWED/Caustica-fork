@@ -235,6 +235,7 @@ public float3 actualPsrDebugColor(int2 pix, uint reason) {
         if (reason == PSR_APPLIED_EMISSIVE) return float3(1.0, 0.65, 0.15);
         if (reason == PSR_APPLIED_GLASS_TRANSMISSION) return float3(0.15, 0.85, 0.75);
         if (reason == PSR_APPLIED_GLASS_REFLECTION) return float3(0.9, 0.55, 0.9);
+        if (reason >= 16u && reason <= 22u) return glassRejectColor(reason);
         return psrReasonColor(reason);
     }
     if (!actualPsrApplied(reason)) return outImage[pix].xyz;
@@ -245,4 +246,26 @@ public float3 actualPsrDebugColor(int2 pix, uint reason) {
     if (pc.debugView == 6u) return gSpecAlbedo[pix].xyz;
     if (pc.debugView == 7u) return float3(clamp(0.5 + gSpecMotion[pix] * 0.05, 0.0, 1.0), 0.5);
     return float3(clamp(0.5 + gMotion[pix] * 0.05, 0.0, 1.0), 0.5);
+}
+
+// Diagnostic codes deliberately remain distinct from the success codes (0-15).
+public static const uint PSR_GLASS_ENTRY = 16u;
+public static const uint PSR_GLASS_BUDGET = 17u;
+public static const uint PSR_GLASS_MIXED = 18u;
+public static const uint PSR_GLASS_EXIT = 19u;
+public static const uint PSR_GLASS_NORMAL = 20u;
+public static const uint PSR_GLASS_ABSORPTION = 21u;
+public static const uint PSR_GLASS_PROJECTION = 22u;
+
+public float3 glassRejectColor(uint reason) {
+    switch(reason) {
+        case PSR_GLASS_ENTRY: return float3(0.48,0.20,0.08); // brown
+        case PSR_GLASS_BUDGET: return float3(0.28,0.28,0.85); // indigo
+        case PSR_GLASS_MIXED: return float3(1.0,0.40,0.65); // rose
+        case PSR_GLASS_EXIT: return float3(0.80,0.72,0.50); // beige
+        case PSR_GLASS_NORMAL: return float3(1.0,0.08,0.08); // red
+        case PSR_GLASS_ABSORPTION: return float3(0.65,0.30,0.0); // amber-brown
+        case PSR_GLASS_PROJECTION: return float3(0.65,0.65,1.0); // periwinkle
+        default: return psrReasonColor(reason);
+    }
 }

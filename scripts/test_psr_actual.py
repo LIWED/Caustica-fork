@@ -155,6 +155,26 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x>=82) {
+        if(id.x==82) {
+            worldPush.fogFeatures.w=36; mockScenario=0; mockProbeCount=0; mockEntering=true;
+            mockIor=1.5; mockTransmission=1.0;
+            payload.hitT=1; payload.albedo=float3(0.001); payload.normal=float3(0,0,1);
+            payload.motionPrev=float3(0); payload.flags=0; material=MATERIAL_DIELECTRIC;
+            uint result=resolvePsrGlass(int2(0),float2(1000,800),chain,float3(100,0,24),
+                float3(0,0,-1),0.01,0.001,3u);
+            data[id.x]=float2(result,float(untouched() && mockProbeCount==1)); return;
+        }
+        if(id.x==83) {
+            pc.debugView=9;
+            data[id.x]=actualPsrDebugColor(int2(0),PSR_GLASS_NORMAL).xy; return;
+        }
+        if(id.x==84) {
+            pc.debugView=8;
+            data[id.x]=float2(actualPsrDebugColor(int2(0),PSR_GLASS_ABSORPTION).x,
+                    float(actualPsrApplied(PSR_GLASS_NORMAL))); return;
+        }
+    }
     if(id.x>=67) {
         float4x4 cur=float4x4(1,0,0,0, 0,1,0,0, 0,0,0,1, 0,0,1,0);
         float4x4 prev=cur;
@@ -409,14 +429,14 @@ cases = [
     ("transmission diagnostic teal", (0.15, 0.85)),
     ("reflection diagnostic pink", (0.9, 0.55)),
     ("parallel slab production probe writes depth and throughput", (14, 1)),
-    ("nonparallel exit falls back without writes", (5, 1)),
-    ("nested interface falls back without writes", (5, 1)),
-    ("missing exit falls back without writes", (5, 1)),
+    ("nonparallel exit falls back without writes", (20, 1)),
+    ("nested interface falls back without writes", (19, 1)),
+    ("missing exit falls back without writes", (19, 1)),
     ("parallel slab sky guide", (14, 1)),
     ("unresolved delta endpoint falls back", (6, 1)),
-    ("insufficient bounce budget falls back", (5, 1)),
+    ("insufficient bounce budget falls back", (17, 1)),
     ("dominant glass reflection uses one probe", (15, 1)),
-    ("different exit IOR falls back", (5, 1)),
+    ("different exit IOR falls back", (19, 1)),
     ("recover translated perspective eye", (1, 1)),
     ("orthographic eye rejected", (0, 0)),
     ("direct normal-incidence apparent position", (1, 8-1/3)),
@@ -432,6 +452,9 @@ cases = [
     ("excess thickness rejected", (0, 0)),
     ("nested entrance rejected", (0, 0)),
     ("water exit rejected", (0, 0)),
+    ("strong absorption has distinct rejection and no writes", (21, 1)),
+    ("normal mismatch diagnostic red", (1, 0.08)),
+    ("new rejection codes remain failed coverage", (0, 0)),
 ]
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

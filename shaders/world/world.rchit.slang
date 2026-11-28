@@ -485,6 +485,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // (material 3). albedo carries the transmission tint = texel rgb mixed toward white by (1 − opacity),
     // so a more opaque texel tints transmitted light more strongly.
     if (materialHeader.model == MATERIAL_DIELECTRIC) {
+        float3 glassGeometricNormal = n;
         float4 gtex = blockAlbedoAtlas.SampleLevel(uv, blockLod);
         float3 gtexRgb = srgbToLinear(gtex.rgb);
         float3 glassAlbedo = lerp(float3(1.0, 1.0, 1.0), gtexRgb * tint, gtex.a);
@@ -496,7 +497,12 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         // gtex (already sampled above) rather than re-fetching blockAlbedoAtlas.
         payload.albedo = half3(applyBreaking(glassAlbedo * glassSurface.ao,
                 rayCone, WorldRayOrigin(), WorldRayDirection(), RayTCurrent(), n));
-        payload.normal = half3(n);
+        // Isolation experiment: keep texture, tint, AO and roughness, but use the
+        // oriented real triangle normal for BOTH radiance and Guide optics.
+        // Do not smooth only the Guide; that would disagree with the sampled path.
+        bool flatGlassOptics = (uint(ConstPtr<WorldPush>(pc.worldPushAddr)[0].fogFeatures.w) & 128u) != 0u;
+        float3 opticalNormal = flatGlassOptics ? glassGeometricNormal : n;
+        payload.normal = half3(opticalNormal);
         payload.hitT = RayTCurrent();
         payload.motionPrev = half3(0.0h, 0.0h, 0.0h);
         payload.f0 = half3(glassSurface.f0);

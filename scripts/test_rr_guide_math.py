@@ -68,7 +68,7 @@ for (name, expected), actual in zip(cases, values):
 guides = (root / "shaders/world/guides.slang").read_text(encoding="utf-8")
 assert "traceCameraContinuationGuide(CULL_SECONDARY,\n            probeOrigin," in guides
 assert "traceGuide(CULL_SECONDARY, probeOrigin, 0.0, specDir, 10000.0," in guides
-assert "dbg = psrReasonColor(gv_psrReason);" in guides
+assert "dbg = glassRejectColor(gv_psrReason);" in guides
 assert "(probeOrigin - worldPush.camOffset) + specDir * payload.hitT" in guides
 assert "return reflectionHitMotion(worldPush.curViewProj, worldPush.prevViewProj," in guides
 assert "return reflectionSkyMotion(worldPush.curViewProj, worldPush.prevViewProj," in guides
@@ -105,4 +105,11 @@ assert "(uint(worldPush.fogFeatures.w) & 64u)!=0u" in primary
 assert "directGlassGeometry(worldPush.curViewProj,worldPush.prevViewProj,worldPush.camDelta," in guides
 assert "setTransmissionGuide(geometry.position,geometry.previousPosition,float3(0)," in guides
 assert "float opticalW=gv_directGlassSky ? 0.0 : 1.0;" in guides
+assert "CausticaConfig.Rt.DlssRr.FLAT_GLASS_OPTICS.value()) psrOptions |= 128;" in composite
+closest = (root / "shaders/world/world.rchit.slang").read_text(encoding="utf-8")
+glass_hit = closest[closest.index("if (materialHeader.model == MATERIAL_DIELECTRIC) {"):]
+assert glass_hit.index("float3 glassGeometricNormal = n;") < glass_hit.index("n = glassSurface.normal;")
+assert "float3 opticalNormal = flatGlassOptics ? glassGeometricNormal : n;" in glass_hit
+assert "payload.normal = half3(opticalNormal);" in glass_hit
+assert "PSR_GLASS_NORMAL" in guides and "PSR_GLASS_PROJECTION" in guides
 print(f"{len(cases)} production Slang reflection cases and integration checks passed")

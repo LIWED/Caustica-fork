@@ -225,6 +225,8 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
     // parallel slab gets an apparent-depth correction, with no extra trace.
     bool slabCandidate=directGlass;
     bool slabClosed=false;
+    // A diagnostic stays visible even when the old transmission walk succeeds.
+    if (directGlass) gv_psrReason=PSR_GLASS_EXIT;
     float slabIor=medium.current.ior;
     float slabThickness=0.0;
     float3 slabAxis=-surfaceBiasNormal;
@@ -257,6 +259,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
         }
         if (payload.hitT <= 0.0) {
             if (slabClosed && crossing==1u) {
+                gv_psrReason=PSR_GLASS_PROJECTION;
                 float4 cur=mul(worldPush.curViewProj,float4(direction,0.0));
                 float4 prev=mul(worldPush.prevViewProj,float4(direction,0.0));
                 if (all(isfinite(cur)) && all(isfinite(prev)) && cur.w>0.0 && prev.w>0.0) {
@@ -293,6 +296,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                     : payload.albedo * (1.0 - clamp(payloadMetalness(), 0.0, 1.0));
             if (slabClosed && crossing==1u && material==MATERIAL_OPAQUE
                     && (payload.flags & PAYLOAD_FIRST_PERSON)==0u) {
+                gv_psrReason=PSR_GLASS_PROJECTION;
                 PsrVirtualGeometry geometry;
                 if (directGlassGeometry(worldPush.curViewProj,worldPush.prevViewProj,worldPush.camDelta,
                         surfacePos-worldPush.camOffset,interfacePos-worldPush.camOffset,
@@ -320,11 +324,18 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
         slabClosed=false;
         if (slabCandidate && crossing==0u) {
             slabThickness=dot(interfacePos-surfacePos,slabAxis);
+            if (!isWater && !entering && all(isfinite(float3(payload.normal)))
+                    && dot(float3(payload.normal),float3(payload.normal))>0.25
+                    && dot(geometricNormal,surfaceBiasNormal)<=0.9999)
+                gv_psrReason=PSR_GLASS_NORMAL;
             slabCandidate=directGlassExitValid(!isWater,entering,float3(payload.normal),
                     float3(payload.motionPrev),surfaceBiasNormal,slabIor,payloadIor(),slabThickness)
                     && mediumIsAir(medium.outer)
                     && (payload.flags & PAYLOAD_FIRST_PERSON)==0u;
-        } else slabCandidate=false;
+        } else {
+            if (directGlass && crossing>0u && slabCandidate) gv_psrReason=PSR_GLASS_EXIT;
+            slabCandidate=false;
+        }
         bool waterWaves = (worldPush.flags & 16u) != 0u;
         float waterWaveStrength = waterWaves
                 ? clamp(worldPush.waterTuning.x, 0.0, 2.0) : 0.0;
@@ -351,6 +362,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                 worldPush.waterAnchor.z, previousWaterFootprint, waterWaveStrength) : interfaceNormal;
         float3 nextDirection = refract(direction, refractionNormal, medium.current.ior / etaT);
         if (dot(nextDirection, nextDirection) <= 0.0) {
+            if (slabCandidate) gv_psrReason=PSR_GLASS_NORMAL;
             // Never let a TIR reflection become ordinary diffuse/depth.
             if (!previousOpticalValid) previousInterfacePos = interfacePos;
             setTransmissionGuide(interfacePos - worldPush.camOffset,
@@ -372,6 +384,9 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             mediumPop(medium);
         }
         direction = normalize(nextDirection);
+        if (slabCandidate && dot(direction,incidentDir)<=0.9999) gv_psrReason=PSR_GLASS_NORMAL;
+        else if (slabCandidate && psrGlassMode(fresnelDielectric(clamp(dot(-normalize(interfacePos-ro),geometricNormal),0.0,1.0),slabIor,1.0))!=1u)
+            gv_psrReason=PSR_GLASS_MIXED;
         slabClosed=slabCandidate && !entering && mediumIsAir(medium.current)
                 && dot(direction,incidentDir)>0.9999
                 && psrGlassMode(fresnelDielectric(clamp(dot(-normalize(interfacePos-ro),geometricNormal),0.0,1.0),
@@ -485,7 +500,7 @@ public void writeDebugView(int2 pix) {
     } else if (pc.debugView == 8u) {
         dbg = gv_directGlassApplied ? float3(1.0) : float3(0.0); // Pass B owns mirror coverage
     } else if (pc.debugView == 9u) {
-        dbg = psrReasonColor(gv_psrReason);
+        dbg = glassRejectColor(gv_psrReason);
         if (gv_directGlassApplied) dbg=float3(0.15,0.85,0.75);
     } else {
         dbg = float3(clamp(0.5 + gMotion[pix] * 0.05, 0.0, 1.0), 0.5);
