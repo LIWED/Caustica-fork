@@ -26,6 +26,7 @@ public static bool gv_directGlassSky = false;
 public static bool gv_transmittedMirrorApplied = false;
 public static bool gv_transmittedMirrorAttempted = false;
 public static bool gv_tirApplied = false;
+public static bool gv_wedgeApplied = false;
 public static float3 gv_transmittedSpecAlbedo = float3(0);
 // World-space displacement of the motion-guide surface since the previous frame (0 for static
 // terrain/sky, an entity's per-vertex/object motion for a dynamic hit).
@@ -219,6 +220,178 @@ public struct TransmittedMirrorGuide {
 // Local primary-pass diagnostics: no change to the Pass B PSR reason ABI.
 public static const uint PSR_TIR_UNRESOLVED=23u;
 public static const uint PSR_TIR_NONPARALLEL=24u;
+public static const uint PSR_WEDGE_SOLVE=25u;
+public static const uint PSR_WEDGE_VISIBILITY=26u;
+
+// Two stationary planes, with normals facing each incident segment.
+// The inverse solve uses the current optical path as the initial guess.
+public struct WedgePath {
+    public float3 entry;
+    public float3 exit;
+    public float3 inside;
+    public float3 outgoing;
+};
+
+public bool wedgeForward(float3 eye,float3 incoming,float3 p0,float3 n0,
+        float3 p1,float3 n1,float ior,out WedgePath path) {
+    path={};
+    if (!all(isfinite(eye)) || !all(isfinite(incoming)) || !isfinite(ior)
+            || ior<1.0 || ior>3.0 || dot(incoming,incoming)<0.25) return false;
+    incoming=normalize(incoming);
+    float c0=dot(-incoming,n0);
+    if (c0<=0.0001 || psrGlassMode(fresnelDielectric(c0,1.0,ior))!=1u) return false;
+    float t0=dot(eye-p0,n0)/c0;
+    if (!isfinite(t0) || t0<=0.0001 || t0>10000.0) return false;
+    path.entry=eye+incoming*t0;
+    path.inside=refract(incoming,n0,1.0/ior);
+    float c1=dot(-path.inside,n1);
+    if (c1<=0.0001) return false;
+    float t1=dot(path.entry-p1,n1)/c1;
+    if (!isfinite(t1) || t1<=0.0001 || t1>4.0) return false;
+    path.exit=path.entry+path.inside*t1;
+    path.outgoing=refract(path.inside,n1,ior);
+    if (dot(path.outgoing,path.outgoing)<0.25
+            || psrGlassMode(fresnelDielectric(c1,ior,1.0))!=1u) return false;
+    path.outgoing=normalize(path.outgoing);
+    return all(isfinite(path.exit)) && all(isfinite(path.outgoing));
+}
+
+public bool wedgeResidual(float3 eye,float3 incoming,float3 endpoint,float3 p0,float3 n0,
+        float3 p1,float3 n1,float ior,float3 u,float3 v,out float2 residual,
+        out WedgePath path,out float error) {
+    residual=float2(0); error=1.0;
+    if (!wedgeForward(eye,incoming,p0,n0,p1,n1,ior,path)) return false;
+    float3 delta=endpoint-path.exit;
+    if (!all(isfinite(delta)) || dot(delta,delta)<1e-8 || dot(delta,path.outgoing)<=0.0)
+        return false;
+    float3 d=normalize(delta)-path.outgoing;
+    residual=float2(dot(d,u),dot(d,v));
+    error=length(d);
+    return all(isfinite(residual)) && isfinite(error);
+}
+
+// Bounded two-dimensional Newton iteration in a tangent chart. Reject
+// singular Jacobians, invalid refraction lobes and unconverged solutions.
+public bool wedgeInverse(float3 eye,float3 endpoint,float3 seed,float3 p0,float3 n0,
+        float3 p1,float3 n1,float ior,out float3 incoming,out WedgePath path) {
+    incoming=normalize(seed); path={};
+    WedgePath start;
+    if (!wedgeForward(eye,incoming,p0,n0,p1,n1,ior,start)) return false;
+    float3 a=abs(incoming.y)<0.9 ? float3(0,1,0) : float3(1,0,0);
+    float3 u=normalize(cross(a,incoming)),v=cross(incoming,u);
+    float3 b=abs(start.outgoing.y)<0.9 ? float3(0,1,0) : float3(1,0,0);
+    float3 ru=normalize(cross(b,start.outgoing)),rv=cross(start.outgoing,ru);
+    float2 x=float2(0);
+    [loop] for(uint i=0u;i<7u;i++) {
+        incoming=normalize(seed+u*x.x+v*x.y);
+        float2 r; float error;
+        if (!wedgeResidual(eye,incoming,endpoint,p0,n0,p1,n1,ior,ru,rv,r,path,error)) return false;
+        if (error<0.00003) return true;
+        float2 rx,ry; WedgePath scratch; float ignored;
+        const float h=0.0005;
+        if (!wedgeResidual(eye,normalize(seed+u*(x.x+h)+v*x.y),endpoint,
+                p0,n0,p1,n1,ior,ru,rv,rx,scratch,ignored)
+                || !wedgeResidual(eye,normalize(seed+u*x.x+v*(x.y+h)),endpoint,
+                p0,n0,p1,n1,ior,ru,rv,ry,scratch,ignored)) return false;
+        float2 jx=(rx-r)/h,jy=(ry-r)/h;
+        float det=jx.x*jy.y-jy.x*jx.y;
+        if (!isfinite(det) || abs(det)<0.00001) return false;
+        float2 step=float2(jy.y*r.x-jy.x*r.y,jx.x*r.y-jx.y*r.x)/det;
+        if (!all(isfinite(step))) return false;
+        x-=step*min(1.0,0.15/max(length(step),1e-8));
+        if (length(x)>0.5) return false;
+    }
+    return false;
+}
+
+public bool wedgeSkyInverse(float3 eye,float3 outgoing,float3 p0,float3 n0,
+        float3 p1,float3 n1,float ior,out float3 incoming,out WedgePath path) {
+    incoming=float3(0); path={};
+    float3 backInside=refract(-normalize(outgoing),-n1,1.0/ior);
+    if (dot(backInside,backInside)<0.25) return false;
+    incoming=-refract(backInside,-n0,ior);
+    if (dot(incoming,incoming)<0.25) return false;
+    incoming=normalize(incoming);
+    return wedgeForward(eye,incoming,p0,n0,p1,n1,ior,path)
+            && dot(path.outgoing,normalize(outgoing))>0.999999;
+}
+
+// Verify previous solved interfaces against the CURRENT static geometry,
+// including finite-face boundaries. This is not a historical TLAS.
+public bool wedgeInterfaceMatch(float3 ro,float3 rd,float3 expected,float3 n,
+        float ior,bool entering) {
+    return payload.hitT>0.0 && payloadMaterial()==MATERIAL_DIELECTRIC
+            && payloadDielectricEntering()==entering
+            && (payload.flags&PAYLOAD_FIRST_PERSON)==0u
+            && all(isfinite(float3(payload.motionPrev))) && all(abs(float3(payload.motionPrev))<=0.0001)
+            && isfinite(payloadIor()) && abs(payloadIor()-ior)<=0.002
+            && all(isfinite(float3(payload.normal))) && dot(normalize(float3(payload.normal)),n)>0.9999
+            && length(ro+rd*payload.hitT-expected)<0.005;
+}
+
+public bool validateWedgePrevious(float3 eye,float3 incoming,WedgePath path,float3 n0,float3 n1,
+        float ior,float3 endpoint,bool sky,float coneWidth,float coneSpread) {
+    float3 ro=eye+worldPush.camOffset;
+    float3 entry=path.entry+worldPush.camOffset,exit=path.exit+worldPush.camOffset;
+    traceGuide(CULL_PRIMARY,ro,RAY_TMIN,incoming,length(entry-ro)+0.01,coneWidth,coneSpread);
+    if (!wedgeInterfaceMatch(ro,incoming,entry,n0,ior,true)) return false;
+    ro=offsetSurfaceOrigin(entry,n0,path.inside,INSET_TRANSMIT_BIAS);
+    traceGuide(CULL_PRIMARY,ro,RAY_TMIN,path.inside,length(exit-ro)+0.01,coneWidth,coneSpread);
+    if (!wedgeInterfaceMatch(ro,path.inside,exit,n1,ior,false)) return false;
+    ro=offsetSurfaceOrigin(exit,n1,path.outgoing,INSET_TRANSMIT_BIAS);
+    float3 target=endpoint+worldPush.camOffset;
+    traceGuide(CULL_PRIMARY,ro,RAY_TMIN,path.outgoing,sky ? 10000.0 : length(target-ro)+0.01,coneWidth,coneSpread);
+    if (sky) return payload.hitT<=0.0;
+    return payload.hitT>0.0 && payloadMaterial()==MATERIAL_OPAQUE
+            && (payload.flags&PAYLOAD_FIRST_PERSON)==0u
+            && all(isfinite(float3(payload.motionPrev))) && all(abs(float3(payload.motionPrev))<=0.0001)
+            && length(ro+path.outgoing*payload.hitT-target)<0.01;
+}
+
+// Actual current direction supplies the current screen location. Use the
+// same endpoint's inverse ray for previous screen location; apparent depth
+// uses an explicitly approximate reduced-distance proxy for a wedge.
+public uint resolveWedgeGeometry(float3 p0,float3 n0,float3 p1,float3 n1,float ior,
+        float3 incoming,float3 endpoint,float3 endpointNormal,bool sky,float3 skyDir,
+        float2 size,float coneWidth,float coneSpread,out PsrVirtualGeometry geometry) {
+    geometry={};
+    float3 eye,prevEye;
+    if (!glassProjectionEye(worldPush.curViewProj,eye)
+            || !glassProjectionEye(worldPush.prevViewProj,prevEye)) return PSR_WEDGE_SOLVE;
+    prevEye-=worldPush.camDelta;
+    WedgePath current,previous;
+    float3 prevIncoming;
+    if (!wedgeForward(eye,incoming,p0,n0,p1,n1,ior,current)
+            || length(current.entry-p0)>0.005 || length(current.exit-p1)>0.005)
+        return PSR_WEDGE_SOLVE;
+    if (sky) {
+        if (dot(current.outgoing,skyDir)<0.999999
+                || !wedgeSkyInverse(prevEye,skyDir,p0,n0,p1,n1,ior,prevIncoming,previous))
+            return PSR_WEDGE_SOLVE;
+        geometry.position=incoming; geometry.previousPosition=prevIncoming;
+        geometry.normal=float3(0);
+        float4 c=mul(worldPush.curViewProj,float4(incoming,0));
+        float4 p=mul(worldPush.prevViewProj,float4(prevIncoming,0));
+        if (!all(isfinite(c)) || !all(isfinite(p)) || c.w<=0.0 || p.w<=0.0) return PSR_GLASS_PROJECTION;
+        float2 mv=(p.xy/p.w-c.xy/c.w)*0.5*size;
+        if (!all(isfinite(mv)) || any(abs(mv)>65504.0)) return PSR_GLASS_PROJECTION;
+    } else {
+        float3 delta=endpoint-current.exit;
+        if (dot(delta,current.outgoing)<=0.0 || length(normalize(delta)-current.outgoing)>0.001
+                || !wedgeInverse(prevEye,endpoint,incoming,p0,n0,p1,n1,ior,prevIncoming,previous))
+            return PSR_WEDGE_SOLVE;
+        float d0=length(current.entry-eye)+length(current.exit-current.entry)/ior+length(delta);
+        float d1=length(previous.entry-prevEye)+length(previous.exit-previous.entry)/ior+length(endpoint-previous.exit);
+        geometry.position=eye+incoming*d0;
+        geometry.previousPosition=prevEye+prevIncoming*d1;
+        geometry.normal=endpointNormal;
+        if (!psrProjectionValid(worldPush.curViewProj,worldPush.prevViewProj,geometry,worldPush.camDelta,size))
+            return PSR_GLASS_PROJECTION;
+    }
+    if (length(prevEye-eye)>0.00001 && !validateWedgePrevious(prevEye,prevIncoming,previous,
+            n0,n1,ior,endpoint,sky,coneWidth,coneSpread)) return PSR_WEDGE_VISIBILITY;
+    return PSR_APPLIED;
+}
 
 // After unfolding one internal reflection the two refraction interfaces
 // must still be parallel. Validate the same infinite-plane topology in both
@@ -425,6 +598,8 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
     float slabThickness=0.0;
     float3 slabAxis=-surfaceBiasNormal;
     float slabExitF=0.0;
+    bool wedgeClosed=false;
+    float3 wedgeExit=float3(0),wedgeNormal=float3(0);
 
     // The camera interface consumed bounce 0; the remaining configured bounce budget is the natural
     // cap for deterministic guide crossings too.
@@ -453,6 +628,21 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             guideFilter *= exp(-effectiveExtinction * segmentDistance);
         }
         if (payload.hitT <= 0.0) {
+            if (wedgeClosed && crossing==1u) {
+                Payload savedWedgePayload=payload;
+                PsrVirtualGeometry geometry;
+                uint reason=resolveWedgeGeometry(surfacePos-worldPush.camOffset,surfaceBiasNormal,
+                        wedgeExit,wedgeNormal,slabIor,incidentDir,float3(0),float3(0),true,direction,
+                        float2(DispatchRaysDimensions().xy),rayConeWidth,rayConeSpread,geometry);
+                payload=savedWedgePayload;
+                gv_psrReason=reason;
+                if (actualPsrApplied(reason)) {
+                    setTransmissionGuide(geometry.position,geometry.previousPosition,float3(0),
+                            float3(0),1.0,guideFilter*SKY_DIFF_ALBEDO);
+                    gv_directGlassApplied=true; gv_directGlassSky=true; gv_wedgeApplied=true;
+                    return;
+                }
+            }
             if (slabClosed && crossing==1u) {
                 gv_psrReason=PSR_GLASS_PROJECTION;
                 float4 cur=mul(worldPush.curViewProj,float4(direction,0.0));
@@ -489,6 +679,25 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             float3 endpointAlbedo = material == MATERIAL_PARTICLE
                     ? payload.albedo
                     : payload.albedo * (1.0 - clamp(payloadMetalness(), 0.0, 1.0));
+            if (wedgeClosed && crossing==1u && material==MATERIAL_OPAQUE
+                    && (payload.flags&PAYLOAD_FIRST_PERSON)==0u && !isDeltaAlpha(payloadRoughness())
+                    && all(isfinite(float3(payload.motionPrev))) && all(abs(float3(payload.motionPrev))<=0.0001)
+                    && all(isfinite(float3(payload.normal))) && dot(float3(payload.normal),float3(payload.normal))>0.25) {
+                Payload savedWedgePayload=payload;
+                PsrVirtualGeometry geometry;
+                uint reason=resolveWedgeGeometry(surfacePos-worldPush.camOffset,surfaceBiasNormal,
+                        wedgeExit,wedgeNormal,slabIor,incidentDir,interfacePos-worldPush.camOffset,
+                        float3(payload.normal),false,float3(0),float2(DispatchRaysDimensions().xy),
+                        rayConeWidth,rayConeSpread,geometry);
+                payload=savedWedgePayload;
+                gv_psrReason=reason;
+                if (actualPsrApplied(reason)) {
+                    setTransmissionGuide(geometry.position,geometry.previousPosition,float3(0),
+                            geometry.normal,endpointRoughness,guideFilter*endpointAlbedo);
+                    gv_directGlassApplied=true; gv_wedgeApplied=true;
+                    return;
+                }
+            }
             if (slabClosed && crossing==1u && material==MATERIAL_OPAQUE
                     && (payload.flags & PAYLOAD_FIRST_PERSON)==0u) {
                 if ((uint(worldPush.fogFeatures.w)&256u)!=0u
@@ -542,6 +751,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
         float3 geometricNormal = normalize(payload.normal);
         float3 interfaceNormal = geometricNormal;
         slabClosed=false;
+        wedgeClosed=false;
         if (slabCandidate && crossing==0u) {
             slabThickness=dot(interfacePos-surfacePos,slabAxis);
             if (!isWater && !entering && all(isfinite(float3(payload.normal)))
@@ -581,6 +791,19 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                 geometricNormal, previousInterfacePos.xz + worldPush.waterAnchor.xy,
                 worldPush.waterAnchor.z, previousWaterFootprint, waterWaveStrength) : interfaceNormal;
         float3 nextDirection = refract(direction, refractionNormal, medium.current.ior / etaT);
+        // Independent of the slab's parallel test; only one static glass
+        // exit, no TIR or nested media. Preserve foreground specular guides.
+        if (directGlass && crossing==0u && (uint(worldPush.fogFeatures.w)&1024u)!=0u
+                && !isWater && !entering && mediumIsAir(medium.outer)
+                && (payload.flags&PAYLOAD_FIRST_PERSON)==0u
+                && all(isfinite(float3(payload.motionPrev))) && all(abs(float3(payload.motionPrev))<=0.0001)
+                && isfinite(payloadIor()) && abs(payloadIor()-slabIor)<=0.002
+                && all(isfinite(geometricNormal)) && dot(geometricNormal,surfaceBiasNormal)<0.9999
+                && dot(nextDirection,nextDirection)>0.25
+                && psrGlassMode(fresnelDielectric(clamp(dot(-direction,geometricNormal),0.0,1.0),slabIor,1.0))==1u) {
+            wedgeClosed=true;
+            wedgeExit=interfacePos-worldPush.camOffset; wedgeNormal=geometricNormal;
+        }
         if (dot(nextDirection, nextDirection) <= 0.0) {
             if (directGlass) gv_psrReason=PSR_TIR_UNRESOLVED;
             // Keep the old fallback tuple intact unless both unfolded
@@ -760,6 +983,9 @@ public void writeDebugView(int2 pix) {
         if (gv_psrReason==PSR_TIR_UNRESOLVED) dbg=float3(1.0,0.85,0.3);
         if (gv_psrReason==PSR_TIR_NONPARALLEL) dbg=float3(0.85,0.1,0.45);
         if (gv_tirApplied) dbg=float3(0.05,0.55,1.0);
+        if (gv_psrReason==PSR_WEDGE_SOLVE) dbg=float3(0.95,0.45,0.05);
+        if (gv_psrReason==PSR_WEDGE_VISIBILITY) dbg=float3(0.35,0.9,0.15);
+        if (gv_wedgeApplied) dbg=float3(0.1,0.8,1.0);
     } else {
         dbg = float3(clamp(0.5 + gMotion[pix] * 0.05, 0.0, 1.0), 0.5);
     }

@@ -38,6 +38,13 @@ direct += "\n" + "\n".join(re.search(r"public static const uint " + name + r"\s*
                           for name in ("PSR_TIR_UNRESOLVED", "PSR_TIR_NONPARALLEL"))
 direct += "\n" + function(guides, "public bool tirPlanePathValid(")
 direct += "\n" + function(guides, "public uint resolveSingleTirGuide(")
+direct += "\n" + "\n".join(re.search(r"public static const uint " + name + r"\s*=\s*[^;]+;", guides).group()
+                          for name in ("PSR_WEDGE_SOLVE", "PSR_WEDGE_VISIBILITY"))
+direct += "\n" + function(guides, "public struct WedgePath") + ";\n"
+direct += "\n".join(function(guides, "public bool " + name + "(") for name in
+                   ("wedgeForward", "wedgeResidual", "wedgeInverse", "wedgeSkyInverse",
+                    "wedgeInterfaceMatch", "validateWedgePrevious"))
+direct += "\n" + function(guides, "public uint resolveWedgeGeometry(")
 images = ("gDepth", "gNormal", "gMotion", "gAlbedo", "gSpecAlbedo", "gSpecMotion", "outImage")
 for name in images:
     actual = actual.replace(name + "[pix]", name)
@@ -59,6 +66,8 @@ static const uint MATERIAL_OPAQUE = 0u;
 static const uint MATERIAL_DIELECTRIC = 1u;
 static const uint PAYLOAD_FIRST_PERSON = 1u << 25u;
 static const uint CULL_SECONDARY = 1u;
+static const uint CULL_PRIMARY = 2u;
+static const float RAY_TMIN = 1e-5;
 static const float RAY_CONE_MIN_WIDTH = 1e-5;
 static const float INSET_TRANSMIT_BIAS = 1e-4;
 static const float SURF_BIAS = 0.005;
@@ -66,6 +75,7 @@ static const float VOLUME_TINT_REFERENCE_DISTANCE = 1.0;
 static uint mockScenario, mockProbeCount;
 static bool mockEntering;
 static float mockIor, mockTransmission;
+static float3 mockP0,mockN0,mockP1,mockN1,mockEndpoint;
 static float gDepth;
 static float4 gNormal, gAlbedo, gSpecAlbedo;
 static float4 outImage = float4(0.0);
@@ -83,6 +93,19 @@ float payloadTransmission(){return mockTransmission;}
 void traceGuide(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread) {
     mockProbeCount++;
     payload.motionPrev=float3(0); payload.flags=0;
+    if (mockScenario>=30) {
+        float3 p=mockProbeCount==1 ? mockP0 : mockProbeCount==2 ? mockP1 : mockEndpoint;
+        float3 n=mockProbeCount==1 ? mockN0 : mockProbeCount==2 ? mockN1 : float3(0,0,-1);
+        payload.hitT=dot(p+worldPush.camOffset-ro,n)/dot(rd,n);
+        payload.normal=n;
+        material=mockProbeCount<=2 ? MATERIAL_DIELECTRIC : MATERIAL_OPAQUE;
+        mockEntering=mockProbeCount==1; mockIor=1.5;
+        if ((mockScenario==31 && mockProbeCount==1)
+                || (mockScenario==32 && mockProbeCount==2)
+                || (mockScenario==33 && mockProbeCount==3)) payload.hitT*=0.5;
+        if (mockScenario==34 && mockProbeCount==3) payload.hitT=-1;
+        return;
+    }
     if (mockScenario>=20) {
         if (mockProbeCount==1) {
             payload.hitT=(worldPush.camOffset.z+4.0-ro.z)/rd.z;
@@ -191,6 +214,68 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x>=103) {
+        if(id.x>=114) {
+            // An actual 90-degree corner can transmit at lower IOR, whereas
+            // the same geometry with conventional glass enters TIR.
+            float3 seed=normalize(float3(0.85,0,0.527));
+            float3 n0=float3(0,0,-1),n1=float3(-1,0,0);
+            float ior=id.x==115 ? 1.5 : 1.1;
+            float3 p0=seed*(3/seed.z);
+            float3 inside=refract(seed,n0,1.0/ior);
+            float3 p1=p0+inside;
+            WedgePath path;
+            bool ok=wedgeForward(float3(0),seed,p0,n0,p1,n1,ior,path);
+            if(id.x==114 || id.x==115) {
+                data[id.x]=float2(float(ok),float(ok && length(path.exit-p1)<0.0001)); return;
+            }
+            float3 endpoint=p1+path.outgoing*3;
+            float3 recovered;
+            bool solved=ok && wedgeInverse(float3(0.04,0.02,0),endpoint,seed,p0,n0,p1,n1,
+                    ior,recovered,path);
+            data[id.x]=float2(float(solved),
+                    float(solved && length(normalize(endpoint-path.exit)-path.outgoing)<0.0001)); return;
+        }
+        float3 incoming=normalize(float3(0.2,0.1,1)), n0=float3(0,0,-1);
+        float3 n1=normalize(float3(0.3,0,-1));
+        float3 p0=incoming*(3/incoming.z);
+        float3 inside=refract(incoming,n0,1.0/1.5);
+        float3 p1=p0+inside;
+        float3 outgoing=normalize(refract(inside,n1,1.5));
+        float3 endpoint=p1+outgoing*5;
+        WedgePath path;
+        if(id.x==103 || id.x==104 || id.x==105) {
+            float3 dir;
+            bool ok=id.x==103 ? wedgeForward(float3(0),incoming,p0,n0,p1,n1,1.5,path)
+                : id.x==104 ? wedgeInverse(float3(0.4,0.2,0),endpoint,incoming,p0,n0,p1,n1,1.5,dir,path)
+                : wedgeSkyInverse(float3(0.4,0.2,0),outgoing,p0,n0,p1,n1,1.5,dir,path);
+            float err=id.x==103 ? length(path.exit-p1) :
+                id.x==104 ? length(normalize(endpoint-path.exit)-path.outgoing) : length(dir-incoming);
+            data[id.x]=float2(float(ok),float(err<0.0001)); return;
+        }
+        if(id.x==106 || id.x==107) {
+            bool ok=wedgeForward(float3(0),incoming,p0,n0,p1,
+                    id.x==106 ? float3(-1,0,0) : -n1,1.5,path);
+            data[id.x]=float2(float(ok),0); return;
+        }
+        mockP0=p0; mockP1=p1; mockN0=n0; mockN1=n1; mockEndpoint=endpoint;
+        mockProbeCount=0; mockScenario=30;
+        if(id.x>=110 && id.x<=113) mockScenario=id.x-79;
+        if(id.x!=108) worldPush.camDelta=float3(-0.4,-0.2,0);
+        bool sky=id.x==113;
+        PsrVirtualGeometry geom;
+        uint reason=resolveWedgeGeometry(p0,n0,p1,n1,1.5,incoming,endpoint,
+                float3(0,0,-1),sky,outgoing,float2(1000,800),0.01,0.001,geom);
+        bool ok=untouched();
+        if(id.x==108) ok=ok && mockProbeCount==0 && length(geom.position-geom.previousPosition)<0.0001;
+        if(id.x==109) ok=ok && mockProbeCount==3
+            && length(normalize(geom.position)-incoming)<0.0001
+            && length(geom.position-geom.previousPosition)>0.001;
+        if(id.x==110 || id.x==111 || id.x==112) ok=ok && mockProbeCount==id.x-109;
+        if(id.x==113) ok=ok && mockProbeCount==3
+            && length(geom.position-geom.previousPosition)<0.0001;
+        data[id.x]=float2(reason,float(ok)); return;
+    }
     if(id.x>=92) {
         float3 incoming=normalize(float3(0.5,0,1));
         float3 axis=float3(0,0,1), side=float3(-1,0,0);
@@ -561,6 +646,20 @@ cases = [
     ("single TIR changed previous plane sequence rejected", (22, 1)),
     ("single TIR transparent terminal rejected", (5, 1)),
     ("single TIR insufficient budget no probe", (17, 1)),
+    ("nonparallel forward path reproduces exit", (1, 1)),
+    ("nonparallel inverse tracks same endpoint after translation", (1, 1)),
+    ("nonparallel sky inverse recovers incident direction", (1, 1)),
+    ("nonparallel critical angle rejected", (0, 0)),
+    ("nonparallel reversed exit rejected", (0, 0)),
+    ("nonparallel stationary camera zero motion no probes", (1, 1)),
+    ("nonparallel translated eye validates three intersections", (1, 1)),
+    ("nonparallel previous entry mismatch rejected", (26, 1)),
+    ("nonparallel previous exit mismatch rejected", (26, 1)),
+    ("nonparallel previous endpoint mismatch rejected", (26, 1)),
+    ("nonparallel sky previous path verified", (1, 1)),
+    ("right angle low IOR transmits", (1, 1)),
+    ("right angle conventional IOR falls back", (0, 0)),
+    ("right angle low IOR previous endpoint inverse", (1, 1)),
 ]
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

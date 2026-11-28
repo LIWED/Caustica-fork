@@ -120,4 +120,8 @@ assert "gSpecMotion[pix] = (gv_transmittedMirrorApplied || gv_tirApplied) ? moti
 assert "worldPush.maxBounces-(crossing+1u)" in guides
 assert "CausticaConfig.Rt.DlssRr.GLASS_TIR_PSR.value()) psrOptions |= 512;" in composite
 assert guides.index("Payload savedTirPayload=payload;") < guides.index("uint reason=resolveSingleTirGuide(") < guides.index("payload=savedTirPayload;")
+assert "CausticaConfig.Rt.DlssRr.GLASS_WEDGE_PSR.value()) psrOptions |= 1024;" in composite
+assert "wedgeInverse(prevEye,endpoint,incoming" in guides
+assert "validateWedgePrevious(prevEye,prevIncoming,previous," in guides
+assert guides.count("payload=savedWedgePayload;")==2
 print(f"{len(cases)} production Slang reflection cases and integration checks passed")

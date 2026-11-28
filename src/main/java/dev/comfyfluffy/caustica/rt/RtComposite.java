@@ -1112,6 +1112,8 @@ public final class RtComposite {
                     && CausticaConfig.Rt.DlssRr.TRANSMITTED_MIRROR_PSR.value()) psrOptions |= 256;
             // Single internal reflection requires true flat optical normals and the direct slab gate.
             if ((psrOptions & 192) == 192 && CausticaConfig.Rt.DlssRr.GLASS_TIR_PSR.value()) psrOptions |= 512;
+            // Inverse two-plane refraction is independent of the TIR experiment.
+            if ((psrOptions & 192) == 192 && CausticaConfig.Rt.DlssRr.GLASS_WEDGE_PSR.value()) psrOptions |= 1024;
             if (mirrorPsr != mirrorPsrLastFrame || psrOptions != psrOptionsLastFrame) {
                 RtDlssRr.INSTANCE.requestHistoryReset();
                 mirrorPsrLastFrame = mirrorPsr;
