@@ -34,6 +34,8 @@ for name in images:
 core = (WORLD / "world_core.slang").read_text(encoding="utf-8")
 math = (WORLD / "math.slang").read_text(encoding="utf-8")
 delta = re.search(r"public static const float MIRROR_ALPHA_MAX\s*=\s*[^;]+;", core).group()
+sky_constants = "\n".join(re.search(r"public static const float3 " + name + r"\s*=\s*[^;]+;", core).group()
+                         for name in ("SKY_DIFF_ALBEDO", "SKY_SPEC_ALBEDO"))
 stub = """
 struct TestPayload { float hitT; float3 normal; float3 motionPrev; float3 albedo; float3 f0; };
 struct TestPush { float3 camOffset; float3 camDelta; float4x4 curViewProj; float4x4 prevViewProj; };
@@ -96,8 +98,31 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==17) { data[id.x]=float2(float(actualPsrApplied(PSR_APPLIED_THIN_SSS)),float(actualPsrApplied(PSR_ENDPOINT_EMISSION_SSS))); return; }
     if(id.x==18) { pc.debugView=8; data[id.x]=float2(actualPsrDebugColor(int2(0),PSR_APPLIED_THIN_SSS).x,actualPsrDebugColor(int2(0),PSR_ENDPOINT_EMISSION_SSS).x); return; }
     if(id.x==19) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_THIN_SSS).xy; return; }
+    // Exercise the production miss dispatch, not only the direction math.
+    if(id.x>=20 && id.x<=25) payload.hitT=-1;
+    if(id.x==20) {
+        worldPush.camDelta=float3(10000,500,-800);
+        worldPush.prevViewProj=float4x4(1,0,0,100, 0,1,0,-30, 0,0,0,1, 0,0,1,900);
+        mirror.motion=float3(200,30,10);
+        mirror.position+=float3(50,20,30);
+    }
+    if(id.x==21) worldPush.prevViewProj=float4x4(1,0,0.2,0, 0,1,-0.1,0, 0,0,0,1, 0,0,1,0);
+    if(id.x==22) worldPush.prevViewProj=float4x4(1,0,0,0, 0,1,0,0, 0,0,0,1, 0,0,-1,0);
+    if(id.x==23) worldPush.prevViewProj=float4x4(1,0,0.2,0, 0,1,0,0, 0,0,0,1, 0,0,0.000001,0);
+    if(id.x==24) mirror.normal=float3(0);
+    if(id.x==25) payload.albedo=float3(1000,200,300);
+    if(id.x==26) { pc.debugView=8; data[id.x]=float2(actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).x,float(actualPsrApplied(PSR_APPLIED_SKY))); return; }
+    if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     uint reason=writeActualPsrGuides(int2(0),float2(1000,800),mirror,
         float3(100,0,23.995),float3(0,0,-1));
+    if(id.x==3 || id.x==20 || id.x==25) {
+        bool ok=gDepth==0 && all(gNormal==float4(0,0,0,1))
+            && all(abs(gAlbedo.xyz-float3(0.4))<1e-5)
+            && all(abs(gSpecAlbedo.xyz-float3(0.4))<1e-5)
+            && all(gMotion==float2(0)) && all(gSpecMotion==gMotion);
+        data[id.x]=float2(reason,float(ok)); return;
+    }
+    if(id.x==21) { data[id.x]=float2(gMotion.x,gMotion.y); return; }
     if(id.x==0 || id.x==7) {
         bool ok=abs(gDepth-1.0/6.0)<1e-5 && abs(gNormal.z+1)<1e-5
             && gNormal.w==0.5 && abs(gAlbedo.x-0.4)<1e-5
@@ -111,7 +136,7 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
 }
 """
 source = OUT / "actual_cpu.slang"
-source.write_text(stub + delta + "\n" + function(core, "public bool isDeltaAlpha(") + "\n"
+source.write_text(stub + delta + "\n" + sky_constants + "\n" + function(core, "public bool isDeltaAlpha(") + "\n"
                   + function(math, "public float3 fresnelSchlick(") + "\n"
                   + function(math, "public float3 rrSpecularAlbedo(") + "\n"
                   + actual + "\n" + tests, encoding="utf-8")
@@ -142,7 +167,7 @@ cases = [
     ("all six guides match actual endpoint", (1, 1)),
     ("actual endpoint motion", (1, 500 * 0.4 / 6)),
     ("glossy metal endpoint", (1, 1)),
-    ("sky fallback untouched", (4, 1)),
+    ("sky writes six infinity guides", (11, 1)),
     ("nonopaque fallback untouched", (5, 1)),
     ("delta chain fallback untouched", (6, 1)),
     ("emission fallback untouched", (7, 1)),
@@ -159,6 +184,14 @@ cases = [
     ("thin SSS success classification", (1, 0)),
     ("thin SSS coverage white", (1, 0)),
     ("thin SSS reason lime", (0.55, 1)),
+    ("sky ignores camera and mirror translation", (11, 1)),
+    ("sky rotation reprojection", (100, -40)),
+    ("sky behind previous camera leaves fallback untouched", (8, 1)),
+    ("sky motion overflow leaves fallback untouched", (8, 1)),
+    ("invalid sky mirror normal leaves fallback untouched", (8, 1)),
+    ("sky guides independent of HDR radiance", (11, 1)),
+    ("sky success coverage white", (1, 1)),
+    ("sky success reason light blue", (0.35, 0.65)),
 ]
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

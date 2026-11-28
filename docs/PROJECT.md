@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-11-28 P0.5：P0.4b 实测收益不明显、天空背景轮廓波动更显著。新增 docs/research/PSR_EXPERIMENTS.md 持续记录每次实验及实测结论；当前优先天空终点无限远虚像 Guide，保持默认关闭的覆盖率过滤，不改变着色。28 组实际 PSR、22 组数学、16 组覆盖率、796 组 DH 回归和 8 个间接 SPIR-V 变体通过；定向替换 8 个 Shader，其余 514 条目逐字节一致。已部署 caustica-0.5+mc26.3-psr-p0.5-test.jar，旧 P0.4b 禁用，SHA-256 109c9976a937f10abdb43c2a79724e806a484a235b611d81c1664062b979709b。未重跑完整 Gradle/JUnit，实机画质与性能待反馈。
+
 - 2026-11-27 P0.4b 实验：P0.4a 实测收益已记录并本地提交 19c6869。新增默认关闭的镂空覆盖率过滤，仅 RR 开启且 OMM 实际禁用时生效；地形 radiance/guide any-hit 根据 ray cone 做最多四个额外 Mip 0 二值采样，限制有效 sprite 和 8 texel 足迹，近处保留原判定。使用概率覆盖而非低 Mip 硬阈值；不修改阴影、实体、透明界面。16 组覆盖率、42 组 PSR、796 组 DH CPU 检查及 any-hit SPIR-V 校验通过。Gradle compileJava 已通过，assemble 打包超时；基于 P0.4a 定向替换最终 any-hit、13 个编译类及两份语言资源，余下 506 条目逐字节一致。已部署 `caustica-0.5+mc26.3-psr-p0.4b-test.jar`，实际旧启用 P0.3 已禁用，SHA-256 `183f37aa50fc40c43a3cbe1849ed213f00865eedb7814f5f6910502185720d2f`。未重跑完整 JUnit；待实测画质/性能，不是完整覆盖率 Mipmap，也不解决真实三角形轮廓。
 
 - 2026-11-27 P0.4a 用户实测：植物镜中倒影明显改善，仅同一方块轮廓仍轻微波动。保留已验证 PSR 基线；P0.4b 镂空覆盖率过滤独立实验，不改变默认画质。

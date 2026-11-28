@@ -8,9 +8,10 @@ import rr_guide_math;
 // Thin SSS is local backlighting at the accepted hit, not another optical
 // interface. It does not invalidate the virtual surface or its motion.
 public static const uint PSR_APPLIED_THIN_SSS = 10u;
+public static const uint PSR_APPLIED_SKY = 11u;
 
 public bool actualPsrApplied(uint reason) {
-    return reason == PSR_APPLIED || reason == PSR_APPLIED_THIN_SSS;
+    return reason == PSR_APPLIED || reason == PSR_APPLIED_THIN_SSS || reason == PSR_APPLIED_SKY;
 }
 
 public uint psrActualEndpointReason(bool opaque, bool delta, float emission, float sss, float3 normal) {
@@ -52,9 +53,36 @@ public PsrActualMirror captureActualMirror(float3 hitPosition, float3 incoming) 
     return mirror;
 }
 
+// A miss has no surface position. Unfold the actual outgoing sky direction
+// into the virtual camera hemisphere. Homogeneous w=0 excludes translations.
+// P0 assumes a static mirror orientation, just like the finite endpoint path.
+public uint writeActualPsrSky(int2 pix, float2 size, PsrActualMirror mirror, float3 rayDirection) {
+    if (!all(isfinite(rayDirection)) || dot(rayDirection, rayDirection) <= 0.25
+            || !all(isfinite(mirror.normal)) || dot(mirror.normal, mirror.normal) <= 0.25
+            || !all(isfinite(mirror.weight))) return PSR_INVALID_GEOMETRY;
+    float4 virtualDirection = float4(reflect(normalize(rayDirection), normalize(mirror.normal)), 0.0);
+    float4 cur = mul(worldPush.curViewProj, virtualDirection);
+    float4 prev = mul(worldPush.prevViewProj, virtualDirection);
+    if (!all(isfinite(cur)) || !all(isfinite(prev)) || cur.w <= 0.0 || prev.w <= 0.0)
+        return PSR_INVALID_GEOMETRY;
+    float2 mv = (prev.xy / prev.w - cur.xy / cur.w) * 0.5 * size;
+    if (!all(isfinite(mv)) || any(abs(mv) > 65504.0)) return PSR_INVALID_GEOMETRY;
+
+    // Match the renderer's direct-sky convention: no normal, roughness 1,
+    // reversed-Z far depth, constant (not HDR radiance) demodulation guides.
+    // As for finite PSR terminals, fold in the mirror Fresnel throughput.
+    gDepth[pix] = 0.0;
+    gNormal[pix] = float4(0.0, 0.0, 0.0, 1.0);
+    gMotion[pix] = mv;
+    gAlbedo[pix] = float4(mirror.weight * SKY_DIFF_ALBEDO, 1.0);
+    gSpecAlbedo[pix] = float4(mirror.weight * SKY_SPEC_ALBEDO, 1.0);
+    gSpecMotion[pix] = mv;
+    return PSR_APPLIED_SKY;
+}
+
 public uint writeActualPsrGuides(int2 pix, float2 size, PsrActualMirror mirror,
         float3 rayOrigin, float3 rayDirection) {
-    if (payload.hitT < 0.0) return PSR_ENDPOINT_SKY;
+    if (payload.hitT < 0.0) return writeActualPsrSky(pix, size, mirror, rayDirection);
     uint reason = psrActualEndpointReason(payloadMaterial() == MATERIAL_OPAQUE,
             isDeltaAlpha(payloadRoughness()), payloadEmission(), payloadSss(), float3(payload.normal));
     if (!actualPsrApplied(reason)) return reason;
@@ -86,8 +114,11 @@ public uint writeActualPsrGuides(int2 pix, float2 size, PsrActualMirror mirror,
 public float3 actualPsrDebugColor(int2 pix, uint reason) {
     if (pc.debugView == 8u) return actualPsrApplied(reason) ? float3(1.0) : float3(0.0);
     // Bright lime distinguishes an accepted thin-SSS terminal from ordinary green.
-    if (pc.debugView == 9u) return reason == PSR_APPLIED_THIN_SSS
-            ? float3(0.55, 1.0, 0.0) : psrReasonColor(reason);
+    if (pc.debugView == 9u) {
+        if (reason == PSR_APPLIED_THIN_SSS) return float3(0.55, 1.0, 0.0);
+        if (reason == PSR_APPLIED_SKY) return float3(0.35, 0.65, 1.0);
+        return psrReasonColor(reason);
+    }
     if (!actualPsrApplied(reason)) return outImage[pix].xyz;
     if (pc.debugView == 1u) return gNormal[pix].xyz * 0.5 + 0.5;
     if (pc.debugView == 2u) return gAlbedo[pix].xyz;
