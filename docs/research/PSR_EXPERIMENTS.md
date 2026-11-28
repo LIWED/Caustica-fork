@@ -127,4 +127,5 @@
 - 接口研究：本地 nvsdk_ngx_helpers_dlssd_vk.h 存在可选 pInDisocclusionMask / pInResponsivityMask，当前 native/ngx_shim 仅传 InReset 全局重置及六项 Guide。RTX Remix 亦有局部遮挡变化遮罩用于减少拖影（https://github.com/NVIDIAGameWorks/dxvk-remix/blob/main/RtxOptions.md）。本机标准 VS/MSVC 工具路径未发现可用编译环境，本轮不改 native ABI、不传伪造 MV 或全局重置；局部遮罩接入与语义验证单独实验。
 - 对照：保持 RR、法线平滑、直视玻璃、TIR 及非平行开关和反弹 8，固定场景，仅切换边缘物理回退；观察窄边拖影、细亮边、噪声与 FPS；在 PSR 回退原因视图截图，诊断颜色不受自动曝光影响。若窄边主要为当前失败或裁剪失败，新开关预期不改变这些像素。
 - 构建/验证：126/126 PSR 数值及模拟命中、22/22 数学、16/16 覆盖率、808/808 Guide CPU 回归，4/4 primary SPIR-V、display.comp SPIR-V 与 compileJava 通过；显示 Push rawDiagnostic 偏移 60 已用 SPIR-V 反汇编核实。定向打包 21 条目替换、501 一致；build/psr-p2.1e-3/caustica-0.5+mc26.3-psr-p2.1e-3-test.jar 已部署，P2.1e-2 禁用，SHA-256 4e929f0c7e90b61d155b845ecbaf5cbd67a44c193a2e3ac45ab8fc2419cddbd0。未执行完整 Gradle assemble/JUnit 或游戏内性能测试。
-- 游戏实测：待用户反馈。
+- 游戏实测：用户反馈玻璃边缘折射滞后没有减轻，微弱亮边仍存在，窄边显示橙色。截图 2026-11-28_16.01.13.png（2048×1128）精确 RGB 统计：橙 (255,140,0) 13776 像素=PSR_TIR_PREVIOUS_PATH；蓝 (13,140,255) 119771=TIR 成功；青绿 (38,217,191) 787255=平行板成功；玫紫 (217,25,115) 7651=TIR 展开出口非平行。已核实安装哈希。静态分类图证实前帧无限平面光路校验失败区域存在，不足以单独证明真实历史遮挡变化或亮边成因；无独立 FPS 或 RR 关闭对照。
+- 决策：物理首界面 Guide 回退本轮未见收益，保留默认关闭供对照，不继续扩大该近似。下一阶段优先 P2.1e-4：研究并接入 NGX RR 可选局部 disocclusion mask，先确认 SDK/实际 DLL 语义、格式、编译与 ABI，再以已定位的前帧 TIR 拓扑失配作为窄范围实验信号；保持有效 Guide 和辐射不变，独立开关与诊断遮罩，禁止用异常 MV 或全局重置冒充局部拒绝。仍需正常画面 RR 开关对照，区分真实光学高光与时域残留。
