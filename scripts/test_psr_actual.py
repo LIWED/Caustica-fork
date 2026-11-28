@@ -29,6 +29,9 @@ def function(source, signature):
 actual = (WORLD / "psr_actual.slang").read_text(encoding="utf-8")
 actual = re.sub(r"^import (?!rr_guide_math;).+;\n", "", actual, flags=re.M)
 glass = re.sub(r"^import .+;\n", "", (WORLD / "psr_glass.slang").read_text(encoding="utf-8"), flags=re.M)
+guides = (WORLD / "guides.slang").read_text(encoding="utf-8")
+direct = "\n".join(function(guides, "public bool " + name + "(") for name in
+                   ("glassProjectionEye", "directGlassGeometry", "directGlassExitValid"))
 images = ("gDepth", "gNormal", "gMotion", "gAlbedo", "gSpecAlbedo", "gSpecMotion", "outImage")
 for name in images:
     actual = actual.replace(name + "[pix]", name)
@@ -152,6 +155,41 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x>=67) {
+        float4x4 cur=float4x4(1,0,0,0, 0,1,0,0, 0,0,0,1, 0,0,1,0);
+        float4x4 prev=cur;
+        float3 eye;
+        if(id.x==67 || id.x==68) {
+            cur=float4x4(2,0,0,-0.4, 0,3,0,0.9, 0,0,0,1, 0,0,1,-0.5);
+            if(id.x==68) cur=float4x4(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1);
+            bool valid=glassProjectionEye(cur,eye);
+            data[id.x]=float2(float(valid),float(length(eye-float3(0.2,-0.3,0.5))<1e-5)); return;
+        }
+        if(id.x>=75) {
+            float3 n=float3(0,0,-1),motion=float3(0);
+            float ior=1.5,thickness=1.0;
+            if(id.x==76) n=float3(1,0,0);
+            if(id.x==77) motion=float3(0.01,0,0);
+            if(id.x==78) ior=1.7;
+            if(id.x==79) thickness=5.0;
+            bool valid=directGlassExitValid(id.x!=81,id.x==80,n,motion,float3(0,0,-1),1.5,ior,thickness);
+            data[id.x]=float2(float(valid),0); return;
+        }
+        float3 camDelta=float3(0),motion=float3(0),endpoint=float3(0,0,8);
+        if(id.x==70) { endpoint.x=7+1/sqrt(3.5); }
+        if(id.x==71) camDelta=float3(1,0,0);
+        if(id.x==72) { endpoint.x=1; motion.x=1; }
+        if(id.x==73) camDelta=float3(0,0,-20);
+        if(id.x==74) cur=float4x4(1,0,0,-0.2, 0,1,0,0, 0,0,0,1, 0,0,1,0);
+        PsrVirtualGeometry geom;
+        bool valid=directGlassGeometry(cur,prev,camDelta,float3(0,0,3),endpoint,motion,
+                float3(0,0,1),1,1.5,float3(0,0,-1),float2(1000,800),geom);
+        if(id.x==69 || id.x==70) { data[id.x]=float2(float(valid),geom.position.z); return; }
+        if(id.x==71) { data[id.x]=float2(float(valid),float(geom.previousPosition.z<geom.position.z)); return; }
+        if(id.x==72) { data[id.x]=float2(float(valid),geom.previousPosition.x); return; }
+        if(id.x==73) { data[id.x]=float2(float(valid),0); return; }
+        if(id.x==74) { data[id.x]=float2(float(valid),float(geom.position.z<geom.previousPosition.z)); return; }
+    }
     if(id.x>=47) {
         if(id.x==47) { worldPush.fogFeatures.w=36; data[id.x]=float2(float(psrGlassEnabled()),psrMirrorLimit()); return; }
         if(id.x==48) { data[id.x]=float2(psrGlassMode(0.04),psrGlassMode(0.9)); return; }
@@ -287,7 +325,7 @@ source.write_text(stub + delta + "\n" + sky_constants + "\n" + function(core, "p
                   + function(math, "public float fresnelDielectric(") + "\n"
                   + function((WORLD / "medium.slang").read_text(encoding="utf-8"), "public float3 volumeExtinction(") + "\n"
                   + function((WORLD / "trace.slang").read_text(encoding="utf-8"), "public float3 offsetSurfaceOrigin(") + "\n"
-                  + actual + "\n" + glass + "\n" + tests, encoding="utf-8")
+                  + actual + "\n" + glass + "\n" + direct + "\n" + tests, encoding="utf-8")
 sdk = os.environ.get("VULKAN_SDK")
 slang = str(Path(sdk) / "Bin/slangc.exe") if sdk else shutil.which("slangc")
 cpp = OUT / "actual_cpu.cpp"
@@ -379,6 +417,21 @@ cases = [
     ("insufficient bounce budget falls back", (5, 1)),
     ("dominant glass reflection uses one probe", (15, 1)),
     ("different exit IOR falls back", (5, 1)),
+    ("recover translated perspective eye", (1, 1)),
+    ("orthographic eye rejected", (0, 0)),
+    ("direct normal-incidence apparent position", (1, 8-1/3)),
+    ("direct oblique apparent position", (1, 7+1/(3.5**0.5))),
+    ("direct camera translation recomputes previous shift", (1, 1)),
+    ("direct endpoint motion included exactly once", (1, 0)),
+    ("direct previous eye behind endpoint rejected", (0, 0)),
+    ("direct view bobbing changes apparent shift", (1, 1)),
+    ("static parallel exit accepted", (1, 0)),
+    ("nonparallel exit rejected", (0, 0)),
+    ("moving exit rejected", (0, 0)),
+    ("mismatching IOR rejected", (0, 0)),
+    ("excess thickness rejected", (0, 0)),
+    ("nested entrance rejected", (0, 0)),
+    ("water exit rejected", (0, 0)),
 ]
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

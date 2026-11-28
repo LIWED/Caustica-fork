@@ -74,6 +74,7 @@ static bool gv_primaryNativeSurface=false;
 static float3 gv_hitCamRel, gv_previousHitCamRel, gv_normal, gv_albedo, gv_motionObjDisp;
 static float gv_rough;
 static bool gv_motionUseRefracted;
+static bool gv_directGlassSky;
 static float4 capturedNormal, capturedAlbedo, capturedSpecAlbedo;
 static float2 capturedMotion, capturedSpecMotion;
 static float capturedDepth;
@@ -107,6 +108,11 @@ void dhProtectionTests(uint3 tid : SV_DispatchThreadID) {
     gv_hitCamRel = ordinaryHit.xyz;
     gv_previousHitCamRel = previousHit.xyz;
     gv_motionUseRefracted = ordinaryHit.w > 0.5;
+    gv_directGlassSky = previousHit.w > 0.5;
+    if (gv_directGlassSky) {
+        worldPush.camDelta=float3(25,-10,5);
+        worldPush.prevViewProj[0][3]=100;
+    }
     gv_normal = ordinaryNormal.xyz;
     gv_rough = ordinaryNormal.w;
     gv_albedo = float3(0.5, 0.5, 0.5);
@@ -145,6 +151,7 @@ for material in ("opaque", "water_destination_sky", "hand"):
         normal = tuple(value / length for value in normal)
         scenarios.append((f"{material}_orientation_{i}", normal, template[2], template[3], template[4], 1))
 scenarios.extend([
+    ("direct_glass_infinity", (0, 0, 1), (0, 0, -1), (0, 0, 0), True, 1),
     ("below_normal_boundary", (0.4999, 0, 0), (0, 0, -8), (0, 1, 0), False, 0),
     ("exact_normal_boundary", (0.5, 0, 0), (0, 0, -8), (0, 1, 0), False, 0),
     ("above_normal_boundary", (0.5001, 0, 0), (0, 0, -8), (0, 1, 0), False, 1),
@@ -153,7 +160,8 @@ flag_cases = [("enabled", 1 << 13), ("disabled", 0), ("neighbor_bit_12", 1 << 12
 records, expectations = [], []
 for scenario, first, hit, ordinary, refracted, enabled_protection in scenarios:
     for flag_name, flags in flag_cases:
-        records.extend([(*first, flags), (*hit, int(refracted)), (*ordinary, 0.5), (*hit, 0)])
+        records.extend([(*first, flags), (*hit, int(refracted)), (*ordinary, 0.5),
+                        (*hit, int(scenario == "direct_glass_infinity"))])
         expectations.append((scenario, flag_name, enabled_protection if flag_name == "enabled" else -7.0))
 
 
@@ -188,6 +196,8 @@ for i, (scenario, flag_name, expected_protection) in enumerate(expectations):
     if scenario in ("sky", "water_destination_sky"):
         assert 0 <= actual.y < 1e-20, (scenario, "ordinary guide depth must be sky")
         assert tuple(getattr(output[i * 5 + 1], axis) for axis in ("x", "y", "z")) == (0, 0, 0)
+    if scenario == "direct_glass_infinity":
+        assert actual.y == 0 and output[i*5+4].x == 0 and output[i*5+4].y == 0, scenario
 assert SOURCE.read_text(encoding="utf-8") == production, "Production source changed during the test; rerun"
 report = {
     "status": "passed",

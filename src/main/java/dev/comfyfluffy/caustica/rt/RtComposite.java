@@ -1088,21 +1088,22 @@ public final class RtComposite {
             if (distantFrame != null) flags |= 1 << 13;
             // P0 reuses the ordinary RR guides. Do not send virtual geometry to consumers
             // expecting physical depth/motion until their images are separated from RR.
-            boolean mirrorPsr = (rrPath || (RtDlssRr.enabled() && debugView != 0))
-                    && CausticaConfig.Rt.DlssRr.MIRROR_PSR.value()
+            boolean virtualGuideCompatible = (rrPath || (RtDlssRr.enabled() && debugView != 0))
                     && !CausticaConfig.Rt.Fg.ENABLED.value()
                     && !RtFramePresenter.INSTANCE.isActive()
                     && !distantHorizonsEnabled()
                     && distantFrame == null
                     && !CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value()
                     && !CausticaConfig.Rt.Composite.MOTION_BLUR.value();
+            boolean mirrorPsr = virtualGuideCompatible && CausticaConfig.Rt.DlssRr.MIRROR_PSR.value();
             if (mirrorPsr) flags |= 1 << 15;
             // Reuse the reserved fogFeatures.w lane, exactly representable as a float.
-            // Low nibble = effective chain limit; bit 4 = emissive, bit 5 = glass.
+            // Low nibble = effective chain limit; bit 4 = emissive, bit 5 = reflected glass, bit 6 = direct glass.
             int psrOptions = mirrorPsr ? (CausticaConfig.Rt.DlssRr.MULTI_MIRROR_PSR.value()
                     ? Math.min(maxBounces(), Math.clamp(CausticaConfig.Rt.DlssRr.PSR_MIRROR_LIMIT.value(), 1, 8))
                     : 1) | (CausticaConfig.Rt.DlssRr.EMISSIVE_PSR.value() ? 16 : 0)
                     | (CausticaConfig.Rt.DlssRr.GLASS_PSR.value() ? 32 : 0) : 0;
+            if (virtualGuideCompatible && CausticaConfig.Rt.DlssRr.DIRECT_GLASS_PSR.value()) psrOptions |= 64;
             if (mirrorPsr != mirrorPsrLastFrame || psrOptions != psrOptionsLastFrame) {
                 RtDlssRr.INSTANCE.requestHistoryReset();
                 mirrorPsrLastFrame = mirrorPsr;

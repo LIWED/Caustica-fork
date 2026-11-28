@@ -13,6 +13,7 @@ import water;
 import trace;
 import water_volume;
 import rr_guide_math;
+import psr_actual;
 
 public static float3 gv_normal = float3(0.0, 0.0, 0.0);
 public static float3 gv_albedo = float3(0.0, 0.0, 0.0);
@@ -20,6 +21,8 @@ public static float gv_rough = 0.0;
 public static float3 gv_hitCamRel = float3(0.0, 0.0, 0.0);       // primary-surface hit position relative to the current camera
 public static float3 gv_previousHitCamRel = float3(0.0, 0.0, 0.0); // previous optical endpoint, before endpoint object motion
 public static bool gv_motionUseRefracted = false; // true when the MV tracks the refracted hit (its own reprojection delta)
+public static bool gv_directGlassApplied = false;
+public static bool gv_directGlassSky = false;
 // World-space displacement of the motion-guide surface since the previous frame (0 for static
 // terrain/sky, an entity's per-vertex/object motion for a dynamic hit).
 public static float3 gv_motionObjDisp = float3(0.0, 0.0, 0.0);
@@ -161,13 +164,54 @@ public void setTransmissionGuide(float3 hitCamRel, float3 previousHitCamRel,
     gv_albedo = diffuseAlbedo;
 }
 
+// Solve x_clip=y_clip=w_clip=0 for the perspective eye. Unlike assuming the
+// eye is (0,0,0), this also accounts for a view-bobbing translation in VP.
+public bool glassProjectionEye(float4x4 vp, out float3 eye) {
+    float4 a=vp[0], b=vp[1], c=vp[3];
+    float3 bc=cross(b.xyz,c.xyz), ca=cross(c.xyz,a.xyz), ab=cross(a.xyz,b.xyz);
+    float det=dot(a.xyz,bc);
+    eye=float3(0);
+    if (!isfinite(det) || abs(det)<1e-8) return false;
+    eye=(-a.w*bc-b.w*ca-c.w*ab)/det;
+    return all(isfinite(eye));
+}
+
+public bool directGlassGeometry(float4x4 curVP, float4x4 prevVP, float3 camDelta,
+        float3 entry, float3 endpoint, float3 endpointMotion, float3 axis,
+        float thickness, float ior, float3 normal, float2 size,
+        out PsrVirtualGeometry geometry) {
+    geometry.position=endpoint;
+    geometry.previousPosition=endpoint-endpointMotion;
+    geometry.normal=normal;
+    float3 curEye,prevEye;
+    if (!glassProjectionEye(curVP,curEye) || !glassProjectionEye(prevVP,prevEye)) return false;
+    float shift,prevShift;
+    if (!psrGlassSlabShift(curEye,entry,endpoint,axis,thickness,ior,shift)
+            || !psrGlassSlabShift(prevEye-camDelta,entry,geometry.previousPosition,
+                                axis,thickness,ior,prevShift)) return false;
+    geometry.position-=axis*shift;
+    geometry.previousPosition-=axis*prevShift;
+    return psrProjectionValid(curVP,prevVP,geometry,camDelta,size);
+}
+
+public bool directGlassExitValid(bool dielectric, bool entering, float3 normal,
+        float3 motion, float3 entryNormal, float entryIor, float exitIor,
+        float thickness) {
+    return dielectric && !entering && all(isfinite(normal))
+            && dot(normal,normal)>0.25 && dot(normalize(normal),entryNormal)>0.9999
+            && all(isfinite(motion)) && all(abs(motion)<=0.0001)
+            && isfinite(exitIor) && abs(exitIor-entryIor)<=0.002
+            && isfinite(thickness) && thickness>0.0001 && thickness<=4.0;
+}
+
 // Resolve the guide behind the first interface. If a distant-water transmission misses, share
 // the validated straight-through direction with the queued radiance continuation.
 public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmittedDir,
                               float3 previousTransmittedDir,
                               float3 surfaceBiasNormal, MediumStack medium, float rayBias,
                               float rayConeWidth, float rayConeSpread, float3 guideFilter,
-                              bool firstPerson, float3 distantWaterFallbackDirection) {
+                              bool firstPerson, float3 distantWaterFallbackDirection,
+                              bool directGlass, float3 incidentDir) {
     if (dot(transmittedDir, transmittedDir) <= 0.0) return;
 
     float3 direction = normalize(transmittedDir);
@@ -177,6 +221,13 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
     float3 ro = offsetSurfaceOrigin(surfacePos, surfaceBiasNormal, direction, rayBias);
     float3 previousRo = offsetSurfaceOrigin(
             surfacePos, surfaceBiasNormal, previousDirection, rayBias);
+    // Reuse the existing transmission walk: only the accepted single static
+    // parallel slab gets an apparent-depth correction, with no extra trace.
+    bool slabCandidate=directGlass;
+    bool slabClosed=false;
+    float slabIor=medium.current.ior;
+    float slabThickness=0.0;
+    float3 slabAxis=-surfaceBiasNormal;
 
     // The camera interface consumed bounce 0; the remaining configured bounce budget is the natural
     // cap for deterministic guide crossings too.
@@ -205,6 +256,20 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             guideFilter *= exp(-effectiveExtinction * segmentDistance);
         }
         if (payload.hitT <= 0.0) {
+            if (slabClosed && crossing==1u) {
+                float4 cur=mul(worldPush.curViewProj,float4(direction,0.0));
+                float4 prev=mul(worldPush.prevViewProj,float4(direction,0.0));
+                if (all(isfinite(cur)) && all(isfinite(prev)) && cur.w>0.0 && prev.w>0.0) {
+                    float2 mv=(prev.xy/prev.w-cur.xy/cur.w)*0.5*float2(DispatchRaysDimensions().xy);
+                    if (all(isfinite(mv)) && all(abs(mv)<=65504.0)) {
+                        setTransmissionGuide(direction,direction,float3(0),float3(0),1.0,
+                                guideFilter*SKY_DIFF_ALBEDO);
+                        gv_directGlassApplied=true;
+                        gv_directGlassSky=true;
+                        return;
+                    }
+                }
+            }
             float3 endpoint = ro + direction * 1.0e6;
             float3 previousEndpoint = previousRo + previousDirection * 1.0e6;
             if (!previousOpticalValid) previousEndpoint = endpoint;
@@ -226,6 +291,20 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             float3 endpointAlbedo = material == MATERIAL_PARTICLE
                     ? payload.albedo
                     : payload.albedo * (1.0 - clamp(payloadMetalness(), 0.0, 1.0));
+            if (slabClosed && crossing==1u && material==MATERIAL_OPAQUE
+                    && (payload.flags & PAYLOAD_FIRST_PERSON)==0u) {
+                PsrVirtualGeometry geometry;
+                if (directGlassGeometry(worldPush.curViewProj,worldPush.prevViewProj,worldPush.camDelta,
+                        surfacePos-worldPush.camOffset,interfacePos-worldPush.camOffset,
+                        float3(payload.motionPrev),slabAxis,slabThickness,slabIor,float3(payload.normal),
+                        float2(DispatchRaysDimensions().xy),geometry)) {
+                    // previousPosition already contains endpoint motion, but not cameraDelta.
+                    setTransmissionGuide(geometry.position,geometry.previousPosition,float3(0),
+                            geometry.normal,endpointRoughness,guideFilter*endpointAlbedo);
+                    gv_directGlassApplied=true;
+                    return;
+                }
+            }
             if (!previousOpticalValid) previousInterfacePos = interfacePos;
             setTransmissionGuide(interfacePos - worldPush.camOffset,
                     previousInterfacePos - worldPush.camOffset, payload.motionPrev,
@@ -238,6 +317,14 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
         bool entering = payloadDielectricEntering();
         float3 geometricNormal = normalize(payload.normal);
         float3 interfaceNormal = geometricNormal;
+        slabClosed=false;
+        if (slabCandidate && crossing==0u) {
+            slabThickness=dot(interfacePos-surfacePos,slabAxis);
+            slabCandidate=directGlassExitValid(!isWater,entering,float3(payload.normal),
+                    float3(payload.motionPrev),surfaceBiasNormal,slabIor,payloadIor(),slabThickness)
+                    && mediumIsAir(medium.outer)
+                    && (payload.flags & PAYLOAD_FIRST_PERSON)==0u;
+        } else slabCandidate=false;
         bool waterWaves = (worldPush.flags & 16u) != 0u;
         float waterWaveStrength = waterWaves
                 ? clamp(worldPush.waterTuning.x, 0.0, 2.0) : 0.0;
@@ -285,6 +372,10 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             mediumPop(medium);
         }
         direction = normalize(nextDirection);
+        slabClosed=slabCandidate && !entering && mediumIsAir(medium.current)
+                && dot(direction,incidentDir)>0.9999
+                && psrGlassMode(fresnelDielectric(clamp(dot(-normalize(interfacePos-ro),geometricNormal),0.0,1.0),
+                        slabIor,1.0))==1u;
         ro = offsetSurfaceOrigin(interfacePos, geometricNormal, direction,
                 isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS);
         if (previousOpticalValid) {
@@ -310,8 +401,9 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
     // primary hit through the forward view-projection and take ndc z/w — exactly the value a rasterizer
     // would write. Reversed-Z (near=1, far=0), so DLSS gets the DepthInverted flag; sky's far hit -> ~0.
     // Clear transmission uses destination depth so the entire ordinary tuple describes one layer.
-    float4 curClip = mul(worldPush.curViewProj, float4(gv_hitCamRel, 1.0));
-    float depth = curClip.w > 0.0 ? curClip.z / curClip.w : 0.0;
+    float opticalW=gv_directGlassSky ? 0.0 : 1.0;
+    float4 curClip = mul(worldPush.curViewProj, float4(gv_hitCamRel, opticalW));
+    float depth = !gv_directGlassSky && curClip.w > 0.0 ? curClip.z / curClip.w : 0.0;
 
     // Motion vector: reproject this guide point through the previous frame's view-projection.
     // The primary ray was cast through the JITTERED ndc (jndc), so this hit's current screen position is
@@ -322,12 +414,12 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
     float3 previousMotionCamRel = gv_motionUseRefracted
             ? gv_previousHitCamRel : gv_hitCamRel;
     float4 prevClip = mul(worldPush.prevViewProj,
-            float4(previousMotionCamRel + worldPush.camDelta - gv_motionObjDisp, 1.0));
+            float4(previousMotionCamRel + opticalW*(worldPush.camDelta - gv_motionObjDisp), opticalW));
     float2 curNdc = jndc; // primary hit's current screen position is exactly the jittered ray ndc
     // Transmitted content is its own feature: compare its previous and current projections rather than
     // subtracting the primary interface's jittered NDC.
     float4 curClipMotion = gv_motionUseRefracted
-            ? mul(worldPush.curViewProj, float4(gv_hitCamRel, 1.0))
+            ? curClip
             : float4(0.0, 0.0, 0.0, 1.0); // unused; keeps the guard below uniform
     // Guard both perspective divides the way the depth above does. A guide point can land behind either
     // camera — most easily a transmitted destination seen at a grazing angle, or one that leaves the
@@ -391,9 +483,10 @@ public void writeDebugView(int2 pix) {
     } else if (pc.debugView == 7u) {
         dbg = float3(clamp(0.5 + gSpecMotion[pix] * 0.05, 0.0, 1.0), 0.5);
     } else if (pc.debugView == 8u) {
-        dbg = float3(0.0); // Pass B owns the actual PSR coverage visualization
+        dbg = gv_directGlassApplied ? float3(1.0) : float3(0.0); // Pass B owns mirror coverage
     } else if (pc.debugView == 9u) {
         dbg = psrReasonColor(gv_psrReason);
+        if (gv_directGlassApplied) dbg=float3(0.15,0.85,0.75);
     } else {
         dbg = float3(clamp(0.5 + gMotion[pix] * 0.05, 0.0, 1.0), 0.5);
     }

@@ -100,4 +100,9 @@ assert "uint(bounce) < psrMirrorLimit()" in indirect
 assert "&& payloadMaterial() == MATERIAL_DIELECTRIC && mediumIsAir(medium.current)" in indirect
 assert indirect.index("Payload original = payload;") < indirect.index("reason = resolvePsrGlass(") < indirect.index("payload = original;")
 assert "CausticaConfig.Rt.DlssRr.GLASS_PSR.value() ? 32 : 0" in composite
+assert "if (virtualGuideCompatible && CausticaConfig.Rt.DlssRr.DIRECT_GLASS_PSR.value()) psrOptions |= 64;" in composite
+assert "(uint(worldPush.fogFeatures.w) & 64u)!=0u" in primary
+assert "directGlassGeometry(worldPush.curViewProj,worldPush.prevViewProj,worldPush.camDelta," in guides
+assert "setTransmissionGuide(geometry.position,geometry.previousPosition,float3(0)," in guides
+assert "float opticalW=gv_directGlassSky ? 0.0 : 1.0;" in guides
 print(f"{len(cases)} production Slang reflection cases and integration checks passed")

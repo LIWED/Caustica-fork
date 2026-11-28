@@ -167,6 +167,8 @@
 	"caustica.options.rt.emissivePsr.tooltip": "Uses virtual guides for reflected opaque non-delta emitters without changing emission strength. Off by default. Switching resets RR history.",
 	"caustica.options.rt.glassPsr": "Reflected Glass PSR (Experimental)",
 	"caustica.options.rt.glassPsr.tooltip": "Dominant transmission or strong reflection guides for glass behind a mirror; up to two extra guide rays, no shading change. Complex glass and water fall back. Off by default. Switching resets RR history.",
+	"caustica.options.rt.directGlassPsr": "Direct Glass Refraction Guides (Experimental)",
+	"caustica.options.rt.directGlassPsr.tooltip": "Corrects apparent depth and motion for directly viewed static parallel glass using existing probes. Requires RR with FG, DH, depth of field and motion blur off. Off by default.",
 	"caustica.options.rt.cutoutCoverage": "Cutout Coverage Filter (Experimental)",
 	"caustica.options.rt.cutoutCoverage.tooltip": "Samples binary cutout opacity over a bounded ray footprint. Requires RR and actual OMM disabled. May increase noise and GPU cost; entities and shadow tests remain unchanged. Switching resets RR history.",
 	"caustica.options.rt.omm": "Opacity Micromap (Restart Required)",

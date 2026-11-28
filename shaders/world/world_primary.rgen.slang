@@ -271,9 +271,16 @@ public PathSegment tracePrimary(PathSegment seg,
                 }
                 bool nativeWaterEntry = isWater && entering && !firstPerson && mediumIsAir(medium.current)
                         && geometricNormal.y > 0.5 && (payload.flags & PAYLOAD_NATIVE_SURFACE) != 0u;
+                bool directGlass = (uint(worldPush.fogFeatures.w) & 64u)!=0u
+                        && !isWater && entering && !firstPerson && mediumIsAir(medium.current)
+                        && isfinite(etaT) && etaT>=1.0 && etaT<=3.0
+                        && all(isfinite(float3(payload.motionPrev)))
+                        && all(abs(float3(payload.motionPrev))<=0.0001)
+                        && F<=0.25 && F>=0.0;
                 resolveTransmissionGuide(hitPos, transmittedDir, previousTransmittedDir, geometricNormal,
                         guideMedium, transmitBias, rayConeWidth, rayConeSpread,
-                        float3(1.0, 1.0, 1.0), firstPerson, nativeWaterEntry ? rd : float3(0.0));
+                        float3(1.0, 1.0, 1.0), firstPerson, nativeWaterEntry ? rd : float3(0.0),
+                        directGlass, rd);
             }
         }
 
