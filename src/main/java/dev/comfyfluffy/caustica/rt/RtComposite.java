@@ -1107,6 +1107,9 @@ public final class RtComposite {
             // Diagnostic material A/B, independent of PSR: both radiance and guide hits
             // receive the same optical normal. Bit 7 is exact in the existing float lane.
             if (CausticaConfig.Rt.DlssRr.FLAT_GLASS_OPTICS.value()) psrOptions |= 128;
+            // Requires both the mirror and direct-slab guide gates; no queue ABI change.
+            if (mirrorPsr && (psrOptions & 64) != 0
+                    && CausticaConfig.Rt.DlssRr.TRANSMITTED_MIRROR_PSR.value()) psrOptions |= 256;
             if (mirrorPsr != mirrorPsrLastFrame || psrOptions != psrOptionsLastFrame) {
                 RtDlssRr.INSTANCE.requestHistoryReset();
                 mirrorPsrLastFrame = mirrorPsr;

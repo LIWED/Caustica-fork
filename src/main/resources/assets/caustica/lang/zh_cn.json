@@ -171,6 +171,8 @@
 	"caustica.options.rt.directGlassPsr.tooltip": "修正直接观察单层静态平行玻璃时的折射表观深度和运动向量，复用现有探测，不增加射线；需 RR 且关闭补帧、DH、景深和动态模糊。默认关闭。",
 	"caustica.options.rt.flatGlassOptics": "玻璃光学法线平滑（实验）",
 	"caustica.options.rt.flatGlassOptics.tooltip": "隔离法线贴图对玻璃波动的影响：地形玻璃/冰的反射折射使用几何法线，保留颜色、AO、粗糙度等参数。会改变凹凸折射外观，不是最终修复。默认关闭。",
+	"caustica.options.rt.transmittedMirrorPsr": "玻璃后镜面 PSR（实验）",
+	"caustica.options.rt.transmittedMirrorPsr.tooltip": "需要镜面 PSR 与直视玻璃折射 Guide。单层平行玻璃后继续探测理想金属镜面链；受镜面级数和反弹预算限制，可能增加探测开销。默认关闭。",
 	"caustica.options.rt.cutoutCoverage": "镂空覆盖率过滤（实验）",
 	"caustica.options.rt.cutoutCoverage.tooltip": "对远处镂空纹理的二值透明度做有限射线足迹采样。仅在 RR 开启且 OMM 实际禁用时生效；可能增加噪点和 GPU 耗时，不改变实体或阴影判定。切换重置 RR 历史。",
 	"caustica.options.rt.omm": "Opacity Micromap（重启生效）",

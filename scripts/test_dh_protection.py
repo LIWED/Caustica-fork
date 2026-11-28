@@ -75,6 +75,8 @@ static float3 gv_hitCamRel, gv_previousHitCamRel, gv_normal, gv_albedo, gv_motio
 static float gv_rough;
 static bool gv_motionUseRefracted;
 static bool gv_directGlassSky;
+static bool gv_transmittedMirrorApplied;
+static float3 gv_transmittedSpecAlbedo;
 static float4 capturedNormal, capturedAlbedo, capturedSpecAlbedo;
 static float2 capturedMotion, capturedSpecMotion;
 static float capturedDepth;
@@ -108,7 +110,10 @@ void dhProtectionTests(uint3 tid : SV_DispatchThreadID) {
     gv_hitCamRel = ordinaryHit.xyz;
     gv_previousHitCamRel = previousHit.xyz;
     gv_motionUseRefracted = ordinaryHit.w > 0.5;
-    gv_directGlassSky = previousHit.w > 0.5;
+    gv_directGlassSky = previousHit.w > 0.5 && previousHit.w < 1.5;
+    gv_transmittedMirrorApplied = previousHit.w > 1.5;
+    gv_transmittedSpecAlbedo = float3(0.25);
+    if (gv_transmittedMirrorApplied) gv_previousHitCamRel.x += 0.5;
     if (gv_directGlassSky) {
         worldPush.camDelta=float3(25,-10,5);
         worldPush.prevViewProj[0][3]=100;
@@ -152,6 +157,7 @@ for material in ("opaque", "water_destination_sky", "hand"):
         scenarios.append((f"{material}_orientation_{i}", normal, template[2], template[3], template[4], 1))
 scenarios.extend([
     ("direct_glass_infinity", (0, 0, 1), (0, 0, -1), (0, 0, 0), True, 1),
+    ("transmitted_mirror", (0, 0, 1), (0, 0, -8), (0, 0, 1), True, 1),
     ("below_normal_boundary", (0.4999, 0, 0), (0, 0, -8), (0, 1, 0), False, 0),
     ("exact_normal_boundary", (0.5, 0, 0), (0, 0, -8), (0, 1, 0), False, 0),
     ("above_normal_boundary", (0.5001, 0, 0), (0, 0, -8), (0, 1, 0), False, 1),
@@ -161,7 +167,7 @@ records, expectations = [], []
 for scenario, first, hit, ordinary, refracted, enabled_protection in scenarios:
     for flag_name, flags in flag_cases:
         records.extend([(*first, flags), (*hit, int(refracted)), (*ordinary, 0.5),
-                        (*hit, int(scenario == "direct_glass_infinity"))])
+                        (*hit, 2 if scenario == "transmitted_mirror" else int(scenario == "direct_glass_infinity"))])
         expectations.append((scenario, flag_name, enabled_protection if flag_name == "enabled" else -7.0))
 
 
@@ -190,7 +196,11 @@ for i, (scenario, flag_name, expected_protection) in enumerate(expectations):
     actual = output[i * 5]
     assert actual.x == expected_protection, (scenario, flag_name, actual.x, expected_protection)
     assert actual.z > 0, (scenario, "positive specular-default fixture did not execute")
-    assert output[i * 5 + 3].x == output[i * 5 + 3].y == output[i * 5 + 3].z == 0.5
+    expected_specular = 0.25 if scenario == "transmitted_mirror" else 0.5
+    assert output[i * 5 + 3].x == output[i * 5 + 3].y == output[i * 5 + 3].z == expected_specular
+    if scenario == "transmitted_mirror":
+        mv = output[i*5+4]
+        assert mv.x != 0 and mv.x == mv.z and mv.y == mv.w, scenario
     assert all(math.isfinite(value) for row in output[i * 5:i * 5 + 5]
                for value in (row.x, row.y, row.z, row.w)), (scenario, "nonfinite guide output")
     if scenario in ("sky", "water_destination_sky"):

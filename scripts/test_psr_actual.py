@@ -32,6 +32,8 @@ glass = re.sub(r"^import .+;\n", "", (WORLD / "psr_glass.slang").read_text(encod
 guides = (WORLD / "guides.slang").read_text(encoding="utf-8")
 direct = "\n".join(function(guides, "public bool " + name + "(") for name in
                    ("glassProjectionEye", "directGlassGeometry", "directGlassExitValid"))
+direct += "\n" + function(guides, "public struct TransmittedMirrorGuide") + ";\n"
+direct += function(guides, "public uint resolveTransmittedMirrorGuide(")
 images = ("gDepth", "gNormal", "gMotion", "gAlbedo", "gSpecAlbedo", "gSpecMotion", "outImage")
 for name in images:
     actual = actual.replace(name + "[pix]", name)
@@ -77,6 +79,19 @@ float payloadTransmission(){return mockTransmission;}
 void traceGuide(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread) {
     mockProbeCount++;
     payload.motionPrev=float3(0); payload.flags=0;
+    if (mockScenario>=10) {
+        payload.hitT=1.0; payload.normal=-rd;
+        payload.albedo=float3(0.5,0.25,0.1); payload.f0=float3(0.04);
+        material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+        if (mockScenario==11) payload.hitT=-1.0;
+        if (mockScenario==12) material=MATERIAL_DIELECTRIC;
+        if ((mockScenario==13 || mockScenario==14) && mockProbeCount==1) {
+            metal=1; roughness=0; payload.f0=float3(0.8);
+        }
+        if (mockScenario==15) payload.motionPrev=float3(0.5,0,0);
+        if (mockScenario==16) payload.flags=PAYLOAD_FIRST_PERSON;
+        return;
+    }
     if(mockProbeCount==1 && mockScenario!=7) {
         payload.hitT=0.9999;
         material=MATERIAL_DIELECTRIC;
@@ -155,6 +170,29 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x>=85) {
+        mockScenario=id.x-75; mockProbeCount=0;
+        worldPush.fogFeatures.w=4;
+        payload.hitT=1; payload.normal=float3(0,0,-1); payload.motionPrev=float3(0);
+        payload.flags=0; payload.f0=float3(0.8); material=MATERIAL_OPAQUE;
+        metal=1; roughness=0; emission=0; sss=0;
+        TransmittedMirrorGuide result;
+        uint reason=resolveTransmittedMirrorGuide(float3(0,0,3),float3(0,0,1),1,1.5,
+            float3(0.5),float3(100,0,25),float3(0,0,1),0.01,0.001,
+            id.x==88 ? 1u : 4u,float2(1000,800),result);
+        bool ok=untouched();
+        if(id.x==85) ok=ok && mockProbeCount==1 && !result.sky
+            && abs(result.geometry.position.z-(7.005-1.0/3.0))<1e-4
+            && all(abs(result.geometry.normal-float3(0,0,-1))<1e-5)
+            && abs(result.diffuse.x-0.2)<1e-5;
+        if(id.x==86) ok=ok && result.sky && mockProbeCount==1
+            && all(abs(result.geometry.position-float3(0,0,1))<1e-5)
+            && abs(result.diffuse.x-0.2)<1e-5;
+        if(id.x==87 || id.x==88 || id.x==91) ok=ok && mockProbeCount==1;
+        if(id.x==89) ok=ok && mockProbeCount==2 && abs(result.diffuse.x-0.16)<1e-5;
+        if(id.x==90) ok=ok && abs(result.geometry.previousPosition.x+0.5)<1e-5;
+        data[id.x]=float2(reason,float(ok)); return;
+    }
     if(id.x>=82) {
         if(id.x==82) {
             worldPush.fogFeatures.w=36; mockScenario=0; mockProbeCount=0; mockEntering=true;
@@ -455,6 +493,13 @@ cases = [
     ("strong absorption has distinct rejection and no writes", (21, 1)),
     ("normal mismatch diagnostic red", (1, 0.08)),
     ("new rejection codes remain failed coverage", (0, 0)),
+    ("transmitted mirror unfolds before slab apparent depth", (1, 1)),
+    ("transmitted mirror sky direction and throughput", (11, 1)),
+    ("transmitted mirror transparent terminal rejected", (5, 1)),
+    ("transmitted mirror exhausted budget rejected", (17, 1)),
+    ("transmitted two mirrors accumulate Fresnel", (1, 1)),
+    ("transmitted moving terminal previous position", (1, 1)),
+    ("transmitted first-person terminal rejected", (16, 1)),
 ]
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

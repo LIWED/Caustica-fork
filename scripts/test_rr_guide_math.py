@@ -112,4 +112,9 @@ assert glass_hit.index("float3 glassGeometricNormal = n;") < glass_hit.index("n 
 assert "float3 opticalNormal = flatGlassOptics ? glassGeometricNormal : n;" in glass_hit
 assert "payload.normal = half3(opticalNormal);" in glass_hit
 assert "PSR_GLASS_NORMAL" in guides and "PSR_GLASS_PROJECTION" in guides
+assert "CausticaConfig.Rt.DlssRr.TRANSMITTED_MIRROR_PSR.value()) psrOptions |= 256;" in composite
+assert "&& psrActualPrimaryReason(false,true,1u)==PSR_APPLIED)" in guides
+assert guides.index("Payload original=payload;") < guides.index("uint reason=resolveTransmittedMirrorGuide(") < guides.index("payload=original;")
+assert "gSpecMotion[pix] = gv_transmittedMirrorApplied ? motion : specMotion;" in guides
+assert "worldPush.maxBounces-(crossing+1u)" in guides
 print(f"{len(cases)} production Slang reflection cases and integration checks passed")

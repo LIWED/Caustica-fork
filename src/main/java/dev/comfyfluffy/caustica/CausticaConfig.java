@@ -779,6 +779,8 @@ public final class CausticaConfig {
                     bool("caustica.rt.directGlassPsr", "dlss-rr.direct-glass-psr", false);
             public static final BooleanSetting FLAT_GLASS_OPTICS =
                     bool("caustica.rt.flatGlassOptics", "dlss-rr.flat-glass-optics", false);
+            public static final BooleanSetting TRANSMITTED_MIRROR_PSR =
+                    bool("caustica.rt.transmittedMirrorPsr", "dlss-rr.transmitted-mirror-psr", false);
             public static final BooleanSetting CUTOUT_COVERAGE =
                     bool("caustica.rt.cutoutCoverage", "dlss-rr.cutout-coverage", false);
             public static final IntSetting PRESET = intValue("caustica.rt.dlssRr.preset", "dlss-rr.preset", 0);

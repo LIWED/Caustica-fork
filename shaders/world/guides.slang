@@ -23,6 +23,9 @@ public static float3 gv_previousHitCamRel = float3(0.0, 0.0, 0.0); // previous o
 public static bool gv_motionUseRefracted = false; // true when the MV tracks the refracted hit (its own reprojection delta)
 public static bool gv_directGlassApplied = false;
 public static bool gv_directGlassSky = false;
+public static bool gv_transmittedMirrorApplied = false;
+public static bool gv_transmittedMirrorAttempted = false;
+public static float3 gv_transmittedSpecAlbedo = float3(0);
 // World-space displacement of the motion-guide surface since the previous frame (0 for static
 // terrain/sky, an entity's per-vertex/object motion for a dynamic hit).
 public static float3 gv_motionObjDisp = float3(0.0, 0.0, 0.0);
@@ -204,6 +207,75 @@ public bool directGlassExitValid(bool dielectric, bool entering, float3 normal,
             && isfinite(thickness) && thickness>0.0001 && thickness<=4.0;
 }
 
+public struct TransmittedMirrorGuide {
+    public PsrVirtualGeometry geometry;
+    public float roughness;
+    public float3 diffuse;
+    public float3 specular;
+    public bool sky;
+};
+
+// The slab precedes the mirror chain, so first unfold the mirrors, then
+// solve the slab apparent position in that virtual air space. This is a
+// deterministic GUIDE walk, not the stochastic radiance continuation.
+// Caller restores the original payload and retains the old tuple on failure.
+public uint resolveTransmittedMirrorGuide(float3 entry, float3 axis, float thickness, float ior,
+        float3 filter, float3 ro, float3 direction, float coneWidth, float coneSpread,
+        uint remaining, float2 size, out TransmittedMirrorGuide result) {
+    result = {};
+    PsrMirrorChain chain=emptyPsrChain();
+    chain.weight=filter;
+    [loop] for(uint i=0u;i<=PSR_MAX_MIRRORS;i++) {
+        if (!all(isfinite(chain.weight)) || any(chain.weight<0.0)) return PSR_INVALID_GEOMETRY;
+        if (payload.hitT>=0.0 && (payload.flags&PAYLOAD_FIRST_PERSON)!=0u) return PSR_GLASS_ENTRY;
+        if (payload.hitT>0.0 && psrActualPrimaryReason(false,true,1u)==PSR_APPLIED) {
+            if (remaining==0u || chain.count>=psrMirrorLimit()) return PSR_GLASS_BUDGET;
+            float3 hit=ro+direction*payload.hitT;
+            PsrActualMirror mirror=captureActualMirror(hit,direction);
+            appendPsrMirror(chain,mirror);
+            if (chain.count>psrMirrorLimit()) return PSR_INVALID_GEOMETRY;
+            direction=reflect(direction,mirror.normal);
+            ro=hit+mirror.normal*SURF_BIAS;
+            traceGuide(CULL_SECONDARY,ro,0.0,direction,10000.0,coneWidth,coneSpread);
+            coneWidth=max(coneWidth+coneSpread*max(payload.hitT,0.0),RAY_CONE_MIN_WIDTH);
+            remaining--;
+            continue;
+        }
+        if (chain.count==0u) return PSR_PRIMARY_UNSUPPORTED;
+        if (payload.hitT<0.0) {
+            float3 sky=mul(chain.linear,normalize(direction));
+            float4 cur=mul(worldPush.curViewProj,float4(sky,0.0));
+            float4 prev=mul(worldPush.prevViewProj,float4(sky,0.0));
+            if (!all(isfinite(cur)) || !all(isfinite(prev)) || cur.w<=0.0 || prev.w<=0.0)
+                return PSR_GLASS_PROJECTION;
+            float2 mv=(prev.xy/prev.w-cur.xy/cur.w)*0.5*size;
+            if (!all(isfinite(mv)) || any(abs(mv)>65504.0)) return PSR_GLASS_PROJECTION;
+            result.geometry.position=sky; result.geometry.previousPosition=sky;
+            result.geometry.normal=float3(0); result.roughness=1.0;
+            result.diffuse=chain.weight*SKY_DIFF_ALBEDO;
+            result.specular=chain.weight*SKY_SPEC_ALBEDO;
+            result.sky=true;
+            return PSR_APPLIED_SKY;
+        }
+        uint reason=psrActualEndpointReason(payloadMaterial()==MATERIAL_OPAQUE,
+                isDeltaAlpha(payloadRoughness()),payloadEmission(),payloadSss(),float3(payload.normal));
+        if (!actualPsrApplied(reason)) return reason;
+        float3 hit=ro-worldPush.camOffset+direction*payload.hitT;
+        PsrVirtualGeometry unfolded=unfoldPsrChain(chain,hit,float3(payload.motionPrev),float3(payload.normal));
+        if (!all(isfinite(unfolded.normal)) || !directGlassGeometry(
+                worldPush.curViewProj,worldPush.prevViewProj,worldPush.camDelta,entry,
+                unfolded.position,unfolded.position-unfolded.previousPosition,
+                axis,thickness,ior,unfolded.normal,size,result.geometry)) return PSR_GLASS_PROJECTION;
+        result.roughness=clamp(payloadRoughness(),0.0,1.0);
+        result.diffuse=chain.weight*float3(payload.albedo)*(1.0-clamp(payloadMetalness(),0.0,1.0));
+        result.specular=chain.weight*rrSpecularAlbedo(payload.f0,result.roughness,
+                dot(normalize(float3(payload.normal)),-direction));
+        if (!all(isfinite(result.diffuse)) || !all(isfinite(result.specular))) return PSR_INVALID_GEOMETRY;
+        return reason;
+    }
+    return PSR_GLASS_BUDGET;
+}
+
 // Resolve the guide behind the first interface. If a distant-water transmission misses, share
 // the validated straight-through direction with the queued radiance continuation.
 public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmittedDir,
@@ -230,6 +302,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
     float slabIor=medium.current.ior;
     float slabThickness=0.0;
     float3 slabAxis=-surfaceBiasNormal;
+    float slabExitF=0.0;
 
     // The camera interface consumed bounce 0; the remaining configured bounce budget is the natural
     // cap for deterministic guide crossings too.
@@ -296,7 +369,32 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                     : payload.albedo * (1.0 - clamp(payloadMetalness(), 0.0, 1.0));
             if (slabClosed && crossing==1u && material==MATERIAL_OPAQUE
                     && (payload.flags & PAYLOAD_FIRST_PERSON)==0u) {
-                gv_psrReason=PSR_GLASS_PROJECTION;
+                if ((uint(worldPush.fogFeatures.w)&256u)!=0u
+                        && psrActualPrimaryReason(false,true,1u)==PSR_APPLIED) {
+                    gv_transmittedMirrorAttempted=true;
+                    float entryF=gv_spec.albedo.x;
+                    float3 filter=guideFilter*(1.0-entryF)*(1.0-slabExitF);
+                    // Conservative dominant-transmission guard, as in reflected glass.
+                    if (dot(filter,float3(0.2126,0.7152,0.0722))>2.0*entryF) {
+                        Payload original=payload;
+                        TransmittedMirrorGuide terminal;
+                        uint reason=resolveTransmittedMirrorGuide(surfacePos-worldPush.camOffset,slabAxis,
+                                slabThickness,slabIor,filter,ro,direction,rayConeWidth,rayConeSpread,
+                                worldPush.maxBounces-(crossing+1u),float2(DispatchRaysDimensions().xy),terminal);
+                        payload=original;
+                        if (actualPsrApplied(reason)) {
+                            setTransmissionGuide(terminal.geometry.position,terminal.geometry.previousPosition,
+                                    float3(0),terminal.geometry.normal,terminal.roughness,terminal.diffuse);
+                            gv_directGlassApplied=true;
+                            gv_directGlassSky=terminal.sky;
+                            gv_transmittedMirrorApplied=true;
+                            gv_transmittedSpecAlbedo=terminal.specular;
+                            return;
+                        }
+                        gv_psrReason=reason;
+                    } else gv_psrReason=PSR_GLASS_ABSORPTION;
+                }
+                if (!gv_transmittedMirrorAttempted) gv_psrReason=PSR_GLASS_PROJECTION;
                 PsrVirtualGeometry geometry;
                 if (directGlassGeometry(worldPush.curViewProj,worldPush.prevViewProj,worldPush.camDelta,
                         surfacePos-worldPush.camOffset,interfacePos-worldPush.camOffset,
@@ -391,6 +489,8 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                 && dot(direction,incidentDir)>0.9999
                 && psrGlassMode(fresnelDielectric(clamp(dot(-normalize(interfacePos-ro),geometricNormal),0.0,1.0),
                         slabIor,1.0))==1u;
+        if (slabClosed) slabExitF=fresnelDielectric(
+                clamp(dot(-normalize(interfacePos-ro),geometricNormal),0.0,1.0),slabIor,1.0);
         ro = offsetSurfaceOrigin(interfacePos, geometricNormal, direction,
                 isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS);
         if (previousOpticalValid) {
@@ -409,8 +509,13 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
     // Reflection remains owned by the foreground interface even when a dielectric replaced the ordinary
     // tuple with the transmitted destination.
     float3 specAlbedo;
-    float2 specMotion = resolveSpecularGuides(
-            gv_spec, primaryDir, size, primaryConeSpread, specAlbedo);
+    float2 specMotion;
+    if (gv_transmittedMirrorApplied) {
+        specAlbedo=gv_transmittedSpecAlbedo;
+        specMotion=float2(0);
+    } else {
+        specMotion=resolveSpecularGuides(gv_spec,primaryDir,size,primaryConeSpread,specAlbedo);
+    }
 
     // Hardware (non-linear, reversed-Z) depth for DLSS-RR + Frame Generation: project the camera-relative
     // primary hit through the forward view-projection and take ndc z/w — exactly the value a rasterizer
@@ -455,7 +560,7 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
     gDepth[pix] = depth;
     gMotion[pix] = motion;
     gSpecAlbedo[pix] = float4(specAlbedo, 1.0);
-    gSpecMotion[pix] = specMotion;
+    gSpecMotion[pix] = gv_transmittedMirrorApplied ? motion : specMotion;
     // Only a live camera-LOD capture consumes this guide. Sky has no physical first
     // normal; dielectric transmission keeps its first interface in gv_spec.
     if ((worldPush.flags & (1u << 13u)) != 0u) {
@@ -501,7 +606,8 @@ public void writeDebugView(int2 pix) {
         dbg = gv_directGlassApplied ? float3(1.0) : float3(0.0); // Pass B owns mirror coverage
     } else if (pc.debugView == 9u) {
         dbg = glassRejectColor(gv_psrReason);
-        if (gv_directGlassApplied) dbg=float3(0.15,0.85,0.75);
+        if (gv_directGlassApplied && !gv_transmittedMirrorAttempted) dbg=float3(0.15,0.85,0.75);
+        if (gv_transmittedMirrorApplied) dbg=float3(0.35,0.2,0.95);
     } else {
         dbg = float3(clamp(0.5 + gMotion[pix] * 0.05, 0.0, 1.0), 0.5);
     }
