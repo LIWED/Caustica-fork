@@ -78,13 +78,16 @@ assert "isDeltaAlpha(payloadRoughness()), payloadEmission(), payloadSss()," in a
 assert "rayDirection * payload.hitT" in actual
 assert "gNormal[pix] = float4(geometry.normal, rough);" in actual
 assert "gMotion[pix] = mv;" in actual and "gSpecMotion[pix] = mv;" in actual
-assert actual.index("if (!psrProjectionValid(") < actual.index("gDepth[pix] = cur.z / cur.w;")
-assert "if (payload.hitT < 0.0) return writeActualPsrSky(pix, size, mirror, rayDirection);" in actual
+assert actual.index("!psrProjectionValid(") < actual.index("gDepth[pix] = cur.z / cur.w;")
+assert "if (payload.hitT < 0.0) return writeActualPsrSky(pix, size, chain, rayDirection);" in actual
 assert "gDepth[pix] = 0.0;" in actual
 indirect = (root / "shaders/world/world.rgen.slang").read_text(encoding="utf-8")
-assert "seg.bounce == 0 && sampleIndex == 0u" in indirect
-assert "if (capturePsr && bounce == 0 && ps == 1.0) psrPending = true;" in indirect
-assert "writeActualPsrGuides(int2(pix), psrSize, psrMirror, ro, rd)" in indirect
+assert "&& seg.bounce == 0;" in indirect
+assert "bool capturePsr = psrPrefix && sampleIndex == 0u;" in indirect
+assert "psrContinue = psrContinue && ps == 1.0;" in indirect
+assert "psrPrefix = psrPrefix && psrContinue;" in indirect
+assert "if (bounce >= rrStart && !psrContinue)" in indirect
+assert "writeActualPsrGuides(int2(pix), psrSize, psrChain, ro, rd)" in indirect
 assert indirect.index("writeActualPsrGuides(") < indirect.index("float segmentDistance =")
 primary = (root / "shaders/world/world_primary.rgen.slang").read_text(encoding="utf-8")
 assert "psrMirrorEligible(material == MATERIAL_OPAQUE, exactSpecular," in primary

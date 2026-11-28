@@ -2,7 +2,7 @@
 //
 // Resumes the continuations the primary pass queued and runs the bounce loop: NEE toward the sun, RIS
 // emitter lighting, thin-surface SSS, BSDF continuation and Russian roulette. Pass A supplies
-// fallback guides; the first actual deterministic mirror bounce may replace them for RR (PSR).
+// fallback guides; the actual deterministic mirror prefix may replace them for RR (PSR).
 //
 // Lighting is iterative here rather than recursive from closest-hit, so maxRayRecursionDepth stays 1.
 // At each surface vertex:
@@ -90,11 +90,10 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
     bool firstPerson = seg.firstPerson;
     // Only the first sample of the unsplit camera leaf may replace guide images.
     // All other SPP/optical leaves leave them untouched.
-    bool capturePsr = (worldPush.flags & (1u << 15u)) != 0u
-            && seg.bounce == 0 && sampleIndex == 0u;
+    bool psrPrefix = (worldPush.flags & (1u << 15u)) != 0u && seg.bounce == 0;
+    bool capturePsr = psrPrefix && sampleIndex == 0u;
     bool psrDebug = pc.debugView != 0u;
-    bool psrPending = false;
-    PsrActualMirror psrMirror = {};
+    PsrMirrorChain psrChain = emptyPsrChain();
     float2 psrSize = float2(DispatchRaysDimensions().xy);
     if (psrDebug && !capturePsr) return outImage[int2(pix)].xyz;
     bool twoPointFogPuffs = seg.bounce == 0 && worldPush.fogFeatures.z > 0.5;
@@ -141,31 +140,33 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         }
         if (bounce == 0) firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
 
-        // At bounce 1 use the actual radiance hit BEFORE any shading can change the payload.
-        if (psrPending && bounce == 1) {
-            uint reason = writeActualPsrGuides(int2(pix), psrSize, psrMirror, ro, rd);
-            psrPending = false;
-            if (psrDebug) return actualPsrDebugColor(int2(pix), reason);
-        }
-        if (capturePsr && bounce == 0) {
-            uint reason = psrActualPrimaryReason(firstPerson, mediumIsAir(medium.current), uint(maxBounces));
-            if (reason == PSR_APPLIED) {
-                psrMirror = captureActualMirror(ro + rd * payload.hitT, rd);
+        // Before shading can overwrite the payload, extend the deterministic prefix or
+        // commit its actual terminal. Only sample zero writes; all samples share the
+        // same bounded roulette deferral so survival does not randomly select guides.
+        bool psrContinue = false;
+        if (psrPrefix) {
+            uint reason = psrActualPrimaryReason(firstPerson || (payload.flags & PAYLOAD_FIRST_PERSON) != 0u, mediumIsAir(medium.current),
+                    uint(maxBounces - bounce));
+            psrContinue = reason == PSR_APPLIED && uint(bounce) < PSR_MAX_MIRRORS;
+            if (psrContinue) {
+                PsrActualMirror mirror = captureActualMirror(ro + rd * payload.hitT, rd);
+                if (capturePsr) appendPsrMirror(psrChain, mirror);
                 if (psrDebug) {
                     // A pure delta metal has exactly one continuation; the same origin, direction
                     // and cone are used by the normal lighting branch below, without evaluating NEE.
                     rayConeWidth = max(rayConeWidth + rayConeSpread * max(payload.hitT, 0.0), RAY_CONE_MIN_WIDTH);
-                    ro = ro + rd * payload.hitT + psrMirror.normal * SURF_BIAS;
-                    rd = reflect(rd, psrMirror.normal);
+                    ro = ro + rd * payload.hitT + mirror.normal * SURF_BIAS;
+                    rd = reflect(rd, mirror.normal);
                     showCelestial = true;
                     indirectDepth++;
-                    psrPending = true;
                     continue;
                 }
-            } else if (psrDebug) {
-                return actualPsrDebugColor(int2(pix), reason);
+            } else {
+                if (capturePsr && psrChain.count > 0u)
+                    reason = writeActualPsrGuides(int2(pix), psrSize, psrChain, ro, rd);
+                if (psrDebug) return actualPsrDebugColor(int2(pix), reason);
+                psrPrefix = false;
             }
-            capturePsr = reason == PSR_APPLIED;
         }
 
         float segmentDistance = payload.hitT < 0.0 ? 10000.0 : payload.hitT;
@@ -506,9 +507,9 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 // degenerate VNDF at alpha=0 and preserves a genuinely sharp reflection without a floor.
                 l = reflect(rd, n);
                 throughput *= fresnelSchlick(clamp(dot(n, v), 0.0, 1.0), F0) / ps;
-                // Arm only after the real BSDF selected the deterministic reflection.
-                if (capturePsr && bounce == 0 && ps == 1.0) psrPending = true;
+                psrContinue = psrContinue && ps == 1.0;
             } else {
+                psrContinue = false;
                 float3 h = sampleGGXVNDF(n, v, rough, seed);
                 l = reflect(rd, h); // rd = -v: reflect the incoming ray about the microfacet normal
                 float ndl2 = dot(n, l);
@@ -524,6 +525,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             rd = l;
             showCelestial = true; // specular lobe: this ray is a (glossy) mirror — show the disc
         } else {
+            psrContinue = false;
             throughput *= diffAlb / (1.0 - ps);
             ro = p;
             rd = cosineDir(n, seed);
@@ -531,8 +533,11 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             showCelestial = false; // diffuse lobe: disc covered by NEE, hide it (anti-firefly)
         }
 
-        // Russian roulette on deeper bounces: survive with prob = max channel, rescale survivors.
-        if (bounce >= rrStart) {
+        // Defer roulette only over the bounded deterministic mirror prefix.
+        // This keeps the estimator unbiased (survival probability 1), while avoiding
+        // a random missing terminal guide. Max bounces is unchanged.
+        psrPrefix = psrPrefix && psrContinue;
+        if (bounce >= rrStart && !psrContinue) {
             float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.02, 1.0);
             if (rndf(seed) > q) {
                 break;

@@ -9,9 +9,12 @@ import rr_guide_math;
 // interface. It does not invalidate the virtual surface or its motion.
 public static const uint PSR_APPLIED_THIN_SSS = 10u;
 public static const uint PSR_APPLIED_SKY = 11u;
+public static const uint PSR_APPLIED_CHAIN = 12u;
+public static const uint PSR_MAX_MIRRORS = 4u;
 
 public bool actualPsrApplied(uint reason) {
-    return reason == PSR_APPLIED || reason == PSR_APPLIED_THIN_SSS || reason == PSR_APPLIED_SKY;
+    return reason == PSR_APPLIED || reason == PSR_APPLIED_THIN_SSS || reason == PSR_APPLIED_SKY
+            || reason == PSR_APPLIED_CHAIN;
 }
 
 public uint psrActualEndpointReason(bool opaque, bool delta, float emission, float sss, float3 normal) {
@@ -53,14 +56,66 @@ public PsrActualMirror captureActualMirror(float3 hitPosition, float3 incoming) 
     return mirror;
 }
 
+// Affine transform from the last real segment into virtual camera space.
+// For planes encountered A then B, the virtual endpoint is A(B(endpoint)).
+// Current and previous planes share orientation in P1; translations differ.
+public struct PsrMirrorChain {
+    public float3x3 linear;
+    public float3 offset;
+    public float3 previousOffset;
+    public float3 weight;
+    public uint count;
+};
+
+public PsrMirrorChain emptyPsrChain() {
+    PsrMirrorChain chain;
+    chain.linear = float3x3(1,0,0, 0,1,0, 0,0,1);
+    chain.offset = float3(0);
+    chain.previousOffset = float3(0);
+    chain.weight = float3(1);
+    chain.count = 0u;
+    return chain;
+}
+
+public void appendPsrMirror(inout PsrMirrorChain chain, PsrActualMirror mirror) {
+    float3 n = mirror.normal;
+    if (chain.count >= PSR_MAX_MIRRORS || !all(isfinite(n)) || dot(n,n) <= 0.25
+            || !all(isfinite(mirror.position)) || !all(isfinite(mirror.motion))
+            || !all(isfinite(mirror.weight))) {
+        chain.count = PSR_MAX_MIRRORS + 1u;
+        return;
+    }
+    // Apply the old transform to the new plane's translation before updating its linear part.
+    float3 axis = mul(chain.linear, n);
+    chain.offset += axis * (2.0 * dot(mirror.position, n));
+    chain.previousOffset += axis * (2.0 * dot(mirror.position - mirror.motion, n));
+    float3x3 reflection = float3x3(
+        float3(1,0,0) - 2.0*n.x*n,
+        float3(0,1,0) - 2.0*n.y*n,
+        float3(0,0,1) - 2.0*n.z*n);
+    chain.linear = mul(chain.linear, reflection);
+    chain.weight *= mirror.weight;
+    chain.count++;
+}
+
+public PsrVirtualGeometry unfoldPsrChain(PsrMirrorChain chain, float3 hit,
+        float3 hitMotion, float3 hitNormal) {
+    PsrVirtualGeometry geometry;
+    geometry.position = mul(chain.linear, hit) + chain.offset;
+    geometry.previousPosition = mul(chain.linear, hit - hitMotion) + chain.previousOffset;
+    geometry.normal = normalize(mul(chain.linear, normalize(hitNormal)));
+    return geometry;
+}
+
 // A miss has no surface position. Unfold the actual outgoing sky direction
 // into the virtual camera hemisphere. Homogeneous w=0 excludes translations.
 // P0 assumes a static mirror orientation, just like the finite endpoint path.
-public uint writeActualPsrSky(int2 pix, float2 size, PsrActualMirror mirror, float3 rayDirection) {
+public uint writeActualPsrSky(int2 pix, float2 size, PsrMirrorChain chain, float3 rayDirection) {
     if (!all(isfinite(rayDirection)) || dot(rayDirection, rayDirection) <= 0.25
-            || !all(isfinite(mirror.normal)) || dot(mirror.normal, mirror.normal) <= 0.25
-            || !all(isfinite(mirror.weight))) return PSR_INVALID_GEOMETRY;
-    float4 virtualDirection = float4(reflect(normalize(rayDirection), normalize(mirror.normal)), 0.0);
+            || !all(isfinite(chain.weight))) return PSR_INVALID_GEOMETRY;
+    float3 direction = mul(chain.linear, normalize(rayDirection));
+    if (!all(isfinite(direction)) || dot(direction,direction) <= 0.25) return PSR_INVALID_GEOMETRY;
+    float4 virtualDirection = float4(direction, 0.0);
     float4 cur = mul(worldPush.curViewProj, virtualDirection);
     float4 prev = mul(worldPush.prevViewProj, virtualDirection);
     if (!all(isfinite(cur)) || !all(isfinite(prev)) || cur.w <= 0.0 || prev.w <= 0.0)
@@ -74,23 +129,24 @@ public uint writeActualPsrSky(int2 pix, float2 size, PsrActualMirror mirror, flo
     gDepth[pix] = 0.0;
     gNormal[pix] = float4(0.0, 0.0, 0.0, 1.0);
     gMotion[pix] = mv;
-    gAlbedo[pix] = float4(mirror.weight * SKY_DIFF_ALBEDO, 1.0);
-    gSpecAlbedo[pix] = float4(mirror.weight * SKY_SPEC_ALBEDO, 1.0);
+    gAlbedo[pix] = float4(chain.weight * SKY_DIFF_ALBEDO, 1.0);
+    gSpecAlbedo[pix] = float4(chain.weight * SKY_SPEC_ALBEDO, 1.0);
     gSpecMotion[pix] = mv;
     return PSR_APPLIED_SKY;
 }
 
-public uint writeActualPsrGuides(int2 pix, float2 size, PsrActualMirror mirror,
+public uint writeActualPsrGuides(int2 pix, float2 size, PsrMirrorChain chain,
         float3 rayOrigin, float3 rayDirection) {
-    if (payload.hitT < 0.0) return writeActualPsrSky(pix, size, mirror, rayDirection);
+    if (chain.count == 0u || chain.count > PSR_MAX_MIRRORS || !all(isfinite(chain.weight)))
+        return PSR_INVALID_GEOMETRY;
+    if (payload.hitT < 0.0) return writeActualPsrSky(pix, size, chain, rayDirection);
     uint reason = psrActualEndpointReason(payloadMaterial() == MATERIAL_OPAQUE,
             isDeltaAlpha(payloadRoughness()), payloadEmission(), payloadSss(), float3(payload.normal));
     if (!actualPsrApplied(reason)) return reason;
     float3 hit = (rayOrigin - worldPush.camOffset) + rayDirection * payload.hitT;
-    // P0 uses the same plane normal in both frames (rotating mirrors are not yet supported).
-    PsrVirtualGeometry geometry = unfoldMirrorGuide(mirror.position, mirror.normal, mirror.normal,
-            mirror.motion, hit, float3(payload.motionPrev), float3(payload.normal));
-    if (!psrProjectionValid(worldPush.curViewProj, worldPush.prevViewProj, geometry, worldPush.camDelta, size))
+    PsrVirtualGeometry geometry = unfoldPsrChain(chain, hit, float3(payload.motionPrev), float3(payload.normal));
+    if (!all(isfinite(geometry.normal))
+            || !psrProjectionValid(worldPush.curViewProj, worldPush.prevViewProj, geometry, worldPush.camDelta, size))
         return PSR_INVALID_GEOMETRY;
     float4 cur = mul(worldPush.curViewProj, float4(geometry.position, 1.0));
     float2 mv = reflectionGuideMotion(worldPush.curViewProj, worldPush.prevViewProj,
@@ -98,8 +154,8 @@ public uint writeActualPsrGuides(int2 pix, float2 size, PsrActualMirror mirror,
     float rough = clamp(payloadRoughness(), 0.0, 1.0);
     // Thin SSS uses this same diffuse color in the lighting loop. Do not multiply
     // albedo by SSS strength: directional backlighting is already in the radiance.
-    float3 diffuse = mirror.weight * float3(payload.albedo) * (1.0 - clamp(payloadMetalness(), 0.0, 1.0));
-    float3 specular = mirror.weight * rrSpecularAlbedo(payload.f0, rough,
+    float3 diffuse = chain.weight * float3(payload.albedo) * (1.0 - clamp(payloadMetalness(), 0.0, 1.0));
+    float3 specular = chain.weight * rrSpecularAlbedo(payload.f0, rough,
             dot(normalize(float3(payload.normal)), -rayDirection));
     // Commit all six attributes together, and only after all validation succeeds.
     gDepth[pix] = cur.z / cur.w;
@@ -108,7 +164,7 @@ public uint writeActualPsrGuides(int2 pix, float2 size, PsrActualMirror mirror,
     gAlbedo[pix] = float4(diffuse, 1.0);
     gSpecAlbedo[pix] = float4(specular, 1.0);
     gSpecMotion[pix] = mv; // endpoint approximation for its own non-delta lobe
-    return reason;
+    return chain.count > 1u && reason == PSR_APPLIED ? PSR_APPLIED_CHAIN : reason;
 }
 
 public float3 actualPsrDebugColor(int2 pix, uint reason) {
@@ -117,6 +173,7 @@ public float3 actualPsrDebugColor(int2 pix, uint reason) {
     if (pc.debugView == 9u) {
         if (reason == PSR_APPLIED_THIN_SSS) return float3(0.55, 1.0, 0.0);
         if (reason == PSR_APPLIED_SKY) return float3(0.35, 0.65, 1.0);
+        if (reason == PSR_APPLIED_CHAIN) return float3(0.65, 0.25, 1.0);
         return psrReasonColor(reason);
     }
     if (!actualPsrApplied(reason)) return outImage[pix].xyz;

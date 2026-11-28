@@ -113,7 +113,56 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==25) payload.albedo=float3(1000,200,300);
     if(id.x==26) { pc.debugView=8; data[id.x]=float2(actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).x,float(actualPsrApplied(PSR_APPLIED_SKY))); return; }
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
-    uint reason=writeActualPsrGuides(int2(0),float2(1000,800),mirror,
+    PsrMirrorChain chain=emptyPsrChain();
+    appendPsrMirror(chain,mirror);
+    if(id.x>=28) {
+        PsrActualMirror second=mirror;
+        second.position=float3(0,0,1);
+        second.normal=float3(0,0,1);
+        second.weight=float3(0.5);
+        second.motion=float3(0);
+        if(id.x==29) {
+            second.position=float3(2,0,2);
+            second.normal=normalize(float3(1,0,1));
+            second.motion=float3(0.2,0.1,0.3);
+            mirror.motion=float3(0,0,0.1);
+            chain=emptyPsrChain(); appendPsrMirror(chain,mirror);
+        }
+        appendPsrMirror(chain,second);
+        if(id.x==29) {
+            float3 hit=float3(1,2,3), motion=float3(0.4,0,0.1), normal=normalize(float3(0,1,1));
+            PsrVirtualGeometry g=unfoldPsrChain(chain,hit,motion,normal);
+            float3 expected=mirrorGuidePoint(mirrorGuidePoint(hit,second.position,second.normal),mirror.position,mirror.normal);
+            float3 expectedPrev=mirrorGuidePoint(mirrorGuidePoint(hit-motion,second.position-second.motion,second.normal),mirror.position-mirror.motion,mirror.normal);
+            float3 expectedNormal=reflect(reflect(normal,second.normal),mirror.normal);
+            data[id.x]=float2(float(length(g.position-expected)<1e-5 && length(g.previousPosition-expectedPrev)<1e-5),
+                    float(length(g.normal-expectedNormal)<1e-5)); return;
+        }
+        if(id.x==30 || id.x==31 || id.x==32) {
+            appendPsrMirror(chain,mirror); appendPsrMirror(chain,second);
+        }
+        if(id.x==32) appendPsrMirror(chain,mirror);
+        if(id.x==33) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_CHAIN).xy; return; }
+        if(id.x==34) { pc.debugView=8; data[id.x]=float2(actualPsrDebugColor(int2(0),PSR_APPLIED_CHAIN).x,float(actualPsrApplied(PSR_APPLIED_CHAIN))); return; }
+        payload.hitT=2; payload.normal=float3(0,0,-1);
+        if(id.x==31) payload.hitT=-1;
+        if(id.x==35) roughness=0;
+        uint chainReason=writeActualPsrGuides(int2(0),float2(1000,800),chain,float3(100,0,21),float3(0,0,1));
+        if(id.x==28 || id.x==30) {
+            float depth=id.x==28 ? 1.0/9.0 : 1.0/15.0;
+            float weight=id.x==28 ? 0.4 : 0.16;
+            bool ok=abs(gDepth-depth)<1e-5 && abs(gNormal.z+1)<1e-5
+                && abs(gAlbedo.x-weight*0.5)<1e-5 && all(gMotion==float2(0));
+            data[id.x]=float2(chainReason,float(ok)); return;
+        }
+        if(id.x==31) {
+            bool ok=gDepth==0 && all(gNormal==float4(0,0,0,1))
+                && all(abs(gAlbedo.xyz-float3(0.08))<1e-5) && all(gMotion==float2(0));
+            data[id.x]=float2(chainReason,float(ok)); return;
+        }
+        data[id.x]=float2(chainReason,float(untouched())); return;
+    }
+    uint reason=writeActualPsrGuides(int2(0),float2(1000,800),chain,
         float3(100,0,23.995),float3(0,0,-1));
     if(id.x==3 || id.x==20 || id.x==25) {
         bool ok=gDepth==0 && all(gNormal==float4(0,0,0,1))
@@ -192,6 +241,14 @@ cases = [
     ("sky guides independent of HDR radiance", (11, 1)),
     ("sky success coverage white", (1, 1)),
     ("sky success reason light blue", (0.35, 0.65)),
+    ("two parallel mirrors depth normal and Fresnel product", (12, 1)),
+    ("nonparallel composition order and moving planes", (1, 1)),
+    ("four mirrors depth and Fresnel product", (12, 1)),
+    ("four mirror sky direction and Fresnel product", (11, 1)),
+    ("chain exceeds limit leaves fallback untouched", (8, 1)),
+    ("multi mirror reason violet", (0.65, 0.25)),
+    ("multi mirror coverage white", (1, 1)),
+    ("unresolved delta terminal leaves fallback untouched", (6, 1)),
 ]
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))
