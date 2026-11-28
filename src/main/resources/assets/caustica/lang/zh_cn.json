@@ -181,6 +181,8 @@
 	"caustica.options.rt.glassEdgeFallback.tooltip": "当 TIR 或非平行折射求解的前帧光路失配时，保留真实第一玻璃界面的 Guide，避免复用错误光学位置。不是 RR 局部历史清除；默认关闭。",
 	"caustica.options.rt.glassDisocclusionMask": "玻璃局部历史拒绝遮罩（实验）",
 	"caustica.options.rt.glassDisocclusionMask.tooltip": "只标记上一帧全内反射路径失配像素，需要玻璃全内反射 Guide、兼容 RR 及新版 NGX Shim。旧 Shim 时不提交遮罩；可能增加局部噪声。默认关闭。",
+	"caustica.options.rt.rrResetEveryFrame": "RR 每帧历史重置（诊断）",
+	"caustica.options.rt.rrResetEveryFrame.tooltip": "保持 RR、渲染分辨率和 Guide 不变，每次 Evaluate 请求全局历史重置，仅用于隔离时域拖影。可能显著增加噪声或闪烁，不是画质修复。默认关闭。",
 	"caustica.options.rt.cutoutCoverage": "镂空覆盖率过滤（实验）",
 	"caustica.options.rt.cutoutCoverage.tooltip": "对远处镂空纹理的二值透明度做有限射线足迹采样。仅在 RR 开启且 OMM 实际禁用时生效；可能增加噪点和 GPU 耗时，不改变实体或阴影判定。切换重置 RR 历史。",
 	"caustica.options.rt.omm": "Opacity Micromap（重启生效）",

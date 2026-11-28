@@ -145,3 +145,10 @@
 - 决策：本轮未见画质收益，遮罩保持默认关闭；不继续盲目扩大遮罩。优先同场景关闭 RR/FG/DOF/运动模糊的移动对照，分别判断折射滞后与亮边是否源于时域重建；若 RR 相关，再验证正常画面遮罩提交及响应（一次性诊断、同分辨率对照、局部 MV/深度连续性）。若 RR 关闭仍有亮边，转向真实折射辐射、采样及边界光路。尚未修复。
 - RR 开关对照反馈：用户关闭 RR 后 PSR 调试视图全黑，关闭调试视图观察正常画面时折射滞后消失，微亮边疑似消失，但原始噪点影响判断。源码核实 virtualGuideCompatible 依赖 rrPath 或 RR enabled + debugView!=0，RR 关闭使 direct/TIR/wedge/mask 等虚拟 Guide 门控失效；黑色为预期。关闭 RR 同时改变输入分辨率及 PSR 门控，不能视为严格单变量或证明具体 Guide 根因。
 - 下一步 P2.1e-5：优先 RR 开启且同分辨率下比较每帧清空历史的诊断模式与正常积累（仅诊断，非修复），确认时域历史贡献；再做同场景独立 direct/TIR/PSR 开关对照，并记录实际遮罩提交状态、边缘普通/高光 MV 与虚拟深度连续性。若每帧重置仍有亮边，检查当前帧 RR 空间重建。保留原有光照及有效 PSR，不盲目扩张历史遮罩。
+
+## P2.1e-5：RR 时域历史隔离（2026-11-28）
+
+- 新增默认关闭「RR 每帧历史重置（诊断）」，每次 RR Evaluate 传入 InReset=1，退出模式的首帧也重置；不重新创建 feature，不改变分辨率、jitter、Guide、Shader、光照或 Native DLL。仅用于诊断，不是修复。
+- 首次成功 Evaluate 或重置/遮罩请求/实际提交状态变化时输出诊断日志，含 resetEveryFrame、resetThisFrame、maskRequested、maskSubmitted、maskBridge、输入输出分辨率及结果码。只证明成功调用时提交资源，不证明每像素模型响应。
+- 验证：256 Java 状态组合、160 PSR、22 数学、16 覆盖率、808 Guide CPU 回归、Java compileJava 通过。定向打包替换 11 个 class 与 2 个语言资源，509 条目完全一致（含 34 个 SPIR-V 及 Native DLL）；JAR SHA-256 5c7171717381ae78aff15d49838d5151c14e09afcb80b8246d4b149abced1347。游戏退出后已部署，P2.1e-4 禁用，安装哈希一致。未运行完整 Gradle/JUnit 或实际游戏 RR Evaluate。
+- A/B：RR 开启，正常画面，保持场景、分辨率、PSR、FG/DOF/运动模糊状态一致，先关闭局部遮罩与物理回退；仅切换每帧重置，观察拖影和亮边，噪点/闪烁预期增加。另行切换局部遮罩以核验实际提交日志，不混合变量。后续再做 direct/TIR/PSR 独立对照及 MV/深度检查。

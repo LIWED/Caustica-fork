@@ -181,6 +181,8 @@
 	"caustica.options.rt.glassEdgeFallback.tooltip": "Keeps the real first-interface guides when TIR or nonparallel reprojection cannot match the previous optical path. Not a per-pixel RR history reset. Off by default.",
 	"caustica.options.rt.glassDisocclusionMask": "Glass Disocclusion Mask (Experimental)",
 	"caustica.options.rt.glassDisocclusionMask.tooltip": "Marks only previous-path TIR mismatch pixels. Requires glass TIR guides, compatible RR and a new NGX shim. A legacy shim receives no mask. May increase local noise. Off by default.",
+	"caustica.options.rt.rrResetEveryFrame": "RR Reset History Every Frame (Diagnostic)",
+	"caustica.options.rt.rrResetEveryFrame.tooltip": "Requests a global history reset at every RR evaluation without changing resolution or guides. Isolates temporal ghosting, may significantly increase noise or flicker. Diagnostic only, not a quality fix. Off by default.",
 	"caustica.options.rt.cutoutCoverage": "Cutout Coverage Filter (Experimental)",
 	"caustica.options.rt.cutoutCoverage.tooltip": "Samples binary cutout opacity over a bounded ray footprint. Requires RR and actual OMM disabled. May increase noise and GPU cost; entities and shadow tests remain unchanged. Switching resets RR history.",
 	"caustica.options.rt.omm": "Opacity Micromap (Restart Required)",

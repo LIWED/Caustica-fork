@@ -62,6 +62,10 @@ public final class RtDlssRr {
     private int featurePreset = Integer.MIN_VALUE;
 
     private boolean resetHistory;
+    private boolean lastResetEveryFrame;
+    private boolean lastMaskSubmitted;
+    private boolean lastMaskRequested;
+    private boolean loggedEvaluationDiagnostics;
     private long lastFrameNanos;
 
     private RtDlssRr() {
@@ -94,6 +98,15 @@ public final class RtDlssRr {
                     : Math.clamp((now - lastFrameNanos) / 1_000_000.0f, 0.1f, 200.0f);
             lastFrameNanos = now;
 
+            // Diagnostic only: isolate temporal accumulation at the same feature,
+            // resolution, jitter, guides and radiance. Reset on leaving the mode too.
+            boolean resetEveryFrame = CausticaConfig.Rt.DlssRr.RESET_HISTORY_EVERY_FRAME.value();
+            boolean maskRequested = CausticaConfig.Rt.DlssRr.GLASS_DISOCCLUSION_MASK.value();
+            boolean maskSubmitted = disocclusionMask != null && hasDisocclusionMask();
+            boolean resetThisFrame = resetHistory || resetEveryFrame || lastResetEveryFrame;
+            boolean logDiagnostics = !loggedEvaluationDiagnostics
+                    || resetEveryFrame != lastResetEveryFrame || maskSubmitted != lastMaskSubmitted
+                    || maskRequested != lastMaskRequested;
             int rc;
             try (Arena arena = Arena.ofConfined()) {
                 MemorySegment worldToViewMatrix = arena.allocate(ValueLayout.JAVA_FLOAT, 16);
@@ -108,13 +121,13 @@ public final class RtDlssRr {
                         specularAlbedo.view, specularAlbedo.image, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
                         normals.view, normals.image, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
                         specularMotion.view, specularMotion.image, VK10.VK_FORMAT_R16G16_SFLOAT,
-                        disocclusionMask != null && hasDisocclusionMask() ? disocclusionMask.view : 0L,
-                        disocclusionMask != null && hasDisocclusionMask() ? disocclusionMask.image : 0L,
-                        disocclusionMask != null && hasDisocclusionMask() ? VK10.VK_FORMAT_R8_UNORM : 0,
+                        maskSubmitted ? disocclusionMask.view : 0L,
+                        maskSubmitted ? disocclusionMask.image : 0L,
+                        maskSubmitted ? VK10.VK_FORMAT_R8_UNORM : 0,
                         out.view, out.image, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
                         renderWidth, renderHeight, displayWidth, displayHeight,
                         // jitter in render pixels; MVs are already in render-pixel units, so MV scale = 1.
-                        jitterX, jitterY, 1.0f, 1.0f, resetHistory ? 1 : 0, frameMs,
+                        jitterX, jitterY, 1.0f, 1.0f, resetThisFrame ? 1 : 0, frameMs,
                         worldToViewMatrix, viewToClipMatrix);
             }
             resetHistory = false;
@@ -122,6 +135,18 @@ public final class RtDlssRr {
                 throw new IllegalStateException("ngxshim_evaluate_dlssd failed: 0x" + Integer.toHexString(rc)
                         + " last=0x" + Integer.toHexString(lib.lastResult()));
             }
+            // Only report successful evaluations, once per feature or mode transition.
+            // A submitted resource is not evidence of per-pixel model response.
+            if (logDiagnostics) {
+                CausticaMod.LOGGER.info("DLSS-RR evaluation diagnostics: resetEveryFrame={}, resetThisFrame={}, maskRequested={}, maskSubmitted={}, maskBridge={}, render={}x{}, display={}x{}, result=0x{}",
+                        resetEveryFrame, resetThisFrame, maskRequested,
+                        maskSubmitted, hasDisocclusionMask(), renderWidth, renderHeight,
+                        displayWidth, displayHeight, Integer.toHexString(rc));
+                loggedEvaluationDiagnostics = true;
+            }
+            lastResetEveryFrame = resetEveryFrame;
+            lastMaskSubmitted = maskSubmitted;
+            lastMaskRequested = maskRequested;
             return true;
         } catch (Throwable t) {
             failed = true;
@@ -263,6 +288,10 @@ public final class RtDlssRr {
         }
         feature = MemorySegment.NULL;
         featureRenderWidth = -1;
+        loggedEvaluationDiagnostics = false;
+        lastResetEveryFrame = false;
+        lastMaskSubmitted = false;
+        lastMaskRequested = false;
         featureRenderHeight = -1;
         featureDisplayWidth = -1;
         featureDisplayHeight = -1;

@@ -789,6 +789,8 @@ public final class CausticaConfig {
                     bool("caustica.rt.glassEdgeFallback", "dlss-rr.glass-edge-fallback", false);
             public static final BooleanSetting GLASS_DISOCCLUSION_MASK =
                     bool("caustica.rt.glassDisocclusionMask", "dlss-rr.glass-disocclusion-mask", false);
+            public static final BooleanSetting RESET_HISTORY_EVERY_FRAME =
+                    bool("caustica.rt.rrResetEveryFrame", "dlss-rr.reset-history-every-frame", false);
             public static final BooleanSetting CUTOUT_COVERAGE =
                     bool("caustica.rt.cutoutCoverage", "dlss-rr.cutout-coverage", false);
             public static final IntSetting PRESET = intValue("caustica.rt.dlssRr.preset", "dlss-rr.preset", 0);

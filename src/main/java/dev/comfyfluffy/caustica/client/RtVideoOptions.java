@@ -39,7 +39,7 @@ public final class RtVideoOptions {
                 spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), mirrorPsr(),
                 multiMirrorPsr(), psrMirrorLimit(), emissivePsr(), glassPsr(), directGlassPsr(),
                 flatGlassOptics(), transmittedMirrorPsr(), glassTirPsr(), glassWedgePsr(),
-                glassEdgeFallback(), glassDisocclusionMask(), fgEnabled(),
+                glassEdgeFallback(), glassDisocclusionMask(), rrResetEveryFrame(), fgEnabled(),
                 distantHorizons(), distantRayTracing(), distantLowResolution(),
             }),
             new Section("caustica.options.rt.group.materials", new OptionInstance<?>[] {
@@ -578,6 +578,10 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Boolean> glassDisocclusionMask() {
         return bool("caustica.options.rt.glassDisocclusionMask", CausticaConfig.Rt.DlssRr.GLASS_DISOCCLUSION_MASK);
+    }
+
+    private static OptionInstance<Boolean> rrResetEveryFrame() {
+        return bool("caustica.options.rt.rrResetEveryFrame", CausticaConfig.Rt.DlssRr.RESET_HISTORY_EVERY_FRAME);
     }
 
     private static OptionInstance<Boolean> cutoutCoverage() {
