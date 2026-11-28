@@ -141,4 +141,5 @@
 - A/B：部署后仅切换玻璃局部历史拒绝遮罩，其他有效 PSR 保持开启、物理回退关闭，观察窄边白色覆盖、折射滞后、亮边、噪声及 FPS；如果 RR 未接受或无收益，分别检查输入契约和光路失配的实际历史对应。
 - Native 构建续记：官方 Build Tools 2022 安装完成，无需重启；MSVC 19.44.35230、Windows SDK 22621、CMake 3.31.6 验证通过。独立 CMake x64 Release 构建 ngxshim.dll 成功（仅 C4819 源文件编码警告）；18 个原导出保留，新增 ngxshim_dlssd_disocclusion_mask_v1，依赖集合完全一致，WinDLL 实际加载、19 个导出查找及能力调用返回 1 均通过。DLL SHA-256 d0049c1c17f96514a6e546d6468ef033f531e83f50e4f22319f580bb8d67a33b。
 - 部署续记：以 P2.1e-3 为基线定向替换 18 个 Java class、2 个语言资源、4 个已验证 primary SPIR-V 及 1 个 Native DLL，497 条目逐字节一致；生成目录与 Release DLL 同步为新包版本。Minecraft 未运行，已安装 build/psr-p2.1e-4/caustica-0.5+mc26.3-psr-p2.1e-4-test.jar，P2.1e-3 禁用；安装 SHA-256 c304159ad4edafb4ecd43d6f775d4982e01bb4e966a66e1449568a27a2ae46f4。旧 DLL 与新 DLL 的导出兼容性及加载通过不等于实际 NGX Evaluate 成功；尚未运行游戏及完整 Gradle assemble/JUnit。
-- 游戏实测：待用户反馈。
+- 游戏实测：原橙色窄边对应位置出现白色遮罩，但折射滞后未减轻，微弱亮边未消失。安装 JAR 与解包加载的 ngxshim.dll 哈希分别匹配本轮产物；latest.log 显示 NGX 初始化及 RR Feature 创建成功（1280×706→2560×1411，quality 0，preset 0），未找到相关 Evaluate 失败。诊断视图仅证明候选遮罩位置正确，未证明普通画面实际提交非空遮罩或 RR 模型按预期响应。未提供 FPS、噪声或关闭 RR 的实机对照。
+- 决策：本轮未见画质收益，遮罩保持默认关闭；不继续盲目扩大遮罩。优先同场景关闭 RR/FG/DOF/运动模糊的移动对照，分别判断折射滞后与亮边是否源于时域重建；若 RR 相关，再验证正常画面遮罩提交及响应（一次性诊断、同分辨率对照、局部 MV/深度连续性）。若 RR 关闭仍有亮边，转向真实折射辐射、采样及边界光路。尚未修复。
