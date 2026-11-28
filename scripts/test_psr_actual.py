@@ -38,7 +38,7 @@ sky_constants = "\n".join(re.search(r"public static const float3 " + name + r"\s
                          for name in ("SKY_DIFF_ALBEDO", "SKY_SPEC_ALBEDO"))
 stub = """
 struct TestPayload { float hitT; float3 normal; float3 motionPrev; float3 albedo; float3 f0; };
-struct TestPush { float3 camOffset; float3 camDelta; float4x4 curViewProj; float4x4 prevViewProj; };
+struct TestPush { float3 camOffset; float3 camDelta; float4x4 curViewProj; float4x4 prevViewProj; float4 fogFeatures; };
 struct TestPc { uint debugView; };
 static TestPayload payload;
 static TestPush worldPush;
@@ -69,6 +69,7 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     float4x4 vp = float4x4(1,0,0,0, 0,1,0,0, 0,0,0,1, 0,0,1,0);
     worldPush.curViewProj=vp; worldPush.prevViewProj=vp;
     worldPush.camOffset=float3(100,0,20); worldPush.camDelta=float3(0);
+    worldPush.fogFeatures=float4(0,0,0,4);
     material=MATERIAL_OPAQUE; metal=1; roughness=0; emission=0; sss=0;
     payload.hitT=4; payload.normal=float3(0,0,-1); payload.motionPrev=float3(0);
     payload.albedo=float3(0.8); payload.f0=float3(0.8);
@@ -115,6 +116,30 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x==36 || id.x==37 || id.x==38 || id.x==39 || id.x==40) {
+        worldPush.fogFeatures.w=20;
+        emission=id.x==36 ? 1000.0 : 2.0;
+        if(id.x==37) material=8;
+        if(id.x==38) roughness=0;
+        if(id.x==39) worldPush.camDelta=float3(0,0,-20);
+        if(id.x==40) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_EMISSIVE).xy; return; }
+        uint emitterReason=writeActualPsrGuides(int2(0),float2(1000,800),chain,float3(100,0,23.995),float3(0,0,-1));
+        if(id.x==36) {
+            bool ok=abs(gDepth-1.0/6.0)<1e-5 && abs(gAlbedo.x-0.4)<1e-5
+                && abs(gAlbedo.y-0.2)<1e-5 && all(gMotion==float2(0)) && all(isfinite(gSpecAlbedo));
+            data[id.x]=float2(emitterReason,float(ok)); return;
+        }
+        data[id.x]=float2(emitterReason,float(untouched())); return;
+    }
+    if(id.x==41) { worldPush.fogFeatures.w=1; data[id.x]=float2(psrMirrorLimit(),float(psrEmissiveEnabled())); return; }
+    if(id.x==42) { worldPush.fogFeatures.w=24; data[id.x]=float2(psrMirrorLimit(),float(psrEmissiveEnabled())); return; }
+    if(id.x==43) { worldPush.fogFeatures.w=15; data[id.x]=float2(psrMirrorLimit(),float(psrEmissiveEnabled())); return; }
+    if(id.x==44) { worldPush.fogFeatures.w=0; data[id.x]=float2(psrMirrorLimit(),float(psrEmissiveEnabled())); return; }
+    if(id.x==45) { worldPush.fogFeatures.w=8; for(uint k=1;k<8;k++) appendPsrMirror(chain,mirror);
+        data[id.x]=float2(chain.count,chain.weight.x); return; }
+    if(id.x==46) { worldPush.fogFeatures.w=1; appendPsrMirror(chain,mirror);
+        uint limitReason=writeActualPsrGuides(int2(0),float2(1000,800),chain,float3(100,0,23.995),float3(0,0,-1));
+        data[id.x]=float2(limitReason,float(untouched())); return; }
     if(id.x>=28) {
         PsrActualMirror second=mirror;
         second.position=float3(0,0,1);
@@ -249,6 +274,17 @@ cases = [
     ("multi mirror reason violet", (0.65, 0.25)),
     ("multi mirror coverage white", (1, 1)),
     ("unresolved delta terminal leaves fallback untouched", (6, 1)),
+    ("HDR emitter uses bounded material albedo", (13, 1)),
+    ("transparent emitter still falls back", (5, 1)),
+    ("delta emitter still falls back", (6, 1)),
+    ("invalid emitter projection fallback untouched", (8, 1)),
+    ("emissive endpoint gold debug color", (1, 0.65)),
+    ("single mirror control", (1, 0)),
+    ("eight mirrors and emissive control", (8, 1)),
+    ("clamped chain control", (8, 0)),
+    ("zero control defaults to single", (1, 0)),
+    ("eight reflection weight product", (8, 0.8**8)),
+    ("single mirror limit rejects extra mirror", (8, 1)),
 ]
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

@@ -767,6 +767,12 @@ public final class CausticaConfig {
             public static final BooleanSetting ENABLED = bool("caustica.rt.dlssRr", "dlss-rr.enabled", true);
             public static final BooleanSetting MIRROR_PSR =
                     bool("caustica.rt.mirrorPsr", "dlss-rr.mirror-psr", false);
+            public static final BooleanSetting MULTI_MIRROR_PSR =
+                    bool("caustica.rt.multiMirrorPsr", "dlss-rr.multi-mirror-psr", true);
+            public static final IntSetting PSR_MIRROR_LIMIT =
+                    intAtLeast("caustica.rt.psrMirrorLimit", "dlss-rr.psr-mirror-limit", 4, 1);
+            public static final BooleanSetting EMISSIVE_PSR =
+                    bool("caustica.rt.emissivePsr", "dlss-rr.emissive-psr", false);
             public static final BooleanSetting CUTOUT_COVERAGE =
                     bool("caustica.rt.cutoutCoverage", "dlss-rr.cutout-coverage", false);
             public static final IntSetting PRESET = intValue("caustica.rt.dlssRr.preset", "dlss-rr.preset", 0);

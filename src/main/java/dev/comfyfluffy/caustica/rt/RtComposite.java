@@ -298,6 +298,7 @@ public final class RtComposite {
     private float fgGuideJitterX;
     private float fgGuideJitterY;
     private boolean mirrorPsrLastFrame;
+    private int psrOptionsLastFrame;
     private boolean cutoutCoverageLastFrame;
     // Guide buffers (first-hit attributes for DLSS-RR): normal+roughness, albedo, depth, motion,
     // specular albedo, and reflection motion.
@@ -1096,9 +1097,15 @@ public final class RtComposite {
                     && !CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value()
                     && !CausticaConfig.Rt.Composite.MOTION_BLUR.value();
             if (mirrorPsr) flags |= 1 << 15;
-            if (mirrorPsr != mirrorPsrLastFrame) {
+            // Reuse the reserved fogFeatures.w lane, exactly representable as a float.
+            // Low nibble = effective chain limit; bit 4 = emissive terminal support.
+            int psrOptions = mirrorPsr ? (CausticaConfig.Rt.DlssRr.MULTI_MIRROR_PSR.value()
+                    ? Math.min(maxBounces(), Math.clamp(CausticaConfig.Rt.DlssRr.PSR_MIRROR_LIMIT.value(), 1, 8))
+                    : 1) | (CausticaConfig.Rt.DlssRr.EMISSIVE_PSR.value() ? 16 : 0) : 0;
+            if (mirrorPsr != mirrorPsrLastFrame || psrOptions != psrOptionsLastFrame) {
                 RtDlssRr.INSTANCE.requestHistoryReset();
                 mirrorPsrLastFrame = mirrorPsr;
+                psrOptionsLastFrame = psrOptions;
             }
             // OMM encodes mip-zero binary opacity in the BLAS; changing the any-hit
             // predicate while OMM is active would silently disagree with traversal.
@@ -1310,7 +1317,7 @@ public final class RtComposite {
                     airLayer,
                     fogWaves[0], fogWaves[1], fogWaves[2],
                     new Float4(patchAmount, CausticaConfig.Rt.Composite.SUNSET_HALO.value(),
-                            CausticaConfig.Rt.Composite.AIR_FOG_INDIRECT_QUALITY.value() == 0 ? 1.0f : 0.0f, 0),
+                            CausticaConfig.Rt.Composite.AIR_FOG_INDIRECT_QUALITY.value() == 0 ? 1.0f : 0.0f, psrOptions),
                     fogFieldAddress, fogFieldOrigin, fogFieldDims,
                     new Float4(dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().x,
                             dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().y,

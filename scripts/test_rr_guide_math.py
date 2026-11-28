@@ -94,5 +94,7 @@ assert "psrMirrorEligible(material == MATERIAL_OPAQUE, exactSpecular," in primar
 assert "gv_psrProbeOrigin = hitPos + n * SURF_BIAS;" in primary
 composite = (root / "src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java").read_text(encoding="utf-8")
 assert "if (mirrorPsr) flags |= 1 << 15;" in composite
-assert "if (mirrorPsr != mirrorPsrLastFrame)" in composite
+assert "if (mirrorPsr != mirrorPsrLastFrame || psrOptions != psrOptionsLastFrame)" in composite
+assert "psrOptionsLastFrame = psrOptions;" in composite
+assert "uint(bounce) < psrMirrorLimit()" in indirect
 print(f"{len(cases)} production Slang reflection cases and integration checks passed")

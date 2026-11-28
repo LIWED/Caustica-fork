@@ -36,7 +36,8 @@ public final class RtVideoOptions {
     public static List<Section> runtimeSections() {
         return List.of(
             new Section("caustica.options.rt.group.render", new OptionInstance<?>[] {
-                spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), mirrorPsr(), fgEnabled(),
+                spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), mirrorPsr(),
+                multiMirrorPsr(), psrMirrorLimit(), emissivePsr(), fgEnabled(),
                 distantHorizons(), distantRayTracing(), distantLowResolution(),
             }),
             new Section("caustica.options.rt.group.materials", new OptionInstance<?>[] {
@@ -526,6 +527,23 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Boolean> mirrorPsr() {
         return bool("caustica.options.rt.mirrorPsr", CausticaConfig.Rt.DlssRr.MIRROR_PSR);
+    }
+
+    private static OptionInstance<Boolean> multiMirrorPsr() {
+        return bool("caustica.options.rt.multiMirrorPsr", CausticaConfig.Rt.DlssRr.MULTI_MIRROR_PSR);
+    }
+
+    private static OptionInstance<Integer> psrMirrorLimit() {
+        IntSetting setting = CausticaConfig.Rt.DlssRr.PSR_MIRROR_LIMIT;
+        String key = "caustica.options.rt.psrMirrorLimit";
+        return new OptionInstance<>(key,
+                OptionInstance.cachedConstantTooltip(Component.translatable(key + ".tooltip")),
+                (caption, value) -> Options.genericValueLabel(caption, value),
+                new OptionInstance.IntRange(1, 8), Math.clamp(setting.value(), 1, 8), setting::set);
+    }
+
+    private static OptionInstance<Boolean> emissivePsr() {
+        return bool("caustica.options.rt.emissivePsr", CausticaConfig.Rt.DlssRr.EMISSIVE_PSR);
     }
 
     private static OptionInstance<Boolean> cutoutCoverage() {

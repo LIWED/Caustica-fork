@@ -10,18 +10,29 @@ import rr_guide_math;
 public static const uint PSR_APPLIED_THIN_SSS = 10u;
 public static const uint PSR_APPLIED_SKY = 11u;
 public static const uint PSR_APPLIED_CHAIN = 12u;
-public static const uint PSR_MAX_MIRRORS = 4u;
+public static const uint PSR_MAX_MIRRORS = 8u;
+public static const uint PSR_APPLIED_EMISSIVE = 13u;
+
+// WorldPush.fogFeatures.w was reserved. Integer bits are exact in float32.
+public uint psrMirrorLimit() {
+    return clamp(uint(worldPush.fogFeatures.w) & 15u, 1u, PSR_MAX_MIRRORS);
+}
+
+public bool psrEmissiveEnabled() {
+    return (uint(worldPush.fogFeatures.w) & 16u) != 0u;
+}
 
 public bool actualPsrApplied(uint reason) {
     return reason == PSR_APPLIED || reason == PSR_APPLIED_THIN_SSS || reason == PSR_APPLIED_SKY
-            || reason == PSR_APPLIED_CHAIN;
+            || reason == PSR_APPLIED_CHAIN || reason == PSR_APPLIED_EMISSIVE;
 }
 
 public uint psrActualEndpointReason(bool opaque, bool delta, float emission, float sss, float3 normal) {
-    if (!isfinite(sss) || sss < 0.0 || !isfinite(emission)) return PSR_INVALID_GEOMETRY;
-    // Retain all existing endpoint exclusions except finite thin-surface SSS.
-    // Emissive terminals and real transmission interfaces still fall back.
-    uint reason = psrEndpointReason(opaque, delta, emission, 0.0, normal);
+    if (!isfinite(sss) || sss < 0.0 || !isfinite(emission) || emission < 0.0) return PSR_INVALID_GEOMETRY;
+    // An opaque non-delta emitter has a real surface with a well-defined motion.
+    // HDR emission stays in radiance, never in demodulation albedo.
+    uint reason = psrEndpointReason(opaque, delta, psrEmissiveEnabled() ? 0.0 : emission, 0.0, normal);
+    if (reason == PSR_APPLIED && emission > 0.0) return PSR_APPLIED_EMISSIVE;
     if (reason == PSR_APPLIED && sss > 0.0) return PSR_APPLIED_THIN_SSS;
     return reason;
 }
@@ -79,7 +90,7 @@ public PsrMirrorChain emptyPsrChain() {
 
 public void appendPsrMirror(inout PsrMirrorChain chain, PsrActualMirror mirror) {
     float3 n = mirror.normal;
-    if (chain.count >= PSR_MAX_MIRRORS || !all(isfinite(n)) || dot(n,n) <= 0.25
+    if (chain.count >= psrMirrorLimit() || !all(isfinite(n)) || dot(n,n) <= 0.25
             || !all(isfinite(mirror.position)) || !all(isfinite(mirror.motion))
             || !all(isfinite(mirror.weight))) {
         chain.count = PSR_MAX_MIRRORS + 1u;
@@ -137,7 +148,7 @@ public uint writeActualPsrSky(int2 pix, float2 size, PsrMirrorChain chain, float
 
 public uint writeActualPsrGuides(int2 pix, float2 size, PsrMirrorChain chain,
         float3 rayOrigin, float3 rayDirection) {
-    if (chain.count == 0u || chain.count > PSR_MAX_MIRRORS || !all(isfinite(chain.weight)))
+    if (chain.count == 0u || chain.count > psrMirrorLimit() || !all(isfinite(chain.weight)))
         return PSR_INVALID_GEOMETRY;
     if (payload.hitT < 0.0) return writeActualPsrSky(pix, size, chain, rayDirection);
     uint reason = psrActualEndpointReason(payloadMaterial() == MATERIAL_OPAQUE,
@@ -174,6 +185,7 @@ public float3 actualPsrDebugColor(int2 pix, uint reason) {
         if (reason == PSR_APPLIED_THIN_SSS) return float3(0.55, 1.0, 0.0);
         if (reason == PSR_APPLIED_SKY) return float3(0.35, 0.65, 1.0);
         if (reason == PSR_APPLIED_CHAIN) return float3(0.65, 0.25, 1.0);
+        if (reason == PSR_APPLIED_EMISSIVE) return float3(1.0, 0.65, 0.15);
         return psrReasonColor(reason);
     }
     if (!actualPsrApplied(reason)) return outImage[pix].xyz;

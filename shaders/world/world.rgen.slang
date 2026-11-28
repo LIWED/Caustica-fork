@@ -147,7 +147,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         if (psrPrefix) {
             uint reason = psrActualPrimaryReason(firstPerson || (payload.flags & PAYLOAD_FIRST_PERSON) != 0u, mediumIsAir(medium.current),
                     uint(maxBounces - bounce));
-            psrContinue = reason == PSR_APPLIED && uint(bounce) < PSR_MAX_MIRRORS;
+            psrContinue = reason == PSR_APPLIED && uint(bounce) < psrMirrorLimit();
             if (psrContinue) {
                 PsrActualMirror mirror = captureActualMirror(ro + rd * payload.hitT, rd);
                 if (capturePsr) appendPsrMirror(psrChain, mirror);
