@@ -139,3 +139,6 @@
 - Shader 验证：4/4 primary SPIR-V Vulkan 1.2 校验通过，反汇编逐一确认 gDisocclusionMask set 0 / binding 11 / R8；输出保留 build/psr-p2.1e-4，未发布至旧生成目录。
 - 后续：安装 Microsoft C++ Build Tools 的 Desktop development with C++ 工作负载（含 MSVC x64/x86、Windows SDK、CMake），以 MSVC/CMake 重新构建 native/ngx_shim；核验导出、原 ABI/依赖和 JAR，再部署。源码与阶段产物位于本地；原 P2.1e-3 安装哈希仍一致。游戏尚未测试，完整 Gradle/JUnit 未运行。
 - A/B：部署后仅切换玻璃局部历史拒绝遮罩，其他有效 PSR 保持开启、物理回退关闭，观察窄边白色覆盖、折射滞后、亮边、噪声及 FPS；如果 RR 未接受或无收益，分别检查输入契约和光路失配的实际历史对应。
+- Native 构建续记：官方 Build Tools 2022 安装完成，无需重启；MSVC 19.44.35230、Windows SDK 22621、CMake 3.31.6 验证通过。独立 CMake x64 Release 构建 ngxshim.dll 成功（仅 C4819 源文件编码警告）；18 个原导出保留，新增 ngxshim_dlssd_disocclusion_mask_v1，依赖集合完全一致，WinDLL 实际加载、19 个导出查找及能力调用返回 1 均通过。DLL SHA-256 d0049c1c17f96514a6e546d6468ef033f531e83f50e4f22319f580bb8d67a33b。
+- 部署续记：以 P2.1e-3 为基线定向替换 18 个 Java class、2 个语言资源、4 个已验证 primary SPIR-V 及 1 个 Native DLL，497 条目逐字节一致；生成目录与 Release DLL 同步为新包版本。Minecraft 未运行，已安装 build/psr-p2.1e-4/caustica-0.5+mc26.3-psr-p2.1e-4-test.jar，P2.1e-3 禁用；安装 SHA-256 c304159ad4edafb4ecd43d6f775d4982e01bb4e966a66e1449568a27a2ae46f4。旧 DLL 与新 DLL 的导出兼容性及加载通过不等于实际 NGX Evaluate 成功；尚未运行游戏及完整 Gradle assemble/JUnit。
+- 游戏实测：待用户反馈。
