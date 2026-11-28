@@ -43,6 +43,7 @@ import lod;
 import lod_shadow_math;
 import native_surface;
 import psr_actual;
+import psr_glass;
 import rr_guide_math;
 
 public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVolumeConsumed, uint opticalRecord) {
@@ -162,8 +163,20 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                     continue;
                 }
             } else {
-                if (capturePsr && psrChain.count > 0u)
-                    reason = writeActualPsrGuides(int2(pix), psrSize, psrChain, ro, rd);
+                if (capturePsr && psrChain.count > 0u) {
+                    if (psrGlassEnabled() && payload.hitT > 0.0
+                            && payloadMaterial() == MATERIAL_DIELECTRIC && mediumIsAir(medium.current)
+                            && !firstPerson) {
+                        // Guide-only deterministic probe: actual stochastic dielectric shading below
+                        // sees exactly the original payload, RNG and medium state.
+                        Payload original = payload;
+                        reason = resolvePsrGlass(int2(pix),psrSize,psrChain,ro,rd,
+                                rayConeWidth,rayConeSpread,uint(maxBounces-bounce));
+                        payload = original;
+                    } else {
+                        reason = writeActualPsrGuides(int2(pix), psrSize, psrChain, ro, rd);
+                    }
+                }
                 if (psrDebug) return actualPsrDebugColor(int2(pix), reason);
                 psrPrefix = false;
             }

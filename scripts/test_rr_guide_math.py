@@ -97,4 +97,7 @@ assert "if (mirrorPsr) flags |= 1 << 15;" in composite
 assert "if (mirrorPsr != mirrorPsrLastFrame || psrOptions != psrOptionsLastFrame)" in composite
 assert "psrOptionsLastFrame = psrOptions;" in composite
 assert "uint(bounce) < psrMirrorLimit()" in indirect
+assert "&& payloadMaterial() == MATERIAL_DIELECTRIC && mediumIsAir(medium.current)" in indirect
+assert indirect.index("Payload original = payload;") < indirect.index("reason = resolvePsrGlass(") < indirect.index("payload = original;")
+assert "CausticaConfig.Rt.DlssRr.GLASS_PSR.value() ? 32 : 0" in composite
 print(f"{len(cases)} production Slang reflection cases and integration checks passed")

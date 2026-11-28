@@ -165,6 +165,8 @@
 	"caustica.options.rt.psrMirrorLimit.tooltip": "1–8 次确定性镜面反射，实际受最大反弹次数限制。超出限制保留原 Guide。改变设置会重置 RR 历史。",
 	"caustica.options.rt.emissivePsr": "自发光终点 PSR（实验）",
 	"caustica.options.rt.emissivePsr.tooltip": "允许镜中不透明、非理想镜面的发光物体提供虚像 Guide；不改变发光强度。默认关闭，切换重置 RR 历史。",
+	"caustica.options.rt.glassPsr": "镜中玻璃 PSR（实验）",
+	"caustica.options.rt.glassPsr.tooltip": "镜中单层静态平行玻璃的主导折射或强反射 Guide；额外探测最多两条射线，不修改着色。混合光路、复杂玻璃与水面回退。默认关闭，切换重置 RR 历史。",
 	"caustica.options.rt.cutoutCoverage": "镂空覆盖率过滤（实验）",
 	"caustica.options.rt.cutoutCoverage.tooltip": "对远处镂空纹理的二值透明度做有限射线足迹采样。仅在 RR 开启且 OMM 实际禁用时生效；可能增加噪点和 GPU 耗时，不改变实体或阴影判定。切换重置 RR 历史。",
 	"caustica.options.rt.omm": "Opacity Micromap（重启生效）",

@@ -165,6 +165,8 @@
 	"caustica.options.rt.psrMirrorLimit.tooltip": "1–8 deterministic reflections, bounded by the maximum bounce count. Longer chains retain fallback guides. Changes reset RR history.",
 	"caustica.options.rt.emissivePsr": "Emissive Endpoint PSR (Experimental)",
 	"caustica.options.rt.emissivePsr.tooltip": "Uses virtual guides for reflected opaque non-delta emitters without changing emission strength. Off by default. Switching resets RR history.",
+	"caustica.options.rt.glassPsr": "Reflected Glass PSR (Experimental)",
+	"caustica.options.rt.glassPsr.tooltip": "Dominant transmission or strong reflection guides for glass behind a mirror; up to two extra guide rays, no shading change. Complex glass and water fall back. Off by default. Switching resets RR history.",
 	"caustica.options.rt.cutoutCoverage": "Cutout Coverage Filter (Experimental)",
 	"caustica.options.rt.cutoutCoverage.tooltip": "Samples binary cutout opacity over a bounded ray footprint. Requires RR and actual OMM disabled. May increase noise and GPU cost; entities and shadow tests remain unchanged. Switching resets RR history.",
 	"caustica.options.rt.omm": "Opacity Micromap (Restart Required)",

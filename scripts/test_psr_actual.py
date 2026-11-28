@@ -28,6 +28,7 @@ def function(source, signature):
 
 actual = (WORLD / "psr_actual.slang").read_text(encoding="utf-8")
 actual = re.sub(r"^import (?!rr_guide_math;).+;\n", "", actual, flags=re.M)
+glass = re.sub(r"^import .+;\n", "", (WORLD / "psr_glass.slang").read_text(encoding="utf-8"), flags=re.M)
 images = ("gDepth", "gNormal", "gMotion", "gAlbedo", "gSpecAlbedo", "gSpecMotion", "outImage")
 for name in images:
     actual = actual.replace(name + "[pix]", name)
@@ -37,7 +38,7 @@ delta = re.search(r"public static const float MIRROR_ALPHA_MAX\s*=\s*[^;]+;", co
 sky_constants = "\n".join(re.search(r"public static const float3 " + name + r"\s*=\s*[^;]+;", core).group()
                          for name in ("SKY_DIFF_ALBEDO", "SKY_SPEC_ALBEDO"))
 stub = """
-struct TestPayload { float hitT; float3 normal; float3 motionPrev; float3 albedo; float3 f0; };
+struct TestPayload { float hitT; float3 normal; float3 motionPrev; float3 albedo; float3 f0; uint flags; };
 struct TestPush { float3 camOffset; float3 camDelta; float4x4 curViewProj; float4x4 prevViewProj; float4 fogFeatures; };
 struct TestPc { uint debugView; };
 static TestPayload payload;
@@ -46,6 +47,16 @@ static TestPc pc = {};
 static uint material;
 static float metal, roughness, emission, sss;
 static const uint MATERIAL_OPAQUE = 0u;
+static const uint MATERIAL_DIELECTRIC = 1u;
+static const uint PAYLOAD_FIRST_PERSON = 1u << 25u;
+static const uint CULL_SECONDARY = 1u;
+static const float RAY_CONE_MIN_WIDTH = 1e-5;
+static const float INSET_TRANSMIT_BIAS = 1e-4;
+static const float SURF_BIAS = 0.005;
+static const float VOLUME_TINT_REFERENCE_DISTANCE = 1.0;
+static uint mockScenario, mockProbeCount;
+static bool mockEntering;
+static float mockIor, mockTransmission;
 static float gDepth;
 static float4 gNormal, gAlbedo, gSpecAlbedo;
 static float4 outImage = float4(0.0);
@@ -55,6 +66,31 @@ float payloadMetalness(){return metal;}
 float payloadRoughness(){return roughness;}
 float payloadEmission(){return emission;}
 float payloadSss(){return sss;}
+bool payloadDielectricEntering(){return mockEntering;}
+float payloadIor(){return mockIor;}
+float payloadTransmission(){return mockTransmission;}
+
+// Emulate only hit payloads (not Vulkan traversal) for the production probe.
+void traceGuide(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread) {
+    mockProbeCount++;
+    payload.motionPrev=float3(0); payload.flags=0;
+    if(mockProbeCount==1 && mockScenario!=7) {
+        payload.hitT=0.9999;
+        material=MATERIAL_DIELECTRIC;
+        mockEntering=mockScenario==2;
+        payload.normal=mockScenario==1 ? float3(1,0,0) : float3(0,0,1);
+        if(mockScenario==3) payload.hitT=-1;
+        if(mockScenario==8) mockIor=1.7;
+    } else {
+        payload.hitT=mockScenario==4 ? -1.0 : 1.9999;
+        payload.normal=float3(0,0,1);
+        payload.albedo=float3(0.5,0.25,0.1);
+        payload.f0=float3(0.04);
+        material=MATERIAL_OPAQUE;
+        roughness=mockScenario==5 ? 0.0 : 0.5;
+        metal=0; emission=0; sss=0;
+    }
+}
 """
 tests = """
 RWStructuredBuffer<float2> data;
@@ -116,6 +152,41 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x>=47) {
+        if(id.x==47) { worldPush.fogFeatures.w=36; data[id.x]=float2(float(psrGlassEnabled()),psrMirrorLimit()); return; }
+        if(id.x==48) { data[id.x]=float2(psrGlassMode(0.04),psrGlassMode(0.9)); return; }
+        if(id.x==49) { data[id.x]=float2(psrGlassMode(0.5),psrGlassMode(-1)); return; }
+        if(id.x==50 || id.x==51 || id.x==52 || id.x==53 || id.x==54) {
+            float shift;
+            float3 endPoint=float3(0,0,8);
+            float thickness=1.0,ior=1.5;
+            if(id.x==51) endPoint.x=7.0+1.0/sqrt(3.5); // tan(i)=1
+            if(id.x==52) ior=1.0;
+            if(id.x==53) thickness=5.0;
+            if(id.x==54) endPoint.z=3.5; // still inside the slab
+            bool valid=psrGlassSlabShift(float3(0),float3(0,0,3),endPoint,float3(0,0,1),thickness,ior,shift);
+            data[id.x]=float2(float(valid),shift); return;
+        }
+        if(id.x==55) { pc.debugView=8; data[id.x]=float2(actualPsrDebugColor(int2(0),PSR_APPLIED_GLASS_TRANSMISSION).x,actualPsrDebugColor(int2(0),PSR_APPLIED_GLASS_REFLECTION).x); return; }
+        if(id.x==56) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_GLASS_TRANSMISSION).xy; return; }
+        if(id.x==57) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_GLASS_REFLECTION).xy; return; }
+        worldPush.fogFeatures.w=36;
+        mockScenario=id.x-58; mockProbeCount=0; mockEntering=true;
+        mockIor=1.5; mockTransmission=1.0;
+        payload.hitT=1.0; payload.albedo=float3(1);
+        payload.normal=mockScenario==7 ? normalize(float3(1,0,0.01)) : float3(0,0,1);
+        payload.motionPrev=float3(0); payload.flags=0; material=MATERIAL_DIELECTRIC;
+        uint result=resolvePsrGlass(int2(0),float2(1000,800),chain,float3(100,0,24),float3(0,0,-1),
+                0.01,0.001,mockScenario==6 ? 1u : 3u);
+        if(mockScenario==0) {
+            bool ok=abs(gDepth-1.0/(8.0-1.0/3.0))<1e-4 && abs(gAlbedo.x-0.8*0.96*0.96*0.5)<1e-4
+                && all(gMotion==float2(0)) && mockProbeCount==2;
+            data[id.x]=float2(result,float(ok)); return;
+        }
+        if(mockScenario==4) { data[id.x]=float2(result,float(gDepth==0 && mockProbeCount==2)); return; }
+        if(mockScenario==7) { data[id.x]=float2(result,float(mockProbeCount==1)); return; }
+        data[id.x]=float2(result,float(untouched())); return;
+    }
     if(id.x==36 || id.x==37 || id.x==38 || id.x==39 || id.x==40) {
         worldPush.fogFeatures.w=20;
         emission=id.x==36 ? 1000.0 : 2.0;
@@ -213,7 +284,10 @@ source = OUT / "actual_cpu.slang"
 source.write_text(stub + delta + "\n" + sky_constants + "\n" + function(core, "public bool isDeltaAlpha(") + "\n"
                   + function(math, "public float3 fresnelSchlick(") + "\n"
                   + function(math, "public float3 rrSpecularAlbedo(") + "\n"
-                  + actual + "\n" + tests, encoding="utf-8")
+                  + function(math, "public float fresnelDielectric(") + "\n"
+                  + function((WORLD / "medium.slang").read_text(encoding="utf-8"), "public float3 volumeExtinction(") + "\n"
+                  + function((WORLD / "trace.slang").read_text(encoding="utf-8"), "public float3 offsetSurfaceOrigin(") + "\n"
+                  + actual + "\n" + glass + "\n" + tests, encoding="utf-8")
 sdk = os.environ.get("VULKAN_SDK")
 slang = str(Path(sdk) / "Bin/slangc.exe") if sdk else shutil.which("slangc")
 cpp = OUT / "actual_cpu.cpp"
@@ -285,6 +359,26 @@ cases = [
     ("zero control defaults to single", (1, 0)),
     ("eight reflection weight product", (8, 0.8**8)),
     ("single mirror limit rejects extra mirror", (8, 1)),
+    ("glass option and unchanged mirror limit", (1, 4)),
+    ("dominant transmission and reflection", (1, 2)),
+    ("ambiguous and invalid Fresnel fall back", (0, 0)),
+    ("normal incidence apparent depth", (1, 1-1/1.5)),
+    ("oblique Snell apparent depth", (1, 1-1/(3.5**0.5))),
+    ("unit IOR does not shift", (1, 0)),
+    ("over-thick slab rejected", (0, 0)),
+    ("endpoint inside slab rejected", (0, 0)),
+    ("both glass modes show white coverage", (1, 1)),
+    ("transmission diagnostic teal", (0.15, 0.85)),
+    ("reflection diagnostic pink", (0.9, 0.55)),
+    ("parallel slab production probe writes depth and throughput", (14, 1)),
+    ("nonparallel exit falls back without writes", (5, 1)),
+    ("nested interface falls back without writes", (5, 1)),
+    ("missing exit falls back without writes", (5, 1)),
+    ("parallel slab sky guide", (14, 1)),
+    ("unresolved delta endpoint falls back", (6, 1)),
+    ("insufficient bounce budget falls back", (5, 1)),
+    ("dominant glass reflection uses one probe", (15, 1)),
+    ("different exit IOR falls back", (5, 1)),
 ]
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

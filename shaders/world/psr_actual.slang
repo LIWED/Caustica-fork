@@ -12,6 +12,8 @@ public static const uint PSR_APPLIED_SKY = 11u;
 public static const uint PSR_APPLIED_CHAIN = 12u;
 public static const uint PSR_MAX_MIRRORS = 8u;
 public static const uint PSR_APPLIED_EMISSIVE = 13u;
+public static const uint PSR_APPLIED_GLASS_TRANSMISSION = 14u;
+public static const uint PSR_APPLIED_GLASS_REFLECTION = 15u;
 
 // WorldPush.fogFeatures.w was reserved. Integer bits are exact in float32.
 public uint psrMirrorLimit() {
@@ -22,9 +24,54 @@ public bool psrEmissiveEnabled() {
     return (uint(worldPush.fogFeatures.w) & 16u) != 0u;
 }
 
+public bool psrGlassEnabled() {
+    return (uint(worldPush.fogFeatures.w) & 32u) != 0u;
+}
+
 public bool actualPsrApplied(uint reason) {
     return reason == PSR_APPLIED || reason == PSR_APPLIED_THIN_SSS || reason == PSR_APPLIED_SKY
-            || reason == PSR_APPLIED_CHAIN || reason == PSR_APPLIED_EMISSIVE;
+            || reason == PSR_APPLIED_CHAIN || reason == PSR_APPLIED_EMISSIVE
+            || reason == PSR_APPLIED_GLASS_TRANSMISSION || reason == PSR_APPLIED_GLASS_REFLECTION;
+}
+
+// Choose a stable, strongly dominant lobe, never the randomly sampled BSDF lobe.
+// 0 = ambiguous/fallback, 1 = transmission, 2 = reflection.
+public uint psrGlassMode(float fresnel) {
+    if (!isfinite(fresnel) || fresnel < 0.0 || fresnel > 1.0) return 0u;
+    if (fresnel <= 0.25) return 1u;
+    if (fresnel >= 0.75) return 2u;
+    return 0u;
+}
+
+// Air -> parallel slab -> air. In a normal/tangent basis the lateral
+// displacement is A*tan(i) + d*tan(t); Snell gives tan(t) =
+// tan(i)/sqrt(ior^2 + (ior^2-1)*tan(i)^2).
+// Solve the monotone scalar equation from each frame's camera and endpoint.
+// The apparent endpoint lies closer by d*(1-tan(t)/tan(i)).
+public bool psrGlassSlabShift(float3 camera, float3 entry, float3 endpoint,
+        float3 axis, float thickness, float ior, out float shift) {
+    shift = 0.0;
+    if (!all(isfinite(camera)) || !all(isfinite(entry)) || !all(isfinite(endpoint))
+            || !all(isfinite(axis)) || abs(dot(axis,axis)-1.0) > 0.002
+            || !isfinite(thickness) || thickness <= 0.0001 || thickness > 4.0
+            || !isfinite(ior) || ior < 1.0 || ior > 3.0) return false;
+    if (dot(entry-camera,axis) <= 0.0001 || dot(endpoint-entry,axis) <= thickness) return false;
+    float3 delta = endpoint-camera;
+    float axial = dot(delta,axis);
+    float air = axial-thickness;
+    float lateral = length(delta-axis*axial);
+    if (air <= 0.0001 || !isfinite(lateral)) return false;
+    float low = lateral/axial, high = lateral/air;
+    if (high > 16.0 || !isfinite(high)) return false;
+    float ior2 = ior*ior;
+    [loop] for (uint i=0u;i<18u;i++) {
+        float s = (low+high)*0.5;
+        float ratio = rsqrt(ior2+(ior2-1.0)*s*s);
+        if (s*(air+thickness*ratio) < lateral) low=s; else high=s;
+    }
+    float s = (low+high)*0.5;
+    shift = thickness*(1.0-rsqrt(ior2+(ior2-1.0)*s*s));
+    return isfinite(shift) && shift >= 0.0 && shift < thickness;
 }
 
 public uint psrActualEndpointReason(bool opaque, bool delta, float emission, float sss, float3 normal) {
@@ -186,6 +233,8 @@ public float3 actualPsrDebugColor(int2 pix, uint reason) {
         if (reason == PSR_APPLIED_SKY) return float3(0.35, 0.65, 1.0);
         if (reason == PSR_APPLIED_CHAIN) return float3(0.65, 0.25, 1.0);
         if (reason == PSR_APPLIED_EMISSIVE) return float3(1.0, 0.65, 0.15);
+        if (reason == PSR_APPLIED_GLASS_TRANSMISSION) return float3(0.15, 0.85, 0.75);
+        if (reason == PSR_APPLIED_GLASS_REFLECTION) return float3(0.9, 0.55, 0.9);
         return psrReasonColor(reason);
     }
     if (!actualPsrApplied(reason)) return outImage[pix].xyz;

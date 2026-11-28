@@ -1098,10 +1098,11 @@ public final class RtComposite {
                     && !CausticaConfig.Rt.Composite.MOTION_BLUR.value();
             if (mirrorPsr) flags |= 1 << 15;
             // Reuse the reserved fogFeatures.w lane, exactly representable as a float.
-            // Low nibble = effective chain limit; bit 4 = emissive terminal support.
+            // Low nibble = effective chain limit; bit 4 = emissive, bit 5 = glass.
             int psrOptions = mirrorPsr ? (CausticaConfig.Rt.DlssRr.MULTI_MIRROR_PSR.value()
                     ? Math.min(maxBounces(), Math.clamp(CausticaConfig.Rt.DlssRr.PSR_MIRROR_LIMIT.value(), 1, 8))
-                    : 1) | (CausticaConfig.Rt.DlssRr.EMISSIVE_PSR.value() ? 16 : 0) : 0;
+                    : 1) | (CausticaConfig.Rt.DlssRr.EMISSIVE_PSR.value() ? 16 : 0)
+                    | (CausticaConfig.Rt.DlssRr.GLASS_PSR.value() ? 32 : 0) : 0;
             if (mirrorPsr != mirrorPsrLastFrame || psrOptions != psrOptionsLastFrame) {
                 RtDlssRr.INSTANCE.requestHistoryReset();
                 mirrorPsrLastFrame = mirrorPsr;
