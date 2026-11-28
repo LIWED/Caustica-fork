@@ -173,6 +173,8 @@
 	"caustica.options.rt.flatGlassOptics.tooltip": "Isolates normal-map instability by using geometric normals for terrain glass/ice reflection and refraction, retaining tint, AO and roughness. Changes bumpy optical appearance; not a final fix. Off by default.",
 	"caustica.options.rt.transmittedMirrorPsr": "Transmitted Mirror PSR (Experimental)",
 	"caustica.options.rt.transmittedMirrorPsr.tooltip": "Requires Mirror PSR and Direct Glass Refraction Guides. Probes a perfect metal mirror chain behind a single parallel slab, bounded by mirror and bounce limits. May add guide ray cost. Off by default.",
+	"caustica.options.rt.glassTirPsr": "Glass Total Internal Reflection Guides (Experimental)",
+	"caustica.options.rt.glassTirPsr.tooltip": "Requires Direct Glass Refraction Guides and Flat Glass Optical Normals. Tries one internal reflection with an unfolded parallel exit, up to two extra probes. Complex paths fall back. No shading change. Off by default.",
 	"caustica.options.rt.cutoutCoverage": "Cutout Coverage Filter (Experimental)",
 	"caustica.options.rt.cutoutCoverage.tooltip": "Samples binary cutout opacity over a bounded ray footprint. Requires RR and actual OMM disabled. May increase noise and GPU cost; entities and shadow tests remain unchanged. Switching resets RR history.",
 	"caustica.options.rt.omm": "Opacity Micromap (Restart Required)",

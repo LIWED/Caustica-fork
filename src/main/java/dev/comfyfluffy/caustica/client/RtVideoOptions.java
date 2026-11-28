@@ -38,7 +38,7 @@ public final class RtVideoOptions {
             new Section("caustica.options.rt.group.render", new OptionInstance<?>[] {
                 spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), mirrorPsr(),
                 multiMirrorPsr(), psrMirrorLimit(), emissivePsr(), glassPsr(), directGlassPsr(),
-                flatGlassOptics(), transmittedMirrorPsr(), fgEnabled(),
+                flatGlassOptics(), transmittedMirrorPsr(), glassTirPsr(), fgEnabled(),
                 distantHorizons(), distantRayTracing(), distantLowResolution(),
             }),
             new Section("caustica.options.rt.group.materials", new OptionInstance<?>[] {
@@ -561,6 +561,10 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Boolean> transmittedMirrorPsr() {
         return bool("caustica.options.rt.transmittedMirrorPsr", CausticaConfig.Rt.DlssRr.TRANSMITTED_MIRROR_PSR);
+    }
+
+    private static OptionInstance<Boolean> glassTirPsr() {
+        return bool("caustica.options.rt.glassTirPsr", CausticaConfig.Rt.DlssRr.GLASS_TIR_PSR);
     }
 
     private static OptionInstance<Boolean> cutoutCoverage() {

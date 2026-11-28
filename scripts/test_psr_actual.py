@@ -34,6 +34,10 @@ direct = "\n".join(function(guides, "public bool " + name + "(") for name in
                    ("glassProjectionEye", "directGlassGeometry", "directGlassExitValid"))
 direct += "\n" + function(guides, "public struct TransmittedMirrorGuide") + ";\n"
 direct += function(guides, "public uint resolveTransmittedMirrorGuide(")
+direct += "\n" + "\n".join(re.search(r"public static const uint " + name + r"\s*=\s*[^;]+;", guides).group()
+                          for name in ("PSR_TIR_UNRESOLVED", "PSR_TIR_NONPARALLEL"))
+direct += "\n" + function(guides, "public bool tirPlanePathValid(")
+direct += "\n" + function(guides, "public uint resolveSingleTirGuide(")
 images = ("gDepth", "gNormal", "gMotion", "gAlbedo", "gSpecAlbedo", "gSpecMotion", "outImage")
 for name in images:
     actual = actual.replace(name + "[pix]", name)
@@ -79,6 +83,23 @@ float payloadTransmission(){return mockTransmission;}
 void traceGuide(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread) {
     mockProbeCount++;
     payload.motionPrev=float3(0); payload.flags=0;
+    if (mockScenario>=20) {
+        if (mockProbeCount==1) {
+            payload.hitT=(worldPush.camOffset.z+4.0-ro.z)/rd.z;
+            payload.normal=mockScenario==22 ? float3(1,0,0) : float3(0,0,-1);
+            material=MATERIAL_DIELECTRIC;
+            mockEntering=mockScenario==23;
+            mockIor=1.5;
+        } else {
+            payload.hitT=mockScenario==21 ? -1.0 : 2.0;
+            payload.normal=float3(0,0,-1);
+            payload.albedo=float3(0.5,0.25,0.1);
+            payload.f0=float3(0.04);
+            material=mockScenario==26 ? MATERIAL_DIELECTRIC : MATERIAL_OPAQUE;
+            metal=0; roughness=0.5; emission=0; sss=0;
+        }
+        return;
+    }
     if (mockScenario>=10) {
         payload.hitT=1.0; payload.normal=-rd;
         payload.albedo=float3(0.5,0.25,0.1); payload.f0=float3(0.04);
@@ -170,6 +191,35 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x>=92) {
+        float3 incoming=normalize(float3(0.5,0,1));
+        float3 axis=float3(0,0,1), side=float3(-1,0,0);
+        float3 inside=refract(incoming,-axis,1.0/1.5);
+        float3 entry=float3(1.5,0,3);
+        float3 tir=entry+inside*0.6;
+        if(id.x==92 || id.x==93 || id.x==94) {
+            bool ok=tirPlanePathValid(id.x==93 ? float3(-2,0,0) : float3(0),
+                    incoming,entry,axis,tir,id.x==94 ? -axis : side,1.0,1.5);
+            data[id.x]=float2(float(ok),0); return;
+        }
+        mockScenario=id.x-75; mockProbeCount=0;
+        if(id.x==102) mockScenario=20;
+        if(id.x==100) worldPush.camDelta=float3(2,0,0);
+        float entryF=fresnelDielectric(dot(incoming,axis),1.0,1.5);
+        TransmittedMirrorGuide result;
+        uint reason=resolveSingleTirGuide(entry+worldPush.camOffset,-axis,tir+worldPush.camOffset,
+                side,inside,incoming,1.5,float3(0),id.x==99 ? float3(0.001) : float3(1),entryF,
+                0.01,0.001,id.x==102 ? 1u : 4u,float2(1000,800),result);
+        bool ok=untouched();
+        if(id.x==95) ok=ok && mockProbeCount==2 && !result.sky
+                && abs(result.geometry.position.x/result.geometry.position.z-0.5)<0.001
+                && abs(result.diffuse.x-0.5*(1-entryF)*(1-entryF))<0.001;
+        if(id.x==96) ok=ok && result.sky && mockProbeCount==2
+                && length(result.geometry.position-incoming)<0.001;
+        if(id.x==97 || id.x==98 || id.x==99) ok=ok && mockProbeCount==1;
+        if(id.x==102) ok=ok && mockProbeCount==0;
+        data[id.x]=float2(reason,float(ok)); return;
+    }
     if(id.x>=85) {
         mockScenario=id.x-75; mockProbeCount=0;
         worldPush.fogFeatures.w=4;
@@ -500,6 +550,17 @@ cases = [
     ("transmitted two mirrors accumulate Fresnel", (1, 1)),
     ("transmitted moving terminal previous position", (1, 1)),
     ("transmitted first-person terminal rejected", (16, 1)),
+    ("single TIR plane sequence valid", (1, 0)),
+    ("previous camera ray misses TIR plane", (0, 0)),
+    ("non-TIR surface rejected", (0, 0)),
+    ("single TIR finite terminal projected and weighted", (1, 1)),
+    ("single TIR sky direction unfolded", (1, 1)),
+    ("single TIR nonparallel exit rejected", (24, 1)),
+    ("single TIR nested interface rejected", (19, 1)),
+    ("single TIR low transmission rejected", (21, 1)),
+    ("single TIR changed previous plane sequence rejected", (22, 1)),
+    ("single TIR transparent terminal rejected", (5, 1)),
+    ("single TIR insufficient budget no probe", (17, 1)),
 ]
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

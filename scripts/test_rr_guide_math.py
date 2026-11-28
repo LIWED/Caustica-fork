@@ -72,7 +72,8 @@ assert "dbg = glassRejectColor(gv_psrReason);" in guides
 assert "(probeOrigin - worldPush.camOffset) + specDir * payload.hitT" in guides
 assert "return reflectionHitMotion(worldPush.curViewProj, worldPush.prevViewProj," in guides
 assert "return reflectionSkyMotion(worldPush.curViewProj, worldPush.prevViewProj," in guides
-assert "unfoldMirrorGuide(" not in guides
+assert "unfoldMirrorGuide(" not in guides[guides.index("public float2 resolveSpecularGuides("):guides.index("public void setTransmissionGuide(")]
+assert "unfoldMirrorGuide(tirLocal,tirNormal,tirNormal,float3(0)," in guides
 actual = (root / "shaders/world/psr_actual.slang").read_text(encoding="utf-8")
 assert "isDeltaAlpha(payloadRoughness()), payloadEmission(), payloadSss()," in actual
 assert "rayDirection * payload.hitT" in actual
@@ -115,6 +116,8 @@ assert "PSR_GLASS_NORMAL" in guides and "PSR_GLASS_PROJECTION" in guides
 assert "CausticaConfig.Rt.DlssRr.TRANSMITTED_MIRROR_PSR.value()) psrOptions |= 256;" in composite
 assert "&& psrActualPrimaryReason(false,true,1u)==PSR_APPLIED)" in guides
 assert guides.index("Payload original=payload;") < guides.index("uint reason=resolveTransmittedMirrorGuide(") < guides.index("payload=original;")
-assert "gSpecMotion[pix] = gv_transmittedMirrorApplied ? motion : specMotion;" in guides
+assert "gSpecMotion[pix] = (gv_transmittedMirrorApplied || gv_tirApplied) ? motion : specMotion;" in guides
 assert "worldPush.maxBounces-(crossing+1u)" in guides
+assert "CausticaConfig.Rt.DlssRr.GLASS_TIR_PSR.value()) psrOptions |= 512;" in composite
+assert guides.index("Payload savedTirPayload=payload;") < guides.index("uint reason=resolveSingleTirGuide(") < guides.index("payload=savedTirPayload;")
 print(f"{len(cases)} production Slang reflection cases and integration checks passed")

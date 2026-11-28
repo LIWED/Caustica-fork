@@ -1110,6 +1110,8 @@ public final class RtComposite {
             // Requires both the mirror and direct-slab guide gates; no queue ABI change.
             if (mirrorPsr && (psrOptions & 64) != 0
                     && CausticaConfig.Rt.DlssRr.TRANSMITTED_MIRROR_PSR.value()) psrOptions |= 256;
+            // Single internal reflection requires true flat optical normals and the direct slab gate.
+            if ((psrOptions & 192) == 192 && CausticaConfig.Rt.DlssRr.GLASS_TIR_PSR.value()) psrOptions |= 512;
             if (mirrorPsr != mirrorPsrLastFrame || psrOptions != psrOptionsLastFrame) {
                 RtDlssRr.INSTANCE.requestHistoryReset();
                 mirrorPsrLastFrame = mirrorPsr;
