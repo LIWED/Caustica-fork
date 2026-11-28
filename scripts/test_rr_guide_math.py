@@ -125,6 +125,16 @@ assert "wedgeInverse(prevEye,endpoint,incoming" in guides
 assert "validateWedgePrevious(prevEye,prevIncoming,previous," in guides
 assert guides.count("payload=savedWedgePayload;")==2
 assert "CausticaConfig.Rt.DlssRr.GLASS_EDGE_FALLBACK.value()) psrOptions |= 2048;" in composite
+assert "&& RtDlssRr.INSTANCE.hasDisocclusionMask()))) psrOptions |= 4096;" in composite
+assert "worldPipeline.setExtraStorageImage(7, gDisocclusionMask.view);" in composite
+assert "gDisocclusionMask[pix] = glassDisocclusionMask(uint(worldPush.fogFeatures.w),gv_psrReason);" in guides
+assert '[[vk::binding(11, 0)]] [format("r8")]' in (root / "shaders/world/world_core.slang").read_text(encoding="utf-8")
+pipeline = (root / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtPipeline.java").read_text(encoding="utf-8")
+assert "SKY_ATLAS_BINDING = 10;" in pipeline and "DISOCCLUSION_BINDING = 11;" in pipeline
+assert "slot == GUIDE_COUNT - 1 ? DISOCCLUSION_BINDING" in pipeline
+ngx = (root / "native/ngx_shim/ngx_shim.cpp").read_text(encoding="utf-8")
+assert "eval.pInDisocclusionMask = &disocclusionMask;" in ngx and "eval.pInSpecularHitDistance = nullptr;" in ngx
+assert 'lookup.find("ngxshim_dlssd_disocclusion_mask_v1").isPresent()' in (root / "src/main/java/dev/comfyfluffy/caustica/ngx/NgxLibrary.java").read_text(encoding="utf-8")
 assert guides.count("if (glassEdgePhysicalFallback(uint(worldPush.fogFeatures.w),reason)) return;")==3
 assert "debugView == 8 || debugView == 9" in composite
 display = (root / "shaders/display/display.comp").read_text(encoding="utf-8")

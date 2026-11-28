@@ -1,6 +1,6 @@
 """Run the actual production writeGuides body through Slang's CPU backend.
 
-Only the seven image lvalues are redirected to captured variables. The specular
+Only the eight image lvalues are redirected to captured variables. The specular
 guide resolver is a stub returning the real sky default, so positive specular
 albedo cannot masquerade as a physical foreground interface. This checks guide
 production and flag gating, not GPU dispatch, live DH rendering or appearance.
@@ -47,6 +47,7 @@ images = {
     "gSpecAlbedo": "capturedSpecAlbedo",
     "gSpecMotion": "capturedSpecMotion",
     "gPrimaryProtection": "capturedProtection",
+    "gDisocclusionMask": "capturedDisocclusion",
 }
 substitutions = {}
 for image, variable in images.items():
@@ -65,6 +66,7 @@ struct TestWorldPush {
     float4x4 prevViewProj;
     float3 camDelta;
     uint flags;
+    float4 fogFeatures;
 };
 static TestWorldPush worldPush;
 static SpecSurface gv_spec;
@@ -82,13 +84,16 @@ static float4 capturedNormal, capturedAlbedo, capturedSpecAlbedo;
 static float2 capturedMotion, capturedSpecMotion;
 static float capturedDepth;
 static float4 capturedProtection;
+static float capturedDisocclusion;
+static uint gv_psrReason;
+static const uint PSR_TIR_PREVIOUS_PATH=28u;
 """ + sky_constant.group() + """
 float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
         float2 size, float spread, out float3 albedo) {
     albedo = SKY_SPEC_ALBEDO;
     return float2(0.0, 0.0);
 }
-""" + function + """
+""" + extract_function(production, "public float glassDisocclusionMask(") + "\n" + function + """
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void dhProtectionTests(uint3 tid : SV_DispatchThreadID) {
@@ -127,12 +132,29 @@ void dhProtectionTests(uint3 tid : SV_DispatchThreadID) {
     capturedNormal = capturedAlbedo = capturedSpecAlbedo = float4(-7.0);
     capturedMotion = capturedSpecMotion = float2(-7.0);
     capturedDepth = -7.0; capturedProtection = float4(-7.0);
+    capturedDisocclusion = -7.0;
+    worldPush.fogFeatures.w=0.0; gv_psrReason=28u;
     writeGuides(int2(i, 0), float3(0, 0, -1), float2(0, 0), float2(1920, 1080), 0.001);
+    // Existing regression cases must still write zero with the experiment off.
+    if (capturedDisocclusion!=0.0) capturedDepth=-999.0;
     results[i * 5] = float4(capturedProtection.w, capturedDepth, capturedSpecAlbedo.x, capturedNormal.z);
     results[i * 5 + 1] = capturedNormal;
     results[i * 5 + 2] = capturedAlbedo;
     results[i * 5 + 3] = capturedSpecAlbedo;
     results[i * 5 + 4] = float4(capturedMotion, capturedSpecMotion);
+    // Real writer must emit 1 on the measured reason, preserve all six
+    // guides, and clear the same destination when the path changes.
+    worldPush.fogFeatures.w=4096.0;
+    writeGuides(int2(i, 0), float3(0, 0, -1), float2(0, 0), float2(1920, 1080), 0.001);
+    bool maskOk=capturedDisocclusion==1.0
+            && capturedDepth==results[i*5].y
+            && all(capturedNormal==results[i*5+1])
+            && all(capturedAlbedo==results[i*5+2])
+            && all(capturedSpecAlbedo==results[i*5+3])
+            && all(float4(capturedMotion,capturedSpecMotion)==results[i*5+4]);
+    gv_psrReason=27u;
+    writeGuides(int2(i, 0), float3(0, 0, -1), float2(0, 0), float2(1920, 1080), 0.001);
+    if (!maskOk || capturedDisocclusion!=0.0) results[i*5].y=-999.0;
 }
 """
 SLANG, CPP, DLL = (OUT / name for name in ("actual_write_guides.slang", "actual_write_guides.cpp", "actual_write_guides.dll"))

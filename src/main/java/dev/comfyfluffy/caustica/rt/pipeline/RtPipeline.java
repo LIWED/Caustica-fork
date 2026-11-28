@@ -57,8 +57,9 @@ import static org.lwjgl.vulkan.KHRRayTracingPipeline.vkGetRayTracingShaderGroupH
 public final class RtPipeline {
     private static final String SHADER_DIR = "/caustica/rt/";
     private static final int FIRST_GUIDE_BINDING = 3;
-    private static final int GUIDE_COUNT = 7; // DLSS-RR guides and first-interface protection
-    static final int SKY_ATLAS_BINDING = FIRST_GUIDE_BINDING + GUIDE_COUNT;
+    private static final int GUIDE_COUNT = 8; // includes disocclusion mask
+    static final int SKY_ATLAS_BINDING = 10; // existing miss shader ABI
+    private static final int DISOCCLUSION_BINDING = 11;
     /** Set 1: entity albedo plus three independently indexed canonical material-page arrays. */
     private static final int BINDLESS_BINDINGS = 4;
     private static final int ENTITY_ALBEDO_BINDING = 0;
@@ -177,7 +178,7 @@ public final class RtPipeline {
             }
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(SKY_ATLAS_BINDING + 1, stack);
+            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(DISOCCLUSION_BINDING + 1, stack);
             binds.get(0).binding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
             binds.get(1).binding(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
@@ -191,6 +192,8 @@ public final class RtPipeline {
             }
             binds.get(SKY_ATLAS_BINDING).binding(SKY_ATLAS_BINDING).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_MISS_BIT_KHR);
+            binds.get(DISOCCLUSION_BINDING).binding(DISOCCLUSION_BINDING).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+                    .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
             VkDescriptorSetLayoutCreateInfo dslci = VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default().pBindings(binds);
             LongBuffer p = stack.mallocLong(1);
             check(VK10.vkCreateDescriptorSetLayout(vk, dslci, null, p), "vkCreateDescriptorSetLayout");
@@ -463,12 +466,14 @@ public final class RtPipeline {
 
     /** Write a guide image into its binding across every ring slot. */
     public void setExtraStorageImage(int slot, long imageView) {
+        if (slot < 0 || slot >= GUIDE_COUNT) throw new IllegalArgumentException("guide slot " + slot);
+        int binding = slot == GUIDE_COUNT - 1 ? DISOCCLUSION_BINDING : FIRST_GUIDE_BINDING + slot;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkDescriptorImageInfo.Buffer imgInfo = VkDescriptorImageInfo.calloc(1, stack);
             imgInfo.get(0).imageView(imageView).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
             VkWriteDescriptorSet.Buffer write = VkWriteDescriptorSet.calloc(RING, stack);
             for (int i = 0; i < RING; i++) {
-                write.get(i).sType$Default().dstSet(descriptorSets[i]).dstBinding(FIRST_GUIDE_BINDING + slot)
+                write.get(i).sType$Default().dstSet(descriptorSets[i]).dstBinding(binding)
                         .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(imgInfo);
             }
             VK10.vkUpdateDescriptorSets(ctx.vk(), write, null);

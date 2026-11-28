@@ -71,6 +71,7 @@ public final class RtDlssRr {
         return initialized && !failed && !isNull(feature);
     }
     public void requestHistoryReset() { resetHistory = true; }
+    public boolean hasDisocclusionMask() { return lib != null && lib.hasDisocclusionMask(); }
 
     /**
      * Record a DLSS-RR evaluation: denoise + upscale the noisy path-traced color (at render res) using
@@ -81,7 +82,7 @@ public final class RtDlssRr {
      */
     public boolean evaluate(long cmd, RtImage color, RtImage depth, RtImage motion,
                             RtImage diffuseAlbedo, RtImage specularAlbedo, RtImage normals,
-                            RtImage specularMotion, RtImage out,
+                            RtImage specularMotion, RtImage disocclusionMask, RtImage out,
                             int renderWidth, int renderHeight, int displayWidth, int displayHeight,
                             float jitterX, float jitterY, Matrix4fc worldToView, Matrix4fc viewToClip) {
         if (!isReady()) {
@@ -107,7 +108,9 @@ public final class RtDlssRr {
                         specularAlbedo.view, specularAlbedo.image, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
                         normals.view, normals.image, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
                         specularMotion.view, specularMotion.image, VK10.VK_FORMAT_R16G16_SFLOAT,
-                        0L, 0L, 0,
+                        disocclusionMask != null && hasDisocclusionMask() ? disocclusionMask.view : 0L,
+                        disocclusionMask != null && hasDisocclusionMask() ? disocclusionMask.image : 0L,
+                        disocclusionMask != null && hasDisocclusionMask() ? VK10.VK_FORMAT_R8_UNORM : 0,
                         out.view, out.image, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
                         renderWidth, renderHeight, displayWidth, displayHeight,
                         // jitter in render pixels; MVs are already in render-pixel units, so MV scale = 1.

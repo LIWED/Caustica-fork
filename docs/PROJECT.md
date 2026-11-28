@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-11-28 P2.1e-4：RR 局部遮挡遮罩源码已接入，仅标记前帧 TIR 拓扑失配（28），R8_UNORM set 0 binding 11；新增独立开关和黑白视图，Native 能力标记兼容旧 Shim。160 PSR、22 数学、16 覆盖率、808 Guide CPU、4 primary SPIR-V（set 0/binding 11/R8 校验）与 Java 编译通过。MinGW C++ 目标文件通过但 NGX MSVC 静态库链接失败，缺正规 MSVC/CMake；未生成完整新 JAR、未部署，P2.1e-3 哈希一致。待 Native 构建与实机验证。
+
 - 2026-11-28 P2.1e-3 实测：物理首界面回退未减轻折射滞后，微亮边仍在；截图橙色窄带精确匹配 PSR_TIR_PREVIOUS_PATH（13776 像素），确认前帧光路校验失败，非历史遮挡的直接证据。回退保留默认关闭；下一步优先验证并接入 NGX 局部遮挡变化遮罩，安装哈希一致。本轮仅记录。
 
 - 2026-11-28 P2.1e-3：细分 TIR 当前/前帧光路与求解、裁剪失败，新增默认关闭的前帧失配物理首界面 Guide 回退；成功路径与辐射不变，不增射线。PSR 分类/覆盖视图绕过 SDR AgX 曝光。SDK 有局部遮挡遮罩但当前 Native 未接入、本机未发现 MSVC，暂缓 ABI 修改；非真正历史重置。126 PSR、22 数学、16 覆盖率、808 Guide CPU 回归、5 SPIR-V、Java 编译通过，已部署并核实 SHA-256 4e929f0c7e90b61d155b845ecbaf5cbd67a44c193a2e3ac45ab8fc2419cddbd0，旧 P2.1e-2 禁用。实机待测，详见实验记录。

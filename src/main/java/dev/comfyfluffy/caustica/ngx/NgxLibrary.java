@@ -30,6 +30,7 @@ public final class NgxLibrary {
 	private final MethodHandle queryOptimalDlssd;
 	private final MethodHandle createDlssd;
 	private final MethodHandle evaluateDlssd;
+	private final boolean disocclusionMaskSupported;
 	private final MethodHandle dlssgAvailable;
 	private final MethodHandle dlssgMultiFrameCountMax;
 	private final MethodHandle createDlssg;
@@ -97,6 +98,7 @@ public final class NgxLibrary {
 						ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT,
 						ValueLayout.JAVA_INT, ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
 		// DLSS Frame Generation (DLSSG). Optional: a stale shim without these exports still loads (FG off).
+		this.disocclusionMaskSupported = lookup.find("ngxshim_dlssd_disocclusion_mask_v1").isPresent();
 		this.dlssgAvailable = optionalHandle(lookup, "ngxshim_dlssg_available",
 				FunctionDescriptor.of(ValueLayout.JAVA_INT));
 		this.dlssgMultiFrameCountMax = optionalHandle(lookup, "ngxshim_dlssg_multi_frame_count_max",
@@ -286,6 +288,10 @@ public final class NgxLibrary {
 	}
 
 	/** A stale shim still supports RR, but must be rebuilt before using jitter-aware FG. */
+	public boolean hasDisocclusionMask() {
+		return disocclusionMaskSupported;
+	}
+
 	public boolean hasDlssg() {
 		return dlssgAvailable != null && createDlssg != null && evaluateDlssg != null && setDlssgJitter != null;
 	}

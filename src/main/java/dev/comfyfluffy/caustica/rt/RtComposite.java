@@ -309,6 +309,7 @@ public final class RtComposite {
     private RtImage gSpecAlbedo;
     private RtImage gSpecMotion;
     private RtImage gPrimaryProtection;
+    private RtImage gDisocclusionMask;
     // Display-res RT image the display mapper reads: DLSS-RR writes it (render -> display denoise+upscale), or a
     // linear blit of `output` fills it when RR is off/unavailable (the no-RR reference / fallback).
     private RtImage rrOutput;
@@ -841,6 +842,7 @@ public final class RtComposite {
         worldPipeline.setExtraStorageImage(4, gSpecAlbedo.view);
         worldPipeline.setExtraStorageImage(5, gSpecMotion.view);
         worldPipeline.setExtraStorageImage(6, gPrimaryProtection.view);
+        worldPipeline.setExtraStorageImage(7, gDisocclusionMask.view);
     }
 
     private void ensureDistantProtection(RtContext ctx) {
@@ -887,6 +889,10 @@ public final class RtComposite {
         if (gSpecMotion != null) {
             gSpecMotion.destroy();
             gSpecMotion = null;
+        }
+        if (gDisocclusionMask != null) {
+            gDisocclusionMask.destroy();
+            gDisocclusionMask = null;
         }
         if (rrOutput != null) {
             rrOutput.destroy();
@@ -989,10 +995,11 @@ public final class RtComposite {
         gSpecAlbedo = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "guide specular albedo " + renderW + "x" + renderH);
         gSpecMotion = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT, "guide specular motion " + renderW + "x" + renderH);
         gPrimaryProtection = ctx.createStorageImageDeferred(1, 1, VK10.VK_FORMAT_R32G32B32A32_SFLOAT, "inactive first interface descriptor");
+        gDisocclusionMask = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R8_UNORM, "RR optical disocclusion mask");
         // Display-res RT image the display mapper reads. Always present (DLSS-RR target, or blit-upscale fallback).
         rrOutput = ctx.createStorageImageDeferred(width, height, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "DLSS-RR output " + width + "x" + height);
         ctx.initializeStorageImages(output, displayImage, hdrDisplayImage, gNormal, gAlbedo,
-                gDepth, gMotion, gSpecAlbedo, gSpecMotion, gPrimaryProtection, rrOutput, dofHistoryImage, dofHistoryOutImage);
+                gDepth, gMotion, gSpecAlbedo, gSpecMotion, gPrimaryProtection, gDisocclusionMask, rrOutput, dofHistoryImage, dofHistoryOutImage);
         exposure.ensureResources(ctx);
         VulkanDiagnostics.logRtMemory(ctx, "new allocated");
 
@@ -1095,7 +1102,8 @@ public final class RtComposite {
                     && distantFrame == null
                     && !CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value()
                     && !CausticaConfig.Rt.Composite.MOTION_BLUR.value();
-            boolean mirrorPsr = virtualGuideCompatible && CausticaConfig.Rt.DlssRr.MIRROR_PSR.value();
+            // The mask diagnostic belongs to Pass A; prevent Pass B from overwriting it.
+            boolean mirrorPsr = virtualGuideCompatible && debugView != 10 && CausticaConfig.Rt.DlssRr.MIRROR_PSR.value();
             if (mirrorPsr) flags |= 1 << 15;
             // Reuse the reserved fogFeatures.w lane, exactly representable as a float.
             // Low nibble = effective chain limit; bit 4 = emissive, bit 5 = reflected glass, bit 6 = direct glass.
@@ -1116,6 +1124,11 @@ public final class RtComposite {
             if ((psrOptions & 192) == 192 && CausticaConfig.Rt.DlssRr.GLASS_WEDGE_PSR.value()) psrOptions |= 1024;
             // Only active for an enabled optical solver; uses the original physical surface tuple.
             if ((psrOptions & 1536) != 0 && CausticaConfig.Rt.DlssRr.GLASS_EDGE_FALLBACK.value()) psrOptions |= 2048;
+            // Debug can display candidate pixels even with a legacy shim. Normal rendering
+            // only supplies the mask if the native bridge explicitly advertises the ABI.
+            if ((psrOptions & 512) != 0 && (debugView == 10 ||
+                    (rrPath && CausticaConfig.Rt.DlssRr.GLASS_DISOCCLUSION_MASK.value()
+                    && RtDlssRr.INSTANCE.hasDisocclusionMask()))) psrOptions |= 4096;
             if (mirrorPsr != mirrorPsrLastFrame || psrOptions != psrOptionsLastFrame) {
                 RtDlssRr.INSTANCE.requestHistoryReset();
                 mirrorPsrLastFrame = mirrorPsr;
@@ -1406,7 +1419,8 @@ public final class RtComposite {
                      RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.dlssRr")) {
                     gpuTimings.beginStage(cmd,gpuStageTokens,5);
                     rrDone = RtDlssRr.INSTANCE.evaluate(cmd.address(), output, gDepth, gMotion, gAlbedo,
-                            gSpecAlbedo, gNormal, gSpecMotion, rrOutput, renderW, renderH, displayW, displayH,
+                            gSpecAlbedo, gNormal, gSpecMotion, (psrOptions & 4096) != 0 ? gDisocclusionMask : null,
+                            rrOutput, renderW, renderH, displayW, displayH,
                             // Ray sampling at pixel+j moves the projected image by -j. NGX wants
                             // that image/projection displacement in render pixels (X right, Y down).
                             -jitterX, -jitterY, frameViewRotation, frameProjection);
@@ -1496,7 +1510,7 @@ public final class RtComposite {
                         CausticaConfig.Rt.Composite.DEPTH_OF_FIELD_MODE.value(), focusDepth, farDepth,
                         CausticaConfig.Rt.Composite.DEPTH_OF_FIELD_FOREGROUND_QUALITY.value(),
                         dofEnabled && dofHistoryValid, (int) frameCounter,
-                        motionScaleX, motionScaleY, motionBlurStrength, debugView == 8 || debugView == 9);
+                        motionScaleX, motionScaleY, motionBlurStrength, debugView == 8 || debugView == 9 || debugView == 10);
                 if (dofEnabled) {
                     dofHistoryImage = historyWrite;
                     dofHistoryOutImage = historyRead;

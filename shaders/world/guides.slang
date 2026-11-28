@@ -229,6 +229,12 @@ public static const uint PSR_TIR_PREVIOUS_SOLVE=30u;
 public static const uint PSR_TIR_CLIP=31u;
 public static const uint PSR_WEDGE_PREVIOUS_SOLVE=32u;
 
+// Deliberately narrow first experiment: mark only the measured TIR
+// previous-path mismatch, not arbitrary solver errors or all glass pixels.
+public float glassDisocclusionMask(uint options,uint reason) {
+    return (options&4096u)!=0u && reason==PSR_TIR_PREVIOUS_PATH ? 1.0 : 0.0;
+}
+
 // Only previous-path failures qualify. Retaining the physical first-interface
 // tuple is a valid alternative Guide, NOT a per-pixel RR history-reset signal.
 public bool glassEdgePhysicalFallback(uint options,uint reason) {
@@ -959,6 +965,9 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
     gMotion[pix] = motion;
     gSpecAlbedo[pix] = float4(specAlbedo, 1.0);
     gSpecMotion[pix] = (gv_transmittedMirrorApplied || gv_tirApplied) ? motion : specMotion;
+    // Overwrite every render pixel, including sky and ordinary geometry,
+    // so disabling the experiment or a changing path cannot leave stale bits.
+    gDisocclusionMask[pix] = glassDisocclusionMask(uint(worldPush.fogFeatures.w),gv_psrReason);
     // Only a live camera-LOD capture consumes this guide. Sky has no physical first
     // normal; dielectric transmission keeps its first interface in gv_spec.
     if ((worldPush.flags & (1u << 13u)) != 0u) {
@@ -1000,6 +1009,8 @@ public void writeDebugView(int2 pix) {
         dbg = gSpecAlbedo[pix].rgb;
     } else if (pc.debugView == 7u) {
         dbg = float3(clamp(0.5 + gSpecMotion[pix] * 0.05, 0.0, 1.0), 0.5);
+    } else if (pc.debugView == 10u) {
+        dbg = float3(gDisocclusionMask[pix]);
     } else if (pc.debugView == 8u) {
         dbg = gv_directGlassApplied ? float3(1.0) : float3(0.0); // Pass B owns mirror coverage
     } else if (pc.debugView == 9u) {

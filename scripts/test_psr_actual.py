@@ -49,6 +49,7 @@ direct += "\n".join(function(guides, "public bool " + name + "(") for name in
                     "wedgeInterfaceMatch", "validateWedgePrevious"))
 direct += "\n" + function(guides, "public uint resolveWedgeGeometry(")
 direct += "\n" + function(guides, "public bool glassEdgePhysicalFallback(")
+direct += "\n" + function(guides, "public float glassDisocclusionMask(")
 images = ("gDepth", "gNormal", "gMotion", "gAlbedo", "gSpecAlbedo", "gSpecMotion", "outImage")
 for name in images:
     actual = actual.replace(name + "[pix]", name)
@@ -218,6 +219,11 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x>=126) {
+        uint reason=id.x-126;
+        data[id.x]=float2(glassDisocclusionMask(4096u|512u,reason),
+                glassDisocclusionMask(2048u|512u,reason)); return;
+    }
     if(id.x>=117) {
         if(id.x<123) {
             uint reason=id.x==117 ? PSR_TIR_PREVIOUS_PATH :
@@ -698,6 +704,8 @@ cases = [
     ("TIR invalid previous eye distinct reason", (30, 1)),
     ("TIR invalid projection distinct reason", (31, 1)),
 ]
+cases.extend((f"disocclusion mask reason {reason}: on/off", (int(reason == 28), 0))
+             for reason in range(34))
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))
 entry = ctypes.CDLL(str(lib)).psrActualTests

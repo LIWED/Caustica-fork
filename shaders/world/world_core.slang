@@ -19,6 +19,8 @@ import native_lighting_math;
 [[vk::binding(7, 0)]] [format("rgba16f")] public RWTexture2D<float4> gSpecAlbedo; // exact-mirror reflected diffuse × reflectance; material reflectance otherwise
 [[vk::binding(8, 0)]] [format("rg16f")]   public RWTexture2D<float2> gSpecMotion; // reflection MVs for RR
 [[vk::binding(9, 0)]] [format("rgba32f")] public RWTexture2D<float4> gPrimaryProtection; // xyz=LOD water plane normal,w=plane offset; zero xyz/w=0 none,w=1 protected near/hand
+// Binding 10 remains the sky atlas. Do not shift the existing shader ABI.
+[[vk::binding(11, 0)]] [format("r8")] public RWTexture2D<float> gDisocclusionMask;
 
 // Per-frame push data loaded once from the BDA buffer at the top of main() (same pattern as the GLSL
 // `worldPush` global). Layout constants generated from this module's SPIR-V — see world_common.WorldPush.

@@ -39,7 +39,7 @@ public final class RtVideoOptions {
                 spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), mirrorPsr(),
                 multiMirrorPsr(), psrMirrorLimit(), emissivePsr(), glassPsr(), directGlassPsr(),
                 flatGlassOptics(), transmittedMirrorPsr(), glassTirPsr(), glassWedgePsr(),
-                glassEdgeFallback(), fgEnabled(),
+                glassEdgeFallback(), glassDisocclusionMask(), fgEnabled(),
                 distantHorizons(), distantRayTracing(), distantLowResolution(),
             }),
             new Section("caustica.options.rt.group.materials", new OptionInstance<?>[] {
@@ -576,6 +576,10 @@ public final class RtVideoOptions {
         return bool("caustica.options.rt.glassEdgeFallback", CausticaConfig.Rt.DlssRr.GLASS_EDGE_FALLBACK);
     }
 
+    private static OptionInstance<Boolean> glassDisocclusionMask() {
+        return bool("caustica.options.rt.glassDisocclusionMask", CausticaConfig.Rt.DlssRr.GLASS_DISOCCLUSION_MASK);
+    }
+
     private static OptionInstance<Boolean> cutoutCoverage() {
         return bool("caustica.options.rt.cutoutCoverage", CausticaConfig.Rt.DlssRr.CUTOUT_COVERAGE);
     }
@@ -636,8 +640,8 @@ public final class RtVideoOptions {
             // CycleButton (used for Enum values) already prepends "caption: " itself (DisplayState.
             // NAME_AND_VALUE), so this must return only the value's text, not caption + value again.
             (caption, value) -> Component.translatable("caustica.options.rt.debugView." + value),
-            new OptionInstance.Enum<>(List.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), Codec.INT),
-            Math.clamp(setting.value(), 0, 9),
+            new OptionInstance.Enum<>(List.of(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10), Codec.INT),
+            Math.clamp(setting.value(), 0, 10),
             setting::set);
     }
 

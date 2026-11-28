@@ -179,6 +179,8 @@
 	"caustica.options.rt.glassWedgePsr.tooltip": "Requires Direct Glass Refraction Guides and Flat Glass Optical Normals. Inverts the previous ray through two static nonparallel interfaces, with up to three current-scene verification probes. Falls back on failure. No shading change. Off by default.",
 	"caustica.options.rt.glassEdgeFallback": "Glass Edge Physical Guide Fallback (Experimental)",
 	"caustica.options.rt.glassEdgeFallback.tooltip": "Keeps the real first-interface guides when TIR or nonparallel reprojection cannot match the previous optical path. Not a per-pixel RR history reset. Off by default.",
+	"caustica.options.rt.glassDisocclusionMask": "Glass Disocclusion Mask (Experimental)",
+	"caustica.options.rt.glassDisocclusionMask.tooltip": "Marks only previous-path TIR mismatch pixels. Requires glass TIR guides, compatible RR and a new NGX shim. A legacy shim receives no mask. May increase local noise. Off by default.",
 	"caustica.options.rt.cutoutCoverage": "Cutout Coverage Filter (Experimental)",
 	"caustica.options.rt.cutoutCoverage.tooltip": "Samples binary cutout opacity over a bounded ray footprint. Requires RR and actual OMM disabled. May increase noise and GPU cost; entities and shadow tests remain unchanged. Switching resets RR history.",
 	"caustica.options.rt.omm": "Opacity Micromap (Restart Required)",
@@ -204,5 +206,6 @@
 	"caustica.options.rt.debugView.6": "Specular",
 	"caustica.options.rt.debugView.7": "Specular Motion",
 	"caustica.options.rt.debugView.8": "PSR Coverage Mask",
-	"caustica.options.rt.debugView.9": "PSR Rejection Reasons"
+	"caustica.options.rt.debugView.9": "PSR Rejection Reasons",
+	"caustica.options.rt.debugView.10": "Glass History Mismatch Mask"
 }

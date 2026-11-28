@@ -414,8 +414,9 @@ NGX_SHIM_EXPORT void* ngxshim_create_dlssd(VkCommandBuffer cmd,
 
 // Records a DLSS Ray Reconstruction evaluation. Guide buffers: HDR color, linear depth, motion
 // vectors, diffuse albedo, specular albedo, world-space normals (roughness packed in normals.w),
-// and reflection motion vectors. Specular hit distance remains in the ABI/resources for debug and
-// easy A/B, but is disabled by leaving pInSpecularHitDistance null.
+// and reflection motion vectors. The formerly unused specular-hit-distance argument triplet
+// carries the optional disocclusion mask only for callers that detect the v1 capability export.
+// Legacy Java passes zeros; pInSpecularHitDistance remains null.
 // Output is the only read-write (storage) resource. All non-output images use the color aspect;
 // depth is a linear value carried in a color image, not a depth-aspect attachment.
 NGX_SHIM_EXPORT int ngxshim_evaluate_dlssd(VkCommandBuffer cmd, void* feature,
@@ -444,9 +445,9 @@ NGX_SHIM_EXPORT int ngxshim_evaluate_dlssd(VkCommandBuffer cmd, void* feature,
     NGX_LOG("evaluate_dlssd: handle=%p params=%p color=%p depth=%p mv=%p diffuse=%p specular=%p normals=%p specMotion=%p output=%p",
             (void*) f->handle, (void*) f->params, (void*) colorView, (void*) depthView, (void*) mvView,
             (void*) diffuseAlbedoView, (void*) specularAlbedoView, (void*) normalsView, (void*) specularMotionView, (void*) outputView);
-    (void) specularHitDistanceView;
-    (void) specularHitDistanceImage;
-    (void) specularHitDistanceFormat;
+    const bool maskEnabled = specularHitDistanceView != VK_NULL_HANDLE
+            && specularHitDistanceImage != VK_NULL_HANDLE
+            && specularHitDistanceFormat == VK_FORMAT_R8_UNORM;
 
     NVSDK_NGX_Resource_VK color = makeImageResource(colorView, colorImage, colorFormat, renderWidth, renderHeight, VK_IMAGE_ASPECT_COLOR_BIT, false);
     NVSDK_NGX_Resource_VK depth = makeImageResource(depthView, depthImage, depthFormat, renderWidth, renderHeight, VK_IMAGE_ASPECT_COLOR_BIT, false);
@@ -468,6 +469,13 @@ NGX_SHIM_EXPORT int ngxshim_evaluate_dlssd(VkCommandBuffer cmd, void* feature,
     eval.pInNormals = &normals;
     eval.pInMotionVectorsReflections = &specularMotion;
     eval.pInSpecularHitDistance = nullptr;
+    // A zeroed eval struct sends null on disabled frames, including after A/B toggles.
+    NVSDK_NGX_Resource_VK disocclusionMask{};
+    if (maskEnabled) {
+        disocclusionMask = makeImageResource(specularHitDistanceView, specularHitDistanceImage,
+                specularHitDistanceFormat, renderWidth, renderHeight, VK_IMAGE_ASPECT_COLOR_BIT, false);
+        eval.pInDisocclusionMask = &disocclusionMask;
+    }
     // HW depth needs the projection so DLSS can linearize it (jitter-free; NGX left-multiply layout).
     eval.pInWorldToViewMatrix = worldToViewMatrix;
     eval.pInViewToClipMatrix = viewToClipMatrix;
@@ -487,6 +495,9 @@ NGX_SHIM_EXPORT int ngxshim_evaluate_dlssd(VkCommandBuffer cmd, void* feature,
     NGX_LOG("evaluate_dlssd: EVALUATE_DLSSD_EXT r=0x%08x", (unsigned) r);
     return (int) r;
 }
+
+// ABI capability only; actual RR runtime acceptance/effect must be measured.
+NGX_SHIM_EXPORT int ngxshim_dlssd_disocclusion_mask_v1() { return 1; }
 
 // 1 if DLSS Frame Generation is available on this system, else 0.
 NGX_SHIM_EXPORT int ngxshim_dlssg_available() {

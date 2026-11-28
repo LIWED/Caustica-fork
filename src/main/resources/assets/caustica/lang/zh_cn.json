@@ -179,6 +179,8 @@
 	"caustica.options.rt.glassWedgePsr.tooltip": "需直视玻璃折射 Guide 与光学法线平滑。逆求静态非平行两界面的上一帧入射方向，最多三条射线验证当前场景中的前帧光路，失败回退。不改变着色，默认关闭。",
 	"caustica.options.rt.glassEdgeFallback": "玻璃边缘物理 Guide 回退（实验）",
 	"caustica.options.rt.glassEdgeFallback.tooltip": "当 TIR 或非平行折射求解的前帧光路失配时，保留真实第一玻璃界面的 Guide，避免复用错误光学位置。不是 RR 局部历史清除；默认关闭。",
+	"caustica.options.rt.glassDisocclusionMask": "玻璃局部历史拒绝遮罩（实验）",
+	"caustica.options.rt.glassDisocclusionMask.tooltip": "只标记上一帧全内反射路径失配像素，需要玻璃全内反射 Guide、兼容 RR 及新版 NGX Shim。旧 Shim 时不提交遮罩；可能增加局部噪声。默认关闭。",
 	"caustica.options.rt.cutoutCoverage": "镂空覆盖率过滤（实验）",
 	"caustica.options.rt.cutoutCoverage.tooltip": "对远处镂空纹理的二值透明度做有限射线足迹采样。仅在 RR 开启且 OMM 实际禁用时生效；可能增加噪点和 GPU 耗时，不改变实体或阴影判定。切换重置 RR 历史。",
 	"caustica.options.rt.omm": "Opacity Micromap（重启生效）",
@@ -204,5 +206,6 @@
 	"caustica.options.rt.debugView.6": "高光",
 	"caustica.options.rt.debugView.7": "高光运动",
 	"caustica.options.rt.debugView.8": "PSR 命中遮罩",
-	"caustica.options.rt.debugView.9": "PSR 回退原因"
+	"caustica.options.rt.debugView.9": "PSR 回退原因",
+	"caustica.options.rt.debugView.10": "玻璃历史失配遮罩"
 }
