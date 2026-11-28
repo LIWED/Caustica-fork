@@ -38,7 +38,7 @@ public final class RtVideoOptions {
             new Section("caustica.options.rt.group.render", new OptionInstance<?>[] {
                 spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), mirrorPsr(),
                 multiMirrorPsr(), psrMirrorLimit(), emissivePsr(), glassPsr(), directGlassPsr(),
-                flatGlassOptics(), transmittedMirrorPsr(), glassTirPsr(), glassWedgePsr(),
+                flatGlassOptics(), transmittedMirrorPsr(), glassTirPsr(), tirForegroundSpecular(), glassWedgePsr(),
                 glassEdgeFallback(), glassDisocclusionMask(), rrResetEveryFrame(), fgEnabled(),
                 distantHorizons(), distantRayTracing(), distantLowResolution(),
             }),
@@ -566,6 +566,10 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Boolean> glassTirPsr() {
         return bool("caustica.options.rt.glassTirPsr", CausticaConfig.Rt.DlssRr.GLASS_TIR_PSR);
+    }
+
+    private static OptionInstance<Boolean> tirForegroundSpecular() {
+        return bool("caustica.options.rt.tirForegroundSpecular", CausticaConfig.Rt.DlssRr.TIR_FOREGROUND_SPECULAR);
     }
 
     private static OptionInstance<Boolean> glassWedgePsr() {

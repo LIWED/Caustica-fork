@@ -914,7 +914,11 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
     // tuple with the transmitted destination.
     float3 specAlbedo;
     float2 specMotion;
-    if (gv_transmittedMirrorApplied || gv_tirApplied) {
+    // A/B only: keep ordinary TIR virtual geometry, but restore the same
+    // foreground reflection resolver used by direct parallel glass.
+    bool useTerminalSpecular = gv_transmittedMirrorApplied
+            || (gv_tirApplied && (uint(worldPush.fogFeatures.w)&8192u)==0u);
+    if (useTerminalSpecular) {
         specAlbedo=gv_transmittedSpecAlbedo;
         specMotion=float2(0);
     } else {
@@ -964,7 +968,7 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
     gDepth[pix] = depth;
     gMotion[pix] = motion;
     gSpecAlbedo[pix] = float4(specAlbedo, 1.0);
-    gSpecMotion[pix] = (gv_transmittedMirrorApplied || gv_tirApplied) ? motion : specMotion;
+    gSpecMotion[pix] = useTerminalSpecular ? motion : specMotion;
     // Overwrite every render pixel, including sky and ordinary geometry,
     // so disabling the experiment or a changing path cannot leave stale bits.
     gDisocclusionMask[pix] = glassDisocclusionMask(uint(worldPush.fogFeatures.w),gv_psrReason);

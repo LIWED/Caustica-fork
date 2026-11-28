@@ -155,6 +155,18 @@ void dhProtectionTests(uint3 tid : SV_DispatchThreadID) {
     gv_psrReason=27u;
     writeGuides(int2(i, 0), float3(0, 0, -1), float2(0, 0), float2(1920, 1080), 0.001);
     if (!maskOk || capturedDisocclusion!=0.0) results[i*5].y=-999.0;
+    // Toggle only TIR specular ownership. Ordinary guides must be identical;
+    // transmitted mirrors and non-TIR paths must keep their previous outputs.
+    worldPush.fogFeatures.w=8192.0;
+    writeGuides(int2(i, 0), float3(0, 0, -1), float2(0, 0), float2(1920, 1080), 0.001);
+    bool ordinaryOk=capturedDepth==results[i*5].y
+            && all(capturedNormal==results[i*5+1])
+            && all(capturedAlbedo==results[i*5+2])
+            && all(capturedMotion==results[i*5+4].xy);
+    bool specOk=gv_tirApplied && !gv_transmittedMirrorApplied
+            ? all(capturedSpecAlbedo==float4(SKY_SPEC_ALBEDO,1.0)) && all(capturedSpecMotion==float2(0))
+            : all(capturedSpecAlbedo==results[i*5+3]) && all(capturedSpecMotion==results[i*5+4].zw);
+    if (!ordinaryOk || !specOk || capturedDisocclusion!=0.0) results[i*5].y=-999.0;
 }
 """
 SLANG, CPP, DLL = (OUT / name for name in ("actual_write_guides.slang", "actual_write_guides.cpp", "actual_write_guides.dll"))

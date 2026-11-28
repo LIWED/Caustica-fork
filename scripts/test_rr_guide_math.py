@@ -116,7 +116,9 @@ assert "PSR_GLASS_NORMAL" in guides and "PSR_GLASS_PROJECTION" in guides
 assert "CausticaConfig.Rt.DlssRr.TRANSMITTED_MIRROR_PSR.value()) psrOptions |= 256;" in composite
 assert "&& psrActualPrimaryReason(false,true,1u)==PSR_APPLIED)" in guides
 assert guides.index("Payload original=payload;") < guides.index("uint reason=resolveTransmittedMirrorGuide(") < guides.index("payload=original;")
-assert "gSpecMotion[pix] = (gv_transmittedMirrorApplied || gv_tirApplied) ? motion : specMotion;" in guides
+assert "gSpecMotion[pix] = useTerminalSpecular ? motion : specMotion;" in guides
+assert "|| (gv_tirApplied && (uint(worldPush.fogFeatures.w)&8192u)==0u);" in guides
+assert "CausticaConfig.Rt.DlssRr.TIR_FOREGROUND_SPECULAR.value()) psrOptions |= 8192;" in composite
 assert "worldPush.maxBounces-(crossing+1u)" in guides
 assert "CausticaConfig.Rt.DlssRr.GLASS_TIR_PSR.value()) psrOptions |= 512;" in composite
 assert guides.index("Payload savedTirPayload=payload;") < guides.index("uint reason=resolveSingleTirGuide(") < guides.index("payload=savedTirPayload;")
