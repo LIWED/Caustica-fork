@@ -175,8 +175,6 @@
 	"caustica.options.rt.transmittedMirrorPsr.tooltip": "Targets blurry scenery or sky in a metal mirror viewed through glass. Requires Mirror PSR and Direct Glass Guides; simple parallel glass only, may add probe cost. Off by default.",
 	"caustica.options.rt.glassTirPsr": "Glass Total Internal Reflection Guides (Experimental)",
 	"caustica.options.rt.glassTirPsr.tooltip": "Targets blur in internal side reflections seen through a glass face. Supports one total internal reflection. Testing found edge ghosting; disable if it occurs. Requires Direct Glass Guides and Flat Glass Optical Normals; off by default.",
-	"caustica.options.rt.tirForegroundSpecular": "TIR Foreground Specular Split (Experimental)",
-	"caustica.options.rt.tirForegroundSpecular.tooltip": "Targets glass-edge ghosting and bright rims introduced by TIR guides. Keeps virtual refraction geometry but restores foreground reflection guides. May add guide probe cost; benefit unverified. Requires TIR Guides; off by default.",
 	"caustica.options.rt.glassWedgePsr": "Nonparallel Glass Reprojection (Experimental)",
 	"caustica.options.rt.glassWedgePsr.tooltip": "Targets blur and ghosting through nonparallel glass faces. Limited to two static interfaces, up to three validation rays; benefit not yet confirmed. Requires Direct Glass Guides and Flat Glass Optical Normals; off by default.",
 	"caustica.options.rt.glassEdgeFallback": "Glass Edge Physical Guide Fallback (Experimental)",
