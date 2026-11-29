@@ -8,10 +8,11 @@ import java.util.TreeSet;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
-/** One-block air connectivity, compressed into uniform/mixed 4^3 bricks for bounded GPU queries. */
+/** One-block air connectivity, compressed into two-level 8^3 macro / 4^3 micro uniform/mixed bricks. */
 public final class RtFogExposureField {
-    public static final int SIZE_X = 64, SIZE_Y = 48, SIZE_Z = 64, BRICK = 4;
+    public static final int SIZE_X = 64, SIZE_Y = 48, SIZE_Z = 64, MACRO_BRICK = 8, BRICK = 4;
     public static final int CAPACITY = SIZE_X * SIZE_Y * SIZE_Z * 4
+            + (SIZE_X / MACRO_BRICK) * (SIZE_Y / MACRO_BRICK) * (SIZE_Z / MACRO_BRICK) * 4
             + (SIZE_X / BRICK) * (SIZE_Y / BRICK) * (SIZE_Z / BRICK) * 4;
     static final int BLOCK_X = 1, BLOCK_Y = 2, BLOCK_Z = 4, UNKNOWN = 8;
 
@@ -21,7 +22,7 @@ public final class RtFogExposureField {
 
     static Field build(int ox, int oy, int oz, int nx, int ny, int nz, byte[] barriers, int[] heights) {
         int count = nx * ny * nz;
-        if (nx <= 0 || ny <= 0 || nz <= 0 || (nx | ny | nz) % BRICK != 0
+        if (nx <= 0 || ny <= 0 || nz <= 0 || (nx | ny | nz) % MACRO_BRICK != 0
                 || barriers.length != count || heights.length != nx * nz) {
             throw new IllegalArgumentException("Invalid fog field dimensions");
         }
@@ -106,8 +107,11 @@ public final class RtFogExposureField {
     }
 
     private static byte[] compress(int[] values, int nx, int ny, int nz) {
-        int bx = nx / BRICK, by = ny / BRICK, bz = nz / BRICK, headerBytes = bx * by * bz * 4;
-        byte[] packed = new byte[headerBytes + values.length*4];
+        int bx8 = nx / MACRO_BRICK, by8 = ny / MACRO_BRICK, bz8 = nz / MACRO_BRICK;
+        int macroWords = bx8 * by8 * bz8;
+        int bx = nx / BRICK, by = ny / BRICK, bz = nz / BRICK;
+        int headerBytes = (macroWords + bx * by * bz) * 4;
+        byte[] packed = new byte[headerBytes + values.length * 4];
         ByteBuffer headers = ByteBuffer.wrap(packed).order(ByteOrder.LITTLE_ENDIAN);
         int cursor = headerBytes;
         for (int y = 0; y < ny; y += BRICK) for (int z = 0; z < nz; z += BRICK) for (int x = 0; x < nx; x += BRICK) {
@@ -121,7 +125,7 @@ public final class RtFogExposureField {
                     }
                 }
             }
-            int header = (x / BRICK + z / BRICK * bx + y / BRICK * bx * bz) * 4;
+            int header = (macroWords + x / BRICK + z / BRICK * bx + y / BRICK * bx * bz) * 4;
             headers.putInt(header, uniform ? level : 0x80000000 | cursor / 4);
             if (!uniform) {
                 for (int dy = 0; dy < BRICK; dy++) for (int dz = 0; dz < BRICK; dz++) {
@@ -131,6 +135,20 @@ public final class RtFogExposureField {
                     }
                 }
             }
+        }
+        for (int my = 0; my < by8; my++) for (int mz = 0; mz < bz8; mz++) for (int mx = 0; mx < bx8; mx++) {
+            int subBase = macroWords + (mx * 2) + (mz * 2) * bx + (my * 2) * bx * bz;
+            int firstHeader = headers.getInt(subBase * 4);
+            boolean macroUniform = firstHeader >= 0;
+            for (int dy = 0; dy < 2 && macroUniform; dy++) for (int dz = 0; dz < 2 && macroUniform; dz++) {
+                for (int dx = 0; dx < 2; dx++) {
+                    if (headers.getInt((subBase + dx + dz * bx + dy * bx * bz) * 4) != firstHeader) {
+                        macroUniform = false;
+                        break;
+                    }
+                }
+            }
+            headers.putInt((mx + mz * bx8 + my * bx8 * bz8) * 4, macroUniform ? firstHeader : 0x80000000);
         }
         return Arrays.copyOf(packed, cursor);
     }
@@ -142,12 +160,18 @@ public final class RtFogExposureField {
     }
 
     static int cornerWord(Field field, int x, int y, int z) {
-        int brick = x / BRICK + z / BRICK * (field.sizeX / BRICK)
+        int bx8 = field.sizeX / MACRO_BRICK, by8 = field.sizeY / MACRO_BRICK, bz8 = field.sizeZ / MACRO_BRICK;
+        int macroWords = bx8 * by8 * bz8;
+        ByteBuffer buf = ByteBuffer.wrap(field.packed).order(ByteOrder.LITTLE_ENDIAN);
+        int macro = x / MACRO_BRICK + z / MACRO_BRICK * bx8 + y / MACRO_BRICK * bx8 * bz8;
+        int macroHeader = buf.getInt(macro * 4);
+        if (macroHeader >= 0) return macroHeader * 0x11111111;
+        int brick = macroWords + x / BRICK + z / BRICK * (field.sizeX / BRICK)
                 + y / BRICK * (field.sizeX / BRICK) * (field.sizeZ / BRICK);
-        int header = ByteBuffer.wrap(field.packed).order(ByteOrder.LITTLE_ENDIAN).getInt(brick * 4);
+        int header = buf.getInt(brick * 4);
         if (header >= 0) return header*0x11111111;
         int local = x % BRICK + z % BRICK * BRICK + y % BRICK * BRICK * BRICK;
-        return ByteBuffer.wrap(field.packed).order(ByteOrder.LITTLE_ENDIAN).getInt(((header&0x7fffffff)+local)*4);
+        return buf.getInt(((header&0x7fffffff)+local)*4);
     }
 
     /** Detect complete projected planes, rather than treating a fence's bounding box as a solid wall. */

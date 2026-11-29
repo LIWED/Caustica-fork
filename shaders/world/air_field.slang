@@ -68,28 +68,34 @@ void airFieldStoreBp(float value, inout uint nextBp, uint breakpointCount,
 float airFieldOpticalDepthCore<T : IAirFieldReader>(T reader, float3 origin, int3 dims,
         float3 ro, float3 rd, float distance, AirFogMedium medium,
         uint breakpointCount, float4 breakpoints, out float4 breakpointDepths) {
+    if (!(distance > 0.0)) {
+        breakpointDepths = float4(0.0);
+        return 0.0;
+    }
     float enter = 0.0, exit = distance;
     bool3 parallel = abs(rd) * max(distance, 1.0) < float3(0.0001);
     float3 invRd = 1.0 / rd;
-    bool insideBox = true;
-    for (uint axis = 0u; axis < 3u; ++axis) {
-        if (parallel[axis]) {
-            float p = ro[axis], hi = origin[axis] + float(dims[axis]);
-            if (abs(p - origin[axis]) < 0.0001) p = origin[axis];
-            if (abs(p - hi) < 0.0001) p = hi;
-            if (p < origin[axis] || p >= hi) {
-                insideBox = false;
-                break;
+    bool insideBox = dims.x > 0 && dims.y > 0 && dims.z > 0;
+    if (insideBox) {
+        for (uint axis = 0u; axis < 3u; ++axis) {
+            if (parallel[axis]) {
+                float p = ro[axis], hi = origin[axis] + float(dims[axis]);
+                if (abs(p - origin[axis]) < 0.0001) p = origin[axis];
+                if (abs(p - hi) < 0.0001) p = hi;
+                if (p < origin[axis] || p >= hi) {
+                    insideBox = false;
+                    break;
+                }
+            } else {
+                float a = (origin[axis] - ro[axis]) * invRd[axis];
+                float b = (origin[axis] + float(dims[axis]) - ro[axis]) * invRd[axis];
+                enter = max(enter, min(a, b));
+                exit = min(exit, max(a, b));
             }
-        } else {
-            float a = (origin[axis] - ro[axis]) * invRd[axis];
-            float b = (origin[axis] + float(dims[axis]) - ro[axis]) * invRd[axis];
-            enter = max(enter, min(a, b));
-            exit = min(exit, max(a, b));
         }
+        if (exit <= enter) insideBox = false;
     }
-    // Rays outside the field box share the post-loop unmasked tail to avoid duplicate medium inlining.
-    if (!insideBox || exit <= enter) {
+    if (!insideBox) {
         enter = 0.0;
         exit = 0.0;
     }
@@ -98,103 +104,166 @@ float airFieldOpticalDepthCore<T : IAirFieldReader>(T reader, float3 origin, int
     float bpOut0 = 0.0, bpOut1 = 0.0, bpOut2 = 0.0, bpOut3 = 0.0;
     uint nextBp = 0u;
     float nextBpDist = breakpointCount > 0u ? bp0 : 1.0e30;
-    while (nextBp < breakpointCount && enter >= nextBpDist) {
-        float d = min(airMaskedSpan(ro, rd, 0.0, nextBpDist, 1.0, medium), 32.0);
-        airFieldStoreBp(d, nextBp, breakpointCount, bp1, bp2, bp3, bpOut0, bpOut1, bpOut2, bpOut3, nextBpDist);
-    }
-
-    float total = enter > 0.0 ? airMaskedSpan(ro, rd, 0.0, enter, 1.0, medium) : 0.0;
-    float t = enter, spanStart = enter;
+    float total = 0.0;
+    float t = 0.0, spanStart = 0.0;
     float spanExposure = -1.0;
+
+    int3 macroDims = dims >> 3;
+    int macroCount = macroDims.x * macroDims.y * macroDims.z;
+    int macroStrideY = macroDims.x * macroDims.z;
     int3 brickDims = dims >> 2;
     int brickStrideY = brickDims.x * brickDims.z;
     int3 stepDir = select(rd >= float3(0.0), int3(1), int3(-1));
     int3 offset1 = select(rd > float3(0.0), int3(1), int3(0));
     int3 offset4 = select(rd > float3(0.0), int3(4), int3(0));
+    int3 offset8 = select(rd > float3(0.0), int3(8), int3(0));
     float3 invRdSafe = select(parallel, float3(0.0), invRd);
     float3 tDelta1 = abs(invRdSafe);
-    int3 cell = enter < exit ? airFieldCellAt(ro, rd, parallel, origin, dims, enter, exit) : int3(0);
+
+    int3 cell = int3(0);
+    bool hasCell = false;
+    int3 cachedMacro = int3(-1);
+    uint cachedMacroHeader = 0u;
     int3 cachedBrick = int3(-1);
     uint cachedHeader = 0u;
     float3 tMax = float3(0.0);
-    // A ray crosses at most sizeX+sizeY+sizeZ=176 one-block cells in the production field.
-    for (uint iteration = 0u; iteration < 256u && t < exit; ++iteration) {
-        int3 brick = cell >> 2;
-        bool enteredNewBrick = any(brick != cachedBrick);
-        if (enteredNewBrick) {
-            cachedBrick = brick;
-            cachedHeader = reader.load(uint(brick.x + brick.z * brickDims.x + brick.y * brickStrideY));
-        }
-        uint header = cachedHeader;
-        bool uniformBrick = (header & 0x80000000u) == 0u;
+
+    // One unified loop over [0..distance] (pre-box, 8^3 macro -> 4^3 micro -> 1^3 cells, and tail)
+    // keeps exactly one airMaskedSpan and one airMixedSpan call site in raygen SPIR-V.
+    for (uint iteration = 0u; iteration < 256u && (t < distance || nextBp < breakpointCount); ++iteration) {
         float exposure;
         uint corners = 0u;
         bool mixed = false;
         float next;
-        if (uniformBrick) {
-            exposure = float(header) * (1.0 / 15.0);
-            float3 bnd4 = origin + float3((cell & ~3) + offset4);
-            float3 c4 = (bnd4 - ro) * invRdSafe;
-            float3 valid4 = select(parallel || (c4 <= float3(t + 0.00001)), float3(exit), c4);
-            next = min(exit, min(valid4.x, min(valid4.y, valid4.z)));
+        bool macroUniform = false;
+        bool uniformBrick = false;
+        bool inBoxStep = insideBox && t >= enter && t < exit && iteration < 255u;
+        if (!inBoxStep) {
+            exposure = 1.0;
+            next = (insideBox && t < enter && iteration < 255u) ? enter : distance;
         } else {
-            if (enteredNewBrick) {
-                float3 bnd1 = origin + float3(cell + offset1);
-                float3 rawTMax = (bnd1 - ro) * invRdSafe;
-                tMax = select(parallel || (rawTMax <= float3(t + 0.00001)), float3(1.0e30), rawTMax);
+            if (!hasCell) {
+                cell = airFieldCellAt(ro, rd, parallel, origin, dims, t, exit);
+                hasCell = true;
             }
-            int3 local = cell & 3;
-            uint index = uint(local.x + (local.z << 2) + (local.y << 4));
-            corners = reader.load((header & 0x7fffffffu) + index);
-            uint first = corners & 15u;
-            mixed = corners != first * 0x11111111u;
-            exposure = float(first) * (1.0 / 15.0);
-            next = min(exit, min(tMax.x, min(tMax.y, tMax.z)));
+            int3 macro = cell >> 3;
+            if (any(macro != cachedMacro)) {
+                cachedMacro = macro;
+                cachedMacroHeader = reader.load(uint(macro.x + macro.z * macroDims.x + macro.y * macroStrideY));
+            }
+            macroUniform = (cachedMacroHeader & 0x80000000u) == 0u;
+            if (macroUniform) {
+                exposure = float(cachedMacroHeader) * (1.0 / 15.0);
+                cachedBrick = int3(-1);
+                float3 bnd8 = origin + float3((cell & ~7) + offset8);
+                float3 c8 = (bnd8 - ro) * invRdSafe;
+                float3 valid8 = select(parallel || (c8 <= float3(t + 0.00001)), float3(exit), c8);
+                next = min(exit, min(valid8.x, min(valid8.y, valid8.z)));
+            } else {
+                int3 brick = cell >> 2;
+                bool enteredNewBrick = any(brick != cachedBrick);
+                if (enteredNewBrick) {
+                    cachedBrick = brick;
+                    cachedHeader = reader.load(uint(macroCount + brick.x + brick.z * brickDims.x + brick.y * brickStrideY));
+                }
+                uniformBrick = (cachedHeader & 0x80000000u) == 0u;
+                if (uniformBrick) {
+                    exposure = float(cachedHeader) * (1.0 / 15.0);
+                    float3 bnd4 = origin + float3((cell & ~3) + offset4);
+                    float3 c4 = (bnd4 - ro) * invRdSafe;
+                    float3 valid4 = select(parallel || (c4 <= float3(t + 0.00001)), float3(exit), c4);
+                    next = min(exit, min(valid4.x, min(valid4.y, valid4.z)));
+                } else {
+                    if (enteredNewBrick) {
+                        float3 bnd1 = origin + float3(cell + offset1);
+                        float3 rawTMax = (bnd1 - ro) * invRdSafe;
+                        tMax = select(parallel || (rawTMax <= float3(t + 0.00001)), float3(1.0e30), rawTMax);
+                    }
+                    int3 local = cell & 3;
+                    uint index = uint(local.x + (local.z << 2) + (local.y << 4));
+                    corners = reader.load((cachedHeader & 0x7fffffffu) + index);
+                    uint first = corners & 15u;
+                    mixed = corners != first * 0x11111111u;
+                    exposure = float(first) * (1.0 / 15.0);
+                    next = min(exit, min(tMax.x, min(tMax.y, tMax.z)));
+                }
+            }
         }
-        if (mixed || exposure != spanExposure) {
-            if (spanExposure > 0.0) total += airMaskedSpan(ro, rd, spanStart, t, spanExposure, medium);
+
+        bool transitioning = mixed || exposure != spanExposure;
+        bool flushOld = transitioning && spanExposure > 0.0 && t > spanStart;
+        if (flushOld || !mixed) {
+            while (true) {
+                float evalEnd = -1.0;
+                bool storeBp = false;
+                if (flushOld) {
+                    evalEnd = t;
+                    flushOld = false;
+                } else if (!mixed) {
+                    if (transitioning) {
+                        spanStart = t;
+                        spanExposure = exposure;
+                        transitioning = false;
+                    }
+                    if (nextBp < breakpointCount && next >= nextBpDist) {
+                        evalEnd = nextBpDist;
+                        storeBp = true;
+                    } else if (next >= distance) {
+                        evalEnd = distance;
+                    }
+                } else {
+                    break;
+                }
+                if (evalEnd < 0.0) break;
+                float contrib = (spanExposure > 0.0 && evalEnd > spanStart)
+                        ? airMaskedSpan(ro, rd, spanStart, evalEnd, spanExposure, medium) : 0.0;
+                if (storeBp) {
+                    airFieldStoreBp(min(total + contrib, 32.0), nextBp, breakpointCount, bp1, bp2, bp3,
+                            bpOut0, bpOut1, bpOut2, bpOut3, nextBpDist);
+                } else {
+                    total += contrib;
+                    spanStart = evalEnd;
+                    if (evalEnd >= distance) break;
+                }
+            }
+        }
+        if (mixed) {
             spanStart = t;
-            spanExposure = mixed ? -1.0 : exposure;
-        }
-        // Scalar threshold avoids per-step dynamic float4 indexing; emit only when a breakpoint falls in (t, next].
-        if (next >= nextBpDist) {
-            while (nextBp < breakpointCount && next >= nextBpDist) {
-                float bp = nextBpDist;
-                float bpDelta = mixed
-                        ? airMixedSpan(ro, rd, t, bp, origin + float3(cell), corners, medium)
-                        : (spanExposure > 0.0 ? airMaskedSpan(ro, rd, spanStart, bp, spanExposure, medium) : 0.0);
-                airFieldStoreBp(min(total + bpDelta, 32.0), nextBp, breakpointCount, bp1, bp2, bp3,
+            spanExposure = -1.0;
+            while (true) {
+                bool hitBp = nextBp < breakpointCount && next >= nextBpDist;
+                float segEnd = hitBp ? nextBpDist : next;
+                float segDelta = airMixedSpan(ro, rd, t, segEnd, origin + float3(cell), corners, medium);
+                if (!hitBp) {
+                    total += segDelta;
+                    break;
+                }
+                airFieldStoreBp(min(total + segDelta, 32.0), nextBp, breakpointCount, bp1, bp2, bp3,
                         bpOut0, bpOut1, bpOut2, bpOut3, nextBpDist);
             }
         }
-        if (mixed) total += airMixedSpan(ro, rd, t, next, origin + float3(cell), corners, medium);
+
         t = next;
-        if (uniformBrick) {
-            if (t < exit) {
-                cell = airFieldCellAt(ro, rd, parallel, origin, dims, t, exit);
-            }
-        } else {
-            bool3 stepMask = tMax <= float3(next + 0.00001);
-            cell += select(stepMask, stepDir, int3(0));
-            tMax += select(stepMask, tDelta1, float3(0.0));
-            if (t < exit && any((cell >> 2) != cachedBrick)) {
-                cell = airFieldCellAt(ro, rd, parallel, origin, dims, t, exit);
+        if (inBoxStep) {
+            if (macroUniform || uniformBrick) {
+                hasCell = false;
+            } else {
+                bool3 stepMask = tMax <= float3(next + 0.00001);
+                cell += select(stepMask, stepDir, int3(0));
+                tMax += select(stepMask, tDelta1, float3(0.0));
+                if (t < exit && any((cell >> 2) != cachedBrick)) {
+                    hasCell = false;
+                }
             }
         }
     }
-    if (spanExposure > 0.0) total += airMaskedSpan(ro, rd, spanStart, t, spanExposure, medium);
-    while (nextBp < breakpointCount) {
-        float d = min(total + airMaskedSpan(ro, rd, t, nextBpDist, 1.0, medium), 32.0);
-        airFieldStoreBp(d, nextBp, breakpointCount, bp1, bp2, bp3, bpOut0, bpOut1, bpOut2, bpOut3, nextBpDist);
-    }
+
     breakpointDepths = float4(bpOut0, bpOut1, bpOut2, bpOut3);
     if (breakpointCount > 0u) {
         float lastBp = breakpointCount == 1u ? bp0 : (breakpointCount == 2u ? bp1 : (breakpointCount == 3u ? bp2 : bp3));
         float lastOut = breakpointCount == 1u ? bpOut0 : (breakpointCount == 2u ? bpOut1 : (breakpointCount == 3u ? bpOut2 : bpOut3));
         if (distance == lastBp) return lastOut;
     }
-    // The conservative fallback also covers a numerical traversal guard, never silently erasing fog.
-    total += airMaskedSpan(ro, rd, t, distance, 1.0, medium);
     return min(total, 32.0);
 }
 

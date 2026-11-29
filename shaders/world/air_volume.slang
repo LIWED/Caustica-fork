@@ -39,27 +39,11 @@ AirFogMedium airSceneMedium(bool twoPointPuffs = false) {
 float airSceneOpticalDepthBreakpoints(float3 ro, float3 rd, float distance,
         float4 breakpoints, uint breakpointCount, out float4 breakpointDepths, bool twoPointPuffs = false) {
     AirFogMedium medium = airSceneMedium(twoPointPuffs);
-    if (worldPush.fogExposureAddr == 0) {
-        float d0 = 0.0, d1 = 0.0, d2 = 0.0, d3 = 0.0, total = 0.0;
-        float lastBp = breakpointCount == 1u ? breakpoints.x : (breakpointCount == 2u ? breakpoints.y : (breakpointCount == 3u ? breakpoints.z : breakpoints.w));
-        uint steps = (breakpointCount > 0u && distance == lastBp) ? breakpointCount : breakpointCount + 1u;
-        for (uint step = 0u; step < steps; ++step) {
-            float dist = step == breakpointCount ? distance
-                    : (step == 0u ? breakpoints.x : (step == 1u ? breakpoints.y : (step == 2u ? breakpoints.z : breakpoints.w)));
-            float val = airMediumOpticalDepth(ro, rd, dist, medium);
-            if (step == 0u && breakpointCount > 0u) d0 = val;
-            else if (step == 1u && breakpointCount > 1u) d1 = val;
-            else if (step == 2u && breakpointCount > 2u) d2 = val;
-            else if (step == 3u && breakpointCount > 3u) d3 = val;
-            total = val;
-        }
-        breakpointDepths = float4(d0, d1, d2, d3);
-        return total;
-    }
     FogDeviceReader reader;
     reader.address = worldPush.fogExposureAddr;
+    int3 dims = worldPush.fogExposureAddr == 0 ? int3(0) : worldPush.fogExposureDims.xyz;
     return airFieldOpticalDepthBreakpoints(reader, worldPush.fogExposureOrigin.xyz,
-            worldPush.fogExposureDims.xyz, ro, rd, distance, medium,
+            dims, ro, rd, distance, medium,
             breakpoints, breakpointDepths, breakpointCount);
 }
 
@@ -157,22 +141,24 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     float opticalBefore = 0.0;
     float sliceBegin = 0.0;
     for (uint slice = 0u; slice < AIR_VOLUME_SLICE_COUNT; ++slice) {
-        uint jitterSeed = seed ^ worldPush.frameIndex * 747796405u ^ slice * 2891336453u;
         // Quadratic strata spend the same four visibility rays near the camera, where trees
         // and windows create the visible contrast; analytic fog still covers the full ray.
         float sliceEnd = slice == 0u ? sliceEnds.x : (slice == 1u ? sliceEnds.y : (slice == 2u ? sliceEnds.z : sliceEnds.w));
-        float sampleDistance = lerp(sliceBegin, sliceEnd, rndf(jitterSeed));
-        sliceBegin = sliceEnd;
         float opticalAfter = slice == 0u ? sliceDepths.x : (slice == 1u ? sliceDepths.y : (slice == 2u ? sliceDepths.z : sliceDepths.w));
         float sliceOpticalDepth = max(opticalAfter - opticalBefore, 0.0);
-        float sliceScattered = 1.0 - exp(-sliceOpticalDepth);
         float cameraTransmittance = slice == 0u ? 1.0 : exp(-opticalBefore * absorption);
         opticalBefore = opticalAfter;
+        float prevBegin = sliceBegin;
+        sliceBegin = sliceEnd;
         if (sliceOpticalDepth <= 0.0) continue;
+        float sliceScattered = 1.0 - exp(-sliceOpticalDepth);
+        float3 sliceWeight = cameraTransmittance * sliceScattered * shaftScale;
+        if (max(sliceWeight.x, max(sliceWeight.y, sliceWeight.z)) < 1.0e-4) continue;
+        uint jitterSeed = seed ^ worldPush.frameIndex * 747796405u ^ slice * 2891336453u;
+        float sampleDistance = lerp(prevBegin, sliceEnd, rndf(jitterSeed));
         float3 samplePosition = ro + rd * sampleDistance;
         VisibilityResult shadow = visibility(samplePosition, lightDir, 10000.0);
-        result.radiance += cameraTransmittance * sliceScattered * shaftScale
-                * clamp(shadow.transmittance, 0.0, 1.0);
+        result.radiance += sliceWeight * clamp(shadow.transmittance, 0.0, 1.0);
     }
     return result;
 }

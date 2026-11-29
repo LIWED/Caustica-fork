@@ -109,21 +109,28 @@ public float fogPuffIntegral(float3 ro, float3 rd, float distance, float4 layer,
     if(!(distance>0.0)||!(layer.x>0.0)) return 0.0;
     float rate=max(length(row0.xyz),max(length(row1.xyz),length(row2.xyz)));
     float a=ro.y-layer.z, b=a+rd.y*distance;
-    float total;
-    if(a*b<0.0) {
-        float first=distance*abs(a)/(abs(a)+abs(b));
-        float2 plan0=fogPuffSidePlan(ro,rd,first,layer,rate);
-        float2 plan1=fogPuffSidePlan(ro+rd*first,rd,distance-first,layer,rate);
-        int n0=int(plan0.y), n1=int(plan1.y);
-        if(n0+n1>64) {
-            n0=clamp(int(round(64.0*plan0.y/(plan0.y+plan1.y))),1,63);
-            n1=64-n0;
+    bool split = a * b < 0.0;
+    float first = split ? distance * abs(a) / (abs(a) + abs(b)) : distance;
+    float2 plan0 = fogPuffSidePlan(ro, rd, first, layer, rate);
+    int n0 = int(plan0.y), n1 = 0;
+    float active1 = 0.0;
+    if (split) {
+        float2 plan1 = fogPuffSidePlan(ro + rd * first, rd, distance - first, layer, rate);
+        active1 = plan1.x;
+        n1 = int(plan1.y);
+        if (n0 + n1 > 64) {
+            n0 = clamp(int(round(64.0 * plan0.y / (plan0.y + plan1.y))), 1, 63);
+            n1 = 64 - n0;
         }
-        total=fogPuffSide(ro,rd,first,plan0.x,layer,row0,row1,row2,n0,twoPointPuffs)
-                +fogPuffSide(ro+rd*first,rd,distance-first,plan1.x,layer,row0,row1,row2,n1,twoPointPuffs);
-    } else {
-        float2 plan=fogPuffSidePlan(ro,rd,distance,layer,rate);
-        total=fogPuffSide(ro,rd,distance,plan.x,layer,row0,row1,row2,int(plan.y),twoPointPuffs);
+    }
+    float total = 0.0;
+    uint passCount = split ? 2u : 1u;
+    for (uint pass = 0u; pass < passCount; ++pass) {
+        float3 segRo = pass == 0u ? ro : ro + rd * first;
+        float segDist = pass == 0u ? first : distance - first;
+        float segActive = pass == 0u ? plan0.x : active1;
+        int segBins = pass == 0u ? n0 : n1;
+        total += fogPuffSide(segRo, rd, segDist, segActive, layer, row0, row1, row2, segBins, twoPointPuffs);
     }
     return clamp(total,0.0,32.0);
 }

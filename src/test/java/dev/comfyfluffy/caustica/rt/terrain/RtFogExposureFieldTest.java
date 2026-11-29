@@ -32,8 +32,9 @@ final class RtFogExposureFieldTest {
     @Test
     void exposedAirCompressesToUniformBricks() {
         var field = RtFogExposureField.build(0, 0, 0, N, N, N, new byte[N*N*N], new int[N*N]);
+        int macroBricks = N / RtFogExposureField.MACRO_BRICK;
         int bricks = N / RtFogExposureField.BRICK;
-        assertEquals(bricks * bricks * bricks * 4, field.packed().length);
+        assertEquals((macroBricks * macroBricks * macroBricks + bricks * bricks * bricks) * 4, field.packed().length);
         for (int y=0;y<N;y++) for(int z=0;z<N;z++) for(int x=0;x<N;x++)
             assertEquals(255, RtFogExposureField.at(field,x,y,z));
     }
