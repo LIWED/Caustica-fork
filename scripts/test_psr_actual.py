@@ -38,9 +38,10 @@ direct += "\n" + "\n".join(re.search(r"public static const uint " + name + r"\s*
                           for name in ("PSR_TIR_UNRESOLVED", "PSR_TIR_NONPARALLEL",
                                        "PSR_TIR_CURRENT_PATH", "PSR_TIR_PREVIOUS_PATH",
                                        "PSR_TIR_CURRENT_SOLVE", "PSR_TIR_PREVIOUS_SOLVE",
-                                       "PSR_TIR_CLIP", "PSR_WEDGE_PREVIOUS_SOLVE"))
-direct += "\n" + function(guides, "public bool tirPlanePathValid(")
-direct += "\n" + function(guides, "public uint resolveSingleTirGuide(")
+                                       "PSR_TIR_CLIP", "PSR_WEDGE_PREVIOUS_SOLVE",
+                                       "PSR_TIR_PREVIOUS_VISIBILITY"))
+direct += "\n" + function(guides, "public struct TirPlanePath") + ";\n"
+direct += "\n" + function(guides, "public bool tirPlanePath(")
 direct += "\n" + "\n".join(re.search(r"public static const uint " + name + r"\s*=\s*[^;]+;", guides).group()
                           for name in ("PSR_WEDGE_SOLVE", "PSR_WEDGE_VISIBILITY"))
 direct += "\n" + function(guides, "public struct WedgePath") + ";\n"
@@ -48,6 +49,8 @@ direct += "\n".join(function(guides, "public bool " + name + "(") for name in
                    ("wedgeForward", "wedgeResidual", "wedgeInverse", "wedgeSkyInverse",
                     "wedgeInterfaceMatch", "validateWedgePrevious"))
 direct += "\n" + function(guides, "public uint resolveWedgeGeometry(")
+direct += "\n" + function(guides, "public bool validateTirPrevious(")
+direct += "\n" + function(guides, "public uint resolveSingleTirGuide(")
 direct += "\n" + function(guides, "public bool glassEdgePhysicalFallback(")
 direct += "\n" + function(guides, "public float glassDisocclusionMask(")
 images = ("gDepth", "gNormal", "gMotion", "gAlbedo", "gSpecAlbedo", "gSpecMotion", "outImage")
@@ -81,6 +84,7 @@ static uint mockScenario, mockProbeCount;
 static bool mockEntering;
 static float mockIor, mockTransmission;
 static float3 mockP0,mockN0,mockP1,mockN1,mockEndpoint;
+static float3 mockBounce,mockBounceNormal;
 static float gDepth;
 static float4 gNormal, gAlbedo, gSpecAlbedo;
 static float4 outImage = float4(0.0);
@@ -98,6 +102,44 @@ float payloadTransmission(){return mockTransmission;}
 void traceGuide(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread) {
     mockProbeCount++;
     payload.motionPrev=float3(0); payload.flags=0;
+    if (mockScenario>=50) {
+        if (mockProbeCount==1) {
+            payload.hitT=(worldPush.camOffset.z+4.0-ro.z)/rd.z;
+            payload.normal=mockN1; material=MATERIAL_DIELECTRIC;
+            mockEntering=false; mockIor=1.5;
+        } else if (mockProbeCount==2) {
+            payload.hitT=2.0; payload.normal=float3(0,0,-1);
+            payload.albedo=float3(0.5,0.25,0.1); payload.f0=float3(0.04);
+            material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+            mockEndpoint=ro-worldPush.camOffset+rd*payload.hitT;
+            if (mockScenario==52) payload.motionPrev=float3(0.1,0,0);
+        } else {
+            // Re-intersect the fixed physical planes, not the current hit points.
+            float3 p=mockProbeCount==3 ? mockP0 : mockProbeCount==4 ? mockBounce :
+                    mockProbeCount==5 ? mockP1 : mockEndpoint;
+            float3 n=mockProbeCount==3 ? mockN0 : mockProbeCount==4 ? mockBounceNormal :
+                    mockProbeCount==5 ? mockN1 : float3(0,0,-1);
+            payload.hitT=dot(p+worldPush.camOffset-ro,n)/dot(rd,n);
+            payload.normal=n; material=mockProbeCount<=5 ? MATERIAL_DIELECTRIC : MATERIAL_OPAQUE;
+            mockEntering=mockProbeCount==3; mockIor=1.5;
+            if (mockScenario==51 && mockProbeCount==4) payload.hitT=-1.0;
+        }
+        return;
+    }
+    if (mockScenario>=40) {
+        float3 p=mockProbeCount==1 ? mockP0 : mockProbeCount==2 ? mockBounce :
+                mockProbeCount==3 ? mockP1 : mockEndpoint;
+        float3 n=mockProbeCount==1 ? mockN0 : mockProbeCount==2 ? mockBounceNormal :
+                mockProbeCount==3 ? mockN1 : float3(0,0,-1);
+        payload.hitT=dot(p+worldPush.camOffset-ro,n)/dot(rd,n);
+        payload.normal=n;
+        material=mockProbeCount<=3 ? MATERIAL_DIELECTRIC : MATERIAL_OPAQUE;
+        mockEntering=mockProbeCount==1; mockIor=1.5;
+        if (mockScenario>=41 && mockScenario<=44 && mockProbeCount==mockScenario-40) payload.hitT*=0.5;
+        if (mockScenario==45 && mockProbeCount==4) payload.hitT=-1;
+        if (mockScenario==46 && mockProbeCount==2) payload.motionPrev=float3(0.1,0,0);
+        return;
+    }
     if (mockScenario>=30) {
         float3 p=mockProbeCount==1 ? mockP0 : mockProbeCount==2 ? mockP1 : mockEndpoint;
         float3 n=mockProbeCount==1 ? mockN0 : mockProbeCount==2 ? mockN1 : float3(0,0,-1);
@@ -219,6 +261,34 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x>=167) {
+        float3 incoming=normalize(float3(0.5,0,1)),axis=float3(0,0,1),side=float3(-1,0,0);
+        float3 entry=float3(1.5,0,3);
+        float3 inside=refract(incoming,-axis,1.0/1.5),bounce=entry+inside*0.6;
+        mockP0=entry; mockN0=-axis; mockBounce=bounce; mockBounceNormal=side;
+        mockP1=float3(0,0,4); mockN1=-axis;
+        worldPush.camDelta=id.x==170 ? float3(0) : float3(0.02,0,0);
+        mockScenario=id.x==170 ? 50 : 50+id.x-167; mockProbeCount=0;
+        TransmittedMirrorGuide result;
+        uint reason=resolveSingleTirGuide(entry+worldPush.camOffset,-axis,bounce+worldPush.camOffset,
+                side,inside,incoming,1.5,float3(0),float3(1),
+                fresnelDielectric(dot(incoming,axis),1.0,1.5),0.01,0.001,4u,float2(1000,800),result);
+        data[id.x]=float2(reason,float(untouched())*float(mockProbeCount)); return;
+    }
+    if(id.x>=160) {
+        float3 incoming=normalize(float3(0.5,0,1)),axis=float3(0,0,1),side=float3(-1,0,0);
+        float3 entry=float3(1.5,0,3);
+        float3 inside=refract(incoming,-axis,1.0/1.5),bounce=entry+inside*0.6;
+        TirPlanePath path;
+        bool valid=tirPlanePath(float3(0),incoming,entry,axis,bounce,side,1.0,1.5,path);
+        mockP0=path.entry; mockN0=-axis; mockBounce=path.bounce; mockBounceNormal=side;
+        mockP1=path.exit; mockN1=-axis;
+        mockEndpoint=path.exit+reflect(incoming,side)*2;
+        mockScenario=40+id.x-160; mockProbeCount=0;
+        bool ok=valid && validateTirPrevious(float3(0),incoming,path,-axis,side,-axis,1.5,
+                mockEndpoint,id.x==165,0.01,0.001);
+        data[id.x]=float2(float(ok),float(mockProbeCount)); return;
+    }
     if(id.x>=126) {
         uint reason=id.x-126;
         data[id.x]=float2(glassDisocclusionMask(4096u|512u,reason),
@@ -317,8 +387,9 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
         float3 entry=float3(1.5,0,3);
         float3 tir=entry+inside*0.6;
         if(id.x==92 || id.x==93 || id.x==94) {
-            bool ok=tirPlanePathValid(id.x==93 ? float3(-2,0,0) : float3(0),
-                    incoming,entry,axis,tir,id.x==94 ? -axis : side,1.0,1.5);
+            TirPlanePath path;
+            bool ok=tirPlanePath(id.x==93 ? float3(-2,0,0) : float3(0),
+                    incoming,entry,axis,tir,id.x==94 ? -axis : side,1.0,1.5,path);
             data[id.x]=float2(float(ok),0); return;
         }
         mockScenario=id.x-75; mockProbeCount=0;
@@ -706,6 +777,19 @@ cases = [
 ]
 cases.extend((f"disocclusion mask reason {reason}: on/off", (int(reason == 28), 0))
              for reason in range(34))
+cases.extend([
+    ("TIR finite previous path all interfaces and endpoint", (1,4)),
+    ("TIR previous entry mismatch", (0,1)),
+    ("TIR previous reflection mismatch", (0,2)),
+    ("TIR previous exit mismatch", (0,3)),
+    ("TIR previous terminal mismatch", (0,4)),
+    ("TIR previous sky miss verified", (1,4)),
+    ("TIR previous moving reflector rejected", (0,2)),
+    ("TIR resolver translated static path accepted", (1,6)),
+    ("TIR resolver finite face miss rejected", (33,4)),
+    ("TIR resolver moving terminal rejected", (33,2)),
+    ("TIR resolver stationary path no extra probes", (1,2)),
+])
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))
 entry = ctypes.CDLL(str(lib)).psrActualTests

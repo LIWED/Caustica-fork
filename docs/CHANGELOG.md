@@ -1,5 +1,18 @@
 # 更新日志
 
+## 26.3 空气场后续优化与 SER A/B 开关 - 2026-11-29
+
+- 实机两份优化 Trace 显示主射线/Guide pass 从约 `9.34 ms` 降到 `7.19–7.87 ms`，`air_field` 退出热点前列；总帧约 `36.65 → 35.02–35.32 ms`。
+- `lightingProbeRegion` 在 probe 标志关闭时立即返回，避免每像素计算区域。
+- 新增隐藏 JVM 开关 `-Dcaustica.rt.disableSer=true`，默认仍自动启用 EXT SER；用于对照 `trace_ser` 的运行时开销。
+- 321 项 JUnit、Shader 编译与 34/34 SPIR-V 通过。测试包 `caustica-0.5-mc26.3-airfield-probe-opt-test-20261129-151236.jar` 已部署，SHA-256 `d71afe36abfa52b9c78fb45c5454c329584cae1f0eb2a21ad98e8a86d08b5c41`；旧 airfield 包和 PSR p2.1e-7 包均已禁用保留。
+
+## 26.3 空气暴露场遍历优化 - 2026-11-29
+
+- 优化 `air_field.slang` 稀疏砖块遍历：`/8`、`%8` 改为位移/掩码，`cell/size` 改为对齐位运算，预计算 `1/rd`，并缓存同一 brick 的 header。
+- 生产 fog 契约全部通过；565 条射线测试的最大 field 读取次数由 `208` 降至 `117`，最大透过率误差保持 `0.00007597`。
+- 321 项 JUnit、Shader 编译与 34/34 SPIR-V 通过。测试包 `caustica-0.5-mc26.3-airfield-opt-test-20261129-143737.jar` 已部署，SHA-256 `bd0c11c4b9ca42606fc38ae5adf7386d23ca5c8225b2e8da2e21971cbc2603eb`；旧 `caustica-0.5+mc26.3.jar` 已禁用保留。实机 GPU Trace/FPS 待复测。
+
 - 2026-11-28 记录 e-6-control 帧率恢复与偶发左下角乱码，重进后未复现；无运行时代码改动。
 
 - 2026-11-28 P2.1e-6-control：移除高光分离实验，恢复 e-5 的运行时和 Shader，保留中英文各 16 项通俗说明；验证后部署性能对照包。

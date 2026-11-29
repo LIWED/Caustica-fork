@@ -174,7 +174,7 @@
 	"caustica.options.rt.transmittedMirrorPsr": "玻璃后镜面 PSR（实验）",
 	"caustica.options.rt.transmittedMirrorPsr.tooltip": "改善透过玻璃看金属镜子时，镜中景物或天空发糊的问题。需镜面 PSR 和直视玻璃 Guide；仅简单平行玻璃，可能增加探测开销。默认关闭。",
 	"caustica.options.rt.glassTirPsr": "玻璃全内反射 Guide（实验）",
-	"caustica.options.rt.glassTirPsr.tooltip": "尝试让从玻璃正面看到的内部侧面倒影更清楚。仅一次全内反射；实测可能产生玻璃边缘折射滞后，遇到拖影建议关闭。需直视玻璃 Guide 和光学法线平滑，默认关闭。",
+	"caustica.options.rt.glassTirPsr.tooltip": "尝试让玻璃内部侧面倒影更清楚。移动时检查上一帧是否真的经过同一组玻璃表面，尝试减少边缘折射拖影；最多额外四条检查射线，可能更慢。仅一次全内反射，若仍拖影建议关闭。需直视玻璃 Guide 和光学法线平滑，默认关闭。",
 	"caustica.options.rt.glassWedgePsr": "非平行玻璃折射重投影（实验）",
 	"caustica.options.rt.glassWedgePsr.tooltip": "尝试改善斜着透过非平行玻璃面时的折射拖影、发糊。仅静态两界面，最多三条额外验证射线；尚未确认明显收益。需直视玻璃 Guide 和光学法线平滑，默认关闭。",
 	"caustica.options.rt.glassEdgeFallback": "玻璃边缘物理 Guide 回退（实验）",

@@ -228,6 +228,7 @@ public static const uint PSR_TIR_CURRENT_SOLVE=29u;
 public static const uint PSR_TIR_PREVIOUS_SOLVE=30u;
 public static const uint PSR_TIR_CLIP=31u;
 public static const uint PSR_WEDGE_PREVIOUS_SOLVE=32u;
+public static const uint PSR_TIR_PREVIOUS_VISIBILITY=33u;
 
 // Deliberately narrow first experiment: mark only the measured TIR
 // previous-path mismatch, not arbitrary solver errors or all glass pixels.
@@ -414,11 +415,17 @@ public uint resolveWedgeGeometry(float3 p0,float3 n0,float3 p1,float3 n1,float i
     return PSR_APPLIED;
 }
 
-// After unfolding one internal reflection the two refraction interfaces
-// must still be parallel. Validate the same infinite-plane topology in both
-// frames; this is not a previous-frame visibility or finite-face test.
-public bool tirPlanePathValid(float3 eye, float3 incoming, float3 entry, float3 axis,
-        float3 tirPoint, float3 tirNormal, float thickness, float ior) {
+// Unfolding gives three physical intersection points, not just a valid
+// infinite-plane ordering. A second step tests their finite-face visibility.
+public struct TirPlanePath {
+    public float3 entry;
+    public float3 bounce;
+    public float3 exit;
+};
+
+public bool tirPlanePath(float3 eye, float3 incoming, float3 entry, float3 axis,
+        float3 tirPoint, float3 tirNormal, float thickness, float ior, out TirPlanePath path) {
+    path={};
     if (!all(isfinite(eye)) || !all(isfinite(incoming)) || dot(incoming,incoming)<0.25) return false;
     incoming=normalize(incoming);
     float cosEntry=dot(incoming,axis);
@@ -435,8 +442,44 @@ public bool tirPlanePathValid(float3 eye, float3 incoming, float3 entry, float3 
     // Require a small margin from the critical angle, to avoid unstable
     // classification when an adjacent frame changes lobe.
     float sin2=ior*ior*(1.0-normalDot*normalDot);
-    return sin2>1.0001
-            && psrGlassMode(fresnelDielectric(axial,ior,1.0))==1u;
+    if (sin2<=1.0001 || psrGlassMode(fresnelDielectric(axial,ior,1.0))!=1u) return false;
+    path.entry=start;
+    path.bounce=start+inside*tReflect;
+    path.exit=mirrorGuidePoint(start+inside*tExit,tirPoint,tirNormal);
+    return all(isfinite(path.entry)) && all(isfinite(path.bounce)) && all(isfinite(path.exit));
+}
+
+// Reuse the wedge interface matcher. Verify the previous geometric ray in
+// today's TLAS; this cannot prove historical visibility of moving objects.
+// All three interfaces share a single loop/trace site. Only run on motion.
+public bool validateTirPrevious(float3 eye, float3 incoming, TirPlanePath path,
+        float3 entryNormal, float3 tirNormal, float3 exitNormal, float ior,
+        float3 terminal, bool sky, float coneWidth, float coneSpread) {
+    float3 ro=eye+worldPush.camOffset;
+    float3 rd=normalize(incoming);
+    [loop] for (uint i=0u;i<3u;i++) {
+        float3 target=(i==0u ? path.entry : i==1u ? path.bounce : path.exit)+worldPush.camOffset;
+        float3 n=i==0u ? entryNormal : i==1u ? tirNormal : exitNormal;
+        float distance=length(target-ro);
+        if (!isfinite(distance) || distance<=RAY_TMIN) return false;
+        traceGuide(i<2u ? CULL_PRIMARY : CULL_SECONDARY,ro,RAY_TMIN,rd,
+                distance+0.01,coneWidth,coneSpread);
+        if (!wedgeInterfaceMatch(ro,rd,target,n,ior,i==0u)) return false;
+        coneWidth=max(coneWidth+coneSpread*payload.hitT,RAY_CONE_MIN_WIDTH);
+        rd=i==0u ? normalize(refract(rd,entryNormal,1.0/ior))
+                : i==1u ? normalize(reflect(rd,tirNormal)) : normalize(refract(rd,exitNormal,ior));
+        if (!all(isfinite(rd)) || dot(rd,rd)<0.25) return false;
+        // Step along the verified optical ray instead of translating it sideways.
+        ro=target+rd*INSET_TRANSMIT_BIAS;
+    }
+    float3 target=terminal+worldPush.camOffset;
+    traceGuide(CULL_SECONDARY,ro,RAY_TMIN,rd,sky ? 10000.0 : length(target-ro)+0.02,
+            coneWidth,coneSpread);
+    if (sky) return payload.hitT<=0.0;
+    return payload.hitT>0.0 && payloadMaterial()==MATERIAL_OPAQUE
+            && (payload.flags&PAYLOAD_FIRST_PERSON)==0u
+            && all(isfinite(float3(payload.motionPrev))) && all(abs(float3(payload.motionPrev))<=0.0001)
+            && length(ro+rd*payload.hitT-target)<0.02;
 }
 
 // One deterministic internal reflection, then an exit into air and an
@@ -490,6 +533,7 @@ public uint resolveSingleTirGuide(float3 entry, float3 entryNormal,
     if (!glassProjectionEye(worldPush.prevViewProj,prevEye)) return PSR_TIR_PREVIOUS_SOLVE;
     prevEye-=worldPush.camDelta;
     float3 curIncoming,prevIncoming;
+    float3 terminalPoint=float3(0);
     if (payload.hitT<0.0) {
         result.geometry.position=unfoldedDir;
         result.geometry.previousPosition=unfoldedDir;
@@ -510,6 +554,10 @@ public uint resolveSingleTirGuide(float3 entry, float3 entryNormal,
                 isDeltaAlpha(payloadRoughness()),payloadEmission(),payloadSss(),float3(payload.normal));
         if (!actualPsrApplied(reason)) return reason;
         float3 hit=origin-worldPush.camOffset+outgoing*payload.hitT;
+        // Previous dynamic endpoints cannot be verified using a current TLAS.
+        if (!all(isfinite(float3(payload.motionPrev))) || any(abs(float3(payload.motionPrev))>0.0001))
+            return PSR_TIR_PREVIOUS_VISIBILITY;
+        terminalPoint=hit;
         PsrVirtualGeometry unfolded=unfoldMirrorGuide(tirLocal,tirNormal,tirNormal,float3(0),
                 hit,float3(payload.motionPrev),float3(payload.normal));
         float shift,prevShift;
@@ -531,11 +579,19 @@ public uint resolveSingleTirGuide(float3 entry, float3 entryNormal,
     }
     if (!all(isfinite(result.diffuse)) || !all(isfinite(result.specular))
             || !all(isfinite(result.geometry.normal))) return PSR_INVALID_GEOMETRY;
+    TirPlanePath current,previous;
     if (dot(normalize(curIncoming),incidentDir)<=0.999
-            || !tirPlanePathValid(curEye,curIncoming,entryLocal,axis,tirLocal,tirNormal,thickness,ior))
+            || !tirPlanePath(curEye,curIncoming,entryLocal,axis,tirLocal,tirNormal,thickness,ior,current)
+            // The real trace uses a normal bias; allow a small positional tolerance.
+            || length(current.entry-entryLocal)>0.02
+            || length(current.bounce-tirLocal)>0.02
+            || length(current.exit-(exitPoint-worldPush.camOffset))>0.02)
         return PSR_TIR_CURRENT_PATH;
-    if (!tirPlanePathValid(prevEye,prevIncoming,entryLocal,axis,tirLocal,tirNormal,thickness,ior))
+    if (!tirPlanePath(prevEye,prevIncoming,entryLocal,axis,tirLocal,tirNormal,thickness,ior,previous))
         return PSR_TIR_PREVIOUS_PATH;
+    if (length(prevEye-curEye)>0.00001 && !validateTirPrevious(prevEye,prevIncoming,previous,
+            entryNormal,tirNormal,exitNormal,ior,terminalPoint,result.sky,coneWidth,coneSpread))
+        return PSR_TIR_PREVIOUS_VISIBILITY;
     return PSR_APPLIED;
 }
 
@@ -1029,6 +1085,7 @@ public void writeDebugView(int2 pix) {
         if (gv_psrReason==PSR_TIR_PREVIOUS_SOLVE) dbg=float3(0.7,1.0,0.0);
         if (gv_psrReason==PSR_TIR_CLIP) dbg=float3(0.7,0.7,1.0);
         if (gv_psrReason==PSR_WEDGE_PREVIOUS_SOLVE) dbg=float3(0.9,0.8,0.0);
+        if (gv_psrReason==PSR_TIR_PREVIOUS_VISIBILITY) dbg=float3(0.65,0.25,1.0);
     } else {
         dbg = float3(clamp(0.5 + gMotion[pix] * 0.05, 0.0, 1.0), 0.5);
     }

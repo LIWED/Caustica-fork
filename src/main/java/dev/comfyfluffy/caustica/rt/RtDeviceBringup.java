@@ -104,6 +104,7 @@ public final class RtDeviceBringup {
             VK_NV_LOW_LATENCY_2_EXTENSION_NAME, VK_KHR_PRESENT_ID_EXTENSION_NAME);
 
     private static volatile boolean rtRequested;
+    private static final boolean SER_DISABLED_BY_PROPERTY = Boolean.getBoolean("caustica.rt.disableSer");
     private static volatile SerBackend serBackend = SerBackend.NONE;
     private static volatile boolean ommEnabled; // VK_EXT_opacity_micromap actually enabled on the device
     private static volatile boolean reflexEnabled; // VK_NV_low_latency2 actually enabled on the device
@@ -429,8 +430,8 @@ public final class RtDeviceBringup {
                     missing.add(feature.name());
                 }
             }
-            SerBackend supportedSer = hasSerExt && SER_EXT_FEATURE.get(available) ? SerBackend.EXT
-                    : SerBackend.NONE;
+            SerBackend supportedSer = !SER_DISABLED_BY_PROPERTY && hasSerExt && SER_EXT_FEATURE.get(available)
+                    ? SerBackend.EXT : SerBackend.NONE;
             return new FeatureSupport(missing, supportedSer,
                     queryOmm && OMM_FEATURE.get(available),
                     queryPresentId && PRESENT_ID_FEATURE.get(available),

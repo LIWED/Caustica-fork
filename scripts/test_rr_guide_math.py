@@ -120,6 +120,9 @@ assert "gSpecMotion[pix] = (gv_transmittedMirrorApplied || gv_tirApplied) ? moti
 assert "worldPush.maxBounces-(crossing+1u)" in guides
 assert "CausticaConfig.Rt.DlssRr.GLASS_TIR_PSR.value()) psrOptions |= 512;" in composite
 assert guides.index("Payload savedTirPayload=payload;") < guides.index("uint reason=resolveSingleTirGuide(") < guides.index("payload=savedTirPayload;")
+assert "length(prevEye-curEye)>0.00001 && !validateTirPrevious" in guides
+assert "length(current.bounce-tirLocal)>0.02" in guides
+assert "PSR_TIR_PREVIOUS_VISIBILITY=33u" in guides
 assert "CausticaConfig.Rt.DlssRr.GLASS_WEDGE_PSR.value()) psrOptions |= 1024;" in composite
 assert "wedgeInverse(prevEye,endpoint,incoming" in guides
 assert "validateWedgePrevious(prevEye,prevIncoming,previous," in guides

@@ -41,6 +41,7 @@ public float airFieldOpticalDepth<T : IAirFieldReader>(T reader, float3 origin, 
         float3 ro, float3 rd, float distance, AirFogMedium medium) {
     float enter = 0.0, exit = distance;
     bool3 parallel = abs(rd) * max(distance, 1.0) < float3(0.0001);
+    float3 invRd = 1.0 / rd;
     for (uint axis = 0u; axis < 3u; ++axis) {
         if (parallel[axis]) {
             float p = ro[axis], hi = origin[axis] + float(dims[axis]);
@@ -49,8 +50,8 @@ public float airFieldOpticalDepth<T : IAirFieldReader>(T reader, float3 origin, 
             if (p < origin[axis] || p >= hi)
                 return airMediumOpticalDepth(ro, rd, distance, medium);
         } else {
-            float a = (origin[axis] - ro[axis]) / rd[axis];
-            float b = (origin[axis] + float(dims[axis]) - ro[axis]) / rd[axis];
+            float a = (origin[axis] - ro[axis]) * invRd[axis];
+            float b = (origin[axis] + float(dims[axis]) - ro[axis]) * invRd[axis];
             enter = max(enter, min(a, b));
             exit = min(exit, max(a, b));
         }
@@ -60,7 +61,10 @@ public float airFieldOpticalDepth<T : IAirFieldReader>(T reader, float3 origin, 
     float total = airMaskedSpan(ro, rd, 0.0, enter, 1.0, medium);
     float t = enter, spanStart = enter;
     float spanExposure = -1.0;
-    int3 brickDims = dims / 8;
+    int3 brickDims = dims >> 3;
+    int brickStrideY = brickDims.x * brickDims.z;
+    int3 cachedBrick = int3(-1);
+    uint cachedHeader = 0u;
     // A ray crosses at most sizeX+sizeY+sizeZ=176 one-block cells in the production field.
     for (uint iteration = 0u; iteration < 256u && t < exit; ++iteration) {
         float probe = min(t + 0.0001, (t + exit) * 0.5);
@@ -70,8 +74,12 @@ public float airFieldOpticalDepth<T : IAirFieldReader>(T reader, float3 origin, 
         int3 cell=int3(floorP)-int3(origin);
         for(uint axis=0u;axis<3u;++axis) if(p[axis]==floorP[axis]&&rd[axis]<0.0) cell[axis]--;
         cell=clamp(cell,int3(0),dims-1);
-        int3 brick = cell / 8;
-        uint header = reader.load(uint(brick.x + brick.z * brickDims.x + brick.y * brickDims.x * brickDims.z));
+        int3 brick = cell >> 3;
+        if (any(brick != cachedBrick)) {
+            cachedBrick = brick;
+            cachedHeader = reader.load(uint(brick.x + brick.z * brickDims.x + brick.y * brickStrideY));
+        }
+        uint header = cachedHeader;
         float exposure;
         uint corners=0u;
         bool mixed=false;
@@ -80,7 +88,7 @@ public float airFieldOpticalDepth<T : IAirFieldReader>(T reader, float3 origin, 
             exposure = float(header)/15.0;
             size = 8;
         } else {
-            int3 local = cell % 8;
+            int3 local = cell & 7;
             uint index = uint(local.x + local.z * 8 + local.y * 64);
             corners = reader.load((header & 0x7fffffffu) + index);
             uint first=corners&15u;
@@ -94,10 +102,10 @@ public float airFieldOpticalDepth<T : IAirFieldReader>(T reader, float3 origin, 
             spanExposure = mixed?-1.0:exposure;
         }
         float next = exit;
-        int3 lo = (cell / size) * size;
-        for (uint axis = 0u; axis < 3u; ++axis) if (!parallel[axis]) {
+        int3 lo = size == 8 ? (cell >> 3) << 3 : cell;
+        [unroll] for (uint axis = 0u; axis < 3u; ++axis) if (!parallel[axis]) {
             float boundary = origin[axis] + float(lo[axis] + (rd[axis] > 0.0 ? size : 0));
-            float crossing = (boundary - ro[axis]) / rd[axis];
+            float crossing = (boundary - ro[axis]) * invRd[axis];
             if (crossing > t + 0.00001) next = min(next, crossing);
         }
         if(mixed) total+=airMixedSpan(ro,rd,t,next,origin+float3(cell),corners,medium);
