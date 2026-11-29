@@ -40,13 +40,21 @@ float airSceneOpticalDepthBreakpoints(float3 ro, float3 rd, float distance,
         float4 breakpoints, uint breakpointCount, out float4 breakpointDepths, bool twoPointPuffs = false) {
     AirFogMedium medium = airSceneMedium(twoPointPuffs);
     if (worldPush.fogExposureAddr == 0) {
-        breakpointDepths = float4(0.0);
-        for (uint bp = 0u; bp < breakpointCount; ++bp) {
-            breakpointDepths[bp] = airMediumOpticalDepth(ro, rd, breakpoints[bp], medium);
+        float d0 = 0.0, d1 = 0.0, d2 = 0.0, d3 = 0.0, total = 0.0;
+        float lastBp = breakpointCount == 1u ? breakpoints.x : (breakpointCount == 2u ? breakpoints.y : (breakpointCount == 3u ? breakpoints.z : breakpoints.w));
+        uint steps = (breakpointCount > 0u && distance == lastBp) ? breakpointCount : breakpointCount + 1u;
+        for (uint step = 0u; step < steps; ++step) {
+            float dist = step == breakpointCount ? distance
+                    : (step == 0u ? breakpoints.x : (step == 1u ? breakpoints.y : (step == 2u ? breakpoints.z : breakpoints.w)));
+            float val = airMediumOpticalDepth(ro, rd, dist, medium);
+            if (step == 0u && breakpointCount > 0u) d0 = val;
+            else if (step == 1u && breakpointCount > 1u) d1 = val;
+            else if (step == 2u && breakpointCount > 2u) d2 = val;
+            else if (step == 3u && breakpointCount > 3u) d3 = val;
+            total = val;
         }
-        return (breakpointCount > 0u && distance == breakpoints[breakpointCount - 1u])
-                ? breakpointDepths[breakpointCount - 1u]
-                : airMediumOpticalDepth(ro, rd, distance, medium);
+        breakpointDepths = float4(d0, d1, d2, d3);
+        return total;
     }
     FogDeviceReader reader;
     reader.address = worldPush.fogExposureAddr;
@@ -145,25 +153,25 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     // dimmer — that is what puts visible columns in morning and rain while noon has almost none.
     float fogGain = clamp(densityScale, 0.0, 3.0);
     float scatterShare = 2.0 / (1.0 + absorption) * (0.35 + 0.65 * fogGain);
+    float3 shaftScale = fogColor * normalizedLight * (AIR_VOLUME_DIRECTIONAL * phase * scatterShare);
     float opticalBefore = 0.0;
+    float sliceBegin = 0.0;
     for (uint slice = 0u; slice < AIR_VOLUME_SLICE_COUNT; ++slice) {
         uint jitterSeed = seed ^ worldPush.frameIndex * 747796405u ^ slice * 2891336453u;
         // Quadratic strata spend the same four visibility rays near the camera, where trees
         // and windows create the visible contrast; analytic fog still covers the full ray.
-        float t0 = float(slice) / float(AIR_VOLUME_SLICE_COUNT);
-        float sliceBegin = t0 * t0 * shaftDistance;
-        float sliceEnd = sliceEnds[slice];
+        float sliceEnd = slice == 0u ? sliceEnds.x : (slice == 1u ? sliceEnds.y : (slice == 2u ? sliceEnds.z : sliceEnds.w));
         float sampleDistance = lerp(sliceBegin, sliceEnd, rndf(jitterSeed));
-        float opticalAfter = sliceDepths[slice];
+        sliceBegin = sliceEnd;
+        float opticalAfter = slice == 0u ? sliceDepths.x : (slice == 1u ? sliceDepths.y : (slice == 2u ? sliceDepths.z : sliceDepths.w));
         float sliceOpticalDepth = max(opticalAfter - opticalBefore, 0.0);
         float sliceScattered = 1.0 - exp(-sliceOpticalDepth);
-        float cameraTransmittance = exp(-opticalBefore * absorption);
+        float cameraTransmittance = slice == 0u ? 1.0 : exp(-opticalBefore * absorption);
         opticalBefore = opticalAfter;
         if (sliceOpticalDepth <= 0.0) continue;
         float3 samplePosition = ro + rd * sampleDistance;
         VisibilityResult shadow = visibility(samplePosition, lightDir, 10000.0);
-        result.radiance += cameraTransmittance * sliceScattered * fogColor
-                * normalizedLight * (AIR_VOLUME_DIRECTIONAL * phase * scatterShare)
+        result.radiance += cameraTransmittance * sliceScattered * shaftScale
                 * clamp(shadow.transmittance, 0.0, 1.0);
     }
     return result;

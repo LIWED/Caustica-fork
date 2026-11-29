@@ -49,30 +49,21 @@ public PathSegment tracePrimary(PathSegment seg,
     float rayConeSpread = max(seg.rayConeSpread, RAY_CONE_MIN_SPREAD);
     uint seed = seg.seed;
     bool showCelestial = seg.showCelestial;
-    bool waterWaves = (worldPush.flags & 16u) != 0u;
-    float waterWaveStrength = waterWaves ? clamp(worldPush.waterTuning.x, 0.0, 2.0) : 0.0;
-    bool waterFog = (worldPush.flags & 32u) != 0u;
-    float waterFogStrength = clamp(worldPush.waterAnchor.w, 0.0, 2.0);
     nextRecord = PATH_NO_NEXT;
     prefixRadiance = float3(0.0, 0.0, 0.0);
 
     {
         int bounce = seg.bounce;
-        PathSegment terminal = makePathSegment(ro, rd, throughput, medium,
-                                               rayConeWidth, rayConeSpread, seed, bounce,
-                                               showCelestial);
         // The first miss supplies fixed sky guides. Pass B evaluates its radiance.
         traceCameraGuide(ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
         if (bounce == 0) capturePrimaryLodSource(payload.flags);
         bool firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
-        terminal.firstPerson = firstPerson;
 
         float segmentDistance = payload.hitT < 0.0 ? 10000.0 : max(payload.hitT, 0.0);
         if (worldPush.weather.x > 0.0 && mediumIsAir(medium.current)) {
             float4 rain = traceRainLayer(ro, rd, segmentDistance);
             prefixRadiance += throughput * rain.xyz;
             throughput *= rain.w;
-            terminal.throughput = throughput;
         }
         if (mediumIsAir(medium.current)) {
             uint airSeed = seed ^ pixelIndex * 2246822519u ^ uint(bounce) * 3266489917u
@@ -80,7 +71,6 @@ public PathSegment tracePrimary(PathSegment seg,
             AirVolumeResult air = integrateAirVolume(ro, rd, segmentDistance, true, airSeed);
             prefixRadiance += throughput * air.radiance;
             throughput *= air.transmittance;
-            terminal.throughput = throughput;
         }
 
         // A miss already composites clouds over the sky. For a terrain hit, the same
@@ -100,7 +90,6 @@ public PathSegment tracePrimary(PathSegment seg,
                     );
             prefixRadiance += throughput * cloud.radiance;
             throughput *= cloud.transmittance;
-            terminal.throughput = throughput;
         }
 
         if (payload.hitT < 0.0) {
@@ -113,7 +102,8 @@ public PathSegment tracePrimary(PathSegment seg,
                 gv_motionObjDisp = float3(0.0, 0.0, 0.0);
                 gv_spec = makeSpecSurface(gv_hitCamRel, gv_normal, 1.0, SKY_SPEC_ALBEDO);
             }
-            return terminal;
+            return makePathSegment(ro, rd, throughput, medium, rayConeWidth, rayConeSpread,
+                    seed, bounce, showCelestial, firstPerson);
         }
 
         float3 n = normalize(float3(payload.normal));
@@ -187,11 +177,16 @@ public PathSegment tracePrimary(PathSegment seg,
                 }
             }
 
-            return terminal;
+            return makePathSegment(ro, rd, throughput, medium, rayConeWidth, rayConeSpread,
+                    seed, bounce, showCelestial, firstPerson);
         }
 
         // This hit is consumed in pass A, so carry its travelled-medium absorption and cone growth into
         // the record for the next trace. The terminal hit above is deliberately not consumed here.
+        bool waterWaves = (worldPush.flags & 16u) != 0u;
+        float waterWaveStrength = waterWaves ? clamp(worldPush.waterTuning.x, 0.0, 2.0) : 0.0;
+        bool waterFog = (worldPush.flags & 32u) != 0u;
+        float waterFogStrength = clamp(worldPush.waterAnchor.w, 0.0, 2.0);
         if (any(medium.current.extinction > 0.0)) {
             float3 effectiveExtinction = waterEffectiveExtinction(
                     medium.current.extinction, medium.current.water, worldPush.waterTuning.y);

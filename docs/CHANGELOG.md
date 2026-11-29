@@ -1,5 +1,13 @@
 # 更新日志
 
+## 26.3 Pass A 增量空气场 DDA、标量断点追踪与寄存器活跃期瘦身 - 2026-11-29
+
+- 复查 `caustica-0.5-mc26.3-singlepass-air-test-20261129-174813.ngfx-gputrace`：`frame.gpu_time_ms` `30.748 ms`（Pass A `world_primary.rgen` 由 `7.743 ms` 降至 `7.039 ms`、样本 `-27.5%`，实机未采样日志 `primary` 在 `4.742–5.451 ms`），Pass A 自身采样仍约 `54.5%` 集中于空气场步进计算（`air_field.slang:127` 动态 `float4` 断点下标 `0.71%`，`:84–89` / `:121–124` 逐格重算交点与坐标约 `3.7%`）。
+- 在 `shaders/world/air_field.slang` 中重构 `airFieldOpticalDepthCore` 与 `airMixedSpan`：混合 `8x8x8` 砖块内改用增量 Amanatides-Woo `tMax`/`tDelta1` 步进并仅在进出砖块时通过 `airFieldCellAt` 对齐体素，完全消除每步动态 `float4` 断点索引（改为标量 `nextBpDist` 比较 + `airFieldStoreBp`），跳过 `spanExposure == 0.0` 无效积分，并将 8 角点提取一次移出混合单元 3 点高斯循环。
+- 在 `shaders/world/air_volume.slang` 中消除 `fogExposureAddr == 0` 路径及 4 slice 循环内的动态 `float4` 索引并提炼循环外不变量 `shaftScale`；在 `shaders/world/world_primary.rgen.slang` 中推迟 `PathSegment` 返回构造与水体变量计算到 `traceCameraGuide`/`integrateAirVolume` 之后，释放 5 次 `TraceRay` 挂起点期间的冗余寄存器压力。
+- `world_near_primary.rgen.spv` 进一步降至 `2,716,736 B`，`world_near_volume_primary.rgen.spv` 降至 `2,717,496 B`，`world_near_ser.rgen.spv` 降至 `2,690,660 B`；8 项 Python/Slang 回归（565 条单次断点射线最大透过率偏差保持 `0.00000000`、reads `8732` vs `30667`）、`302/302` JUnit（66 组）及 `46/46` SPIR-V 校验全部通过。
+- 测试包 `caustica-0.5-mc26.3-passa-dda-opt-test-20261129-182946.jar` 已部署（SHA-256 `d1e5c550dd55128ce9a4322e4327a05319fff5307b68aae51eef7dfffcb0adb5`），旧包禁用保留；实机 Nsight GPU Trace 待复测。
+
 ## 26.3 空气体积单次遍历多断点合并与 SPIR-V 调用点收敛 - 2026-11-29
 
 - 复查 `26.3-ser-psr-probe-strip-test-20261129-164824.jar.ngfx-gputrace`：`frame.gpu_time_ms` 已降至 `31.135 ms`（`world.rgen` `13.965 ms`，`world_primary.rgen` `7.743 ms`，`DLSS-RR` `8.122 ms`）；Pass A 剩余主热点为 `air_field.slang`（`8.39%`）+ `air_volume.slang`（`0.53%`），源于 `integrateAirVolume` 对同一条主射线从 `t = 0` 重复走 4–5 遍稀疏暴露场。
