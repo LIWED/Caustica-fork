@@ -8,10 +8,11 @@ import java.util.TreeSet;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
-/** One-block air connectivity, compressed into uniform/mixed 8^3 bricks for bounded GPU queries. */
+/** One-block air connectivity, compressed into uniform/mixed 4^3 bricks for bounded GPU queries. */
 public final class RtFogExposureField {
-    public static final int SIZE_X = 64, SIZE_Y = 48, SIZE_Z = 64, BRICK = 8;
-    public static final int CAPACITY = SIZE_X * SIZE_Y * SIZE_Z * 4 + SIZE_X * SIZE_Y * SIZE_Z / 128;
+    public static final int SIZE_X = 64, SIZE_Y = 48, SIZE_Z = 64, BRICK = 4;
+    public static final int CAPACITY = SIZE_X * SIZE_Y * SIZE_Z * 4
+            + (SIZE_X / BRICK) * (SIZE_Y / BRICK) * (SIZE_Z / BRICK) * 4;
     static final int BLOCK_X = 1, BLOCK_Y = 2, BLOCK_Z = 4, UNKNOWN = 8;
 
     private RtFogExposureField() {}
@@ -105,7 +106,7 @@ public final class RtFogExposureField {
     }
 
     private static byte[] compress(int[] values, int nx, int ny, int nz) {
-        int bx = nx / BRICK, bz = nz / BRICK, headerBytes = nx * ny * nz / 128;
+        int bx = nx / BRICK, by = ny / BRICK, bz = nz / BRICK, headerBytes = bx * by * bz * 4;
         byte[] packed = new byte[headerBytes + values.length*4];
         ByteBuffer headers = ByteBuffer.wrap(packed).order(ByteOrder.LITTLE_ENDIAN);
         int cursor = headerBytes;

@@ -1,5 +1,13 @@
 # 更新日志
 
+## 26.3 Pass A 雨水独立 TLAS 位隔离与 4x4x4 暴露度砖块细分 - 2026-11-29
+
+- 对比 `26.3-passa-dda-opt-test-20261129-182946.ngfx-gputrace`（`29.671 ms`、Pass A `6.426 ms` / `282,745` 样本）与 `0.5` 基线 `trace-05-balanced.ngfx-gputrace`（`25.431 ms`、Pass A `2.430 ms`）：定位两大 Pass A 残余瓶颈：其一为雨天（`weather.x > 0`）下 `RtEntities.captureWeatherMesh` 将雨滴面片放入 `PARTICLE_MASK = 0x02`（`CULL_PRIMARY`），且 `traceRainLayer` 使用 `CULL_PRIMARY` + `MISS_RADIANCE`，导致主光线与雨水查询反复击中/穿透地形镂空面片与粒子（`world.rahit.slang` 样本 `42,776` vs 基线 `10,367`，`traceRainLayer` `4,568` 样本）；其二为 `RtFogExposureField` 的 `8x8x8` 砖块在外缘 2 格边界衰减下有 `240/384`（`62.5%`）被污染为逐格混合步进，`air_field.slang` 仍占整帧 `4.30%`（`106,208` 样本）。
+- 在 `RtEntities.java` 中新增独立 TLAS 可见性位 `RAIN_MASK = 0x20` 并提取 `emitWeatherKind` 将 `Kind.RAIN`（`RAIN_MASK`）与 `Kind.SNOW`（`PARTICLE_MASK = 0x02`）分离；在 `shaders/world/trace.slang` 中新增 `CULL_RAIN = 0x20u` 并将 `traceRainLayer` 切换为 `CULL_RAIN` + `MISS_GUIDE`（实读确认 `world_guide.rmiss.slang` 仅写 `normal` 与 `flags`，保留其余 payload 不变）。
+- 在 `RtFogExposureField.java` 与 `shaders/world/air_field.slang` 中将暴露场砖块尺寸由 `8x8x8`（`BRICK = 8`）细分为 `4x4x4`（`BRICK = 4`），同步更新 `CAPACITY`、`compress()` `headerBytes` 与砖块位移掩码并移除 `stepMask` 冗余 `(!parallel) &&`；更新 `RtFogExposureFieldTest.java`（`(N / BRICK)^3 * 4`）及 `fog_puff_test.slang` 缓冲边界校验以适配新砖块布局。
+- `world_near_primary.rgen.spv` 为 `2,716,720 B`，`world_near_volume_primary.rgen.spv` 为 `2,717,496 B`，`world_near_ser.rgen.spv` 为 `2,690,620 B`，`world_primary.rgen.spv` 为 `3,652,332 B`；8 项 Python/Slang 回归全部通过（565 条单次断点射线最大透过率偏差 `0.00000000`，稀疏场 reads `7614 vs 26728`）、`302/302` JUnit（66 组，0 失败 0 跳过）、`46/46` SPIR-V 校验一致且 `ngxshim.dll` SHA-256 匹配（`d0049c1c...`）。
+- 测试包 `caustica-0.5-mc26.3-passa-rain-brick4-test-20261129-190838.jar` 已部署（SHA-256 `3dadd2942aeed07c46d9cf92ae55abf506e72c56e9559920636a64338bc1385e`），`caustica-0.5-mc26.3-passa-dda-opt-test-20261129-182946.jar` 已禁用保留；待实机重抓 Nsight GPU Trace 验证效果。
+
 ## 26.3 Pass A 增量空气场 DDA、标量断点追踪与寄存器活跃期瘦身 - 2026-11-29
 
 - 复查 `caustica-0.5-mc26.3-singlepass-air-test-20261129-174813.ngfx-gputrace`：`frame.gpu_time_ms` `30.748 ms`（Pass A `world_primary.rgen` 由 `7.743 ms` 降至 `7.039 ms`、样本 `-27.5%`，实机未采样日志 `primary` 在 `4.742–5.451 ms`），Pass A 自身采样仍约 `54.5%` 集中于空气场步进计算（`air_field.slang:127` 动态 `float4` 断点下标 `0.71%`，`:84–89` / `:121–124` 逐格重算交点与坐标约 `3.7%`）。

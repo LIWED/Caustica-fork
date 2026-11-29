@@ -12,7 +12,11 @@ struct UniformPuffReader : IAirFieldReader {
     uint exposure;
     uint load(uint index) {
         reads++;
+#ifdef LEGACY_PUFF
         if (index >= 384u) outOfBounds++;
+#else
+        if (index >= 3072u) outOfBounds++;
+#endif
         return exposure;
     }
 };

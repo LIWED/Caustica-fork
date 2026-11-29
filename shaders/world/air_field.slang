@@ -106,11 +106,11 @@ float airFieldOpticalDepthCore<T : IAirFieldReader>(T reader, float3 origin, int
     float total = enter > 0.0 ? airMaskedSpan(ro, rd, 0.0, enter, 1.0, medium) : 0.0;
     float t = enter, spanStart = enter;
     float spanExposure = -1.0;
-    int3 brickDims = dims >> 3;
+    int3 brickDims = dims >> 2;
     int brickStrideY = brickDims.x * brickDims.z;
     int3 stepDir = select(rd >= float3(0.0), int3(1), int3(-1));
     int3 offset1 = select(rd > float3(0.0), int3(1), int3(0));
-    int3 offset8 = select(rd > float3(0.0), int3(8), int3(0));
+    int3 offset4 = select(rd > float3(0.0), int3(4), int3(0));
     float3 invRdSafe = select(parallel, float3(0.0), invRd);
     float3 tDelta1 = abs(invRdSafe);
     int3 cell = enter < exit ? airFieldCellAt(ro, rd, parallel, origin, dims, enter, exit) : int3(0);
@@ -119,7 +119,7 @@ float airFieldOpticalDepthCore<T : IAirFieldReader>(T reader, float3 origin, int
     float3 tMax = float3(0.0);
     // A ray crosses at most sizeX+sizeY+sizeZ=176 one-block cells in the production field.
     for (uint iteration = 0u; iteration < 256u && t < exit; ++iteration) {
-        int3 brick = cell >> 3;
+        int3 brick = cell >> 2;
         bool enteredNewBrick = any(brick != cachedBrick);
         if (enteredNewBrick) {
             cachedBrick = brick;
@@ -133,18 +133,18 @@ float airFieldOpticalDepthCore<T : IAirFieldReader>(T reader, float3 origin, int
         float next;
         if (uniformBrick) {
             exposure = float(header) * (1.0 / 15.0);
-            float3 bnd8 = origin + float3((cell & ~7) + offset8);
-            float3 c8 = (bnd8 - ro) * invRdSafe;
-            float3 valid8 = select(parallel || (c8 <= float3(t + 0.00001)), float3(exit), c8);
-            next = min(exit, min(valid8.x, min(valid8.y, valid8.z)));
+            float3 bnd4 = origin + float3((cell & ~3) + offset4);
+            float3 c4 = (bnd4 - ro) * invRdSafe;
+            float3 valid4 = select(parallel || (c4 <= float3(t + 0.00001)), float3(exit), c4);
+            next = min(exit, min(valid4.x, min(valid4.y, valid4.z)));
         } else {
             if (enteredNewBrick) {
                 float3 bnd1 = origin + float3(cell + offset1);
                 float3 rawTMax = (bnd1 - ro) * invRdSafe;
                 tMax = select(parallel || (rawTMax <= float3(t + 0.00001)), float3(1.0e30), rawTMax);
             }
-            int3 local = cell & 7;
-            uint index = uint(local.x + (local.z << 3) + (local.y << 6));
+            int3 local = cell & 3;
+            uint index = uint(local.x + (local.z << 2) + (local.y << 4));
             corners = reader.load((header & 0x7fffffffu) + index);
             uint first = corners & 15u;
             mixed = corners != first * 0x11111111u;
@@ -174,10 +174,10 @@ float airFieldOpticalDepthCore<T : IAirFieldReader>(T reader, float3 origin, int
                 cell = airFieldCellAt(ro, rd, parallel, origin, dims, t, exit);
             }
         } else {
-            bool3 stepMask = (!parallel) && (tMax <= float3(next + 0.00001));
+            bool3 stepMask = tMax <= float3(next + 0.00001);
             cell += select(stepMask, stepDir, int3(0));
             tMax += select(stepMask, tDelta1, float3(0.0));
-            if (t < exit && any((cell >> 3) != cachedBrick)) {
+            if (t < exit && any((cell >> 2) != cachedBrick)) {
                 cell = airFieldCellAt(ro, rd, parallel, origin, dims, t, exit);
             }
         }

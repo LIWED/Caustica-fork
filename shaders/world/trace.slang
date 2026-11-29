@@ -16,6 +16,7 @@ public static const uint CULL_PRIMARY = 0x02u;
 public static const uint CULL_FIRST_PERSON = 0x04u;
 public static const uint CULL_LOD = 0x08u;
 public static const uint CULL_LOD_PREDECESSOR = 0x10u;
+public static const uint CULL_RAIN = 0x20u;
 public uint worldTraceMask(uint mask, bool includeDistant = true) {
     if (!includeDistant) return mask;
     if ((mask & CULL_SECONDARY) != 0u) return mask | CULL_LOD | CULL_LOD_PREDECESSOR;
@@ -87,7 +88,7 @@ public float4 traceRainLayer(float3 ro, float3 rd, float backgroundDistance) {
     Payload rainPayload = makeRadiancePayload(PAYLOAD_RAIN_QUERY, 0u);
     rainPayload.hitT = 0.0;
     TraceRay(topLevelAS, RAY_FLAG_CULL_OPAQUE | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
-            CULL_PRIMARY, SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_RADIANCE,
+            CULL_RAIN, SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_GUIDE,
             makeRay(ro, 0.0, rd, limit), rainPayload);
     return rainLayerResolve(float4(asfloat(rainPayload.roughMetal),
             asfloat(rainPayload.emissionSss), asfloat(rainPayload.iorTransmission), rainPayload.hitT));

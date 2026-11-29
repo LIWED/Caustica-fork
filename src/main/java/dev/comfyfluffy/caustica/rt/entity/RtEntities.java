@@ -89,13 +89,17 @@ public final class RtEntities {
     /** Custom-index flag (bit 22) marking a particle billboard instance (shares the entity geom table). */
     public static final int PARTICLE_BIT = 0x400000;
     // TLAS visibility-mask bits, ANDed against the per-ray cull mask in world.rgen. Bit 0 = secondary rays
-    // (shadows / GI / reflections, CULL_SECONDARY); bit 1 = the primary camera ray (CULL_PRIMARY).
+    // (shadows / GI / reflections, CULL_SECONDARY); bit 1 = the primary camera ray (CULL_PRIMARY);
+    // bit 5 = primary weather rain ribbons (CULL_RAIN, isolated from terrain/camera/shadow traversal).
     private static final int MASK_SECONDARY = 0x01;
     private static final int MASK_PRIMARY = 0x02;
+    private static final int MASK_RAIN = 0x20;
     /** Default mask: visible to every ray (terrain and ordinary entities use this). */
     private static final int MASK_ALL = MASK_PRIMARY | MASK_SECONDARY;
     /** Particles are primary-ray-only: visible/lit by the camera path, invisible to shadows/GI/reflections. */
     public static final int PARTICLE_MASK = MASK_PRIMARY;
+    /** 3D rain ribbons use a dedicated visibility bit so camera/guide rays skip them and rain queries skip terrain. */
+    public static final int RAIN_MASK = MASK_RAIN;
     private static final int WEATHER_ALPHA_FLAG = 1 << 30;
     private static final int WEATHER_RAIN_FLAG = 1 << 29;
     private static final int RAIN_SPLASH_FLAG = 1 << 28;
@@ -1109,7 +1113,7 @@ public final class RtEntities {
                 -1, PARTICLE_BIT, PARTICLE_MASK, IDENTITY); // one combined mesh, per-particle MV
     }
 
-    /** Capture 3D rain ribbons and the established snow quads in one primary-only mesh/transient BLAS. */
+    /** Capture 3D rain ribbons (dedicated CULL_RAIN mask) and snow quads in separate primary-only meshes. */
     private void captureWeatherMesh(RtContext ctx, FrameBuild build, RtWeatherSnapshot snapshot,
                                     int rbx, int rby, int rbz, double cameraX, double cameraY, double cameraZ) {
         float previousTime = previousWeatherFrameId + 1L == snapshot.frameId()
@@ -1130,27 +1134,36 @@ public final class RtEntities {
         if (weather.quads().isEmpty()) {
             return;
         }
+        boolean capturedRain = !snapshot.rainColumns().isEmpty()
+                && emitWeatherKind(ctx, build, weather.quads(), RtWeatherSnapshot.Kind.RAIN, RAIN_MASK);
+        boolean capturedSnow = !snapshot.snowColumns().isEmpty()
+                && emitWeatherKind(ctx, build, weather.quads(), RtWeatherSnapshot.Kind.SNOW, PARTICLE_MASK);
+        if (capturedRain || capturedSnow) {
+            int columns = (capturedRain ? snapshot.rainColumns().size() : 0)
+                    + (capturedSnow ? snapshot.snowColumns().size() : 0);
+            build.logicalCount += columns;
+            RtFrameStats.FRAME.count("weatherColumnsCaptured", columns);
+        }
+    }
+
+    private boolean emitWeatherKind(RtContext ctx, FrameBuild build, List<RtWeatherSnapshot.Quad> quads,
+                                    RtWeatherSnapshot.Kind kind, int visibilityMask) {
+        boolean isRain = kind == RtWeatherSnapshot.Kind.RAIN;
+        int textureSlot = RtEntityTextures.INSTANCE.slotForTexture(isRain ? RAIN_TEXTURE : SNOW_TEXTURE);
+        if (textureSlot == 0) {
+            return false; // slot 0 is the block atlas; never render weather with the wrong texture
+        }
         weatherDisp.clear();
-        capture.reset(weather.quads().size() * 4);
+        capture.reset(quads.size() * 4);
         capture.currentAlphaBucket = RtAccel.ENTITY_BUCKET_ANY_HIT;
-        capture.currentMaterialId = RtMaterialRegistry.INSTANCE.entityFallbackId(true);
-        RtWeatherSnapshot.Kind currentKind = null;
-        int textureSlot = 0;
-        for (RtWeatherSnapshot.Quad quad : weather.quads()) {
-            if (quad.kind() != currentKind) {
-                currentKind = quad.kind();
-                // Rain has deterministic soft coverage for the auxiliary transparent-rain query;
-                // background guides pass through it. Snow keeps its stochastic material path.
-                capture.currentMaterialId = RtMaterialRegistry.INSTANCE.entityFallbackId(
-                        currentKind != RtWeatherSnapshot.Kind.RAIN);
-                capture.currentFlags = WEATHER_ALPHA_FLAG
-                        | (currentKind == RtWeatherSnapshot.Kind.RAIN ? WEATHER_RAIN_FLAG : WEATHER_SNOW_FLAG);
-                textureSlot = RtEntityTextures.INSTANCE.slotForTexture(
-                        currentKind == RtWeatherSnapshot.Kind.RAIN ? RAIN_TEXTURE : SNOW_TEXTURE);
-                capture.currentTexSlot = textureSlot;
-            }
-            if (textureSlot == 0) {
-                continue; // slot 0 is the block atlas; never render weather with the wrong texture
+        // Rain has deterministic soft coverage for the auxiliary transparent-rain query;
+        // snow keeps its stochastic material path.
+        capture.currentMaterialId = RtMaterialRegistry.INSTANCE.entityFallbackId(!isRain);
+        capture.currentFlags = WEATHER_ALPHA_FLAG | (isRain ? WEATHER_RAIN_FLAG : WEATHER_SNOW_FLAG);
+        capture.currentTexSlot = textureSlot;
+        for (RtWeatherSnapshot.Quad quad : quads) {
+            if (quad.kind() != kind) {
+                continue;
             }
             List<RtWeatherSnapshot.Vertex> vertices = quad.vertices();
             capture.currentAux0 = vertices.getFirst().alpha();
@@ -1169,14 +1182,12 @@ public final class RtEntities {
                 weatherDisp.add(0.0f);
             }
         }
-        if (!capture.isEmpty()) {
-            build.logicalCount += snapshot.rainColumns().size() + snapshot.snowColumns().size();
-            Motion motion = new Motion(uploadDisp(ctx, build, weatherDisp), 0f, 0f, 0f);
-            appendCapture(ctx, build, motion, -1,
-                    PARTICLE_BIT, PARTICLE_MASK, IDENTITY);
-            RtFrameStats.FRAME.count("weatherColumnsCaptured",
-                    snapshot.rainColumns().size() + snapshot.snowColumns().size());
+        if (capture.isEmpty()) {
+            return false;
         }
+        Motion motion = new Motion(uploadDisp(ctx, build, weatherDisp), 0f, 0f, 0f);
+        appendCapture(ctx, build, motion, -1, PARTICLE_BIT, visibilityMask, IDENTITY);
+        return true;
     }
 
     /** Average (rebase-space) position of a captured particle's verts — approximates the particle center. */
