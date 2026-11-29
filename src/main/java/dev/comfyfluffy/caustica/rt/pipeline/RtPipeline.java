@@ -27,7 +27,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
-import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.Map;
 
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtDebugLabels;
@@ -90,8 +91,10 @@ public final class RtPipeline {
     private final long nativeDescriptorLayout;
     private final String closestHitShader;
     private final String anyHitShader;
-    private final EnumMap<Variant, ShaderProgram> programs = new EnumMap<>(Variant.class);
+    private final Map<ProgramKey, ShaderProgram> programs = new HashMap<>();
     private boolean destroyed;
+
+    private record ProgramKey(Variant variant, boolean psr) {}
 
     public enum Variant {
         GENERAL("world", false),
@@ -123,12 +126,25 @@ public final class RtPipeline {
         }
 
         String[] raygenShaders(boolean ser) {
-            return new String[]{raygenStem + "_primary.rgen.spv", raygenStem + (ser ? "_ser.rgen.spv" : ".rgen.spv")};
+            return raygenShaders(ser, false);
+        }
+
+        String[] raygenShaders(boolean ser, boolean psr) {
+            String stem = psr ? raygenStem + "_psr" : raygenStem;
+            return new String[]{stem + "_primary.rgen.spv", stem + (ser ? "_ser.rgen.spv" : ".rgen.spv")};
         }
 
         String[] missShaders() {
             return new String[]{volumeClouds ? "world_volume.rmiss.spv" : "world.rmiss.spv", "world_guide.rmiss.spv"};
         }
+    }
+
+    public static boolean psrVariantRequested(int debugView, boolean rrEnabled, boolean fgActive,
+            boolean distantEnabled, boolean dofEnabled, boolean motionBlurEnabled,
+            boolean mirrorPsr, boolean directGlassPsr) {
+        if (debugView == 8 || debugView == 9 || debugView == 10) return true;
+        return rrEnabled && !fgActive && !distantEnabled && !dofEnabled && !motionBlurEnabled
+                && (mirrorPsr || directGlassPsr);
     }
 
     private RtPipeline(RtContext ctx, long dsl, long pool, long[] sets, long layout,
@@ -157,6 +173,14 @@ public final class RtPipeline {
 
     /** The cloud and native surface layouts are borrowed and must outlive this pipeline. */
     public static RtPipeline create(RtContext ctx, Variant variant, String rchit, String rahit,
+                                    int pushConstantSize, int bindlessTextures,
+                                    long cloudDescriptorLayout, long nativeDescriptorLayout) {
+        return create(ctx, variant, false, rchit, rahit, pushConstantSize, bindlessTextures,
+                cloudDescriptorLayout, nativeDescriptorLayout);
+    }
+
+    /** The cloud and native surface layouts are borrowed and must outlive this pipeline. */
+    public static RtPipeline create(RtContext ctx, Variant variant, boolean psr, String rchit, String rahit,
                                     int pushConstantSize, int bindlessTextures,
                                     long cloudDescriptorLayout, long nativeDescriptorLayout) {
         if(nativeDescriptorLayout!=0&&cloudDescriptorLayout==0)throw new IllegalArgumentException("native set3 requires the world set2 layout");
@@ -284,7 +308,7 @@ public final class RtPipeline {
             RtPipeline world = new RtPipeline(ctx, dsl, pool, sets, layout, pushConstantSize, pcStages,
                     bindlessLayout, bindlessPool, bindlessSet, cloudDescriptorLayout, nativeDescriptorLayout, rchit, rahit);
             try {
-                world.ensureVariant(variant);
+                world.ensureVariant(variant, psr);
                 return world;
             } catch (RuntimeException | Error failure) {
                 world.destroy();
@@ -295,14 +319,20 @@ public final class RtPipeline {
 
     /** Compile on first use on the render thread and retain the program for later frames. */
     public void ensureVariant(Variant variant) {
+        ensureVariant(variant, false);
+    }
+
+    /** Compile on first use on the render thread and retain the program for later frames. */
+    public void ensureVariant(Variant variant, boolean psr) {
         if (destroyed) throw new IllegalStateException("pipeline is destroyed");
-        if (!programs.containsKey(variant)) {
+        ProgramKey key = new ProgramKey(variant, psr);
+        if (!programs.containsKey(key)) {
             if (variant.volumeClouds() && cloudDescriptorLayout == 0L) {
                 throw new IllegalStateException("pipeline has no cloud layout");
             }
-            ShaderProgram program = createProgram(ctx, pipelineLayout, variant.raygenShaders(RtDeviceBringup.serExtEnabled()),
-                    variant.missShaders(), closestHitShader, anyHitShader, "world RT " + variant);
-            programs.put(variant, program);
+            ShaderProgram program = createProgram(ctx, pipelineLayout, variant.raygenShaders(RtDeviceBringup.serExtEnabled(), psr),
+                    variant.missShaders(), closestHitShader, anyHitShader, "world RT " + variant + (psr ? " PSR" : ""));
+            programs.put(key, program);
         }
     }
 
@@ -535,12 +565,18 @@ public final class RtPipeline {
     /** Select the program for this frame and a single raygen record for this pass. */
     public void trace(VkCommandBuffer cmd, int width, int height, ByteBuffer pushConstants, int raygenIndex,
                       Variant variant, long cloudSet, long nativeSet) {
+        trace(cmd, width, height, pushConstants, raygenIndex, variant, false, cloudSet, nativeSet);
+    }
+
+    /** Select the program for this frame and a single raygen record for this pass. */
+    public void trace(VkCommandBuffer cmd, int width, int height, ByteBuffer pushConstants, int raygenIndex,
+                      Variant variant, boolean psr, long cloudSet, long nativeSet) {
         if (destroyed) throw new IllegalStateException("pipeline is destroyed");
         boolean bindDistantSurface = variant.usesDistantSurface() && nativeDescriptorLayout != 0L;
         if (bindDistantSurface && nativeSet == 0L) {
             throw new IllegalArgumentException("native surface descriptor missing");
         }
-        ShaderProgram program = programs.get(variant);
+        ShaderProgram program = programs.get(new ProgramKey(variant, psr));
         boolean volumetricClouds = variant.volumeClouds();
         if (program == null || (volumetricClouds && cloudSet == 0L)) {
             throw new IllegalStateException("world program and descriptors must be ready before trace: " + variant);

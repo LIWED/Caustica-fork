@@ -106,6 +106,7 @@ abstract class CompileShaders extends DefaultTask {
 	@Input abstract Property<String> getGlslang()
 	@Input abstract Property<String> getSpirvVal()
 	@Input abstract Property<String> getSlangc()
+	@Input abstract Property<Boolean> getLightingProbe()
 
 	@Inject abstract ExecOperations getExecOps()
 
@@ -171,14 +172,20 @@ abstract class CompileShaders extends DefaultTask {
 				def volume = ["-DCAUSTICA_VOLUME_CLOUDS=1"]
 				if (base in ["world.rgen", "world_primary.rgen"]) {
 					def near = ["-DCAUSTICA_NEAR_ONLY=1"]
+					def probe = (base == "world.rgen" && lightingProbe.get()) ? ["-DCAUSTICA_LIGHTING_PROBE=1"] : []
 					def variantFlags = [world: [], world_volume: volume, world_near: near, world_near_volume: near + volume]
 					def stage = base.substring("world".length())
 					variantFlags.each { prefix, flags ->
-						compileOneSlang(src, new File(scratchDir, "${prefix}${stage}.spv"), flags)
-						// Only the indirect pass has a reordered variant. Every mode keeps a TraceRay fallback.
-						if (base == "world.rgen") {
-							compileOneSlang(src, new File(scratchDir, "${prefix}_ser.rgen.spv"),
-									flags + ["-DCAUSTICA_ENABLE_EXT_SER", "-capability", "spvShaderInvocationReorderEXT"])
+						def baseFlags = flags + probe
+						[false, true].each { psr ->
+							def stem = psr ? "${prefix}_psr" : prefix
+							def emitFlags = psr ? baseFlags + ["-DCAUSTICA_PSR=1"] : baseFlags
+							compileOneSlang(src, new File(scratchDir, "${stem}${stage}.spv"), emitFlags)
+							// Only the indirect pass has a reordered variant. Every mode keeps a TraceRay fallback.
+							if (base == "world.rgen") {
+								compileOneSlang(src, new File(scratchDir, "${stem}_ser.rgen.spv"),
+										emitFlags + ["-DCAUSTICA_ENABLE_EXT_SER", "-capability", "spvShaderInvocationReorderEXT"])
+							}
 						}
 					}
 				} else {
@@ -208,6 +215,7 @@ def compileShaders = tasks.register("compileShaders", CompileShaders) {
 	glslang = resolveVulkanTool("glslangValidator")
 	spirvVal = resolveVulkanTool("spirv-val")
 	slangc = resolveVulkanTool("slangc")
+	lightingProbe = Boolean.parseBoolean((findProperty("causticaLightingProbe") ?: "false").toString())
 }
 
 def generateShaderRecords = tasks.register("generateShaderRecords", GenerateShaderRecords) {

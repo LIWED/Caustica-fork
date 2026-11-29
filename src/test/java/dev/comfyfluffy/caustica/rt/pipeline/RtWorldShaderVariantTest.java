@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
 
 import static dev.comfyfluffy.caustica.rt.pipeline.RtPipeline.Variant.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -66,6 +68,52 @@ class RtWorldShaderVariantTest {
         }
     }
 
+    @Test
+    void baseVariantsStripPsrAndLightingProbeWhilePsrVariantsKeepPsr() throws IOException {
+        for (boolean ser : new boolean[]{false, true}) {
+            for (var mode : RtPipeline.Variant.values()) {
+                String[] base = mode.raygenShaders(ser, false);
+                String[] psr = mode.raygenShaders(ser, true);
+                assertEquals(2, base.length);
+                assertEquals(2, psr.length);
+                assertNotEquals(base[0], psr[0]);
+                assertNotEquals(base[1], psr[1]);
+
+                Set<String> basePrimaryNames = names(shader(base[0]));
+                Set<String> psrPrimaryNames = names(shader(psr[0]));
+                assertFalse(basePrimaryNames.contains("gv_psrReason"), base[0]);
+                assertFalse(basePrimaryNames.contains("gv_directGlassApplied"), base[0]);
+                assertFalse(basePrimaryNames.contains("gv_wedgeApplied"), base[0]);
+                assertTrue(psrPrimaryNames.contains("gv_psrReason"), psr[0]);
+                assertTrue(psrPrimaryNames.contains("gv_directGlassApplied"), psr[0]);
+                assertTrue(psrPrimaryNames.contains("gv_wedgeApplied"), psr[0]);
+
+                Set<String> baseIndirectNames = names(shader(base[1]));
+                Set<String> psrIndirectNames = names(shader(psr[1]));
+                assertFalse(baseIndirectNames.contains("capturePsr"), base[1]);
+                assertFalse(baseIndirectNames.contains("recording"), base[1]);
+                assertFalse(baseIndirectNames.contains("primarySunBlocker"), base[1]);
+                assertTrue(psrIndirectNames.contains("capturePsr"), psr[1]);
+                assertFalse(psrIndirectNames.contains("recording"), psr[1]);
+            }
+        }
+    }
+
+    @Test
+    void psrVariantSelectionMatchesCompatibilityAndDebugViews() {
+        assertFalse(RtPipeline.psrVariantRequested(0, true, false, false, false, false, false, false));
+        assertTrue(RtPipeline.psrVariantRequested(0, true, false, false, false, false, true, false));
+        assertTrue(RtPipeline.psrVariantRequested(0, true, false, false, false, false, false, true));
+        assertFalse(RtPipeline.psrVariantRequested(0, false, false, false, false, false, true, true));
+        assertFalse(RtPipeline.psrVariantRequested(0, true, true, false, false, false, true, true));
+        assertFalse(RtPipeline.psrVariantRequested(0, true, false, true, false, false, true, true));
+        assertFalse(RtPipeline.psrVariantRequested(0, true, false, false, true, false, true, true));
+        assertFalse(RtPipeline.psrVariantRequested(0, true, false, false, false, true, true, true));
+        for (int view : new int[]{8, 9, 10}) {
+            assertTrue(RtPipeline.psrVariantRequested(view, false, true, true, true, true, false, false));
+        }
+    }
+
     private static ByteBuffer shader(String name) throws IOException {
         try (var stream = RtWorldShaderVariantTest.class.getResourceAsStream("/caustica/rt/" + name)) {
             assertNotNull(stream, name);
@@ -102,6 +150,19 @@ class RtWorldShaderVariantTest {
             }
         }
         throw new AssertionError("No SPIR-V name " + name);
+    }
+
+    private static Set<String> names(ByteBuffer module) {
+        Set<String> result = new HashSet<>();
+        for (int offset = 20; offset < module.limit(); offset = next(module, offset)) {
+            if ((module.getInt(offset) & 0xffff) == NAME) {
+                int start = offset + 8;
+                int end = start;
+                while (end < next(module, offset) && module.get(end) != 0) end++;
+                result.add(new String(module.array(), start, end - start, StandardCharsets.UTF_8));
+            }
+        }
+        return result;
     }
 
     private static int decoration(ByteBuffer module, int id, int decoration) {

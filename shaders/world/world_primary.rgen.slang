@@ -29,8 +29,10 @@ import cloud_nubis_math;
 import cloud_volume;
 #endif
 import guides;
+#ifdef CAUSTICA_PSR
 import psr_actual;
 import rr_guide_math;
+#endif
 import rain_surface;
 
 public PathSegment tracePrimary(PathSegment seg,
@@ -159,6 +161,7 @@ public PathSegment tracePrimary(PathSegment seg,
                     gv_spec = makeSpecSurface(gv_hitCamRel, n, previousNormal, n,
                                               float3(payload.motionPrev), rough,
                                               rrSpecularAlbedo(payload.f0, rough, dot(n, v)));
+#ifdef CAUSTICA_PSR
                     // Align the fallback reflection probe with the radiance ray.
                     // Only Pass B can replace the physical guide tuple.
                     gv_psrEligible = (worldPush.flags & (1u << 15u)) != 0u
@@ -180,6 +183,7 @@ public PathSegment tracePrimary(PathSegment seg,
                             gv_psrReason = PSR_INVALID_GEOMETRY; // until probe succeeds
                         }
                     }
+#endif
                 }
             }
 
@@ -263,11 +267,13 @@ public PathSegment tracePrimary(PathSegment seg,
             gv_spec = makeSpecSurface(gv_hitCamRel, n, previousNormal, geometricNormal,
                                       isWater ? float3(0.0, 0.0, 0.0) : float3(payload.motionPrev),
                                       gv_rough, float3(F, F, F));
+#ifdef CAUSTICA_PSR
             if ((uint(worldPush.fogFeatures.w) & 64u)!=0u && !isWater) {
                 gv_psrReason=(!entering || firstPerson || !mediumIsAir(medium.current))
                         ? PSR_GLASS_ENTRY : (F>0.25 ? PSR_GLASS_MIXED : PSR_GLASS_EXIT);
                 if (worldPush.maxBounces<2u) gv_psrReason=PSR_GLASS_BUDGET;
             }
+#endif
             if (dot(transmittedDir, transmittedDir) > 0.0) {
                 MediumStack guideMedium = medium;
                 if (entering) {
@@ -277,6 +283,7 @@ public PathSegment tracePrimary(PathSegment seg,
                 }
                 bool nativeWaterEntry = isWater && entering && !firstPerson && mediumIsAir(medium.current)
                         && geometricNormal.y > 0.5 && (payload.flags & PAYLOAD_NATIVE_SURFACE) != 0u;
+#ifdef CAUSTICA_PSR
                 bool directGlass = (uint(worldPush.fogFeatures.w) & 64u)!=0u
                         && worldPush.maxBounces>=2u
                         && !isWater && entering && !firstPerson && mediumIsAir(medium.current)
@@ -284,6 +291,9 @@ public PathSegment tracePrimary(PathSegment seg,
                         && all(isfinite(float3(payload.motionPrev)))
                         && all(abs(float3(payload.motionPrev))<=0.0001)
                         && F<=0.25 && F>=0.0;
+#else
+                bool directGlass = false;
+#endif
                 resolveTransmissionGuide(hitPos, transmittedDir, previousTransmittedDir, geometricNormal,
                         guideMedium, transmitBias, rayConeWidth, rayConeSpread,
                         float3(1.0, 1.0, 1.0), firstPerson, nativeWaterEntry ? rd : float3(0.0),

@@ -42,9 +42,11 @@ import lod_emission_policy;
 import lod;
 import lod_shadow_math;
 import native_surface;
+#ifdef CAUSTICA_PSR
 import psr_actual;
 import psr_glass;
 import rr_guide_math;
+#endif
 
 public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVolumeConsumed, uint opticalRecord) {
     float3 L = float3(0.0, 0.0, 0.0);
@@ -91,12 +93,14 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
     bool firstPerson = seg.firstPerson;
     // Only the first sample of the unsplit camera leaf may replace guide images.
     // All other SPP/optical leaves leave them untouched.
+#ifdef CAUSTICA_PSR
     bool psrPrefix = (worldPush.flags & (1u << 15u)) != 0u && seg.bounce == 0;
     bool capturePsr = psrPrefix && sampleIndex == 0u;
     bool psrDebug = pc.debugView != 0u;
     PsrMirrorChain psrChain = emptyPsrChain();
     float2 psrSize = float2(DispatchRaysDimensions().xy);
     if (psrDebug && !capturePsr) return outImage[int2(pix)].xyz;
+#endif
     bool twoPointFogPuffs = seg.bounce == 0 && worldPush.fogFeatures.z > 0.5;
     for (int bounce = seg.bounce; bounce <= maxBounces; bounce++) {
         // Radiance SBT records run any-hit only for true alpha cutout. Translucent/water go straight to
@@ -144,6 +148,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         // Before shading can overwrite the payload, extend the deterministic prefix or
         // commit its actual terminal. Only sample zero writes; all samples share the
         // same bounded roulette deferral so survival does not randomly select guides.
+#ifdef CAUSTICA_PSR
         bool psrContinue = false;
         if (psrPrefix) {
             uint reason = psrActualPrimaryReason(firstPerson || (payload.flags & PAYLOAD_FIRST_PERSON) != 0u, mediumIsAir(medium.current),
@@ -181,6 +186,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 psrPrefix = false;
             }
         }
+#endif
 
         float segmentDistance = payload.hitT < 0.0 ? 10000.0 : payload.hitT;
         bool skipConsumedCameraSegment = airVolumeConsumed && bounce == 0;
@@ -520,9 +526,13 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 // degenerate VNDF at alpha=0 and preserves a genuinely sharp reflection without a floor.
                 l = reflect(rd, n);
                 throughput *= fresnelSchlick(clamp(dot(n, v), 0.0, 1.0), F0) / ps;
+#ifdef CAUSTICA_PSR
                 psrContinue = psrContinue && ps == 1.0;
+#endif
             } else {
+#ifdef CAUSTICA_PSR
                 psrContinue = false;
+#endif
                 float3 h = sampleGGXVNDF(n, v, rough, seed);
                 l = reflect(rd, h); // rd = -v: reflect the incoming ray about the microfacet normal
                 float ndl2 = dot(n, l);
@@ -538,7 +548,9 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             rd = l;
             showCelestial = true; // specular lobe: this ray is a (glossy) mirror — show the disc
         } else {
+#ifdef CAUSTICA_PSR
             psrContinue = false;
+#endif
             throughput *= diffAlb / (1.0 - ps);
             ro = p;
             rd = cosineDir(n, seed);
@@ -549,8 +561,12 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         // Defer roulette only over the bounded deterministic mirror prefix.
         // This keeps the estimator unbiased (survival probability 1), while avoiding
         // a random missing terminal guide. Max bounces is unchanged.
+#ifdef CAUSTICA_PSR
         psrPrefix = psrPrefix && psrContinue;
         if (bounce >= rrStart && !psrContinue) {
+#else
+        if (bounce >= rrStart) {
+#endif
             float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.02, 1.0);
             if (rndf(seed) > q) {
                 break;
@@ -564,13 +580,18 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
 [shader("raygeneration")]
 void main() {
     worldPush = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
+#ifdef CAUSTICA_PSR
     if (pc.debugView != 0u && (worldPush.flags & (1u << 15u)) == 0u) return;
+#else
+    if (pc.debugView != 0u) return;
+#endif
     uint2 dispatchIndex = DispatchRaysIndex().xy;
     uint2 dimensions = DispatchRaysDimensions().xy;
     int2 pix = int2(dispatchIndex);
     uint spp = max(worldPush.spp, 1u);
     uint pixelIndex = dispatchIndex.y * dimensions.x + dispatchIndex.x;
     ConstPtr<PackedPathSegment> queue = ConstPtr<PackedPathSegment>(pc.pathQueueAddr);
+#ifdef CAUSTICA_PSR
     if (pc.debugView != 0u) {
         PackedPathSegment debugRecord = queue[pixelIndex];
         if ((debugRecord.pathFlags & 15u) == 0u) {
@@ -580,6 +601,7 @@ void main() {
         }
         return;
     }
+#endif
     float3 prefixRadiance = outImage[pix].xyz;
     float3 frameRadiance = float3(0.0, 0.0, 0.0);
     uint recordIndex = pixelIndex;

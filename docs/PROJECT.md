@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-11-29 性能线（`codex/mc26.3-perf-opt`）：移除 `RtDeviceBringup` 中 `-Dcaustica.rt.disableSer` 隐藏开关；完成 `lighting_probe`（`CAUSTICA_LIGHTING_PROBE`，默认关闭）与 `PSR`（`CAUSTICA_PSR`，默认关闭、运行时开启或调试视图 8/9/10 按需切 `_psr` 变体）编译期剥离。`world_near_ser.rgen.spv` 体积由 7,259,692 B 降至 3,555,336 B；302/302 JUnit、46/46 SPIR-V 与 8 项 Python/Slang 回归全部通过，已部署测试包 `caustica-0.5-mc26.3-ser-psr-probe-strip-test-20261129-164824.jar`（SHA-256 `9a565d869e2060b63c2be0d6386939802e02d11f27efb0dbd6e1886c480535e7`），实机 Nsight GPU Trace 待测。
+
 - 2026-11-28 e-6-control 实测恢复 29–30 FPS，保留回退版。另有染色玻璃视角触发左下矩形乱码报告，重进后未复现；安装哈希一致，暂列偶发问题，等待复现证据。本轮仅记录。
 
 - 2026-11-28 P2.1e-6-control：撤回无收益高光分离，运行时恢复 e-5，仅保留通俗悬浮说明；520/522 条目一致、Java 与 CPU 回归通过，已部署，SHA-256 98403ae42336f6acb68e1ed10f86f56df132a8304c46d9278f0df40b490158f3。用户补充此前 30 FPS 开关也不影响帧率；同条件跨版本性能待测，暂不新增算法。

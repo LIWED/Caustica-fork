@@ -1,5 +1,13 @@
 # 更新日志
 
+## 26.3 编译期剥离 PSR 与 lighting_probe 并移除 disableSer 开关 - 2026-11-29
+
+- 补查 `mc26.3-airfield-probe-opt-test-20261129-151236.jar.ngfx-gputrace`：`frame.gpu_time_ms` `36.08 ms`，Register allocation stall `31.39%`，`lighting_probe_math:12` 仍占 `2.34%`；确认仅靠运行时早退无法消除寄存器/溢出压力。
+- 移除 `RtDeviceBringup` 中的 `-Dcaustica.rt.disableSer` 隐藏开关，保持支持设备默认启用 `SER=EXT`。
+- 将 `lighting_probe.slang` 收敛至 `CAUSTICA_LIGHTING_PROBE` 编译宏（默认关闭，可通过 `-PcausticaLightingProbe=true` 开启），默认构建直接编译为空操作。
+- 为 `world.rgen.slang`、`world_primary.rgen.slang`、`guides.slang`、`build.gradle`、`RtPipeline` 与 `RtComposite` 拆分 `CAUSTICA_PSR` 编译变体；默认（PSR 开关及调试视图 8/9/10 关闭时）使用精简 SPIR-V（`world_near_ser.rgen.spv` 3,555,336 B vs `world_near_psr_ser.rgen.spv` 7,259,692 B，约 -51.0%），启用 PSR 或视图 8/9/10 时按需切换到 `_psr` 管线。
+- 302/302 项 JUnit（66 组）、46/46 份 SPIR-V 及 8 项 Python/Slang 回归（1278 fog puffs、565 fog phase2、1091+16 air density、2048 lighting probe、808 DH protection、16 cutout coverage、22+检查 RR guide math、171 PSR actual）通过；测试包 `caustica-0.5-mc26.3-ser-psr-probe-strip-test-20261129-164824.jar` 已部署（SHA-256 `9a565d869e2060b63c2be0d6386939802e02d11f27efb0dbd6e1886c480535e7`），旧包禁用保留；实机 GPU 帧时待复测。
+
 ## 26.3 空气场后续优化与 SER A/B 开关 - 2026-11-29
 
 - 实机两份优化 Trace 显示主射线/Guide pass 从约 `9.34 ms` 降到 `7.19–7.87 ms`，`air_field` 退出热点前列；总帧约 `36.65 → 35.02–35.32 ms`。

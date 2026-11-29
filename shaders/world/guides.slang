@@ -13,7 +13,9 @@ import water;
 import trace;
 import water_volume;
 import rr_guide_math;
+#ifdef CAUSTICA_PSR
 import psr_actual;
+#endif
 
 public static float3 gv_normal = float3(0.0, 0.0, 0.0);
 public static float3 gv_albedo = float3(0.0, 0.0, 0.0);
@@ -21,6 +23,7 @@ public static float gv_rough = 0.0;
 public static float3 gv_hitCamRel = float3(0.0, 0.0, 0.0);       // primary-surface hit position relative to the current camera
 public static float3 gv_previousHitCamRel = float3(0.0, 0.0, 0.0); // previous optical endpoint, before endpoint object motion
 public static bool gv_motionUseRefracted = false; // true when the MV tracks the refracted hit (its own reprojection delta)
+#ifdef CAUSTICA_PSR
 public static bool gv_directGlassApplied = false;
 public static bool gv_directGlassSky = false;
 public static bool gv_transmittedMirrorApplied = false;
@@ -28,6 +31,13 @@ public static bool gv_transmittedMirrorAttempted = false;
 public static bool gv_tirApplied = false;
 public static bool gv_wedgeApplied = false;
 public static float3 gv_transmittedSpecAlbedo = float3(0);
+#else
+public static const bool gv_directGlassSky = false;
+public static const bool gv_transmittedMirrorApplied = false;
+public static const bool gv_tirApplied = false;
+public static const float3 gv_transmittedSpecAlbedo = float3(0);
+public static const uint gv_psrReason = 0u;
+#endif
 // World-space displacement of the motion-guide surface since the previous frame (0 for static
 // terrain/sky, an entity's per-vertex/object motion for a dynamic hit).
 public static float3 gv_motionObjDisp = float3(0.0, 0.0, 0.0);
@@ -44,11 +54,13 @@ public struct SpecSurface {
     public float3 albedo;         // specular albedo fed to DLSS-RR for demodulation (0 = pure diffuse)
 };
 public static SpecSurface gv_spec = {};
+#ifdef CAUSTICA_PSR
 public static bool gv_psrEligible = false;
 public static uint gv_psrReason = PSR_OFF;
 public static float3 gv_psrProbeOrigin = float3(0.0);
 public static float gv_psrProbeWidth = 0.0;
 public static float gv_psrProbeSpread = 0.0;
+#endif
 public static bool gv_primaryOpaqueLod = false;
 public static bool gv_primaryWaterLod = false;
 public static bool gv_primaryNativeSurface = false;
@@ -100,7 +112,9 @@ public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
     if (length(surface.normal) < 0.5
             || max(surface.albedo.r, max(surface.albedo.g, surface.albedo.b)) <= 0.001
             || surface.roughness > SPEC_MOTION_ALPHA_MAX) {
+#ifdef CAUSTICA_PSR
         if (gv_psrEligible) gv_psrReason = PSR_INVALID_GEOMETRY;
+#endif
         return float2(0.0, 0.0);
     }
 
@@ -111,6 +125,7 @@ public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
     // Pass A stops radiance traversal at the first split, so reflection motion keeps one dedicated,
     // deterministic guide probe.
     float3 probeOrigin = offsetSurfaceOrigin(surfacePos, surface.biasNormal, specDir, SURF_BIAS);
+#ifdef CAUSTICA_PSR
     if (gv_psrEligible) {
         // Match Pass B's delta continuation (same shading-normal bias, tmin and
         // accumulated cone). DH/native optics are excluded by the host PSR gate.
@@ -118,12 +133,15 @@ public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
         traceGuide(CULL_SECONDARY, probeOrigin, 0.0, specDir, 10000.0,
                 gv_psrProbeWidth, gv_psrProbeSpread);
     } else {
+#endif
         traceCameraContinuationGuide(CULL_SECONDARY,
             probeOrigin,
             RAY_TMIN, specDir, 10000.0,
             max(length(surface.camRel) * primaryConeSpread, RAY_CONE_MIN_WIDTH),
             max(primaryConeSpread, RAY_CONE_MIN_SPREAD));
+#ifdef CAUSTICA_PSR
     }
+#endif
     float3 previousN = length(surface.previousNormal) >= 0.5
             ? normalize(surface.previousNormal) : n;
     if (payload.hitT > 0.0) {
@@ -151,7 +169,9 @@ public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
                 reflectedMotionPrev, worldPush.camDelta, size);
     }
     // Sky is a direction at infinity, not a point one million blocks away.
+#ifdef CAUSTICA_PSR
     if (gv_psrEligible) gv_psrReason = PSR_ENDPOINT_SKY;
+#endif
     // w=0 removes camera/reflector translation, but preserves camera and wave rotation.
     return reflectionSkyMotion(worldPush.curViewProj, worldPush.prevViewProj,
             specDir, n, previousN, size);
@@ -171,6 +191,7 @@ public void setTransmissionGuide(float3 hitCamRel, float3 previousHitCamRel,
 
 // Solve x_clip=y_clip=w_clip=0 for the perspective eye. Unlike assuming the
 // eye is (0,0,0), this also accounts for a view-bobbing translation in VP.
+#ifdef CAUSTICA_PSR
 public bool glassProjectionEye(float4x4 vp, out float3 eye) {
     float4 a=vp[0], b=vp[1], c=vp[3];
     float3 bc=cross(b.xyz,c.xyz), ca=cross(c.xyz,a.xyz), ab=cross(a.xyz,b.xyz);
@@ -223,21 +244,12 @@ public static const uint PSR_TIR_NONPARALLEL=24u;
 public static const uint PSR_WEDGE_SOLVE=25u;
 public static const uint PSR_WEDGE_VISIBILITY=26u;
 public static const uint PSR_TIR_CURRENT_PATH=27u;
-public static const uint PSR_TIR_PREVIOUS_PATH=28u;
 public static const uint PSR_TIR_CURRENT_SOLVE=29u;
 public static const uint PSR_TIR_PREVIOUS_SOLVE=30u;
 public static const uint PSR_TIR_CLIP=31u;
 public static const uint PSR_WEDGE_PREVIOUS_SOLVE=32u;
 public static const uint PSR_TIR_PREVIOUS_VISIBILITY=33u;
 
-// Deliberately narrow first experiment: mark only the measured TIR
-// previous-path mismatch, not arbitrary solver errors or all glass pixels.
-public float glassDisocclusionMask(uint options,uint reason) {
-    return (options&4096u)!=0u && reason==PSR_TIR_PREVIOUS_PATH ? 1.0 : 0.0;
-}
-
-// Only previous-path failures qualify. Retaining the physical first-interface
-// tuple is a valid alternative Guide, NOT a per-pixel RR history-reset signal.
 public bool glassEdgePhysicalFallback(uint options,uint reason) {
     return (options&2048u)!=0u && (reason==PSR_TIR_PREVIOUS_PATH
             || reason==PSR_TIR_PREVIOUS_SOLVE || reason==PSR_WEDGE_VISIBILITY
@@ -655,6 +667,15 @@ public uint resolveTransmittedMirrorGuide(float3 entry, float3 axis, float thick
     }
     return PSR_GLASS_BUDGET;
 }
+#endif
+
+public static const uint PSR_TIR_PREVIOUS_PATH=28u;
+
+// Deliberately narrow first experiment: mark only the measured TIR
+// previous-path mismatch, not arbitrary solver errors or all glass pixels.
+public float glassDisocclusionMask(uint options,uint reason) {
+    return (options&4096u)!=0u && reason==PSR_TIR_PREVIOUS_PATH ? 1.0 : 0.0;
+}
 
 // Resolve the guide behind the first interface. If a distant-water transmission misses, share
 // the validated straight-through direction with the queued radiance continuation.
@@ -675,6 +696,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             surfacePos, surfaceBiasNormal, previousDirection, rayBias);
     // Reuse the existing transmission walk: only the accepted single static
     // parallel slab gets an apparent-depth correction, with no extra trace.
+#ifdef CAUSTICA_PSR
     bool slabCandidate=directGlass;
     bool slabClosed=false;
     // A diagnostic stays visible even when the old transmission walk succeeds.
@@ -685,6 +707,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
     float slabExitF=0.0;
     bool wedgeClosed=false;
     float3 wedgeExit=float3(0),wedgeNormal=float3(0);
+#endif
 
     // The camera interface consumed bounce 0; the remaining configured bounce budget is the natural
     // cap for deterministic guide crossings too.
@@ -713,6 +736,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             guideFilter *= exp(-effectiveExtinction * segmentDistance);
         }
         if (payload.hitT <= 0.0) {
+#ifdef CAUSTICA_PSR
             if (wedgeClosed && crossing==1u) {
                 Payload savedWedgePayload=payload;
                 PsrVirtualGeometry geometry;
@@ -744,6 +768,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                     }
                 }
             }
+#endif
             float3 endpoint = ro + direction * 1.0e6;
             float3 previousEndpoint = previousRo + previousDirection * 1.0e6;
             if (!previousOpticalValid) previousEndpoint = endpoint;
@@ -765,6 +790,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             float3 endpointAlbedo = material == MATERIAL_PARTICLE
                     ? payload.albedo
                     : payload.albedo * (1.0 - clamp(payloadMetalness(), 0.0, 1.0));
+#ifdef CAUSTICA_PSR
             if (wedgeClosed && crossing==1u && material==MATERIAL_OPAQUE
                     && (payload.flags&PAYLOAD_FIRST_PERSON)==0u && !isDeltaAlpha(payloadRoughness())
                     && all(isfinite(float3(payload.motionPrev))) && all(abs(float3(payload.motionPrev))<=0.0001)
@@ -825,6 +851,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                     return;
                 }
             }
+#endif
             if (!previousOpticalValid) previousInterfacePos = interfacePos;
             setTransmissionGuide(interfacePos - worldPush.camOffset,
                     previousInterfacePos - worldPush.camOffset, payload.motionPrev,
@@ -837,6 +864,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
         bool entering = payloadDielectricEntering();
         float3 geometricNormal = normalize(payload.normal);
         float3 interfaceNormal = geometricNormal;
+#ifdef CAUSTICA_PSR
         slabClosed=false;
         wedgeClosed=false;
         if (slabCandidate && crossing==0u) {
@@ -853,6 +881,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             if (directGlass && crossing>0u && slabCandidate) gv_psrReason=PSR_GLASS_EXIT;
             slabCandidate=false;
         }
+#endif
         bool waterWaves = (worldPush.flags & 16u) != 0u;
         float waterWaveStrength = waterWaves
                 ? clamp(worldPush.waterTuning.x, 0.0, 2.0) : 0.0;
@@ -878,6 +907,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                 geometricNormal, previousInterfacePos.xz + worldPush.waterAnchor.xy,
                 worldPush.waterAnchor.z, previousWaterFootprint, waterWaveStrength) : interfaceNormal;
         float3 nextDirection = refract(direction, refractionNormal, medium.current.ior / etaT);
+#ifdef CAUSTICA_PSR
         // Independent of the slab's parallel test; only one static glass
         // exit, no TIR or nested media. Preserve foreground specular guides.
         if (directGlass && crossing==0u && (uint(worldPush.fogFeatures.w)&1024u)!=0u
@@ -891,7 +921,9 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             wedgeClosed=true;
             wedgeExit=interfacePos-worldPush.camOffset; wedgeNormal=geometricNormal;
         }
+#endif
         if (dot(nextDirection, nextDirection) <= 0.0) {
+#ifdef CAUSTICA_PSR
             if (directGlass) gv_psrReason=PSR_TIR_UNRESOLVED;
             // Keep the old fallback tuple intact unless both unfolded
             // projections validate. The radiance payload is restored.
@@ -921,6 +953,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                 gv_psrReason=reason;
                 if (glassEdgePhysicalFallback(uint(worldPush.fogFeatures.w),reason)) return;
             }
+#endif
             // Never let a TIR reflection become ordinary diffuse/depth.
             if (!previousOpticalValid) previousInterfacePos = interfacePos;
             setTransmissionGuide(interfacePos - worldPush.camOffset,
@@ -942,6 +975,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             mediumPop(medium);
         }
         direction = normalize(nextDirection);
+#ifdef CAUSTICA_PSR
         if (slabCandidate && dot(direction,incidentDir)<=0.9999) gv_psrReason=PSR_GLASS_NORMAL;
         else if (slabCandidate && psrGlassMode(fresnelDielectric(clamp(dot(-normalize(interfacePos-ro),geometricNormal),0.0,1.0),slabIor,1.0))!=1u)
             gv_psrReason=PSR_GLASS_MIXED;
@@ -951,6 +985,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                         slabIor,1.0))==1u;
         if (slabClosed) slabExitF=fresnelDielectric(
                 clamp(dot(-normalize(interfacePos-ro),geometricNormal),0.0,1.0),slabIor,1.0);
+#endif
         ro = offsetSurfaceOrigin(interfacePos, geometricNormal, direction,
                 isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS);
         if (previousOpticalValid) {
@@ -1065,6 +1100,7 @@ public void writeDebugView(int2 pix) {
         dbg = gSpecAlbedo[pix].rgb;
     } else if (pc.debugView == 7u) {
         dbg = float3(clamp(0.5 + gSpecMotion[pix] * 0.05, 0.0, 1.0), 0.5);
+#ifdef CAUSTICA_PSR
     } else if (pc.debugView == 10u) {
         dbg = float3(gDisocclusionMask[pix]);
     } else if (pc.debugView == 8u) {
@@ -1086,6 +1122,7 @@ public void writeDebugView(int2 pix) {
         if (gv_psrReason==PSR_TIR_CLIP) dbg=float3(0.7,0.7,1.0);
         if (gv_psrReason==PSR_WEDGE_PREVIOUS_SOLVE) dbg=float3(0.9,0.8,0.0);
         if (gv_psrReason==PSR_TIR_PREVIOUS_VISIBILITY) dbg=float3(0.65,0.25,1.0);
+#endif
     } else {
         dbg = float3(clamp(0.5 + gMotion[pix] * 0.05, 0.0, 1.0), 0.5);
     }
