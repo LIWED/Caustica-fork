@@ -1,6 +1,8 @@
 # Caustica 项目状态
 
-- 2026-11-29 性能线（`codex/mc26.3-perf-opt`）：移除 `RtDeviceBringup` 中 `-Dcaustica.rt.disableSer` 隐藏开关；完成 `lighting_probe`（`CAUSTICA_LIGHTING_PROBE`，默认关闭）与 `PSR`（`CAUSTICA_PSR`，默认关闭、运行时开启或调试视图 8/9/10 按需切 `_psr` 变体）编译期剥离。`world_near_ser.rgen.spv` 体积由 7,259,692 B 降至 3,555,336 B；302/302 JUnit、46/46 SPIR-V 与 8 项 Python/Slang 回归全部通过，已部署测试包 `caustica-0.5-mc26.3-ser-psr-probe-strip-test-20261129-164824.jar`（SHA-256 `9a565d869e2060b63c2be0d6386939802e02d11f27efb0dbd6e1886c480535e7`），实机 Nsight GPU Trace 待测。
+- 2026-11-29 性能线（`codex/mc26.3-perf-opt`）：继完成 `SER` 恢复、`lighting_probe`/`PSR` 编译期剥离后（上轮 Trace `frame_ms` `31.135 ms`，Pass A `7.743 ms`），完成 `air_field.slang` / `air_volume.slang` 单次稀疏砖块遍历多断点合并与单一调用点收敛：单次遍历产出体积光 4 断点及全射线光学深度（`!fogEnabled` 时仅遍历至 `<= 96 m`）；565 条射线断点透过率与独立调用最大偏差 `0.00000000`，场读取次数 `30603 -> 8711`，`world_near_primary.rgen.spv` 降至 `2,833,800 B`、`world_near_ser.rgen.spv` 降至 `2,807,548 B`。8 项 Python/Slang 回归、`302/302` JUnit（66 组）与 `46/46` SPIR-V 通过；已部署测试包 `caustica-0.5-mc26.3-singlepass-air-test-20261129-174813.jar`（SHA-256 `697e4b673e85ef7bfa217f362a8a3fc8a2dddc1c192d1fa0bbfb53bc197580f2`），实机 Nsight GPU Trace 待测。
+
+- 2026-11-29 性能线上轮记录：移除 `RtDeviceBringup` 中 `-Dcaustica.rt.disableSer` 隐藏开关；完成 `lighting_probe`（`CAUSTICA_LIGHTING_PROBE`，默认关闭）与 `PSR`（`CAUSTICA_PSR`，默认关闭、运行时开启或调试视图 8/9/10 按需切 `_psr` 变体）编译期剥离。`world_near_ser.rgen.spv` 体积由 7,259,692 B 降至 3,555,336 B；302/302 JUnit、46/46 SPIR-V 与 8 项 Python/Slang 回归全部通过，已部署测试包 `caustica-0.5-mc26.3-ser-psr-probe-strip-test-20261129-164824.jar`（SHA-256 `9a565d869e2060b63c2be0d6386939802e02d11f27efb0dbd6e1886c480535e7`）。
 
 - 2026-11-28 e-6-control 实测恢复 29–30 FPS，保留回退版。另有染色玻璃视角触发左下矩形乱码报告，重进后未复现；安装哈希一致，暂列偶发问题，等待复现证据。本轮仅记录。
 

@@ -157,4 +157,19 @@ near(both.x, ambient.x + shafts.x, 'ambient/shaft sum', 0)
 assert gate_values[12].w > both.w and gate_values[14].w > both.w, 'Layer disable keeps the other medium'
 near(gate_values[24].w, gate_values[26].w, 'maximum distance', 0)
 near(gate_values[24].x, gate_values[26].x, 'maximum shaft distance', 0)
-print('Production air integrator: 16 gate/budget cases passed; maximum 4 scene visibility calls')
+
+variant_values = (Float4 * 8)()
+variant_globals = VolumeGlobals(variant_values, 8)
+variant_dispatch = Dispatch((0, 0, 0), (4, 1, 1))
+variants = volume_library.airVolumeSinglePassVariants
+variants.argtypes = [ctypes.POINTER(Dispatch), ctypes.c_void_p, ctypes.POINTER(VolumeGlobals)]
+variants.restype = None
+variants(ctypes.byref(variant_dispatch), None, ctypes.byref(variant_globals))
+v_amb, v_shf, v_both, v_cloud_blocked = [variant_values[k * 2] for k in range(4)]
+assert v_shf.w == 1.0 and v_amb.w == v_both.w == v_cloud_blocked.w
+near(v_both.x, v_amb.x + v_shf.x, 'patched ambient/shaft single-pass sum x', 0)
+near(v_both.y, v_amb.y + v_shf.y, 'patched ambient/shaft single-pass sum y', 0)
+near(v_both.z, v_amb.z + v_shf.z, 'patched ambient/shaft single-pass sum z', 0)
+near(v_cloud_blocked.x, v_amb.x, 'cloud-blocked fallback keeps fog', 0)
+assert variant_values[7].x == 0, 'cloud-blocked skips visibility rays'
+print('Production air integrator: 16 gate/budget + 4 single-pass cases passed; maximum 4 scene visibility calls')

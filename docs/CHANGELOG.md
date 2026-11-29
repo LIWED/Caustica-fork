@@ -1,5 +1,13 @@
 # 更新日志
 
+## 26.3 空气体积单次遍历多断点合并与 SPIR-V 调用点收敛 - 2026-11-29
+
+- 复查 `26.3-ser-psr-probe-strip-test-20261129-164824.jar.ngfx-gputrace`：`frame.gpu_time_ms` 已降至 `31.135 ms`（`world.rgen` `13.965 ms`，`world_primary.rgen` `7.743 ms`，`DLSS-RR` `8.122 ms`）；Pass A 剩余主热点为 `air_field.slang`（`8.39%`）+ `air_volume.slang`（`0.53%`），源于 `integrateAirVolume` 对同一条主射线从 `t = 0` 重复走 4–5 遍稀疏暴露场。
+- 在 `shaders/world/air_field.slang` 中重构共享核心 `airFieldOpticalDepthCore` 并导出 `airFieldOpticalDepthBreakpoints`，在单次稀疏砖块遍历内同步输出 4 个体积光断点光学深度（合并盒外快速返回到循环后统一尾部，避免重复内联介质积分）。
+- 在 `shaders/world/air_volume.slang` 中提前评估太阳光线与云影门控，并将 `integrateAirVolume` 收敛为单一 `airSceneOpticalDepthBreakpoints` 调用点（`!fogEnabled && runShafts` 时遍历上限由 `safeDistance` 缩至 `shaftDistance` 即 `<= 96 m`）；`world_near_primary.rgen.spv` 缩至 `2,833,800 B`（上轮 `3,580,628 B`），`world_near_ser.rgen.spv` 缩至 `2,807,548 B`（上轮 `3,555,336 B`）。
+- 于 `fog_phase2_test.slang` / `test_fog_phase2.py` 与 `air_volume_test.slang` / `test_air_density.py` 增补单次遍历断点等价性与单调用点门控回归：565 条射线单次遍历与独立多次调用的最大透过率偏差 `0.00000000`，稀疏场总读取数由 `30603` 降至 `8711`；全部 8 项 Python/Slang 回归、`302/302` JUnit（66 组）与 `46/46` SPIR-V 校验通过。
+- 测试包 `caustica-0.5-mc26.3-singlepass-air-test-20261129-174813.jar` 已部署（SHA-256 `697e4b673e85ef7bfa217f362a8a3fc8a2dddc1c192d1fa0bbfb53bc197580f2`），旧包禁用保留；实机 Nsight GPU Trace 待复测。
+
 ## 26.3 编译期剥离 PSR 与 lighting_probe 并移除 disableSer 开关 - 2026-11-29
 
 - 补查 `mc26.3-airfield-probe-opt-test-20261129-151236.jar.ngfx-gputrace`：`frame.gpu_time_ms` `36.08 ms`，Register allocation stall `31.39%`，`lighting_probe_math:12` 仍占 `2.34%`；确认仅靠运行时早退无法消除寄存器/溢出压力。

@@ -86,3 +86,34 @@ void airVolumeGates(uint3 tid : SV_DispatchThreadID) {
     results[2u * i] = float4(value.radiance, value.transmittance.x);
     results[2u * i + 1u] = float4(float(airTestVisibilityCalls), value.transmittance);
 }
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void airVolumeSinglePassVariants(uint3 tid : SV_DispatchThreadID) {
+    uint i = tid.x;
+    worldPush.flags = 192u;
+    worldPush.fogWave0 = float4(0.02, 0.003, 0.01, 0.4);
+    worldPush.fogWave1 = float4(-0.015, 0.002, 0.02, 2.1);
+    worldPush.fogWave2 = float4(-0.002, 0.02, -0.003, 4.7);
+    worldPush.fogFeatures = float4(0.85, 0, 0, 0);
+    worldPush.fogExposureAddr = 0;
+    worldPush.frameIndex = 100u;
+    worldPush.cloudTuning = float4(2, 24, 1, 0);
+    worldPush.airVolume = float4(0.004, 0.004, 64, 512);
+    worldPush.airLayer = float4(0.004, 0.0625, 64, 0.006);
+    worldPush.weatherColor = float4(0.5, 0.6, 0.7, 0);
+    worldPush.weather = float4(0.0);
+    worldPush.lightDir = float4(0, 1, 0, 0);
+    worldPush.lightRadiance = float4(21, 21, 21, 0);
+    worldPush.waterTuning = float4(0, 0, 0, 1);
+    airTestVisibilityCalls = 0u;
+    airTestCloudShade = 1.0;
+    if (i == 0u) worldPush.flags = 64u;
+    if (i == 1u) worldPush.flags = 128u;
+    if (i == 2u) worldPush.flags = 192u;
+    if (i == 3u) airTestCloudShade = 0.0;
+    AirVolumeResult value = integrateAirVolume(float3(0, 64, 0), float3(0.8, 0.1, 0.59),
+            250.0, true, 13u, false);
+    results[2u * i] = float4(value.radiance, value.transmittance.x);
+    results[2u * i + 1u] = float4(float(airTestVisibilityCalls), value.transmittance);
+}

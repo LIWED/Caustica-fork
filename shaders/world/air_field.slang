@@ -37,18 +37,23 @@ float airMixedSpan(float3 ro,float3 rd,float start,float end,float3 cellOrigin,u
     return halfLength*sum;
 }
 
-public float airFieldOpticalDepth<T : IAirFieldReader>(T reader, float3 origin, int3 dims,
-        float3 ro, float3 rd, float distance, AirFogMedium medium) {
+float airFieldOpticalDepthCore<T : IAirFieldReader>(T reader, float3 origin, int3 dims,
+        float3 ro, float3 rd, float distance, AirFogMedium medium,
+        uint breakpointCount, float4 breakpoints, out float4 breakpointDepths) {
+    breakpointDepths = float4(0.0);
     float enter = 0.0, exit = distance;
     bool3 parallel = abs(rd) * max(distance, 1.0) < float3(0.0001);
     float3 invRd = 1.0 / rd;
+    bool insideBox = true;
     for (uint axis = 0u; axis < 3u; ++axis) {
         if (parallel[axis]) {
             float p = ro[axis], hi = origin[axis] + float(dims[axis]);
             if (abs(p - origin[axis]) < 0.0001) p = origin[axis];
             if (abs(p - hi) < 0.0001) p = hi;
-            if (p < origin[axis] || p >= hi)
-                return airMediumOpticalDepth(ro, rd, distance, medium);
+            if (p < origin[axis] || p >= hi) {
+                insideBox = false;
+                break;
+            }
         } else {
             float a = (origin[axis] - ro[axis]) * invRd[axis];
             float b = (origin[axis] + float(dims[axis]) - ro[axis]) * invRd[axis];
@@ -56,7 +61,17 @@ public float airFieldOpticalDepth<T : IAirFieldReader>(T reader, float3 origin, 
             exit = min(exit, max(a, b));
         }
     }
-    if (exit <= enter) return airMediumOpticalDepth(ro, rd, distance, medium);
+    // Rays outside the field box share the post-loop unmasked tail to avoid duplicate medium inlining.
+    if (!insideBox || exit <= enter) {
+        enter = 0.0;
+        exit = 0.0;
+    }
+
+    uint nextBp = 0u;
+    while (nextBp < breakpointCount && breakpoints[nextBp] <= enter) {
+        breakpointDepths[nextBp] = min(airMaskedSpan(ro, rd, 0.0, breakpoints[nextBp], 1.0, medium), 32.0);
+        nextBp++;
+    }
 
     float total = airMaskedSpan(ro, rd, 0.0, enter, 1.0, medium);
     float t = enter, spanStart = enter;
@@ -108,11 +123,42 @@ public float airFieldOpticalDepth<T : IAirFieldReader>(T reader, float3 origin, 
             float crossing = (boundary - ro[axis]) * invRd[axis];
             if (crossing > t + 0.00001) next = min(next, crossing);
         }
+        // Emit monotonic breakpoints along the ray without splitting the main span accumulators.
+        while (nextBp < breakpointCount && breakpoints[nextBp] <= next) {
+            float bp = breakpoints[nextBp];
+            float bpDelta = mixed
+                    ? airMixedSpan(ro, rd, t, bp, origin + float3(cell), corners, medium)
+                    : airMaskedSpan(ro, rd, spanStart, bp, spanExposure, medium);
+            breakpointDepths[nextBp] = min(total + bpDelta, 32.0);
+            nextBp++;
+        }
         if(mixed) total+=airMixedSpan(ro,rd,t,next,origin+float3(cell),corners,medium);
         t = next;
     }
     if (spanExposure >= 0.0) total += airMaskedSpan(ro, rd, spanStart, t, spanExposure, medium);
+    while (nextBp < breakpointCount) {
+        float bp = breakpoints[nextBp];
+        breakpointDepths[nextBp] = min(total + airMaskedSpan(ro, rd, t, bp, 1.0, medium), 32.0);
+        nextBp++;
+    }
+    if (breakpointCount > 0u && distance == breakpoints[breakpointCount - 1u]) {
+        return breakpointDepths[breakpointCount - 1u];
+    }
     // The conservative fallback also covers a numerical traversal guard, never silently erasing fog.
     total += airMaskedSpan(ro, rd, t, distance, 1.0, medium);
     return min(total, 32.0);
+}
+
+public float airFieldOpticalDepth<T : IAirFieldReader>(T reader, float3 origin, int3 dims,
+        float3 ro, float3 rd, float distance, AirFogMedium medium) {
+    float4 unused;
+    return airFieldOpticalDepthCore(reader, origin, dims, ro, rd, distance, medium,
+            0u, float4(0.0), unused);
+}
+
+public float airFieldOpticalDepthBreakpoints<T : IAirFieldReader>(T reader, float3 origin, int3 dims,
+        float3 ro, float3 rd, float distance, AirFogMedium medium,
+        float4 breakpoints, out float4 breakpointDepths, uint breakpointCount = 4u) {
+    return airFieldOpticalDepthCore(reader, origin, dims, ro, rd, distance, medium,
+            breakpointCount, breakpoints, breakpointDepths);
 }

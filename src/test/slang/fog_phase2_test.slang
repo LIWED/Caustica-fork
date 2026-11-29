@@ -82,6 +82,48 @@ void fogFieldSamples(uint3 tid : SV_DispatchThreadID) {
 
 [shader("compute")]
 [numthreads(1,1,1)]
+void fogFieldBreakpointSamples(uint3 tid : SV_DispatchThreadID) {
+    uint i = tid.x;
+    float4 ray = cases[i * 7u], direction = cases[i * 7u + 1u];
+    AirFogMedium m = testMedium(i);
+    TestFieldReader reader;
+    float shaftDist = min(ray.w, 96.0);
+    float4 breakpoints = float4(0.0625, 0.25, 0.5625, 1.0) * shaftDist;
+    fieldReads = 0u;
+    float4 bpDepths;
+    float totalBp = airFieldOpticalDepthBreakpoints(reader, float3(-32, -16, -32), int3(64, 48, 64),
+            ray.xyz, direction.xyz, ray.w, m, breakpoints, bpDepths);
+    uint bpReads = fieldReads;
+
+    fieldReads = 0u;
+    float totalSingle = airFieldOpticalDepth(reader, float3(-32, -16, -32), int3(64, 48, 64),
+            ray.xyz, direction.xyz, ray.w, m);
+    uint maxDeltaTransmittance = 0u;
+    float maxTransErr = abs(exp(-totalBp) - exp(-totalSingle));
+    for (uint k = 0u; k < 4u; ++k) {
+        float ref = airFieldOpticalDepth(reader, float3(-32, -16, -32), int3(64, 48, 64),
+                ray.xyz, direction.xyz, breakpoints[k], m);
+        maxTransErr = max(maxTransErr, abs(exp(-bpDepths[k]) - exp(-ref)));
+    }
+    uint separateReads = fieldReads;
+
+    // Also verify shaft-distance-bounded pass (maxDist == breakpoints.w).
+    float4 shaftOnlyDepths;
+    float shaftOnlyTotal = airFieldOpticalDepthBreakpoints(reader, float3(-32, -16, -32), int3(64, 48, 64),
+            ray.xyz, direction.xyz, shaftDist, m, breakpoints, shaftOnlyDepths);
+    maxTransErr = max(maxTransErr, abs(exp(-shaftOnlyTotal) - exp(-shaftOnlyDepths.w)));
+    for (uint k = 0u; k < 4u; ++k) {
+        float ref = airFieldOpticalDepth(reader, float3(-32, -16, -32), int3(64, 48, 64),
+                ray.xyz, direction.xyz, breakpoints[k], m);
+        maxTransErr = max(maxTransErr, abs(exp(-shaftOnlyDepths[k]) - exp(-ref)));
+    }
+
+    results[i * 2u] = bpDepths;
+    results[i * 2u + 1u] = float4(maxTransErr, abs(totalBp - totalSingle), float(bpReads), float(separateReads));
+}
+
+[shader("compute")]
+[numthreads(1,1,1)]
 void sunsetSamples(uint3 tid : SV_DispatchThreadID) {
     uint i=tid.x, mode=i%8u;
     float3 sun=float3(-0.995,0.05,0), view=float3(-0.998,0.06,0);

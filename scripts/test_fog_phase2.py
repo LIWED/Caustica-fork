@@ -197,6 +197,27 @@ for i in range(len(samples)):
     max_reads=max(max_reads,actual.z)
 print('Java-packed field / production Slang: {} rays passed; max error {:.8f}; max {} reads'.format(len(samples),field_error,int(max_reads)))
 
+run('fogFieldBreakpointSamples',len(samples))
+bp_max_trans_err=0.0
+bp_total_reads=0
+separate_total_reads=0
+for i in range(len(samples)):
+    depths,diag=values[i*2:i*2+2]
+    prior=0.0
+    for d in [depths.x,depths.y,depths.z,depths.w]:
+        assert math.isfinite(d) and -1e-6<=d<=32.0,('breakpoint depth bounds',i,d)
+        assert d>=prior-1e-5,('breakpoint monotonic',i,prior,d)
+        prior=d
+    assert diag.x<=2e-4,('breakpoint transmittance equivalence',i,diag.x)
+    assert diag.y<=1e-6,('full-ray exact equivalence',i,diag.y)
+    assert diag.z<=diag.w or diag.w==0,('single-pass read count',i,diag.z,diag.w)
+    bp_max_trans_err=max(bp_max_trans_err,diag.x)
+    bp_total_reads+=int(diag.z)
+    separate_total_reads+=int(diag.w)
+assert bp_total_reads*3<separate_total_reads,('breakpoint traversal saves reads',bp_total_reads,separate_total_reads)
+print('Single-pass field breakpoints: {} rays passed; max transmittance delta {:.8f}; reads {} vs {} separate'.format(
+    len(samples),bp_max_trans_err,bp_total_reads,separate_total_reads))
+
 run('sunsetSamples',808)
 lum=.4*.2126+.5*.7152+.6*.0722
 for i in range(808):
