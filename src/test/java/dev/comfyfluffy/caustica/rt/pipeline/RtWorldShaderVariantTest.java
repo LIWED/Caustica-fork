@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RtWorldShaderVariantTest {
     private static final int NAME = 5;
+    private static final int STRING = 7;
     private static final int DECORATE = 71;
     private static final int BINDING = 33;
     private static final int DESCRIPTOR_SET = 34;
@@ -153,12 +154,16 @@ class RtWorldShaderVariantTest {
     }
 
     private static Set<String> names(ByteBuffer module) {
+        // Check both OpName and OpString: Slang -O3 promotes static globals like gv_psrReason into
+        // SSA values whose symbol names remain only in NonSemantic debug OpString entries.
         Set<String> result = new HashSet<>();
         for (int offset = 20; offset < module.limit(); offset = next(module, offset)) {
-            if ((module.getInt(offset) & 0xffff) == NAME) {
+            int opcode = module.getInt(offset) & 0xffff;
+            int endOffset = next(module, offset);
+            if ((opcode == NAME || opcode == STRING) && endOffset > offset + 8) {
                 int start = offset + 8;
                 int end = start;
-                while (end < next(module, offset) && module.get(end) != 0) end++;
+                while (end < endOffset && module.get(end) != 0) end++;
                 result.add(new String(module.array(), start, end - start, StandardCharsets.UTF_8));
             }
         }

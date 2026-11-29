@@ -140,10 +140,11 @@ abstract class CompileShaders extends DefaultTask {
 		}
 		def compileOneSlang = { File src, File spv, List<String> extra ->
 			execOps.exec {
-				// Embed Slang source and line mappings in SPIR-V for RenderDoc/Nsight source debugging.
+				// Embed Slang source and line mappings in SPIR-V for RenderDoc/Nsight source debugging,
+				// while optimizing Slang IR to trim local stack variables and dead ray states.
 				commandLine([slangc.get(), src.absolutePath, "-target", "spirv",
 						"-profile", "spirv_1_5", "-matrix-layout-column-major",
-						"-warnings-as-errors", "all", "-warnings-disable", "41012", "-g"] + extra
+						"-warnings-as-errors", "all", "-warnings-disable", "41012", "-g", "-O3"] + extra
 						+ ["-o", spv.absolutePath])
 			}
 			validate(spv)
