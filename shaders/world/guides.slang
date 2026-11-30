@@ -15,6 +15,7 @@ import water_volume;
 import rr_guide_math;
 #ifdef CAUSTICA_PSR
 import psr_actual;
+import segment;
 #endif
 
 public static float3 gv_normal = float3(0.0, 0.0, 0.0);
@@ -713,7 +714,18 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
     // cap for deterministic guide crossings too.
     uint mask = CULL_PRIMARY | (firstPerson ? CULL_FIRST_PERSON : 0u);
     for (uint crossing = 0u; crossing < worldPush.maxBounces; ++crossing) {
-        traceCameraContinuationGuide(mask, ro, RAY_TMIN, direction, 10000.0,
+        uint traceMask = mask;
+        float traceMin = RAY_TMIN;
+#ifdef CAUSTICA_PSR
+        if (directGlass && crossing == 0u && (uint(worldPush.fogFeatures.w) & 512u) != 0u) {
+            // The first TIR probe starts at the same inset origin as the queued radiance ray.
+            // Match its stored direction and bounds so a nearby side face remains reachable.
+            direction = octDecode(unpackUnorm16x2(packUnorm16x2(octEncode(direction))));
+            traceMask = CULL_SECONDARY;
+            traceMin = 0.0;
+        }
+#endif
+        traceCameraContinuationGuide(traceMask, ro, traceMin, direction, 10000.0,
                 rayConeWidth, rayConeSpread);
         if (crossing == 0u && payload.hitT <= 0.0 && distantWaterFallbackDirection.y < 0.0) {
             Payload miss = payload;

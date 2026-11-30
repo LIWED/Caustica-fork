@@ -1,5 +1,7 @@
 # 更新日志
 
+- 2026-11-30 P2.1e-9 复用偏移起点与续段编码，使直视 TIR 首段 Guide 使用 Pass B 的相交范围和次级掩码。保留现有 PSR 分流及辐射采样。
+
 ## 26.3 Pass A/B 空气噪声去膨胀与 8x8x8→4x4x4 双层暴露场加速 - 2026-11-29
 
 - 复查 `26.3-passa-rain-brick4-test-20261129-190838.ngfx-gputrace`（`frame.gpu_time_ms` `30.279 ms`，`Pass A` 已由 `6.426 ms` 降至 `5.454 ms` / `-0.972 ms`、`air_field.slang` 由 `106,208` 降至 `61,641` 样本、实机日志 `stage=primary` `6.060–6.352 ms`；整帧略增主要来自同期 `Pass B` `14.038 -> 15.560 ms` 及 `DLSS-RR` 时钟/画面波动）：源码与 SPIR-V 反汇编证实，`world_near_volume_primary.rgen.spv` 主函数单体仍含 `106,843` 行与 `1,700` 个局部 `OpVariable`（因 `fogPuffIntegral` 3 处 `fogPuffSide` × `airFieldOpticalDepthCore` 7 处 `airMaskedSpan` + `air_volume:49` 共 24 份展开，直接引发 `world_primary.rgen:356/397` 计 `18,052` 样本的 `LG Throttle` 局部栈溢流，以及 `world.rgen:581` `72,389` 样本）；同时纯 `4x4x4` 砖块使开阔天空遍历步数翻倍且仍每砖调用 `airFieldCellAt`。
