@@ -94,6 +94,7 @@ public struct WorldPush {
     public uint64_t lodShadowAddr;    // current DH column opacity atlas, zero when unavailable
     public float4 lodShadowOrigin;   // atlas corner in terrain-rebased coordinates
     public uint64_t lightGlobalPoolAddr; // per-frame L2-cached presampled global light pool (0 = direct alias)
+    public uint64_t primaryHitAddr;      // per-pixel Pass A -> Pass B non-dielectric hit cache (0 = retrace)
 };
 
 // 32-byte hot area-light record. Radiance uses packed R11G11B10 and the grid-relative owner section
@@ -152,6 +153,14 @@ public struct PresampledLight {
     public uint   halfUzVx;
     public uint   halfVyz;
     public uint   section;
+};
+
+// 48-byte (3x uint4) per-pixel primary non-dielectric hit written by Pass A and consumed at
+// bounce == 0 in Pass B so Pass B does not re-trace primary opaque/particle camera rays.
+public struct PackedPrimaryHit {
+    public uint4 meta;   // x = asuint(hitT), y = flags, z = roughMetal, w = emissionSss
+    public uint4 surf0;  // x = albedo.xy, y = (albedo.z, normal.x), z = normal.yz, w = f0.xy
+    public uint4 surf1;  // x = (f0.z, motionPrev.x), y = motionPrev.yz, z/w = reserved
 };
 
 // TerrainPrim.flags bit 0: this emissive quad is in the light buffer (RtLightCollector membership).

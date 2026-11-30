@@ -48,7 +48,8 @@ import psr_glass;
 import rr_guide_math;
 #endif
 
-public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVolumeConsumed, uint opticalRecord) {
+public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVolumeConsumed,
+                        uint opticalRecord, bool usePrimaryHit = false, uint pixelIndex = 0u) {
     float3 L = float3(0.0, 0.0, 0.0);
     float3 ro = seg.ro;
     float3 rd = seg.rd;
@@ -115,22 +116,33 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 && traceNativeWaterExitOnly(secondaryMask, ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
         bool nativeContinuation = !nativeWaterExit && bounce > 0 && indirectDepth == 0 && distantOptics
                 && traceNativeContinuationOnly(secondaryMask, ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
-        if (!nativeWaterExit && !nativeContinuation) {
+        if (bounce == 0 && usePrimaryHit) {
+            payload = unpackPrimaryHit(ConstPtr<PackedPrimaryHit>(worldPush.primaryHitAddr)[pixelIndex]);
+        } else if (!nativeWaterExit && !nativeContinuation) {
 #ifdef CAUSTICA_ENABLE_EXT_SER
         // SER lifetime phase: keep paths that are not roulette-eligible, paths that may terminate via
         // roulette, and paths guaranteed to end at the bounce cap in separate coherence groups.
         uint pathPhaseHint = bounce >= maxBounces ? 2u : (bounce >= rrStart ? 1u : 0u);
         if (bounce == 0) {
-            if (!traceCameraNativeOnly(ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread))
+            if (worldPush.primaryHitAddr != 0) {
+                traceRadianceReordered(0u, ro, 0.0, rd, 10000.0,
+                        showCelestial, rayConeWidth, rayConeSpread, pathPhaseHint, false, true);
+            } else if (!traceCameraNativeOnly(ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread)) {
                 traceRadianceReordered(CULL_PRIMARY, ro, 0.0, rd, 10000.0,
                         showCelestial, rayConeWidth, rayConeSpread, pathPhaseHint);
+            }
         } else {
             traceRadianceReordered(secondaryMask, ro, 0.0, rd, 10000.0,
                     showCelestial, rayConeWidth, rayConeSpread, pathPhaseHint, distantOptics);
         }
 #else
         if (bounce == 0) {
-            traceCameraRadiance(ro, 0.0, rd, 10000.0, showCelestial, rayConeWidth, rayConeSpread);
+            if (worldPush.primaryHitAddr != 0) {
+                traceRadiance(0u, ro, 0.0, rd, 10000.0,
+                        showCelestial, rayConeWidth, rayConeSpread, false, true);
+            } else {
+                traceCameraRadiance(ro, 0.0, rd, 10000.0, showCelestial, rayConeWidth, rayConeSpread);
+            }
         } else {
             traceRadiance(secondaryMask, ro, 0.0, rd, 10000.0,
                     showCelestial, rayConeWidth, rayConeSpread, distantOptics);
@@ -580,58 +592,57 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
 
 [shader("raygeneration")]
 void main() {
-    worldPush = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
 #ifdef CAUSTICA_PSR
-    if (pc.debugView != 0u && (worldPush.flags & (1u << 15u)) == 0u) return;
+    bool debugMode = pc.debugView != 0u;
+    if (debugMode && (worldPush.flags & (1u << 15u)) == 0u) return;
 #else
     if (pc.debugView != 0u) return;
+    bool debugMode = false;
 #endif
     uint2 dispatchIndex = DispatchRaysIndex().xy;
     uint2 dimensions = DispatchRaysDimensions().xy;
     int2 pix = int2(dispatchIndex);
-    uint spp = max(worldPush.spp, 1u);
+    uint spp = debugMode ? 1u : max(worldPush.spp, 1u);
     uint pixelIndex = dispatchIndex.y * dimensions.x + dispatchIndex.x;
     ConstPtr<PackedPathSegment> queue = ConstPtr<PackedPathSegment>(pc.pathQueueAddr);
-#ifdef CAUSTICA_PSR
-    if (pc.debugView != 0u) {
-        PackedPathSegment debugRecord = queue[pixelIndex];
-        if ((debugRecord.pathFlags & 15u) == 0u) {
-            float3 dbg = tracePath(unpackPathSegment(debugRecord), uint2(pix), 0u,
-                    true, PATH_NO_NEXT);
-            outImage[pix] = float4(dbg, 1.0);
-        }
-        return;
-    }
-#endif
-    float3 prefixRadiance = outImage[pix].xyz;
+    float3 prefixRadiance = debugMode ? float3(0.0, 0.0, 0.0) : outImage[pix].xyz;
     float3 frameRadiance = float3(0.0, 0.0, 0.0);
     uint recordIndex = pixelIndex;
     bool opticalProbe = false;
     bool opticalWritten = false;
-    for (uint leaf = 0u; leaf < MAX_PATH_SEGMENTS; ++leaf) {
+    uint leafLimit = debugMode ? 1u : MAX_PATH_SEGMENTS;
+    for (uint leaf = 0u; leaf < leafLimit; ++leaf) {
         PackedPathSegment packed = queue[recordIndex];
+        if (debugMode && (packed.pathFlags & 15u) != 0u) return;
         uint nextRecord = packed.nextRecord;
-        if (leaf == 0u) {
+        if (leaf == 0u && !debugMode) {
             lightingProbeBegin(nextRecord == PATH_NO_NEXT);
             opticalProbe = lightingProbeOwnsSplit(nextRecord, pixelIndex, dimensions.x * dimensions.y);
         }
         PathSegment segment = unpackPathSegment(packed);
-        bool airVolumeConsumed = (packed.pathFlags & PATH_AIR_VOLUME_CONSUMED) != 0u;
-        bool captureLeaf = opticalProbe && segment.bounce <= int(worldPush.maxBounces)
+        bool airVolumeConsumed = debugMode || (packed.pathFlags & PATH_AIR_VOLUME_CONSUMED) != 0u;
+        bool usePrimaryHit = segment.bounce == 0 && (packed.pathFlags & PATH_PRIMARY_HIT) != 0u
+                && worldPush.primaryHitAddr != 0;
+        bool captureLeaf = !debugMode && opticalProbe && segment.bounce <= int(worldPush.maxBounces)
                 && (leaf == 0u || nextRecord == PATH_NO_NEXT);
         for (uint s = 0u; s < spp; ++s) {
             uint sampleRecord = captureLeaf && s == 0u ? recordIndex : PATH_NO_NEXT;
-            float3 radiance = tracePath(segment, uint2(pix), s + leaf * spp, airVolumeConsumed, sampleRecord);
+            float3 radiance = tracePath(segment, uint2(pix), s + leaf * spp, airVolumeConsumed,
+                    sampleRecord, usePrimaryHit, pixelIndex);
             frameRadiance += radiance;
             if (sampleRecord != PATH_NO_NEXT) {
                 lightingProbeOpticalRadiance(sampleRecord, radiance);
                 opticalWritten = leaf == 1u;
             }
         }
-        if (nextRecord == PATH_NO_NEXT) {
+        if (debugMode || nextRecord == PATH_NO_NEXT) {
             break;
         }
         recordIndex = nextRecord;
+    }
+    if (debugMode) {
+        outImage[pix] = float4(frameRadiance, 1.0);
+        return;
     }
     outImage[pix] = float4(prefixRadiance + frameRadiance / float(spp), 1.0);
     lightingProbeFinish(opticalWritten);

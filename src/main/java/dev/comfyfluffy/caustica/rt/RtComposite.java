@@ -106,6 +106,7 @@ public final class RtComposite {
     // Hot addresses/frameIndex and raygen's debugView avoid unnecessary global-memory dereferences;
     // WorldPushConstantsData is generated from the same Slang module and owns this second ABI as well.
     private static final long PATH_RECORD_BYTES = 48L;
+    private static final long PRIMARY_HIT_RECORD_BYTES = 48L;
     private static int debugView() {
         return CausticaConfig.Rt.Composite.DEBUG_VIEW.value();
     }
@@ -236,6 +237,7 @@ public final class RtComposite {
     // Packed primary -> indirect continuations. Pass A is fixed at one sample and owns two records per
     // render pixel (base + optional transmission); Pass B resamples them at the configured SPP.
     private RtBuffer continuationQueue;
+    private RtBuffer primaryHitBuffer;
     private RtImage displayImage;
     // Parallel PQ-encoded ([0,1], ST.2084) HDR display image. Written alongside displayImage when HDR is
     // enabled. When the PQ swapchain is active, the combined UI overlay is composited over this image, then
@@ -923,7 +925,7 @@ public final class RtComposite {
         int rrQuality = rrEnabled ? RtDlssRr.quality() : Integer.MIN_VALUE;
         boolean hdrEnabled = CausticaConfig.Rt.Hdr.enabled();
         boolean dofEnabled = CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value() && debugView() == 0;
-        if (output != null && continuationQueue != null
+        if (output != null && continuationQueue != null && primaryHitBuffer != null
                 && displayImage != null && hdrDisplayImage != null && rrOutput != null && exposure.ready()
                 && displayW == width && displayH == height
                 && displayHasHdr == hdrEnabled && displayHasDof == dofEnabled
@@ -965,6 +967,10 @@ public final class RtComposite {
             continuationQueue.destroy();
             continuationQueue = null;
         }
+        if (primaryHitBuffer != null) {
+            primaryHitBuffer.destroy();
+            primaryHitBuffer = null;
+        }
         destroyGuideImages();
         VulkanDiagnostics.logRtMemory(ctx, "old released");
 
@@ -993,6 +999,10 @@ public final class RtComposite {
         continuationQueue = ctx.createBuffer(continuationBytes,
                 VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT, false,
                 "path continuation queue " + renderW + "x" + renderH + "x2");
+        long primaryHitBytes = Math.multiplyExact(pixelRecords, PRIMARY_HIT_RECORD_BYTES);
+        primaryHitBuffer = ctx.createBuffer(primaryHitBytes,
+                VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false,
+                "primary hit handoff " + renderW + "x" + renderH);
         displayImage = ctx.createStorageImageDeferred(width, height, VK10.VK_FORMAT_R8G8B8A8_UNORM, "RT display image " + width + "x" + height);
         // PQ-encoded ([0,1], ST.2084) HDR display image, written in parallel by display.comp when HDR mode is active.
         hdrDisplayImage = ctx.createStorageImageDeferred(hdrEnabled ? width : 1, hdrEnabled ? height : 1,
@@ -1373,7 +1383,8 @@ public final class RtComposite {
                             dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().w),
                     lodFrame.tableAddress(),lodFrame.coverageAddress(),lodFrame.coverageOrigin(),lodFrame.coverageDims(),nativeSurfaceAddress,
                     lodFrame.columnShadowAddress(), lodFrame.columnShadowOrigin(),
-                    lightGlobalPoolAddr
+                    lightGlobalPoolAddr,
+                    primaryHitBuffer != null ? primaryHitBuffer.deviceAddress : 0L
             );
             framePush.write(push);
             gpuTimings.frameContext(terrain.lightCount(),framePush.risCandidates(),framePush.spp(),framePush.maxBounces(),flags&0xf0);
@@ -1843,6 +1854,10 @@ public final class RtComposite {
         if (continuationQueue != null) {
             continuationQueue.destroy();
             continuationQueue = null;
+        }
+        if (primaryHitBuffer != null) {
+            primaryHitBuffer.destroy();
+            primaryHitBuffer = null;
         }
         destroyGuideImages();
         exposure.destroy();

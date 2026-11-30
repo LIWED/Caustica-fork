@@ -32,6 +32,7 @@ final class RtLightPresamplerTest {
         Float4 f4 = new Float4(0f, 0f, 0f, 0f);
         Int4 i4 = new Int4(0, 0, 0, 0);
         long expectedPoolAddr = 0x1234_5678_9ABC_DEF0L;
+        long expectedPrimaryHitAddr = 0x0FED_CBA9_8765_4321L;
 
         WorldPushData data = new WorldPushData(
                 m, f3, 1, m, f3, 1, f2, 0, 8,
@@ -41,12 +42,12 @@ final class RtLightPresamplerTest {
                 f4, f4, f4, f4, f4,
                 0L, f4, i4, f4,
                 0L, 0L, f4, i4, 0L, 0L, f4,
-                expectedPoolAddr);
+                expectedPoolAddr, expectedPrimaryHitAddr);
 
         ByteBuffer buf = ByteBuffer.allocateDirect(WorldPushData.BYTE_SIZE).order(ByteOrder.nativeOrder());
         data.write(buf);
         assertEquals(928, WorldPushData.BYTE_SIZE);
         assertEquals(expectedPoolAddr, buf.getLong(912));
-        assertEquals(0L, buf.getLong(920));
+        assertEquals(expectedPrimaryHitAddr, buf.getLong(920));
     }
 }

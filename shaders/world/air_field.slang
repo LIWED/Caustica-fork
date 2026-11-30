@@ -48,7 +48,7 @@ int3 airFieldCellAt(float3 ro, float3 rd, bool3 parallel, float3 origin, int3 di
     float probe = min(t + 0.0001, (t + exit) * 0.5);
     float3 p = select(parallel, ro, ro + rd * probe);
     float3 floorP = floor(p);
-    int3 cell = int3(floorP) - int3(origin);
+    int3 cell = int3(floorP - origin);
     cell -= select(p == floorP && (rd < float3(0.0)), int3(1), int3(0));
     return clamp(cell, int3(0), dims - 1);
 }
@@ -120,6 +120,7 @@ float airFieldOpticalDepthCore<T : IAirFieldReader>(T reader, float3 origin, int
 
     int3 cell = int3(0);
     bool hasCell = false;
+    bool cellValid = false;
     int3 cachedMacro = int3(-1);
     uint cachedMacroHeader = 0u;
     int3 cachedBrick = int3(-1);
@@ -142,7 +143,10 @@ float airFieldOpticalDepthCore<T : IAirFieldReader>(T reader, float3 origin, int
             // Subsequent 1^3 steps stay inside the same mixed 4^3 brick, so macro/brick headers and tMax remain valid.
             inMixedBrick = true;
         } else {
-            cell = airFieldCellAt(ro, rd, parallel, origin, dims, t, exit);
+            if (!cellValid) {
+                cell = airFieldCellAt(ro, rd, parallel, origin, dims, t, exit);
+                cellValid = true;
+            }
             int3 macro = cell >> 3;
             if (any(macro != cachedMacro)) {
                 cachedMacro = macro;
@@ -176,6 +180,27 @@ float airFieldOpticalDepthCore<T : IAirFieldReader>(T reader, float3 origin, int
                 float3 c = (origin + float3(bndCell) - ro) * invRdSafe;
                 float3 valid = select(parallel || (c <= float3(t + 0.00001)), float3(exit), c);
                 next = min(exit, min(valid.x, min(valid.y, valid.z)));
+                if (macroUniform) {
+                    // Coalesce consecutive identical 8^3 uniform macro bricks before leaving to
+                    // integrate or flush, avoiding airFieldCellAt and outer-loop overhead across open air.
+                    int3 runMacro = macro;
+                    while (next < exit && iteration < 254u && (nextBp >= breakpointCount || next < nextBpDist)) {
+                        bool3 stepMask = valid <= float3(next + 0.00001);
+                        if (!any(stepMask)) break;
+                        int3 nextMacro = runMacro + select(stepMask, stepDir, int3(0));
+                        if (any(nextMacro < int3(0)) || any(nextMacro >= macroDims)) break;
+                        uint nextMacroHeader = reader.load(uint(nextMacro.x + nextMacro.z * macroDims.x + nextMacro.y * macroStrideY));
+                        if (nextMacroHeader != uniformCode) break;
+                        runMacro = nextMacro;
+                        cachedMacro = runMacro;
+                        int3 nextBnd = (runMacro << 3) + stepNonNeg * 8;
+                        float3 nextC = (origin + float3(nextBnd) - ro) * invRdSafe;
+                        valid = select(parallel || (nextC <= float3(next + 0.00001)), float3(exit), nextC);
+                        next = min(exit, min(valid.x, min(valid.y, valid.z)));
+                        ++iteration;
+                    }
+                }
+                cellValid = false;
             }
         }
         if (inMixedBrick) {
@@ -254,6 +279,7 @@ float airFieldOpticalDepthCore<T : IAirFieldReader>(T reader, float3 origin, int
             tMax += select(stepMask, tDelta1, float3(0.0));
             if (t < exit && any((cell >> 2) != cachedBrick)) {
                 hasCell = false;
+                cellValid = all(cell >= int3(0)) && all(cell < dims);
             }
         }
     }

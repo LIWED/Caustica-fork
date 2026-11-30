@@ -22,9 +22,11 @@ import native_lighting_math;
 // Binding 10 remains the sky atlas. Do not shift the existing shader ABI.
 [[vk::binding(11, 0)]] [format("r8")] public RWTexture2D<float> gDisocclusionMask;
 
-// Per-frame push data loaded once from the BDA buffer at the top of main() (same pattern as the GLSL
-// `worldPush` global). Layout constants generated from this module's SPIR-V — see world_common.WorldPush.
-public static WorldPush worldPush = {};
+// Lazy field access through the immutable push pointer avoids copying all 928 bytes (including
+// breaking[], camera matrices, and dead-branch fields) into registers at main() entry.
+public property WorldPush worldPush {
+    get { return ConstPtr<WorldPush>(pc.worldPushAddr)[0]; }
+}
 
 // The radiance payload remains module-level so tracePath and its guide helpers can share it across
 // HitObject trace/invoke calls, mirroring the GLSL rayPayloadEXT global.

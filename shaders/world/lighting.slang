@@ -108,13 +108,12 @@ public bool findLightGridCell(float3 p, out LightGridCell cell, out int3 cellCoo
     cell.invWeightSum = 0.0;
     cellCoord = int3(0, 0, 0);
     if (pc.lightGridCellAddr == 0 || pc.lightGridSpanAddr == 0) return false;
-    int3 coord = int3(floor((p - worldPush.lightGridOrigin.xyz) / worldPush.lightGridOrigin.w));
-    if (coord.x < 0 || coord.y < 0 || coord.z < 0
-            || coord.x >= worldPush.lightGridDims.x
-            || coord.y >= worldPush.lightGridDims.y
-            || coord.z >= worldPush.lightGridDims.z) return false;
-    uint linear = (uint(coord.z) * uint(worldPush.lightGridDims.y) + uint(coord.y))
-            * uint(worldPush.lightGridDims.x) + uint(coord.x);
+    float4 gridOrigin = worldPush.lightGridOrigin;
+    int3 gridDims = worldPush.lightGridDims.xyz;
+    int3 coord = int3(floor((p - gridOrigin.xyz) / gridOrigin.w));
+    if (any(coord < int3(0)) || any(coord >= gridDims)) return false;
+    uint linear = (uint(coord.z) * uint(gridDims.y) + uint(coord.y))
+            * uint(gridDims.x) + uint(coord.x);
     cell = ConstPtr<LightGridCell>(pc.lightGridCellAddr)[linear];
     cellCoord = coord;
     return cell.spanCount > 0u;
@@ -211,6 +210,12 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
                                       uint candidateCount, inout uint seed, inout uint proposalSeed) {
     Reservoir r = resEmpty();
     if (candidateCount == 0u) return r;
+    float gridCellSize = worldPush.lightGridOrigin.w;
+    float3 lightRebasePos = worldPush.lightRebase.xyz;
+    float invPowerSum = worldPush.lightRebase.w;
+    float uniformGlobalPdf = 1.0 / float(max(worldPush.lightCount, 1u));
+    bool hasAlias = pc.lightAliasAddr != 0;
+    uint64_t globalPoolAddr = worldPush.lightGlobalPoolAddr;
     LightGridCell gridCell;
     int3 gridCellCoord;
     float3 gridLookup = hitPos;
@@ -218,24 +223,21 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
         // Stochastically blend across hard section boundaries. Every cell proposal retains full global
         // support, so conditioning on this independently jittered lookup remains unbiased.
         gridLookup += (float3(rndf(proposalSeed), rndf(proposalSeed), rndf(proposalSeed)) - 0.5)
-                * worldPush.lightGridOrigin.w;
+                * gridCellSize;
     }
     bool hasGridCell = findLightGridCell(gridLookup, gridCell, gridCellCoord);
     r.M = float(candidateCount);
-    // Deterministically stratify the proposal mixture. At the default M=8 this schedules exactly six
-    // local and two global candidates, with every lane taking the same branch for a given candidate.
-    // Counts that are not divisible by four use the nearest practical split with at least one global
-    // candidate; M=1 is global-only so the estimator retains full support.
+    // Partition the candidate loop cleanly: [0, localCandidateCount) sample the local grid cell and
+    // [localCandidateCount, candidateCount) sample the global support (all global when !hasGridCell).
+    // Avoiding (c * globalCandidateCount) / candidateCount eliminates runtime OpUDiv integer division.
     uint globalCandidateCount = hasGridCell
             ? max(1u, (candidateCount + 2u) / 4u) : candidateCount;
     uint localCandidateCount = candidateCount - globalCandidateCount;
     float localProbability = float(localCandidateCount) / float(candidateCount);
-    bool hasGlobalPool = worldPush.lightGlobalPoolAddr != 0;
+    bool hasGlobalPool = globalPoolAddr != 0;
 
     for (uint c = 0u; c < candidateCount; c++) {
-        uint globalsBefore = (c * globalCandidateCount) / candidateCount;
-        uint globalsAfter = ((c + 1u) * globalCandidateCount) / candidateCount;
-        bool useLocal = hasGridCell && globalsAfter == globalsBefore;
+        bool useLocal = c < localCandidateCount;
 
         float s = rndf(seed) * 2.0 - 1.0;
         float t = rndf(seed) * 2.0 - 1.0;
@@ -246,7 +248,7 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
 
         if (!useLocal && hasGlobalPool) {
             uint poolIdx = pcg(proposalSeed) & GLOBAL_LIGHT_POOL_MASK;
-            PresampledLight pl = ConstPtr<PresampledLight>(worldPush.lightGlobalPoolAddr)[poolIdx];
+            PresampledLight pl = ConstPtr<PresampledLight>(globalPoolAddr)[poolIdx];
             sp = pl.pos + s * unpackHalfAxisU(pl.halfUxy, pl.halfUzVx)
                         + t * unpackHalfAxisV(pl.halfUzVx, pl.halfVyz);
             float3 toL = sp - hitPos;
@@ -270,7 +272,7 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
             Light lg = ConstPtr<Light>(pc.lightBufAddr)[li];
             float3 halfU = lightHalfU(lg);
             float3 halfV = lightHalfV(lg);
-            sp = lg.pos + worldPush.lightRebase.xyz + s * halfU + t * halfV;
+            sp = lg.pos + lightRebasePos + s * halfU + t * halfV;
             float3 toL = sp - hitPos;
             float dist2 = dot(toL, toL);
             float3 crossUV = lightSignedCrossUV(halfU, halfV, lg.section);
@@ -287,7 +289,9 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
                 continue;
             }
             float area = 4.0 * length(crossUV);
-            sourcePdf = proposalPdfFromPower(lightPower(le, area), lightSectionCoord(lg),
+            float power = lightPower(le, area);
+            float globalPdf = hasAlias ? power * invPowerSum : uniformGlobalPdf;
+            sourcePdf = mixProposalPdf(globalPdf, power, lightSectionCoord(lg),
                     gridCell, gridCellCoord, localProbability);
         }
 

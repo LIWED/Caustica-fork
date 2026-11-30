@@ -62,6 +62,43 @@ public struct PackedPathSegment {
 public static const uint PATH_NO_NEXT = 0xffffffffu;
 public static const uint PATH_AIR_VOLUME_CONSUMED = 1u << 11u;
 public static const uint PATH_FIRST_PERSON = 1u << 12u;
+public static const uint PATH_PRIMARY_HIT = 1u << 13u;
+
+public PackedPrimaryHit packPrimaryHit(Payload p) {
+    PackedPrimaryHit outHit;
+    outHit.meta = uint4(asuint(p.hitT), p.flags, p.roughMetal, p.emissionSss);
+    outHit.surf0 = uint4(
+            packHalf2(float2(p.albedo.xy)),
+            packHalf2(float2(float(p.albedo.z), float(p.normal.x))),
+            packHalf2(float2(p.normal.yz)),
+            packHalf2(float2(p.f0.xy)));
+    outHit.surf1 = uint4(
+            packHalf2(float2(float(p.f0.z), float(p.motionPrev.x))),
+            packHalf2(float2(p.motionPrev.yz)),
+            0u, 0u);
+    return outHit;
+}
+
+public Payload unpackPrimaryHit(PackedPrimaryHit h) {
+    float2 u0 = unpackHalf2(h.surf0.x);
+    float2 u1 = unpackHalf2(h.surf0.y);
+    float2 u2 = unpackHalf2(h.surf0.z);
+    float2 u3 = unpackHalf2(h.surf0.w);
+    float2 u4 = unpackHalf2(h.surf1.x);
+    float2 u5 = unpackHalf2(h.surf1.y);
+    Payload p;
+    p.albedo = half3(half(u0.x), half(u0.y), half(u1.x));
+    p.normal = half3(half(u1.y), half(u2.x), half(u2.y));
+    p.hitT = asfloat(h.meta.x);
+    p.motionPrev = half3(half(u4.y), half(u5.x), half(u5.y));
+    p.f0 = half3(half(u3.x), half(u3.y), half(u4.x));
+    p.flags = h.meta.y;
+    p.roughMetal = h.meta.z;
+    p.emissionSss = h.meta.w;
+    p.iorTransmission = 0u;
+    p.rayCone = 0u;
+    return p;
+}
 
 public float2 octEncode(float3 direction) {
     float3 n = direction / max(abs(direction.x) + abs(direction.y) + abs(direction.z), 1.0e-20);

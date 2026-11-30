@@ -354,22 +354,23 @@ public PathSegment tracePrimary(PathSegment seg,
 
 [shader("raygeneration")]
 void main() {
-    worldPush = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
     uint2 dispatchIndex = DispatchRaysIndex().xy;
     uint2 dimensions = DispatchRaysDimensions().xy;
     int2 pix = int2(dispatchIndex);
     float2 size = float2(dimensions);
     float2 uv = (float2(pix) + 0.5) / size;
     float2 jndc = (uv + worldPush.jitter / size) * 2.0 - 1.0;
-    float4 nearH = mul(worldPush.invViewProj, float4(jndc.x, jndc.y, 1.0, 1.0));
-    float4 farH = mul(worldPush.invViewProj, float4(jndc.x, jndc.y, 0.0, 1.0));
+    float4x4 invViewProj = worldPush.invViewProj;
+    float4 nearH = mul(invViewProj, float4(jndc.x, jndc.y, 1.0, 1.0));
+    float4 farH = mul(invViewProj, float4(jndc.x, jndc.y, 0.0, 1.0));
     float3 nearP = nearH.xyz / nearH.w;
     float3 farP = farH.xyz / farH.w;
     float3 origin = nearP + worldPush.camOffset;
     float3 dir = normalize(farP - nearP);
     float rayConeSpread = primaryRayConeSpread(jndc, size, dir);
+    uint frameIndex = worldPush.frameIndex;
     uint seed = (dispatchIndex.x * 1973u + dispatchIndex.y * 9277u + 26699u)
-            ^ (worldPush.frameIndex * 2654435761u);
+            ^ (frameIndex * 2654435761u);
     MediumStack cameraMedium = makeMediumStack((worldPush.flags & 1u) != 0u
             ? makeDielectricMedium(true, WATER_IOR, worldPush.waterParams.xyz, 1.0)
             : airMedium());
@@ -388,6 +389,10 @@ void main() {
     outImage[pix] = float4(prefixRadiance, 1.0);
     PackedPathSegment packedTerminal = packPathSegment(terminal, nextRecord);
     packedTerminal.pathFlags |= PATH_AIR_VOLUME_CONSUMED;
+    if (terminal.bounce == 0 && payload.hitT >= 0.0 && worldPush.primaryHitAddr != 0) {
+        DevicePtr<PackedPrimaryHit>(worldPush.primaryHitAddr)[pixelIndex] = packPrimaryHit(payload);
+        packedTerminal.pathFlags |= PATH_PRIMARY_HIT;
+    }
     queue[pixelIndex] = packedTerminal;
 
     writeGuides(pix, dir, jndc, size, rayConeSpread);
