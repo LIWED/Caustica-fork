@@ -30,6 +30,7 @@ actual = (WORLD / "psr_actual.slang").read_text(encoding="utf-8")
 actual = re.sub(r"^import (?!rr_guide_math;).+;\n", "", actual, flags=re.M)
 glass = re.sub(r"^import .+;\n", "", (WORLD / "psr_glass.slang").read_text(encoding="utf-8"), flags=re.M)
 guides = (WORLD / "guides.slang").read_text(encoding="utf-8")
+segment = (WORLD / "segment.slang").read_text(encoding="utf-8")
 direct = "\n".join(function(guides, "public bool " + name + "(") for name in
                    ("glassProjectionEye", "directGlassGeometry", "directGlassExitValid"))
 direct += "\n" + function(guides, "public struct TransmittedMirrorGuide") + ";\n"
@@ -53,6 +54,9 @@ direct += "\n" + function(guides, "public bool validateTirPrevious(")
 direct += "\n" + function(guides, "public uint resolveSingleTirGuide(")
 direct += "\n" + function(guides, "public bool glassEdgePhysicalFallback(")
 direct += "\n" + function(guides, "public float glassDisocclusionMask(")
+direct += "\n" + "\n".join(function(segment, signature) for signature in (
+    "public float2 octEncode(", "public float3 octDecode(",
+    "public uint packUnorm16x2(", "public float2 unpackUnorm16x2("))
 images = ("gDepth", "gNormal", "gMotion", "gAlbedo", "gSpecAlbedo", "gSpecMotion", "outImage")
 for name in images:
     actual = actual.replace(name + "[pix]", name)
@@ -75,7 +79,7 @@ static const uint MATERIAL_DIELECTRIC = 1u;
 static const uint PAYLOAD_FIRST_PERSON = 1u << 25u;
 static const uint CULL_SECONDARY = 1u;
 static const uint CULL_PRIMARY = 2u;
-static const float RAY_TMIN = 1e-5;
+static const float RAY_TMIN = 0.001;
 static const float RAY_CONE_MIN_WIDTH = 1e-5;
 static const float INSET_TRANSMIT_BIAS = 1e-4;
 static const float SURF_BIAS = 0.005;
@@ -126,7 +130,7 @@ void traceGuide(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,
         }
         return;
     }
-    if (mockScenario>=40) {
+    if (mockScenario>=40 || mockScenario==39) {
         float3 p=mockProbeCount==1 ? mockP0 : mockProbeCount==2 ? mockBounce :
                 mockProbeCount==3 ? mockP1 : mockEndpoint;
         float3 n=mockProbeCount==1 ? mockN0 : mockProbeCount==2 ? mockBounceNormal :
@@ -138,6 +142,18 @@ void traceGuide(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,
         if (mockScenario>=41 && mockScenario<=44 && mockProbeCount==mockScenario-40) payload.hitT*=0.5;
         if (mockScenario==45 && mockProbeCount==4) payload.hitT=-1;
         if (mockScenario==46 && mockProbeCount==2) payload.motionPrev=float3(0.1,0,0);
+        if (mockScenario==39 && mockProbeCount==2
+                && (mask!=CULL_PRIMARY || tmin!=RAY_TMIN)) payload.hitT=-1.0;
+        if (mockScenario>=47 && mockProbeCount==2) {
+            float3 inside=normalize(refract(normalize(mockP0),mockN0,1.0/mockIor));
+            float3 queued=octDecode(unpackUnorm16x2(packUnorm16x2(octEncode(inside))));
+            if (payload.hitT<tmin || payload.hitT>tmax || mask!=CULL_SECONDARY
+                    || length(rd-queued)>0.000005
+                    || length(ro-(mockP0+worldPush.camOffset-mockN0*INSET_TRANSMIT_BIAS))>0.000005)
+                payload.hitT=-1.0;
+            if (mockScenario==48) material=MATERIAL_OPAQUE;
+            if (mockScenario==49) mockEntering=true;
+        }
         return;
     }
     if (mockScenario>=30) {
@@ -261,6 +277,21 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x>=171) {
+        float3 incoming=normalize(float3(0.5,0,1)),axis=float3(0,0,1),side=float3(-1,0,0);
+        float3 entry=float3(1.5,0,3);
+        float3 inside=refract(incoming,-axis,1.0/1.5);
+        TirPlanePath path;
+        float sideDistance=id.x==174 ? 0.6 : 0.0006;
+        bool valid=tirPlanePath(float3(0),incoming,entry,axis,entry+inside*sideDistance,side,1.0,1.5,path);
+        mockP0=path.entry; mockN0=-axis; mockBounce=path.bounce; mockBounceNormal=side;
+        mockP1=path.exit; mockN1=-axis;
+        mockEndpoint=path.exit+reflect(incoming,side)*2;
+        mockScenario=id.x==174 ? 39 : 47+id.x-171; mockProbeCount=0;
+        bool ok=valid && validateTirPrevious(float3(0),incoming,path,-axis,side,-axis,1.5,
+                mockEndpoint,false,0.01,0.001);
+        data[id.x]=float2(float(ok),float(mockProbeCount)); return;
+    }
     if(id.x>=167) {
         float3 incoming=normalize(float3(0.5,0,1)),axis=float3(0,0,1),side=float3(-1,0,0);
         float3 entry=float3(1.5,0,3);
@@ -789,6 +820,10 @@ cases.extend([
     ("TIR resolver finite face miss rejected", (33,4)),
     ("TIR resolver moving terminal rejected", (33,2)),
     ("TIR resolver stationary path no extra probes", (1,2)),
+    ("TIR previous near side matches biased secondary ray", (1,4)),
+    ("TIR previous near side occluder still rejects", (0,2)),
+    ("TIR previous near entry re-hit still rejects", (0,2)),
+    ("TIR previous far side keeps original probe bounds and mask", (1,4)),
 ])
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

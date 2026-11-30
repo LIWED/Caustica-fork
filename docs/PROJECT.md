@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-11-30 独立 PSR 分支基于 `af9a5f1` 加入 e-11 的 TIR 历史近侧面求交。候选仅替换四个 PSR 主 Shader，沿用现用包中的 RIS 池。街口回放中前帧可见性回退减少，整体拖影还有待复测。
+
 - 2026-11-30 TIR 开启时只对齐直视玻璃首段 Guide 与 Pass B。现用 O3 包 `231508` 已包含该修正，独立重编的四个 PSR 主 Shader 与启用包的可执行反汇编一致。性能对照的普通 Shader 和全部间接 Shader 逐字节一致。后续性能测试使用 NVIDIA Nsight Graphics GPU Trace。
 
 - 2026-11-29 性能线（`codex/mc26.3-perf-opt`）：已完成第 5 轮 Pass A/B 优化（基于 `190838` Trace `30.279 ms` / Pass A `5.454 ms` / `world_primary` `231,820` 样本分析：`fogPuffIntegral` 24 份展开致 `%main` `1,700` 个局部变量、`LG Throttle` 占 Pass A `13.9%`，且 `4^3` 在开阔天空多走 2 倍砖块）：`air_noise.slang` 将 `fogPuffSide` 收敛至 1 个循环调用点；`air_field.slang` 与 `air_volume.slang` 将前后越界、`8^3→4^3` 双层遍历与断点合并为单 `airMaskedSpan` + 单 `airMixedSpan` 调用点，并剪枝 `< 1e-4` 无效体积光射线；`RtFogExposureField.java` 增加 `8x8x8` 宏砖块（`384` `uint`s）前置跳过。`world_near_primary.rgen.spv` 含符号体积由 `2,716,720 B` 降至 `1,559,928 B`、`world_near_volume_ser.rgen.spv` 由 `2,774,528 B` 降至 `1,617,720 B`，JAR 由 `47.4 MB` 降至 `38.5 MB`；8 项 Python/Slang 回归（565 条断点射线偏差 `0.00000000`、reads `7666 vs 27254`）含 `--two-point`、`302/302` JUnit（66 组）与 `46/46` SPIR-V 校验通过；已部署测试包 `caustica-0.5-mc26.3-passa-debloat-macro8-test-20261129-210739.jar`（SHA-256 `c69149a406a53416343be6b2f1f46aa2e1ecd6b8fc241239a21e74214cabab5c`），实机 Nsight GPU Trace 待测。

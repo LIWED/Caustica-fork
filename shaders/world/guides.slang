@@ -470,15 +470,32 @@ public bool validateTirPrevious(float3 eye, float3 incoming, TirPlanePath path,
         float3 terminal, bool sky, float coneWidth, float coneSpread) {
     float3 ro=eye+worldPush.camOffset;
     float3 rd=normalize(incoming);
+    // The original along-ray advance and TMin can truncate this segment.
+    float3 firstStep=path.bounce-path.entry;
+    float nearLimit=INSET_TRANSMIT_BIAS+RAY_TMIN;
+    bool nearSide=dot(firstStep,firstStep)<=nearLimit*nearLimit;
     [loop] for (uint i=0u;i<3u;i++) {
         float3 target=(i==0u ? path.entry : i==1u ? path.bounce : path.exit)+worldPush.camOffset;
         float3 n=i==0u ? entryNormal : i==1u ? tirNormal : exitNormal;
         float distance=length(target-ro);
-        if (!isfinite(distance) || distance<=RAY_TMIN) return false;
-        traceGuide(i<2u ? CULL_PRIMARY : CULL_SECONDARY,ro,RAY_TMIN,rd,
+        bool nearInside=nearSide && i==1u;
+        float tMin=nearInside ? 0.0 : RAY_TMIN;
+        if (!isfinite(distance) || distance<=tMin) return false;
+        traceGuide(i<2u && !nearInside ? CULL_PRIMARY : CULL_SECONDARY,ro,tMin,rd,
                 distance+0.01,coneWidth,coneSpread);
         if (!wedgeInterfaceMatch(ro,rd,target,n,ior,i==0u)) return false;
         coneWidth=max(coneWidth+coneSpread*payload.hitT,RAY_CONE_MIN_WIDTH);
+        if (nearSide && i==0u) {
+            // Reconstruct the first inside ray from the verified entry using
+            // the same inset and oct16 direction as the queued radiance ray.
+            float3 hit=ro+rd*payload.hitT;
+            float3 normal=normalize(float3(payload.normal));
+            float3 inside=normalize(refract(rd,normal,1.0/ior));
+            if (!all(isfinite(inside)) || dot(inside,inside)<0.25) return false;
+            ro=offsetSurfaceOrigin(hit,normal,inside,INSET_TRANSMIT_BIAS);
+            rd=octDecode(unpackUnorm16x2(packUnorm16x2(octEncode(inside))));
+            continue;
+        }
         rd=i==0u ? normalize(refract(rd,entryNormal,1.0/ior))
                 : i==1u ? normalize(reflect(rd,tirNormal)) : normalize(refract(rd,exitNormal,ior));
         if (!all(isfinite(rd)) || dot(rd,rd)<0.25) return false;
