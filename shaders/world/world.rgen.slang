@@ -475,8 +475,9 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         // sss=0 there (falls back to plain front-only RIS).
         if (risOn) {
             float activeSss = hitDepth <= MAX_SSS_INDIRECT_DEPTH ? sss : 0.0;
-            Reservoir r = risInitial(hitPos, n, v, rd, diffAlb, F0, rough, false, activeSss,
-                                     seed, proposalSeed);
+            uint risBudget = risCandidateBudget(worldPush.risCandidates, hitDepth);
+            Reservoir r = risInitialWithBudget(hitPos, n, v, rd, diffAlb, F0, rough, false, activeSss,
+                                               risBudget, seed, proposalSeed);
             float3 contribution=throughput*shadeReservoir(r,hitPos,n);
             L+=contribution;lightingProbeAdd(3u,contribution);lightingProbeSource(1u,contribution,r.pos,0u,hitPos,uint(bounce));
         }

@@ -93,6 +93,7 @@ public struct WorldPush {
     public uint64_t nativeSurfaceAddr;// same-frame unlit native camera surface; independent of LOD BLAS
     public uint64_t lodShadowAddr;    // current DH column opacity atlas, zero when unavailable
     public float4 lodShadowOrigin;   // atlas corner in terrain-rebased coordinates
+    public uint64_t lightGlobalPoolAddr; // per-frame L2-cached presampled global light pool (0 = direct alias)
 };
 
 // 32-byte hot area-light record. Radiance uses packed R11G11B10 and the grid-relative owner section
@@ -136,6 +137,21 @@ public struct LightGridSpan {
     public uint aliasFirstLight;
     public uint packedLightCounts; // low16 self, high16 alias
     public float accept;
+};
+
+// 64-byte single-cache-line presampled global light generated once per frame before Pass B.
+// Stores pre-rebased pos, pre-unpacked HDR radiance, pre-normalized normal, area, and global PDF.
+public struct PresampledLight {
+    public float3 pos;      // current terrain-rebased emitter center
+    public float  area;     // 4 * |halfU x halfV|
+    public float3 normal;   // pre-normalized geometric normal (flipped)
+    public float  globalPdf;// precomputed global proposal PDF
+    public float3 le;       // pre-unpacked R11G11B10 HDR radiance
+    public float  power;    // max(0, area * luminance(le))
+    public uint   halfUxy;
+    public uint   halfUzVx;
+    public uint   halfVyz;
+    public uint   section;
 };
 
 // TerrainPrim.flags bit 0: this emissive quad is in the light buffer (RtLightCollector membership).

@@ -209,6 +209,8 @@ public final class RtComposite {
             new dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory cloudHistory =
             new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory();
+    private final dev.comfyfluffy.caustica.rt.pipeline.RtLightPresampler lightPresampler =
+            new dev.comfyfluffy.caustica.rt.pipeline.RtLightPresampler();
     // Set at the HEAD of Minecraft.reloadResourcePacks() (mixin): a resource reload recreates the block
     // atlas + entity textures. We tear down the world pipeline there (drops all descriptor references) and
     // rebuild it once the NEW atlas is in place — detected by the atlas view handle changing away from
@@ -760,6 +762,7 @@ public final class RtComposite {
         DistantHorizonsCompat.release();
         cloudVolume.destroy();
         cloudHistory.clear();
+        lightPresampler.destroy();
         bindlessTextureCapacity = 0;
         materialBindingsReady = false;
     }
@@ -1316,6 +1319,9 @@ public final class RtComposite {
                 nativeSurfaceAddress = nativeSurfaceFrame.address();
                 nativeSurfaceSet = nativeSurfaceFrame.descriptor();
             }
+            int risCandidates = CausticaConfig.Rt.Lights.RIS_CANDIDATES.value();
+            long lightGlobalPoolAddr = terrain.lightBufferAddress() != 0L
+                    ? lightPresampler.ensurePoolAddress(ctx, terrain.lightCount(), risCandidates) : 0L;
             WorldPushData framePush = new WorldPushData(
                     frameInvViewProj,
                     new Float3((float) (camX - terrain.blockX), (float) (camY - terrain.blockY),
@@ -1355,7 +1361,7 @@ public final class RtComposite {
                     new Float4(terrain.lightGridOriginX(), terrain.lightGridOriginY(), terrain.lightGridOriginZ(), 16f),
                     new Int4(terrain.lightGridDimX(), terrain.lightGridDimY(), terrain.lightGridDimZ(), 0),
                     terrain.lightCount(),
-                    CausticaConfig.Rt.Lights.RIS_CANDIDATES.value(),
+                    risCandidates,
                     airLayer,
                     fogWaves[0], fogWaves[1], fogWaves[2],
                     new Float4(patchAmount, CausticaConfig.Rt.Composite.SUNSET_HALO.value(),
@@ -1366,11 +1372,14 @@ public final class RtComposite {
                             dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().z,
                             dev.comfyfluffy.caustica.rt.entity.RtFirstPerson.INSTANCE.bounds().w),
                     lodFrame.tableAddress(),lodFrame.coverageAddress(),lodFrame.coverageOrigin(),lodFrame.coverageDims(),nativeSurfaceAddress,
-                    lodFrame.columnShadowAddress(), lodFrame.columnShadowOrigin()
+                    lodFrame.columnShadowAddress(), lodFrame.columnShadowOrigin(),
+                    lightGlobalPoolAddr
             );
             framePush.write(push);
             gpuTimings.frameContext(terrain.lightCount(),framePush.risCandidates(),framePush.spp(),framePush.maxBounces(),flags&0xf0);
             pushBuf.flush(0L, WORLD_PUSH_SIZE);
+            lightPresampler.prepare(ctx, cmd, pushBuf.deviceAddress, terrain.lightBufferAddress(),
+                    terrain.lightAliasBufferAddress(), terrain.lightCount(), risCandidates);
             long cloudSet = 0L;
             if (volumeClouds) {
                 gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
@@ -1868,6 +1877,7 @@ public final class RtComposite {
         DistantHorizonsCompat.release();
         cloudVolume.destroy();
         cloudHistory.clear();
+        lightPresampler.destroy();
         bindlessTextureCapacity = 0;
         materialBindingsReady = false;
         materialEpochTraceGate = false;

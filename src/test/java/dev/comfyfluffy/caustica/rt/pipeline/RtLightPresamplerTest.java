@@ -1,0 +1,52 @@
+package dev.comfyfluffy.caustica.rt.pipeline;
+
+import dev.comfyfluffy.caustica.rt.gen.WorldPushData;
+import dev.comfyfluffy.caustica.rt.gen.WorldPushData.BreakEntry;
+import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Float2;
+import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Float3;
+import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Float4;
+import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Int4;
+import org.junit.jupiter.api.Test;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+final class RtLightPresamplerTest {
+    @Test
+    void poolConstantsMatchSixtyFourByteCacheLinesAndShaderPoolSize() {
+        assertEquals(8192, RtLightPresampler.POOL_SIZE);
+        assertEquals(8192L * 64L, RtLightPresampler.POOL_BYTES);
+    }
+
+    @Test
+    void generatedWorldPushDataSerializesLightGlobalPoolAddressAtTail() {
+        BreakEntry[] breaking = new BreakEntry[WorldPushData.BREAKING_CAPACITY];
+        for (int i = 0; i < breaking.length; i++) {
+            breaking[i] = new BreakEntry(new Int4(0, 0, 0, 0));
+        }
+        var m = new org.joml.Matrix4f().identity();
+        Float2 f2 = new Float2(0f, 0f);
+        Float3 f3 = new Float3(0f, 0f, 0f);
+        Float4 f4 = new Float4(0f, 0f, 0f, 0f);
+        Int4 i4 = new Int4(0, 0, 0, 0);
+        long expectedPoolAddr = 0x1234_5678_9ABC_DEF0L;
+
+        WorldPushData data = new WorldPushData(
+                m, f3, 1, m, f3, 1, f2, 0, 8,
+                f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4,
+                m, 0, breaking,
+                f4, f4, i4, 0, 8,
+                f4, f4, f4, f4, f4,
+                0L, f4, i4, f4,
+                0L, 0L, f4, i4, 0L, 0L, f4,
+                expectedPoolAddr);
+
+        ByteBuffer buf = ByteBuffer.allocateDirect(WorldPushData.BYTE_SIZE).order(ByteOrder.nativeOrder());
+        data.write(buf);
+        assertEquals(928, WorldPushData.BYTE_SIZE);
+        assertEquals(expectedPoolAddr, buf.getLong(912));
+        assertEquals(0L, buf.getLong(920));
+    }
+}

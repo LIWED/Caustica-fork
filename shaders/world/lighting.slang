@@ -1,11 +1,12 @@
 // Direct lighting: the emitter light grid, RIS reservoirs, and reservoir shading.
-// INDIRECT PASS ONLY — the primary pass shades nothing. Depends on trace and math.
+// INDIRECT PASS ONLY — the primary pass shades nothing. Depends on trace, math, and light_common.
 
 // contribution weight, M the effective sample count. wSum/phat are streaming scratch (not persisted).
 
 import world_common;
 import world_core;
 import math;
+import light_common;
 import trace;
 
 public struct Reservoir {
@@ -28,6 +29,49 @@ public Reservoir resEmpty() {
     return r;
 }
 
+// Shared BRDF/SSS evaluation after geometric culling (dist2 >= 1e-6, cosDot > 0, valid hemisphere).
+// cosLAreaTimesDist = dot(unitNormal, -toL) * area = 4 * dot(signedCrossUV, -toL), so cross-product
+// normalization cancels analytically when evaluating local unnormalized Light quads.
+float3 evalAcceptedSample(float3 toL, float dist2, float cosLAreaTimesDist, float3 le,
+                          float3 n, float3 v, float3 rd, float3 diffAlb, float3 F0,
+                          float rough, bool twoSided, float sss, out float phat) {
+    phat = 0.0;
+    float invDist = rsqrt(dist2);
+    float3 wi = toL * invDist;
+    float ndl = dot(n, wi);
+    if (twoSided) {
+        ndl = abs(ndl);
+    }
+    float3 contrib = float3(0.0, 0.0, 0.0);
+    float gAreaScale = (cosLAreaTimesDist * invDist) / dist2;
+    if (ndl > 0.0) {
+        float G_area = ndl * gAreaScale;
+        float3 brdf = diffAlb * INV_PI;
+        // twoSided callers are particle billboards, which pass rough=1/F0=0 and want diffuse-only
+        // shading: fresnelSchlick still returns up to full white at grazing angles even with F0=0 (that
+        // IS the Fresnel effect), so skipping the term here — not just zeroing F0 — is what keeps
+        // billboards from picking up a rim highlight they were never meant to have.
+        if (!twoSided) {
+            float3 h = normalize(wi + v);
+            float ndh = max(0.0, dot(n, h));
+            float ndv = max(1.0e-4, dot(n, v));
+            float vdh = max(0.0, dot(v, h));
+            float D = ggxD(ndh, rough);
+            float Gs = ggxG1(ndv, rough) * ggxG1(ndl, rough);
+            float3 Fs = fresnelSchlick(vdh, F0);
+            brdf += (D * Gs) * Fs / (4.0 * ndv * ndl);
+        }
+        contrib = brdf * le * G_area;
+    } else if (sss > 0.0) {
+        float backNdl = -ndl;
+        float G_area = backNdl * gAreaScale;
+        float cosT = dot(wi, rd);
+        contrib = diffAlb * sss * SSS_STRENGTH * hg(cosT, SSS_G) * le * G_area;
+    }
+    phat = luminance(contrib);
+    return contrib;
+}
+
 // Unshadowed contribution of a fixed light sample point at surface (hitPos,n,v); out p-hat = its
 // luminance (the resampling target). Evaluated from the UNBIASED hitPos — SURF_BIAS is applied only to
 // the shadow-ray origin in shadeReservoir, on whichever side the survivor sample lands. Three receiver
@@ -45,56 +89,17 @@ public float3 evalSampleContrib(float3 sp, float3 lnrm, float3 le, float area, f
     if (dist2 < 1.0e-6) {
         return float3(0.0, 0.0, 0.0);
     }
-    float dist = sqrt(dist2);
-    float3 wi = toL / dist;
-    float cosL = max(0.0, dot(lnrm, -wi));
-    if (cosL <= 0.0) {
+    float cosDot = dot(lnrm, -toL);
+    if (cosDot <= 0.0) {
         return float3(0.0, 0.0, 0.0); // receiver behind the emitter face
     }
-    float ndl = dot(n, wi);
-    if (twoSided) {
-        ndl = abs(ndl);
-    }
-    float3 contrib = float3(0.0, 0.0, 0.0);
-    if (ndl > 0.0) {
-        float G = ndl * cosL / dist2; // area-light geometry term (x area)
-        float3 brdf = diffAlb * INV_PI;
-        // twoSided callers are particle billboards, which pass rough=1/F0=0 and want diffuse-only
-        // shading: fresnelSchlick still returns up to full white at grazing angles even with F0=0 (that
-        // IS the Fresnel effect), so skipping the term here — not just zeroing F0 — is what keeps
-        // billboards from picking up a rim highlight they were never meant to have.
-        if (!twoSided) {
-            float3 h = normalize(wi + v);
-            float ndh = max(0.0, dot(n, h));
-            float ndv = max(1.0e-4, dot(n, v));
-            float vdh = max(0.0, dot(v, h));
-            float D = ggxD(ndh, rough);
-            float Gs = ggxG1(ndv, rough) * ggxG1(ndl, rough);
-            float3 Fs = fresnelSchlick(vdh, F0);
-            brdf += (D * Gs) * Fs / (4.0 * ndv * ndl);
-        }
-        contrib = brdf * le * (G * area);
-    } else if (sss > 0.0) {
-        float backNdl = -ndl;
-        float G = backNdl * cosL / dist2;
-        float cosT = dot(wi, rd);
-        contrib = diffAlb * sss * SSS_STRENGTH * hg(cosT, SSS_G) * le * (G * area);
-    }
-    phat = luminance(contrib);
-    return contrib;
+    return evalAcceptedSample(toL, dist2, cosDot * area, le, n, v, rd, diffAlb, F0, rough,
+            twoSided, sss, phat);
 }
 
 // Select one light from the emitted-power distribution in O(1).
 public void selectGlobalLight(inout uint proposalSeed, out uint lightIndex) {
-    float aliasSample = rndf(proposalSeed) * float(worldPush.lightCount);
-    uint column = min(uint(aliasSample), worldPush.lightCount - 1u);
-    if (pc.lightAliasAddr != 0) {
-        LightAlias a = ConstPtr<LightAlias>(pc.lightAliasAddr)[column];
-        bool self = aliasSample - float(column) < a.accept;
-        lightIndex = self ? column : a.aliasIndex;
-    } else {
-        lightIndex = column;
-    }
+    lightIndex = selectGlobalLightIndex(pc.lightAliasAddr, worldPush.lightCount, rndf(proposalSeed));
 }
 
 public bool findLightGridCell(float3 p, out LightGridCell cell, out int3 cellCoord) {
@@ -117,6 +122,10 @@ public bool findLightGridCell(float3 p, out LightGridCell cell, out int3 cellCoo
 
 public void selectSectionLight(uint firstLight, uint lightCount, inout uint proposalSeed,
                         out uint lightIndex) {
+    if (lightCount <= 1u) {
+        lightIndex = firstLight;
+        return;
+    }
     float aliasSample = rndf(proposalSeed) * float(lightCount);
     uint column = min(uint(aliasSample), lightCount - 1u);
     LightAlias alias = ConstPtr<LightAlias>(pc.lightLocalAliasAddr)[firstLight + column];
@@ -125,68 +134,30 @@ public void selectSectionLight(uint firstLight, uint lightCount, inout uint prop
     lightIndex = firstLight + localIndex;
 }
 
-public float unpackUnsignedFloat(uint bits, uint mantissaBits) {
-    uint mantissaMask = (1u << mantissaBits) - 1u;
-    uint mantissa = bits & mantissaMask;
-    uint exponent = (bits >> mantissaBits) & 31u;
-    if (exponent == 0u) {
-        return float(mantissa) * exp2(float(1 - 15 - int(mantissaBits)));
-    }
-    return (1.0 + float(mantissa) / float(1u << mantissaBits))
-            * exp2(float(int(exponent) - 15));
-}
-
-public float3 lightRadiance(Light light) {
-    uint packed = light.le;
-    return float3(unpackUnsignedFloat(packed & 0x7ffu, 6u),
-            unpackUnsignedFloat((packed >> 11u) & 0x7ffu, 6u),
-            unpackUnsignedFloat((packed >> 22u) & 0x3ffu, 5u));
-}
-
-public int3 lightSectionCoord(Light light) {
-    uint packed = light.section;
-    return int3(int(packed & 0x3ffu), int((packed >> 10u) & 0x3ffu),
-            int((packed >> 20u) & 0x3ffu));
-}
-
-// The half axes share three lanes two-at-a-time; see the Light record in world_common.
-public float3 lightHalfU(Light light) {
-    return float3(unpackHalf2(light.halfUxy), unpackHalf2(light.halfUzVx).x);
-}
-
-public float3 lightHalfV(Light light) {
-    return float3(unpackHalf2(light.halfUzVx).y, unpackHalf2(light.halfVyz));
-}
-
-// U x V drives both the emitter normal and the rectangle area, so it is computed once and shared.
-public float3 lightCrossUV(Light light) {
-    return cross(lightHalfU(light), lightHalfV(light));
-}
-
-// The rect spans 2U x 2V, so its area is 4|U x V| — exactly the rectArea the collector used to store.
-public float lightArea(Light light) {
-    return 4.0 * length(lightCrossUV(light));
-}
-
-public float3 lightGeometricNormal(Light light) {
-    float3 normal = normalize(lightCrossUV(light));
-    return (light.section & 0x40000000u) != 0u ? -normal : normal;
-}
-
-public float proposalPdf(Light light, float3 le, LightGridCell cell, int3 cellCoord,
-                  float localProbability) {
-    float power = max(0.0, lightArea(light) * luminance(le));
-    float globalPdf = pc.lightAliasAddr != 0
-            ? power * worldPush.lightRebase.w : 1.0 / float(worldPush.lightCount);
+float mixProposalPdf(float globalPdf, float power, int3 lightSection, LightGridCell cell,
+                     int3 cellCoord, float localProbability) {
     float localPdf = 0.0;
     if (localProbability > 0.0 && power > 0.0) {
-        int3 delta = lightSectionCoord(light) - cellCoord;
+        int3 delta = lightSection - cellCoord;
         if (all(abs(delta) <= int3(2, 2, 2))) {
             float3 deltaF = float3(delta);
             localPdf = power * cell.invWeightSum / max(1.0, dot(deltaF, deltaF));
         }
     }
     return localProbability * localPdf + (1.0 - localProbability) * globalPdf;
+}
+
+public float proposalPdfFromPower(float power, int3 lightSection, LightGridCell cell, int3 cellCoord,
+                                  float localProbability) {
+    float globalPdf = pc.lightAliasAddr != 0
+            ? power * worldPush.lightRebase.w : 1.0 / float(worldPush.lightCount);
+    return mixProposalPdf(globalPdf, power, lightSection, cell, cellCoord, localProbability);
+}
+
+public float proposalPdf(Light light, float3 le, LightGridCell cell, int3 cellCoord,
+                  float localProbability) {
+    float power = lightPower(le, lightArea(light));
+    return proposalPdfFromPower(power, lightSectionCoord(light), cell, cellCoord, localProbability);
 }
 
 public void selectLightGridSpanLight(LightGridCell cell, inout uint proposalSeed,
@@ -206,7 +177,7 @@ public void selectLightGridSpanLight(LightGridCell cell, inout uint proposalSeed
 // by emitted power and section distance, then its section-local power alias. Every light in
 // the neighborhood is represented without a fixed cap; qGlobal gives distant lights full support.
 // Alias spans make weighted local selection O(1). The mixture PDF is reconstructed after the single
-// Light48 load: section power cancels with the section-local light PDF.
+// Light load: section power cancels with the section-local light PDF.
 public void selectLightGridLight(LightGridCell cell, bool useLocal, inout uint proposalSeed,
                           out uint lightIndex) {
     if (useLocal) {
@@ -214,6 +185,14 @@ public void selectLightGridLight(LightGridCell cell, bool useLocal, inout uint p
     } else {
         selectGlobalLight(proposalSeed, lightIndex);
     }
+}
+
+// Primary/interface hits keep full M candidates; secondary bounces step down while retaining both
+// local neighborhood and global support so every bounce stays unbiased.
+public uint risCandidateBudget(uint baseCandidates, int hitDepth) {
+    if (hitDepth <= 0) return baseCandidates;
+    if (hitDepth == 1) return min(baseCandidates, 4u);
+    return min(baseCandidates, 2u);
 }
 
 // ---- RIS cost profile. Temporary probes pinned the candidate walk out of the shader to bound what
@@ -227,9 +206,11 @@ public void selectLightGridLight(LightGridCell cell, bool useLocal, inout uint p
 
 // Initial RIS over M power-weighted candidates -> one resampled sample, no shadow ray yet. The chosen
 // sample's W = wSum / (M * p-hat); M counts every candidate, including zero-weight ones.
-public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb, float3 F0,
-                     float rough, bool twoSided, float sss, inout uint seed, inout uint proposalSeed) {
+public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb,
+                                      float3 F0, float rough, bool twoSided, float sss,
+                                      uint candidateCount, inout uint seed, inout uint proposalSeed) {
     Reservoir r = resEmpty();
+    if (candidateCount == 0u) return r;
     LightGridCell gridCell;
     int3 gridCellCoord;
     float3 gridLookup = hitPos;
@@ -240,7 +221,6 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
                 * worldPush.lightGridOrigin.w;
     }
     bool hasGridCell = findLightGridCell(gridLookup, gridCell, gridCellCoord);
-    uint candidateCount = worldPush.risCandidates;
     r.M = float(candidateCount);
     // Deterministically stratify the proposal mixture. At the default M=8 this schedules exactly six
     // local and two global candidates, with every lane taking the same branch for a given candidate.
@@ -250,28 +230,67 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
             ? max(1u, (candidateCount + 2u) / 4u) : candidateCount;
     uint localCandidateCount = candidateCount - globalCandidateCount;
     float localProbability = float(localCandidateCount) / float(candidateCount);
+    bool hasGlobalPool = worldPush.lightGlobalPoolAddr != 0;
+
     for (uint c = 0u; c < candidateCount; c++) {
-        uint li;
         uint globalsBefore = (c * globalCandidateCount) / candidateCount;
         uint globalsAfter = ((c + 1u) * globalCandidateCount) / candidateCount;
         bool useLocal = hasGridCell && globalsAfter == globalsBefore;
-        selectLightGridLight(gridCell, useLocal, proposalSeed, li);
-        Light lg = ConstPtr<Light>(pc.lightBufAddr)[li];
-        // Soft shadows: uniform point on the emitter rectangle ((s,t) in [-1,1]^2, pdf 1/area).
+
         float s = rndf(seed) * 2.0 - 1.0;
         float t = rndf(seed) * 2.0 - 1.0;
-        float3 sp = lg.pos + worldPush.lightRebase.xyz
-                + s * lightHalfU(lg) + t * lightHalfV(lg);
-        float3 le = lightRadiance(lg);
-        float3 lightNormal = lightGeometricNormal(lg);
-        float area = lightArea(lg);
-        float phat;
-        float3 contribution = evalSampleContrib(sp, lightNormal, le, area, hitPos, n, v, rd,
-                diffAlb, F0, rough, twoSided, sss, phat);
-        if (phat <= 0.0) {
-            continue;
+        float3 sp;
+        float3 contribution = float3(0.0, 0.0, 0.0);
+        float phat = 0.0;
+        float sourcePdf = 0.0;
+
+        if (!useLocal && hasGlobalPool) {
+            uint poolIdx = pcg(proposalSeed) & GLOBAL_LIGHT_POOL_MASK;
+            PresampledLight pl = ConstPtr<PresampledLight>(worldPush.lightGlobalPoolAddr)[poolIdx];
+            sp = pl.pos + s * unpackHalfAxisU(pl.halfUxy, pl.halfUzVx)
+                        + t * unpackHalfAxisV(pl.halfUzVx, pl.halfVyz);
+            float3 toL = sp - hitPos;
+            float dist2 = dot(toL, toL);
+            float cosDot = dot(pl.normal, -toL);
+            float ndlRaw = dot(n, toL);
+            float ndlSign = twoSided ? abs(ndlRaw) : ndlRaw;
+            if (dist2 < 1.0e-6 || cosDot <= 0.0 || (ndlSign <= 0.0 && sss <= 0.0)) {
+                continue;
+            }
+            contribution = evalAcceptedSample(toL, dist2, cosDot * pl.area, pl.le,
+                    n, v, rd, diffAlb, F0, rough, twoSided, sss, phat);
+            if (phat <= 0.0) {
+                continue;
+            }
+            sourcePdf = mixProposalPdf(pl.globalPdf, pl.power, unpackSectionCoord(pl.section),
+                    gridCell, gridCellCoord, localProbability);
+        } else {
+            uint li;
+            selectLightGridLight(gridCell, useLocal, proposalSeed, li);
+            Light lg = ConstPtr<Light>(pc.lightBufAddr)[li];
+            float3 halfU = lightHalfU(lg);
+            float3 halfV = lightHalfV(lg);
+            sp = lg.pos + worldPush.lightRebase.xyz + s * halfU + t * halfV;
+            float3 toL = sp - hitPos;
+            float dist2 = dot(toL, toL);
+            float3 crossUV = lightSignedCrossUV(halfU, halfV, lg.section);
+            float cosDot = dot(crossUV, -toL);
+            float ndlRaw = dot(n, toL);
+            float ndlSign = twoSided ? abs(ndlRaw) : ndlRaw;
+            if (dist2 < 1.0e-6 || cosDot <= 0.0 || (ndlSign <= 0.0 && sss <= 0.0)) {
+                continue;
+            }
+            float3 le = lightRadiance(lg);
+            contribution = evalAcceptedSample(toL, dist2, 4.0 * cosDot, le,
+                    n, v, rd, diffAlb, F0, rough, twoSided, sss, phat);
+            if (phat <= 0.0) {
+                continue;
+            }
+            float area = 4.0 * length(crossUV);
+            sourcePdf = proposalPdfFromPower(lightPower(le, area), lightSectionCoord(lg),
+                    gridCell, gridCellCoord, localProbability);
         }
-        float sourcePdf = proposalPdf(lg, le, gridCell, gridCellCoord, localProbability);
+
         float w = phat / max(sourcePdf, 1.0e-20);
         r.wSum += w;
         if (rndf(seed) * r.wSum < w) { // weighted reservoir update
@@ -282,6 +301,12 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
     }
     r.W = r.phat > 0.0 ? (r.wSum / (r.M * r.phat)) : 0.0;
     return r;
+}
+
+public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb, float3 F0,
+                     float rough, bool twoSided, float sss, inout uint seed, inout uint proposalSeed) {
+    return risInitialWithBudget(hitPos, n, v, rd, diffAlb, F0, rough, twoSided, sss,
+            worldPush.risCandidates, seed, proposalSeed);
 }
 
 // Shade the selected candidate using its stored contribution and current visibility.
@@ -305,8 +330,3 @@ public float3 shadeReservoir(Reservoir s, float3 hitPos, float3 n) {
     float3 vis = shadow.transmittance;
     return s.contribution * vis * s.W;
 }
-
-// TLAS instance-mask bits (set on the Java side, ANDed against these per-ray cull masks):
-//   bit 0 (0x01) — secondary rays: shadows, GI bounces, reflections.
-//   bit 1 (0x02) — the primary camera ray.
-// Terrain / entities / block entities keep 0xFF (both bits). Particles use 0x02: primary-visible

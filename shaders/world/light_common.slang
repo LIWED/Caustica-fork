@@ -1,0 +1,94 @@
+// Shared stateless Light record unpacking and alias selection. Imported by both compute light
+// presampling (no ray-tracing bindings) and Pass B direct lighting.
+module light_common;
+
+import world_common;
+
+public static const uint GLOBAL_LIGHT_POOL_SIZE = 8192u;
+public static const uint GLOBAL_LIGHT_POOL_MASK = GLOBAL_LIGHT_POOL_SIZE - 1u;
+
+public uint selectGlobalLightIndex(uint64_t lightAliasAddr, uint lightCount, float u01) {
+    float aliasSample = u01 * float(lightCount);
+    uint column = min(uint(aliasSample), lightCount - 1u);
+    if (lightAliasAddr != 0) {
+        LightAlias a = ConstPtr<LightAlias>(lightAliasAddr)[column];
+        bool self = aliasSample - float(column) < a.accept;
+        return self ? column : a.aliasIndex;
+    }
+    return column;
+}
+
+public float unpackUnsignedFloat(uint bits, uint mantissaBits) {
+    if (mantissaBits <= 10u) {
+        uint shift = 10u - mantissaBits;
+        uint mask = (1u << (mantissaBits + 5u)) - 1u;
+        return f16tof32(min((bits & mask) << shift, 0x7bffu));
+    }
+    uint mantissaMask = (1u << mantissaBits) - 1u;
+    uint mantissa = bits & mantissaMask;
+    uint exponent = (bits >> mantissaBits) & 31u;
+    if (exponent == 0u) {
+        return float(mantissa) * exp2(float(1 - 15 - int(mantissaBits)));
+    }
+    return (1.0 + float(mantissa) / float(1u << mantissaBits))
+            * exp2(float(int(exponent) - 15));
+}
+
+public float3 lightRadiance(Light light) {
+    uint packed = light.le;
+    return float3(
+            f16tof32(min((packed & 0x7ffu) << 4u, 0x7bffu)),
+            f16tof32(min(((packed >> 11u) & 0x7ffu) << 4u, 0x7bffu)),
+            f16tof32(min((packed >> 22u) << 5u, 0x7bffu)));
+}
+
+public int3 unpackSectionCoord(uint packed) {
+    return int3(int(packed & 0x3ffu), int((packed >> 10u) & 0x3ffu),
+            int((packed >> 20u) & 0x3ffu));
+}
+
+public int3 lightSectionCoord(Light light) {
+    return unpackSectionCoord(light.section);
+}
+
+// The half axes share three lanes two-at-a-time; see Light in world_common.
+public float3 unpackHalfAxisU(uint halfUxy, uint halfUzVx) {
+    return float3(unpackHalf2(halfUxy), unpackHalf2(halfUzVx).x);
+}
+
+public float3 unpackHalfAxisV(uint halfUzVx, uint halfVyz) {
+    return float3(unpackHalf2(halfUzVx).y, unpackHalf2(halfVyz));
+}
+
+public float3 lightHalfU(Light light) {
+    return unpackHalfAxisU(light.halfUxy, light.halfUzVx);
+}
+
+public float3 lightHalfV(Light light) {
+    return unpackHalfAxisV(light.halfUzVx, light.halfVyz);
+}
+
+// Signed cross product (U x V) flipped according to bit 30 of Light.section.
+public float3 lightSignedCrossUV(float3 halfU, float3 halfV, uint sectionFlags) {
+    float3 crossUV = cross(halfU, halfV);
+    return (sectionFlags & 0x40000000u) != 0u ? -crossUV : crossUV;
+}
+
+public float3 lightCrossUV(Light light) {
+    return cross(lightHalfU(light), lightHalfV(light));
+}
+
+public float lightArea(Light light) {
+    return 4.0 * length(lightCrossUV(light));
+}
+
+public float3 lightGeometricNormal(Light light) {
+    float3 crossUV = lightSignedCrossUV(lightHalfU(light), lightHalfV(light), light.section);
+    float lenUV = length(crossUV);
+    return lenUV > 0.0 ? crossUV / lenUV : float3(0.0, 1.0, 0.0);
+}
+
+public float lightPower(float3 le, float area) {
+    float lum = dot(le, float3(0.2126, 0.7152, 0.0722));
+    return max(0.0, area * lum);
+}
