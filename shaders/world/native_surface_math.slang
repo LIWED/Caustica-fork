@@ -41,7 +41,7 @@ public bool nativeCameraSurface<T:INativeSurfaceReader>(T reader,NativeSurfacePa
     int2 center=int2(sourceUv*p.sizes.xy);bool found=false;float nearest=tmax;
     [unroll] for(int y=-1;y<=1;y++)[unroll] for(int x=-1;x<=1;x++) {
         int2 pixel=center+int2(x,y);if(any(pixel<0)||any(pixel>=int2(p.sizes.xy)))continue;
-        NativeSurfaceHit candidate;float2 uv;
+        NativeSurfaceHit candidate = {}; float2 uv = float2(-1.0);
         if(!nativeSurfacePlane(p,reader.load(pixel,false),pixel,ro,rd,tmin,nearest,candidate,uv))continue;
         if(any(abs(uv*p.sizes.xy-(float2(pixel)+.5))>.5+p.controls.x))continue;
         // A ready near section owns its partial models and empty space too. Comparing only
@@ -58,7 +58,7 @@ public bool nativeScreenOpaque<T:INativeSurfaceReader>(T reader,NativeSurfacePar
     result={};float2 uv=initialUv;
     [loop] for(int i=0;i<8;i++) {
         if(any(uv<0)||any(uv>=1))return false;
-        int2 pixel=int2(uv*p.sizes.xy);NativeSurfaceHit hit;float2 nextUv;
+        int2 pixel=int2(uv*p.sizes.xy);NativeSurfaceHit hit = {}; float2 nextUv = float2(-1.0);
         if(!nativeSurfacePlane(p,reader.load(pixel,true),pixel,ro,rd,tmin,tmax,hit,nextUv))return false;
         if(all(abs(nextUv*p.sizes.xy-(float2(pixel)+.5))<=.5+p.controls.x)){
             if(reader.nearCovered(ro+rd*hit.distance,hit.outward))return false;
@@ -125,8 +125,8 @@ public bool nativeProjectedOpaque<T:INativeOpticalReader>(T reader, NativeSurfac
     [loop] for (int y = -1; y <= 1; ++y) [loop] for (int x = -1; x <= 1; ++x) {
         int2 pixel = edge + int2(x, y);
         if (any(pixel < 0) || any(pixel >= size)) continue;
-        NativeSurfaceHit hit;
-        float2 uv;
+        NativeSurfaceHit hit = {};
+        float2 uv = float2(-1.0);
         if (!nativeSurfacePlane(p, reader.load(pixel, true), pixel, ro, rd, tmin, nearest, hit, uv)
                 || hit.material == 12u) continue;
         if (any(abs(uv * p.sizes.xy - (float2(pixel) + .5)) > .5 + p.controls.x)) continue;
@@ -146,7 +146,7 @@ public bool nativeScreenWaterBoundary<T:INativeSurfaceReader>(T reader,NativeSur
         if(any(uv<0)||any(uv>=1))return false;
         int2 pixel=int2(uv*p.sizes.xy);NativeSurfaceTexel texel=reader.load(pixel,false);
         if(!all(isfinite(texel.metadata))||uint(round(texel.metadata.y*255.0))!=12u)return false;
-        NativeSurfaceHit hit;float2 nextUv;
+        NativeSurfaceHit hit = {}; float2 nextUv = float2(-1.0);
         if(!nativeSurfacePlane(p,texel,pixel,ro,rd,tmin,tmax,hit,nextUv))return false;
         if(all(abs(nextUv*p.sizes.xy-(float2(pixel)+.5))<=.5+p.controls.x)) {
             if(reader.nearCovered(ro+rd*hit.distance,hit.outward))return false;

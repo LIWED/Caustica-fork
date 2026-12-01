@@ -318,7 +318,9 @@ public Reservoir risInitial(float3 hitPos, float3 n, float3 v, float3 rd, float3
 // the survivor (front BRDF, twoSided billboard, or SSS backscatter) — the origin is biased toward the
 // sample's side of the surface.
 public float3 shadeReservoir(Reservoir s, float3 hitPos, float3 n) {
-    if (s.W <= 0.0 || s.phat <= 0.0) {
+    // Collapse contribution * W before TraceRay so s.W does not stay live across visibility().
+    float3 unshadowed = s.contribution * s.W;
+    if (s.W <= 0.0 || s.phat <= 0.0 || max(unshadowed.r, max(unshadowed.g, unshadowed.b)) <= 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
     // Pick the shadow-ray origin on the sample's side of the surface FIRST, then measure the ray from
@@ -331,6 +333,5 @@ public float3 shadeReservoir(Reservoir s, float3 hitPos, float3 n) {
     float dist = length(toL);
     // Stop just short of the sample point so the ray doesn't self-occlude on the emitter's own face.
     VisibilityResult shadow = visibility(origin, toL / dist, dist * 0.999);
-    float3 vis = shadow.transmittance;
-    return s.contribution * vis * s.W;
+    return unshadowed * shadow.transmittance;
 }

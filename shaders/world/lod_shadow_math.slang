@@ -111,7 +111,7 @@ bool traceColumns<T:ILodShadowReader>(T reader, float3 gridOrigin, float3 origin
             uint paletteIndex = (indices >> ((index & 7u) * 4u)) & 15u;
             spans = reader.word(block + 8u + paletteIndex);
         } else spans = reader.word(block + index);
-        float3 firstNormal, secondNormal;
+        float3 firstNormal = float3(0.0), secondNormal = float3(0.0);
         float first = hitSpan(reader, spans & 0xffffu, origin, ro, rd, corner, voxelWidth, t, min(next, end), firstNormal);
         if (reflectionTable == 0u && first >= 0.0) {
             result.distance = first;
@@ -135,7 +135,7 @@ bool traceColumns<T:ILodShadowReader>(T reader, float3 gridOrigin, float3 origin
 }
 
 public float traceLodShadowColumns<T:ILodShadowReader>(T reader, float3 gridOrigin, float3 origin, float3 rd, float limit) {
-    LodColumnHit hit;
+    LodColumnHit hit = {};
     return traceColumns(reader, gridOrigin, origin, rd, limit, 0u, hit) ? hit.distance : -1.0;
 }
 

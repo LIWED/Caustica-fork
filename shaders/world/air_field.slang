@@ -130,11 +130,11 @@ float airFieldOpticalDepthCore<T : IAirFieldReader>(T reader, float3 origin, int
     // One unified loop over [0..distance] (pre-box, 8^3 macro -> 4^3 micro -> 1^3 cells, and tail)
     // keeps exactly one airMaskedSpan and one airMixedSpan call site in raygen SPIR-V.
     for (uint iteration = 0u; iteration < 256u && (t < distance || nextBp < breakpointCount); ++iteration) {
-        float exposure;
+        float exposure = 1.0;
         uint corners = 0u;
         bool mixed = false;
         bool inMixedBrick = false;
-        float next;
+        float next = t;
         bool inBoxStep = insideBox && t >= enter && t < exit && iteration < 255u;
         if (!inBoxStep) {
             exposure = 1.0;

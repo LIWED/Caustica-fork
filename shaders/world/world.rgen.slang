@@ -48,6 +48,11 @@ import psr_glass;
 import rr_guide_math;
 #endif
 
+bool worldWaterWavesEnabled() { return (worldPush.flags & 16u) != 0u; }
+float worldWaterWaveStrength() { return worldWaterWavesEnabled() ? clamp(worldPush.waterTuning.x, 0.0, 2.0) : 0.0; }
+bool worldWaterFogEnabled() { return (worldPush.flags & 32u) != 0u; }
+float worldWaterFogStrength() { return clamp(worldPush.waterAnchor.w, 0.0, 2.0); }
+
 public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVolumeConsumed,
                         uint opticalRecord, bool usePrimaryHit = false, uint pixelIndex = 0u) {
     float3 L = float3(0.0, 0.0, 0.0);
@@ -76,10 +81,6 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
     // (so the first ray already carries the right relative index and absorption); for a segment split off
     // a dielectric it is whatever the parent was travelling through.
     MediumStack medium = seg.medium;
-    bool waterWaves = (worldPush.flags & 16u) != 0u; // animated wave-normal perturbation
-    float waterWaveStrength = waterWaves ? clamp(worldPush.waterTuning.x, 0.0, 2.0) : 0.0;
-    bool waterFog = (worldPush.flags & 32u) != 0u; // water-medium haze + directional Tyndall scattering
-    float waterFogStrength = clamp(worldPush.waterAnchor.w, 0.0, 2.0);
     // Sky-disc gate (see world.rmiss): the sun/moon disc is shown to the primary ray and to rays spawned
     // by a specular/dielectric bounce (mirror reflections + refractions of the sun/moon), but hidden from
     // diffuse-sampled continuation rays — those are already covered by the sun NEE, so the tiny disc
@@ -104,6 +105,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
 #endif
     bool twoPointFogPuffs = seg.bounce == 0 && worldPush.fogFeatures.z > 0.5;
     for (int bounce = seg.bounce; bounce <= maxBounces; bounce++) {
+        // Clear module-global payload at bounce entry so previous-bounce fields never merge across loop OpPhis.
+        payload = {};
         // Radiance SBT records run any-hit only for true alpha cutout. Translucent/water go straight to
         // closest-hit for dielectric handling. Geometry is double-sided; the chit flips the normal.
         // Primary (bounce 0) is the camera ray (CULL_PRIMARY): sees particles but not the first-person
@@ -223,13 +226,13 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             float3 effectiveExtinction = waterEffectiveExtinction(
                     medium.current.extinction, medium.current.water, worldPush.waterTuning.y);
             float3 segmentTransmittance = exp(-effectiveExtinction * segmentDistance);
-            if (medium.current.water && waterFog && waterFogStrength > 0.0) {
+            if (medium.current.water && worldWaterFogEnabled() && worldWaterFogStrength() > 0.0) {
                 float3 rawLightDirForWater = worldPush.lightDir.xyz;
                 float lightDirLengthSq = dot(rawLightDirForWater, rawLightDirForWater);
                 float3 lightDirForWater = rawLightDirForWater * rsqrt(max(lightDirLengthSq, 1.0e-8));
                 float3 contribution = throughput * integrateWaterSingleScatter(
                         ro, rd, segmentDistance, medium.current.extinction, effectiveExtinction, segmentTransmittance,
-                        worldPush.lightRadiance.xyz, lightDirForWater, waterFogStrength, seed);
+                        worldPush.lightRadiance.xyz, lightDirForWater, worldWaterFogStrength(), seed);
                 L+=contribution;lightingProbeAdd(7u,contribution);
             }
             throughput *= segmentTransmittance;
@@ -284,7 +287,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             float waterFootprint = rayConeWidth / max(abs(dot(-rd, geometricNormal)), 0.2);
             if (isWater) {
                 n = applyWaterWaves(geometricNormal, waterDomain,
-                        worldPush.waterParams.w, waterFootprint, waterWaveStrength,
+                        worldPush.waterParams.w, waterFootprint, worldWaterWaveStrength(),
                         worldPush.weather.x, payloadRainExposure(payload.flags));
             }
 
@@ -298,7 +301,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             float F = fresnelDielectric(cosI, etaI, etaT);
             float3 refractionNormal = isWater ? waterRefractionNormal(
                     geometricNormal, waterDomain, worldPush.waterParams.w,
-                    waterFootprint, waterWaveStrength) : n;
+                    waterFootprint, worldWaterWaveStrength()) : n;
             float3 transmittedDir = refract(rd, refractionNormal, etaI / etaT);
             if (dot(transmittedDir, transmittedDir) <= 0.0) {
                 F = 1.0;
@@ -341,6 +344,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         // path continuation into the scene, but never appear in shadows/reflections/GI or emit radiance.
         if (material == MATERIAL_PARTICLE) {
             float3 albedo = payload.albedo;
+            payload = {};
 
             float3 lightDir = worldPush.lightDir.xyz;
             float lightHalfAngle = worldPush.lightDir.w;
@@ -386,8 +390,6 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
 
         float3 albedo = payload.albedo;
         float sss = payloadSss(); // LabPBR SSS strength (0 when absent)
-        float3 p = hitPos + n * SURF_BIAS;
-        float3 v = -rd; // view direction (toward the camera / incoming ray)
 
         // Material split. Metals tint F0 by albedo and have no diffuse lobe; dielectrics use a fixed
         // 0.04 F0, sourced from the chit (LabPBR custom/metal F0, or the dielectric default it applies).
@@ -428,8 +430,11 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         // extent (worldPush.lightDir.w half-angle) so the shadow ray samples the light's quad — soft penumbrae
         // over accumulation. The same sampled direction drives ndl, the shadow ray, and the specular
         // half-vector.
-        float3 causticLightDir = normalize(worldPush.lightDir.xyz);
-        float3 lightDir = causticLightDir;
+        // Payload is unread past this point; clearing it keeps all 54B off shadow TraceRay live state.
+        bool nativeSurfaceHit = (payload.flags & PAYLOAD_NATIVE_SURFACE) != 0u;
+        float parallaxShadow = payloadParallaxShadow();
+        payload = {};
+        float3 lightDir = normalize(worldPush.lightDir.xyz);
         float lightHalfAngle = worldPush.lightDir.w;
         if (lightHalfAngle > 0.0) {
             lightDir = sampleSquare(lightDir, lightHalfAngle, seed);
@@ -437,12 +442,13 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         float ndl = max(0.0, dot(n, lightDir));
         if (ndl > 0.0) {
             bool recordPrimarySun = bounce == 0 && lightingProbeWantsPrimarySun();
-            VisibilityResult shadow = visibility(p, lightDir, 10000.0, medium.current.water, recordPrimarySun);
+            VisibilityResult shadow = visibility(hitPos + n * SURF_BIAS, lightDir, 10000.0, medium.current.water, recordPrimarySun);
+            float3 shadowOrigin = hitPos + n * SURF_BIAS;
 #ifndef CAUSTICA_NEAR_ONLY
-            if (bounce == 0 && (payload.flags & PAYLOAD_NATIVE_SURFACE) != 0u && worldPush.lodShadowAddr != 0
+            if (bounce == 0 && nativeSurfaceHit && worldPush.lodShadowAddr != 0
                     && any(shadow.transmittance > 0.0)) {
                 LodShadowReader reader;
-                float hit = traceLodShadowColumns(reader, worldPush.lodShadowOrigin.xyz, p, lightDir, 10000.0);
+                float hit = traceLodShadowColumns(reader, worldPush.lodShadowOrigin.xyz, shadowOrigin, lightDir, 10000.0);
                 if (hit >= 0.0) {
                     shadow.transmittance = float3(0.0);
                     if (recordPrimarySun) {
@@ -452,17 +458,18 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 }
             }
 #endif
-            float3 vis = shadow.transmittance * payloadParallaxShadow();
-            float cloudTransmittance = cloudSunTransmittance(worldPush, p, lightDir);
+            float3 vis = shadow.transmittance * parallaxShadow;
+            float cloudTransmittance = cloudSunTransmittance(worldPush, shadowOrigin, lightDir);
             vis *= cloudTransmittance;
             if (recordPrimarySun) lightingProbeRecordPrimarySun(shadow, cloudTransmittance);
             // Underwater receiver whose shadow ray crossed a water surface: scale the direct light by
             // the wave-refraction caustic at the exit point. Focusing scales the incident irradiance,
             // so it applies to the whole NEE term (diffuse + specular).
-            if (medium.current.water && waterWaves && shadow.waterHitT > 0.0) {
+            if (medium.current.water && worldWaterWavesEnabled() && shadow.waterHitT > 0.0) {
                 float causticDepth = shadow.waterHitT * max(lightDir.y, 0.0);
-                vis *= waterCaustic(p, causticLightDir, causticDepth, waterWaveStrength);
+                vis *= waterCaustic(shadowOrigin, normalize(worldPush.lightDir.xyz), causticDepth, worldWaterWaveStrength());
             }
+            float3 v = -rd;
             if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
                 float3 brdfCos = directSurfaceBrdfCosine(n, v, lightDir, diffAlb, F0, rough, !exactSpecular);
                 float3 solarContribution = throughput * brdfCos * worldPush.lightRadiance.xyz * vis;
@@ -488,7 +495,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         if (risOn) {
             float activeSss = hitDepth <= MAX_SSS_INDIRECT_DEPTH ? sss : 0.0;
             uint risBudget = risCandidateBudget(worldPush.risCandidates, hitDepth);
-            Reservoir r = risInitialWithBudget(hitPos, n, v, rd, diffAlb, F0, rough, false, activeSss,
+            Reservoir r = risInitialWithBudget(hitPos, n, -rd, rd, diffAlb, F0, rough, false, activeSss,
                                                risBudget, seed, proposalSeed);
             float3 contribution=throughput*shadeReservoir(r,hitPos,n);
             L+=contribution;lightingProbeAdd(3u,contribution);lightingProbeSource(1u,contribution,r.pos,0u,hitPos,uint(bounce));
@@ -507,10 +514,10 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 visB *= cloudSunTransmittance(worldPush, hitPos - n * SURF_BIAS, lightDir);
                 // Same caustic as the front-face NEE — underwater kelp/seagrass transmission should
                 // flicker with the same light bands as the floor around it.
-                if (medium.current.water && waterWaves && shadowBack.waterHitT > 0.0) {
+                if (medium.current.water && worldWaterWavesEnabled() && shadowBack.waterHitT > 0.0) {
                     float causticDepthBack = shadowBack.waterHitT * max(lightDir.y, 0.0);
                     visB *= waterCaustic(
-                            hitPos, causticLightDir, causticDepthBack, waterWaveStrength);
+                            hitPos, normalize(worldPush.lightDir.xyz), causticDepthBack, worldWaterWaveStrength());
                 }
                 if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
                     float cosT = dot(lightDir, rd);
@@ -538,7 +545,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 // Authored zero is a delta distribution, not a narrow finite GGX lobe. This avoids the
                 // degenerate VNDF at alpha=0 and preserves a genuinely sharp reflection without a floor.
                 l = reflect(rd, n);
-                throughput *= fresnelSchlick(clamp(dot(n, v), 0.0, 1.0), F0) / ps;
+                throughput *= fresnelSchlick(clamp(dot(n, -rd), 0.0, 1.0), F0) / ps;
 #ifdef CAUSTICA_PSR
                 psrContinue = psrContinue && ps == 1.0;
 #endif
@@ -546,18 +553,18 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
 #ifdef CAUSTICA_PSR
                 psrContinue = false;
 #endif
-                float3 h = sampleGGXVNDF(n, v, rough, seed);
+                float3 h = sampleGGXVNDF(n, -rd, rough, seed);
                 l = reflect(rd, h); // rd = -v: reflect the incoming ray about the microfacet normal
                 float ndl2 = dot(n, l);
                 if (ndl2 <= 0.0) {
                     break; // microfacet reflects below the surface: terminate this path
                 }
                 // VNDF + separable Smith ⇒ weight = F · G2/G1(v) = F · G1(l); divide by the lobe pdf ps.
-                float3 F = fresnelSchlick(max(0.0, dot(v, h)), F0);
+                float3 F = fresnelSchlick(max(0.0, dot(-rd, h)), F0);
                 throughput *= F * ggxG1(ndl2, rough) / ps;
                 rayConeSpread = max(rayConeSpread, rough * RAY_CONE_GLOSSY_SPREAD_SCALE);
             }
-            ro = p;
+            ro = hitPos + n * SURF_BIAS;
             rd = l;
             showCelestial = true; // specular lobe: this ray is a (glossy) mirror — show the disc
         } else {
@@ -565,7 +572,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             psrContinue = false;
 #endif
             throughput *= diffAlb / (1.0 - ps);
-            ro = p;
+            ro = hitPos + n * SURF_BIAS;
             rd = cosineDir(n, seed);
             rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
             showCelestial = false; // diffuse lobe: disc covered by NEE, hide it (anti-firefly)
@@ -605,7 +612,6 @@ void main() {
     uint spp = debugMode ? 1u : max(worldPush.spp, 1u);
     uint pixelIndex = dispatchIndex.y * dimensions.x + dispatchIndex.x;
     ConstPtr<PackedPathSegment> queue = ConstPtr<PackedPathSegment>(pc.pathQueueAddr);
-    float3 prefixRadiance = debugMode ? float3(0.0, 0.0, 0.0) : outImage[pix].xyz;
     float3 frameRadiance = float3(0.0, 0.0, 0.0);
     uint recordIndex = pixelIndex;
     bool opticalProbe = false;
@@ -617,7 +623,8 @@ void main() {
         uint nextRecord = packed.nextRecord;
         if (leaf == 0u && !debugMode) {
             lightingProbeBegin(nextRecord == PATH_NO_NEXT);
-            opticalProbe = lightingProbeOwnsSplit(nextRecord, pixelIndex, dimensions.x * dimensions.y);
+            opticalProbe = lightingProbeOwnsSplit(nextRecord, pixelIndex,
+                    DispatchRaysDimensions().x * DispatchRaysDimensions().y);
         }
         PathSegment segment = unpackPathSegment(packed);
         bool airVolumeConsumed = debugMode || (packed.pathFlags & PATH_AIR_VOLUME_CONSUMED) != 0u;
@@ -644,6 +651,6 @@ void main() {
         outImage[pix] = float4(frameRadiance, 1.0);
         return;
     }
-    outImage[pix] = float4(prefixRadiance + frameRadiance / float(spp), 1.0);
+    outImage[pix] = float4(outImage[pix].xyz + frameRadiance / float(spp), 1.0);
     lightingProbeFinish(opticalWritten);
 }

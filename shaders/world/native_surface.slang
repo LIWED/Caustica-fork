@@ -32,7 +32,7 @@ public struct LodShadowReader : ILodShadowReader {
 bool nativeSeed(NativeSurfaceParams p,out float2 uv){
     uv=float2(-1);
     float2 target=(float2(DispatchRaysIndex().xy)+.5+worldPush.jitter)/float2(DispatchRaysDimensions().xy);
-    float3 point;float unused;
+    float3 point = float3(0.0); float unused = 0.0;
     return distantUnproject(worldPush.invViewProj,target,.0001,point)&&distantProject(p.dh,point,uv,unused);
 }
 bool nativeTopWaterOrigin(NativeGpuReader reader, NativeSurfaceParams p, float2 uv, float3 origin) {
@@ -42,7 +42,7 @@ bool nativeTopWaterOrigin(NativeGpuReader reader, NativeSurfaceParams p, float2 
     if (!(material.z >= .5) || uint(round(material.x * 255.0)) != 1u
             || uint(round(material.y * 255.0)) != 12u) return false;
     float depth = nativeDepth.Load(int3(pixel,0));
-    float3 water;
+    float3 water = float3(0.0);
     return depth > 0.0 && depth <= 1.0
             && distantUnproject(p.inverseDh, (float2(pixel) + .5) / p.sizes.xy, depth, water)
             && abs(origin.y - water.y) <= .03
@@ -86,7 +86,7 @@ public bool traceNativeColumnReflection(float3 ro, float3 rd, float tmin, float 
     float2 uv;
     if (!nativeSeed(p, uv) || !nativeTopWaterOrigin(reader, p, uv, ro - worldPush.camOffset)) return false;
 
-    LodColumnHit hit;
+    LodColumnHit hit = {};
     if (!traceLodReflectionColumns(columns, worldPush.lodShadowOrigin.xyz, ro, rd, tmax, hit)
             || hit.distance < tmin) return false;
     uint colour = hit.surface & 0xffffu;
