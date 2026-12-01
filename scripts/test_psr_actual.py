@@ -1,7 +1,8 @@
 """CPU regression of actual Pass B PSR writes, with mocked GPU bindings.
 
-The production guide function and reflectance functions are compiled unchanged
-except for redirecting image accesses to captured values. No RT traversal is emulated.
+The production guide and reflectance functions are compiled with image writes
+redirected to captured values and counters in the optical solvers. Hit payloads
+are mocked.
 """
 import ctypes
 import os
@@ -28,6 +29,8 @@ def function(source, signature):
 
 actual = (WORLD / "psr_actual.slang").read_text(encoding="utf-8")
 actual = re.sub(r"^import (?!rr_guide_math;).+;\n", "", actual, flags=re.M)
+slab = function(actual, "public bool psrGlassSlabShift(")
+actual = actual.replace(slab, slab.replace("{", "{\n    slabCalls++;", 1))
 glass = re.sub(r"^import .+;\n", "", (WORLD / "psr_glass.slang").read_text(encoding="utf-8"), flags=re.M)
 guides = (WORLD / "guides.slang").read_text(encoding="utf-8")
 segment = (WORLD / "segment.slang").read_text(encoding="utf-8")
@@ -42,7 +45,8 @@ direct += "\n" + "\n".join(re.search(r"public static const uint " + name + r"\s*
                                        "PSR_TIR_CLIP", "PSR_WEDGE_PREVIOUS_SOLVE",
                                        "PSR_TIR_PREVIOUS_VISIBILITY"))
 direct += "\n" + function(guides, "public struct TirPlanePath") + ";\n"
-direct += "\n" + function(guides, "public bool tirPlanePath(")
+plane = function(guides, "public bool tirPlanePath(")
+direct += "\n" + plane.replace("{", "{\n    planeCalls++;", 1)
 direct += "\n" + "\n".join(re.search(r"public static const uint " + name + r"\s*=\s*[^;]+;", guides).group()
                           for name in ("PSR_WEDGE_SOLVE", "PSR_WEDGE_VISIBILITY"))
 direct += "\n" + function(guides, "public struct WedgePath") + ";\n"
@@ -85,6 +89,7 @@ static const float INSET_TRANSMIT_BIAS = 1e-4;
 static const float SURF_BIAS = 0.005;
 static const float VOLUME_TINT_REFERENCE_DISTANCE = 1.0;
 static uint mockScenario, mockProbeCount;
+static uint slabCalls, planeCalls;
 static bool mockEntering;
 static float mockIor, mockTransmission;
 static float3 mockP0,mockN0,mockP1,mockN1,mockEndpoint;
@@ -117,6 +122,8 @@ void traceGuide(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,
             material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
             mockEndpoint=ro-worldPush.camOffset+rd*payload.hitT;
             if (mockScenario==52) payload.motionPrev=float3(0.1,0,0);
+            if (mockScenario==53) payload.motionPrev=float3(0.00005,0,0);
+            if (mockScenario==54) payload.hitT=-1.0;
         } else {
             // Re-intersect the fixed physical planes, not the current hit points.
             float3 p=mockProbeCount==3 ? mockP0 : mockProbeCount==4 ? mockBounce :
@@ -277,6 +284,36 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x>=175) {
+        float3 incoming=normalize(float3(0.5,0,1)),axis=float3(0,0,1),side=float3(-1,0,0);
+        float3 entry=float3(1.5,0,3);
+        float3 inside=refract(incoming,-axis,1.0/1.5),bounce=entry+inside*0.6;
+        mockP0=entry; mockN0=-axis; mockBounce=bounce; mockBounceNormal=side;
+        mockP1=float3(0,0,4); mockN1=-axis;
+        mockScenario=id.x==177 ? 53 : id.x==180 ? 54 : 50;
+        mockProbeCount=slabCalls=planeCalls=0;
+        if(id.x==176) {
+            float c=cos(0.12),s=sin(0.12);
+            worldPush.prevViewProj=float4x4(c,0,s,0, 0,1,0,0, 0,0,0,1, -s,0,c,0);
+        }
+        if(id.x==178) worldPush.camDelta=float3(0.000005,0,0);
+        if(id.x==179) worldPush.camDelta=float3(0.02,0,0);
+        TransmittedMirrorGuide result;
+        uint reason=resolveSingleTirGuide(entry+worldPush.camOffset,-axis,bounce+worldPush.camOffset,
+                side,inside,incoming,1.5,float3(0),float3(1),
+                fresnelDielectric(dot(incoming,axis),1.0,1.5),0.01,0.001,4u,float2(1000,800),result);
+        bool expectedPositions=id.x==178 || ((id.x<177 || id.x==180)
+                ? all(result.geometry.position==result.geometry.previousPosition)
+                : any(result.geometry.position!=result.geometry.previousPosition));
+        bool expectedSky=result.sky==(id.x==180);
+        float2 mv=reflectionGuideMotion(worldPush.curViewProj,worldPush.prevViewProj,
+                float4(result.geometry.position,1),
+                float4(result.geometry.previousPosition+worldPush.camDelta,1),float2(1000,800));
+        bool expectedMotion=(id.x!=176 || abs(mv.x)>1.0) && (id.x!=178 || abs(mv.x)>0.0001);
+        data[id.x]=float2(float(reason)*float(expectedPositions && expectedSky && expectedMotion),
+                100.0*slabCalls+10.0*planeCalls+mockProbeCount);
+        return;
+    }
     if(id.x>=171) {
         float3 incoming=normalize(float3(0.5,0,1)),axis=float3(0,0,1),side=float3(-1,0,0);
         float3 entry=float3(1.5,0,3);
@@ -824,6 +861,12 @@ cases.extend([
     ("TIR previous near side occluder still rejects", (0,2)),
     ("TIR previous near entry re-hit still rejects", (0,2)),
     ("TIR previous far side keeps original probe bounds and mask", (1,4)),
+    ("TIR stationary finite endpoint uses one slab solve and one plane path", (1,112)),
+    ("TIR pure rotation reuses geometry and still projects motion", (1,112)),
+    ("TIR sub-threshold endpoint motion uses separate optical solves", (1,222)),
+    ("TIR sub-threshold eye translation uses separate optical solves", (1,222)),
+    ("TIR eye translation checks both paths and previous visibility", (1,226)),
+    ("TIR stationary sky reuses the plane path", (1,12)),
 ])
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

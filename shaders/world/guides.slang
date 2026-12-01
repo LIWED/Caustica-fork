@@ -562,6 +562,9 @@ public uint resolveSingleTirGuide(float3 entry, float3 entryNormal,
     if (!glassProjectionEye(worldPush.curViewProj,curEye)) return PSR_TIR_CURRENT_SOLVE;
     if (!glassProjectionEye(worldPush.prevViewProj,prevEye)) return PSR_TIR_PREVIOUS_SOLVE;
     prevEye-=worldPush.camDelta;
+    // The optical solve depends on the effective eye, even when camera
+    // translation is zero. Rotations still use their own projection below.
+    bool sameOpticalInput=all(curEye==prevEye);
     float3 curIncoming,prevIncoming;
     float3 terminalPoint=float3(0);
     if (payload.hitT<0.0) {
@@ -590,10 +593,13 @@ public uint resolveSingleTirGuide(float3 entry, float3 entryNormal,
         terminalPoint=hit;
         PsrVirtualGeometry unfolded=unfoldMirrorGuide(tirLocal,tirNormal,tirNormal,float3(0),
                 hit,float3(payload.motionPrev),float3(payload.normal));
-        float shift,prevShift;
+        sameOpticalInput=sameOpticalInput && all(unfolded.position==unfolded.previousPosition);
+        float shift;
         if (!psrGlassSlabShift(curEye,entryLocal,unfolded.position,axis,thickness,ior,shift))
             return PSR_TIR_CURRENT_SOLVE;
-        if (!psrGlassSlabShift(prevEye,entryLocal,unfolded.previousPosition,axis,thickness,ior,prevShift))
+        float prevShift=shift;
+        if (!sameOpticalInput
+                && !psrGlassSlabShift(prevEye,entryLocal,unfolded.previousPosition,axis,thickness,ior,prevShift))
             return PSR_TIR_PREVIOUS_SOLVE;
         result.geometry=unfolded;
         result.geometry.position-=axis*shift;
@@ -609,7 +615,7 @@ public uint resolveSingleTirGuide(float3 entry, float3 entryNormal,
     }
     if (!all(isfinite(result.diffuse)) || !all(isfinite(result.specular))
             || !all(isfinite(result.geometry.normal))) return PSR_INVALID_GEOMETRY;
-    TirPlanePath current,previous;
+    TirPlanePath current;
     if (dot(normalize(curIncoming),incidentDir)<=0.999
             || !tirPlanePath(curEye,curIncoming,entryLocal,axis,tirLocal,tirNormal,thickness,ior,current)
             // The real trace uses a normal bias; allow a small positional tolerance.
@@ -617,11 +623,14 @@ public uint resolveSingleTirGuide(float3 entry, float3 entryNormal,
             || length(current.bounce-tirLocal)>0.02
             || length(current.exit-(exitPoint-worldPush.camOffset))>0.02)
         return PSR_TIR_CURRENT_PATH;
-    if (!tirPlanePath(prevEye,prevIncoming,entryLocal,axis,tirLocal,tirNormal,thickness,ior,previous))
-        return PSR_TIR_PREVIOUS_PATH;
-    if (length(prevEye-curEye)>0.00001 && !validateTirPrevious(prevEye,prevIncoming,previous,
-            entryNormal,tirNormal,exitNormal,ior,terminalPoint,result.sky,coneWidth,coneSpread))
-        return PSR_TIR_PREVIOUS_VISIBILITY;
+    if (!sameOpticalInput) {
+        TirPlanePath previous;
+        if (!tirPlanePath(prevEye,prevIncoming,entryLocal,axis,tirLocal,tirNormal,thickness,ior,previous))
+            return PSR_TIR_PREVIOUS_PATH;
+        if (length(prevEye-curEye)>0.00001 && !validateTirPrevious(prevEye,prevIncoming,previous,
+                entryNormal,tirNormal,exitNormal,ior,terminalPoint,result.sky,coneWidth,coneSpread))
+            return PSR_TIR_PREVIOUS_VISIBILITY;
+    }
     return PSR_APPLIED;
 }
 
