@@ -184,10 +184,10 @@ final class RtLightGridManager {
                 writeAliases(cursor, data.localAliases());
                 cursor = upload.mapped + layout.cellOffset;
                 for (int i = 0; i < grid.cellOffsets().length; i++) {
-                    MemoryUtil.memPutInt(cursor, grid.cellOffsets()[i]);
-                    MemoryUtil.memPutInt(cursor + 4, grid.cellCounts()[i]);
-                    MemoryUtil.memPutFloat(cursor + 8, grid.cellInvWeightSums()[i]);
-                    cursor += 12;
+                    MemoryUtil.memPutInt(cursor,
+                            (grid.cellOffsets()[i] & 0x00ff_ffff) | (grid.cellCounts()[i] << 24));
+                    MemoryUtil.memPutFloat(cursor + 4, grid.cellInvWeightSums()[i]);
+                    cursor += 8;
                 }
                 cursor = upload.mapped + layout.spanOffset;
                 for (int i = 0; i < grid.spanFirstLights().length; i++) {

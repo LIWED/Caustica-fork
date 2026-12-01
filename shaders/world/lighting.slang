@@ -103,20 +103,22 @@ public void selectGlobalLight(inout uint proposalSeed, out uint lightIndex) {
 }
 
 public bool findLightGridCell(float3 p, out LightGridCell cell, out int3 cellCoord) {
-    cell.spanOffset = 0u;
-    cell.spanCount = 0u;
+    cell.packedSpan = 0u;
     cell.invWeightSum = 0.0;
     cellCoord = int3(0, 0, 0);
     if (pc.lightGridCellAddr == 0 || pc.lightGridSpanAddr == 0) return false;
     float4 gridOrigin = worldPush.lightGridOrigin;
     int3 gridDims = worldPush.lightGridDims.xyz;
-    int3 coord = int3(floor((p - gridOrigin.xyz) / gridOrigin.w));
+    float invCellSize = 1.0 / gridOrigin.w;
+    int3 coord = int3(floor((p - gridOrigin.xyz) * invCellSize));
     if (any(coord < int3(0)) || any(coord >= gridDims)) return false;
     uint linear = (uint(coord.z) * uint(gridDims.y) + uint(coord.y))
             * uint(gridDims.x) + uint(coord.x);
-    cell = ConstPtr<LightGridCell>(pc.lightGridCellAddr)[linear];
+    uint2 rawCell = ConstPtr<uint2>(pc.lightGridCellAddr)[linear];
+    cell.packedSpan = rawCell.x;
+    cell.invWeightSum = asfloat(rawCell.y);
     cellCoord = coord;
-    return cell.spanCount > 0u;
+    return (rawCell.x >> 24u) > 0u;
 }
 
 public void selectSectionLight(uint firstLight, uint lightCount, inout uint proposalSeed,
@@ -127,9 +129,9 @@ public void selectSectionLight(uint firstLight, uint lightCount, inout uint prop
     }
     float aliasSample = rndf(proposalSeed) * float(lightCount);
     uint column = min(uint(aliasSample), lightCount - 1u);
-    LightAlias alias = ConstPtr<LightAlias>(pc.lightLocalAliasAddr)[firstLight + column];
-    bool self = aliasSample - float(column) < alias.accept;
-    uint localIndex = self ? column : alias.aliasIndex;
+    uint2 alias = ConstPtr<uint2>(pc.lightLocalAliasAddr)[firstLight + column];
+    bool self = aliasSample - float(column) < asfloat(alias.y);
+    uint localIndex = self ? column : alias.x;
     lightIndex = firstLight + localIndex;
 }
 
@@ -161,14 +163,15 @@ public float proposalPdf(Light light, float3 le, LightGridCell cell, int3 cellCo
 
 public void selectLightGridSpanLight(LightGridCell cell, inout uint proposalSeed,
                               out uint lightIndex) {
-    ConstPtr<LightGridSpan> spans = ConstPtr<LightGridSpan>(pc.lightGridSpanAddr);
-    float aliasSample = rndf(proposalSeed) * float(cell.spanCount);
-    uint column = min(uint(aliasSample), cell.spanCount - 1u);
-    LightGridSpan span = spans[cell.spanOffset + column];
-    bool self = aliasSample - float(column) < span.accept;
-    uint firstLight = self ? span.firstLight : span.aliasFirstLight;
-    uint lightCount = self ? (span.packedLightCounts & 0xffffu)
-            : (span.packedLightCounts >> 16u);
+    uint spanOffset = cell.packedSpan & 0x00ffffffu;
+    uint spanCount = cell.packedSpan >> 24u;
+    ConstPtr<uint4> spans = ConstPtr<uint4>(pc.lightGridSpanAddr);
+    float aliasSample = rndf(proposalSeed) * float(spanCount);
+    uint column = min(uint(aliasSample), spanCount - 1u);
+    uint4 span = spans[spanOffset + column];
+    bool self = aliasSample - float(column) < asfloat(span.w);
+    uint firstLight = self ? span.x : span.y;
+    uint lightCount = self ? (span.z & 0xffffu) : (span.z >> 16u);
     selectSectionLight(firstLight, lightCount, proposalSeed, lightIndex);
 }
 
@@ -213,8 +216,8 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
     float gridCellSize = worldPush.lightGridOrigin.w;
     float3 lightRebasePos = worldPush.lightRebase.xyz;
     float invPowerSum = worldPush.lightRebase.w;
-    float uniformGlobalPdf = 1.0 / float(max(worldPush.lightCount, 1u));
     bool hasAlias = pc.lightAliasAddr != 0;
+    float uniformGlobalPdf = hasAlias ? 0.0 : (1.0 / float(max(worldPush.lightCount, 1u)));
     uint64_t globalPoolAddr = worldPush.lightGlobalPoolAddr;
     LightGridCell gridCell;
     int3 gridCellCoord;
@@ -229,9 +232,8 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
     r.M = float(candidateCount);
     // Partition the candidate loop cleanly: [0, localCandidateCount) sample the local grid cell and
     // [localCandidateCount, candidateCount) sample the global support (all global when !hasGridCell).
-    // Avoiding (c * globalCandidateCount) / candidateCount eliminates runtime OpUDiv integer division.
     uint globalCandidateCount = hasGridCell
-            ? max(1u, (candidateCount + 2u) / 4u) : candidateCount;
+            ? max(1u, (candidateCount + 2u) >> 2u) : candidateCount;
     uint localCandidateCount = candidateCount - globalCandidateCount;
     float localProbability = float(localCandidateCount) / float(candidateCount);
     bool hasGlobalPool = globalPoolAddr != 0;
@@ -248,41 +250,49 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
 
         if (!useLocal && hasGlobalPool) {
             uint poolIdx = pcg(proposalSeed) & GLOBAL_LIGHT_POOL_MASK;
-            PresampledLight pl = ConstPtr<PresampledLight>(globalPoolAddr)[poolIdx];
-            sp = pl.pos + s * unpackHalfAxisU(pl.halfUxy, pl.halfUzVx)
-                        + t * unpackHalfAxisV(pl.halfUzVx, pl.halfVyz);
+            ConstPtr<uint4> pool4 = ConstPtr<uint4>(globalPoolAddr);
+            uint base4 = poolIdx << 2u;
+            uint4 pw0 = pool4[base4];
+            uint4 pw1 = pool4[base4 + 1u];
+            uint4 pw3 = pool4[base4 + 3u];
+            sp = asfloat(pw0.xyz) + s * unpackHalfAxisU(pw3.x, pw3.y)
+                                  + t * unpackHalfAxisV(pw3.y, pw3.z);
             float3 toL = sp - hitPos;
             float dist2 = dot(toL, toL);
-            float cosDot = dot(pl.normal, -toL);
+            float cosDot = dot(asfloat(pw1.xyz), -toL);
             float ndlRaw = dot(n, toL);
             float ndlSign = twoSided ? abs(ndlRaw) : ndlRaw;
             if (dist2 < 1.0e-6 || cosDot <= 0.0 || (ndlSign <= 0.0 && sss <= 0.0)) {
                 continue;
             }
-            contribution = evalAcceptedSample(toL, dist2, cosDot * pl.area, pl.le,
+            uint4 pw2 = pool4[base4 + 2u];
+            contribution = evalAcceptedSample(toL, dist2, cosDot * asfloat(pw0.w), asfloat(pw2.xyz),
                     n, v, rd, diffAlb, F0, rough, twoSided, sss, phat);
             if (phat <= 0.0) {
                 continue;
             }
-            sourcePdf = mixProposalPdf(pl.globalPdf, pl.power, unpackSectionCoord(pl.section),
+            sourcePdf = mixProposalPdf(asfloat(pw1.w), asfloat(pw2.w), unpackSectionCoord(pw3.w),
                     gridCell, gridCellCoord, localProbability);
         } else {
             uint li;
             selectLightGridLight(gridCell, useLocal, proposalSeed, li);
-            Light lg = ConstPtr<Light>(pc.lightBufAddr)[li];
-            float3 halfU = lightHalfU(lg);
-            float3 halfV = lightHalfV(lg);
-            sp = lg.pos + lightRebasePos + s * halfU + t * halfV;
+            ConstPtr<uint4> lights4 = ConstPtr<uint4>(pc.lightBufAddr);
+            uint base4 = li << 1u;
+            uint4 lw0 = lights4[base4];
+            uint4 lw1 = lights4[base4 + 1u];
+            float3 halfU = unpackHalfAxisU(lw1.x, lw1.y);
+            float3 halfV = unpackHalfAxisV(lw1.y, lw1.z);
+            sp = asfloat(lw0.xyz) + lightRebasePos + s * halfU + t * halfV;
             float3 toL = sp - hitPos;
             float dist2 = dot(toL, toL);
-            float3 crossUV = lightSignedCrossUV(halfU, halfV, lg.section);
+            float3 crossUV = lightSignedCrossUV(halfU, halfV, lw1.w);
             float cosDot = dot(crossUV, -toL);
             float ndlRaw = dot(n, toL);
             float ndlSign = twoSided ? abs(ndlRaw) : ndlRaw;
             if (dist2 < 1.0e-6 || cosDot <= 0.0 || (ndlSign <= 0.0 && sss <= 0.0)) {
                 continue;
             }
-            float3 le = lightRadiance(lg);
+            float3 le = lightRadianceBits(lw0.w);
             contribution = evalAcceptedSample(toL, dist2, 4.0 * cosDot, le,
                     n, v, rd, diffAlb, F0, rough, twoSided, sss, phat);
             if (phat <= 0.0) {
@@ -291,7 +301,7 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
             float area = 4.0 * length(crossUV);
             float power = lightPower(le, area);
             float globalPdf = hasAlias ? power * invPowerSum : uniformGlobalPdf;
-            sourcePdf = mixProposalPdf(globalPdf, power, lightSectionCoord(lg),
+            sourcePdf = mixProposalPdf(globalPdf, power, unpackSectionCoord(lw1.w),
                     gridCell, gridCellCoord, localProbability);
         }
 

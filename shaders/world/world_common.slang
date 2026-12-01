@@ -124,11 +124,10 @@ public struct LightAlias {
     public float accept;
 };
 
-// Dense light grid cell entry. Empty coordinates have spanCount=0; populated section cells point into
-// an immutable list of weighted section light ranges built and published alongside this grid.
+// Dense light grid cell entry (8 B, naturally 8 B aligned). Empty coordinates have spanCount=0
+// (packedSpan bits 24..31); populated cells encode spanOffset in bits 0..23 and spanCount in 24..31.
 public struct LightGridCell {
-    public uint spanOffset;
-    public uint spanCount;
+    public uint packedSpan;
     public float invWeightSum;
 };
 

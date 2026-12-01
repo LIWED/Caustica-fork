@@ -146,8 +146,7 @@ void testLightEquivalence(uint3 tid : SV_DispatchThreadID) {
     }
 
     LightGridCell cell;
-    cell.spanOffset = 0u;
-    cell.spanCount = 1u;
+    cell.packedSpan = 1u << 24u;
     cell.invWeightSum = 0.25;
     int3 cellCoord = unpackSectionCoord(lg.section);
     float pdfDirect = localProb * (pl.power * cell.invWeightSum) + (1.0 - localProb) * (pl.power * invGlobalPowerSum);

@@ -11,9 +11,9 @@ public uint selectGlobalLightIndex(uint64_t lightAliasAddr, uint lightCount, flo
     float aliasSample = u01 * float(lightCount);
     uint column = min(uint(aliasSample), lightCount - 1u);
     if (lightAliasAddr != 0) {
-        LightAlias a = ConstPtr<LightAlias>(lightAliasAddr)[column];
-        bool self = aliasSample - float(column) < a.accept;
-        return self ? column : a.aliasIndex;
+        uint2 a = ConstPtr<uint2>(lightAliasAddr)[column];
+        bool self = aliasSample - float(column) < asfloat(a.y);
+        return self ? column : a.x;
     }
     return column;
 }
@@ -34,12 +34,15 @@ public float unpackUnsignedFloat(uint bits, uint mantissaBits) {
             * exp2(float(int(exponent) - 15));
 }
 
-public float3 lightRadiance(Light light) {
-    uint packed = light.le;
+public float3 lightRadianceBits(uint packed) {
     return float3(
             f16tof32(min((packed & 0x7ffu) << 4u, 0x7bffu)),
             f16tof32(min(((packed >> 11u) & 0x7ffu) << 4u, 0x7bffu)),
             f16tof32(min((packed >> 22u) << 5u, 0x7bffu)));
+}
+
+public float3 lightRadiance(Light light) {
+    return lightRadianceBits(light.le);
 }
 
 public int3 unpackSectionCoord(uint packed) {

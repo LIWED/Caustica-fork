@@ -25,6 +25,7 @@ final class RtLightGridTest {
         for (int firstLight : data.spanFirstLights()) assertEquals(7, firstLight);
         for (int count : data.spanLightCounts()) assertEquals(2, count);
         for (float accept : data.spanAccept()) assertEquals(1f, accept, 0f);
+        assertEquals(125L * 8L, data.cellBytes());
         assertEquals(125L * 16L, data.spanBytes());
     }
 

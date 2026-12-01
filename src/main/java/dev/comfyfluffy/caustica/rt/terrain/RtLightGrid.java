@@ -89,6 +89,9 @@ final class RtLightGrid {
                 maxCellSpans = Math.max(maxCellSpans, count);
             }
         }
+        if (maxCellSpans > 255 || prefix > 0x00ffffff) {
+            return null;
+        }
         int[] spanFirstLights = new int[prefix];
         int[] spanLightCounts = new int[prefix];
         int[] spanAliasFirstLights = new int[prefix];
@@ -159,7 +162,7 @@ final class RtLightGrid {
                 int[] spanAliasFirstLights, int[] spanAliasLightCounts,
                 float[] spanAccept, int populatedCells, long representedSections) {
         long cellBytes() {
-            return Math.multiplyExact((long) cellOffsets.length, 12L);
+            return Math.multiplyExact((long) cellOffsets.length, 8L);
         }
 
         long spanBytes() {
