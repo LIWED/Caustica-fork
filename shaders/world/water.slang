@@ -80,45 +80,51 @@ public void waterWaveSpectrum<let WITH_DT : int>(float2 p, float t, float footpr
     t *= WAVE_SPEED;
     grad = float2(0.0, 0.0);
     gradDt = float2(0.0, 0.0);
-    for (int i = 0; i < componentLimit; i++) {
-        float lambda = wavelength[i];
-        float lodWeight = waterWaveLodWeight(lambda, footprint);
-        if (lodWeight <= 0.0) continue;
-        float k = 2.0 * PI / lambda;
-        float w = sqrt(WAVE_G * k);
-        float angle = directionOffset[i];
-        float cs = cos(angle), sn = sin(angle);
-        float2 d = float2(WAVE_WIND.x * cs - WAVE_WIND.y * sn,
-                          WAVE_WIND.x * sn + WAVE_WIND.y * cs);
-        float2 perpendicular = float2(-d.y, d.x);
-        float phase = k * dot(d, p) - w * t + phaseOffset[i];
-        float2 phaseGradient = k * d;
-        float phaseDt = -w;
-        float2 phaseGradientDt = float2(0.0, 0.0);
+    // Force-unroll without continue/break so Slang folds per-component constants instead of
+    // allocating stack arrays and re-storing them into Function memory every iteration.
+    [ForceUnroll]
+    for (int i = 0; i < WAVE_COMPONENT_COUNT; i++) {
+        if (i < componentLimit) {
+            float lambda = wavelength[i];
+            float lodWeight = waterWaveLodWeight(lambda, footprint);
+            if (lodWeight > 0.0) {
+                float k = 2.0 * PI / lambda;
+                float w = sqrt(WAVE_G * k);
+                float angle = directionOffset[i];
+                float cs = cos(angle), sn = sin(angle);
+                float2 d = float2(WAVE_WIND.x * cs - WAVE_WIND.y * sn,
+                                  WAVE_WIND.x * sn + WAVE_WIND.y * cs);
+                float2 perpendicular = float2(-d.y, d.x);
+                float phase = k * dot(d, p) - w * t + phaseOffset[i];
+                float2 phaseGradient = k * d;
+                float phaseDt = -w;
+                float2 phaseGradientDt = float2(0.0, 0.0);
 
-        float meanderSpatialRate = meanderScale[i] * k;
-        float meanderPhaseDt = meanderSpeed[i] * w;
-        float meanderPhase = meanderSpatialRate * dot(perpendicular, p)
-                            + meanderPhaseDt * t + meanderOffset[i];
-        phase += meanderAmplitude[i] * sin(meanderPhase);
-        phaseGradient += meanderAmplitude[i] * cos(meanderPhase)
-                       * meanderSpatialRate * perpendicular;
-        if (WITH_DT != 0) {
-            phaseDt += meanderAmplitude[i] * cos(meanderPhase) * meanderPhaseDt;
-            phaseGradientDt += -meanderAmplitude[i] * sin(meanderPhase)
-                             * meanderPhaseDt * meanderSpatialRate * perpendicular;
-        }
+                float meanderSpatialRate = meanderScale[i] * k;
+                float meanderPhaseDt = meanderSpeed[i] * w;
+                float meanderPhase = meanderSpatialRate * dot(perpendicular, p)
+                                    + meanderPhaseDt * t + meanderOffset[i];
+                phase += meanderAmplitude[i] * sin(meanderPhase);
+                phaseGradient += meanderAmplitude[i] * cos(meanderPhase)
+                               * meanderSpatialRate * perpendicular;
+                if (WITH_DT != 0) {
+                    phaseDt += meanderAmplitude[i] * cos(meanderPhase) * meanderPhaseDt;
+                    phaseGradientDt += -meanderAmplitude[i] * sin(meanderPhase)
+                                     * meanderPhaseDt * meanderSpatialRate * perpendicular;
+                }
 
-        float S = sharpness[i];
-        float sinPh = sin(phase);
-        float cosPh = cos(phase);
-        float e = exp(S * (sinPh - 1.0));
-        float amplitude = lodWeight * (energy[i] / k) * S;
-        grad += amplitude * cosPh * e * phaseGradient;
-        if (WITH_DT != 0) {
-            gradDt += amplitude * e
-                    * (phaseDt * (-sinPh + S * cosPh * cosPh) * phaseGradient
-                    + cosPh * phaseGradientDt);
+                float S = sharpness[i];
+                float sinPh = sin(phase);
+                float cosPh = cos(phase);
+                float e = exp(S * (sinPh - 1.0));
+                float amplitude = lodWeight * (energy[i] / k) * S;
+                grad += amplitude * cosPh * e * phaseGradient;
+                if (WITH_DT != 0) {
+                    gradDt += amplitude * e
+                            * (phaseDt * (-sinPh + S * cosPh * cosPh) * phaseGradient
+                            + cosPh * phaseGradientDt);
+                }
+            }
         }
     }
     grad *= WATER_WAVE_STRENGTH;
@@ -351,37 +357,40 @@ public void waterCausticDetailSpectrum(float2 p, float t, float footprint, out f
 
     t *= WAVE_SPEED;
     grad = float2(0.0, 0.0);
+    // Force-unroll without continue so constant component tables fold away at compile time.
+    [ForceUnroll]
     for (int i = 0; i < CAUSTIC_DETAIL_COMPONENT_COUNT; i++) {
         float lambda = wavelength[i];
         float lodWeight = waterWaveLodWeight(lambda, footprint);
-        if (lodWeight <= 0.0) continue;
-        float k = 2.0 * PI / lambda;
-        float w = sqrt(WAVE_G * k);
-        float angle = directionOffset[i];
-        float cs = cos(angle), sn = sin(angle);
-        float2 d = float2(WAVE_WIND.x * cs - WAVE_WIND.y * sn,
-                          WAVE_WIND.x * sn + WAVE_WIND.y * cs);
-        float2 perpendicular = float2(-d.y, d.x);
-        float phase = k * dot(d, warpedP) - w * t + phaseOffset[i];
-        float2 warpedPhaseGradient = k * d;
+        if (lodWeight > 0.0) {
+            float k = 2.0 * PI / lambda;
+            float w = sqrt(WAVE_G * k);
+            float angle = directionOffset[i];
+            float cs = cos(angle), sn = sin(angle);
+            float2 d = float2(WAVE_WIND.x * cs - WAVE_WIND.y * sn,
+                              WAVE_WIND.x * sn + WAVE_WIND.y * cs);
+            float2 perpendicular = float2(-d.y, d.x);
+            float phase = k * dot(d, warpedP) - w * t + phaseOffset[i];
+            float2 warpedPhaseGradient = k * d;
 
-        float meanderSpatialRate = meanderScale[i] * k;
-        float meanderPhaseDt = meanderSpeed[i] * w;
-        float meanderPhase = meanderSpatialRate * dot(perpendicular, warpedP)
-                            + meanderPhaseDt * t + meanderOffset[i];
-        phase += meanderAmplitude[i] * sin(meanderPhase);
-        warpedPhaseGradient += meanderAmplitude[i] * cos(meanderPhase)
-                             * meanderSpatialRate * perpendicular;
-        float2 phaseGradient = float2(
-                dot(warpedPhaseGradient, float2(1.0, 0.0) + warpDx),
-                dot(warpedPhaseGradient, float2(0.0, 1.0) + warpDz));
+            float meanderSpatialRate = meanderScale[i] * k;
+            float meanderPhaseDt = meanderSpeed[i] * w;
+            float meanderPhase = meanderSpatialRate * dot(perpendicular, warpedP)
+                                + meanderPhaseDt * t + meanderOffset[i];
+            phase += meanderAmplitude[i] * sin(meanderPhase);
+            warpedPhaseGradient += meanderAmplitude[i] * cos(meanderPhase)
+                                 * meanderSpatialRate * perpendicular;
+            float2 phaseGradient = float2(
+                    dot(warpedPhaseGradient, float2(1.0, 0.0) + warpDx),
+                    dot(warpedPhaseGradient, float2(0.0, 1.0) + warpDz));
 
-        float S = sharpness[i];
-        float sinPh = sin(phase);
-        float cosPh = cos(phase);
-        float e = exp(S * (sinPh - 1.0));
-        float amplitude = lodWeight * (energy[i] / k) * S;
-        grad += amplitude * cosPh * e * phaseGradient;
+            float S = sharpness[i];
+            float sinPh = sin(phase);
+            float cosPh = cos(phase);
+            float e = exp(S * (sinPh - 1.0));
+            float amplitude = lodWeight * (energy[i] / k) * S;
+            grad += amplitude * cosPh * e * phaseGradient;
+        }
     }
     grad *= WATER_WAVE_STRENGTH;
 }
