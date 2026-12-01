@@ -2,6 +2,7 @@
 // Import first: everything below depends on pc, worldPush and payload.
 
 import world_common;
+__exported import world_push;
 import native_lighting_math;
 
 [[vk::push_constant]] public WorldPushConstants pc;
@@ -21,12 +22,6 @@ import native_lighting_math;
 [[vk::binding(9, 0)]] [format("rgba32f")] public RWTexture2D<float4> gPrimaryProtection; // xyz=LOD water plane normal,w=plane offset; zero xyz/w=0 none,w=1 protected near/hand
 // Binding 10 remains the sky atlas. Do not shift the existing shader ABI.
 [[vk::binding(11, 0)]] [format("r8")] public RWTexture2D<float> gDisocclusionMask;
-
-// Lazy field access through the immutable push pointer avoids copying all 928 bytes (including
-// breaking[], camera matrices, and dead-branch fields) into registers at main() entry.
-public property WorldPush worldPush {
-    get { return ConstPtr<WorldPush>(pc.worldPushAddr)[0]; }
-}
 
 // The radiance payload remains module-level so tracePath and its guide helpers can share it across
 // HitObject trace/invoke calls, mirroring the GLSL rayPayloadEXT global.

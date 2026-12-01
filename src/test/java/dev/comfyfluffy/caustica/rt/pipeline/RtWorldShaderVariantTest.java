@@ -70,6 +70,36 @@ class RtWorldShaderVariantTest {
     }
 
     @Test
+    void worldStagesBindWorldPushUniformBuffer() throws IOException {
+        for (boolean ser : new boolean[]{false, true}) {
+            for (var mode : RtPipeline.Variant.values()) {
+                for (String shader : mode.raygenShaders(ser)) {
+                    ByteBuffer module = shader(shader);
+                    int ubo = idNamed(module, "worldPush");
+                    assertEquals(0, decoration(module, ubo, DESCRIPTOR_SET), shader);
+                    assertEquals(RtPipeline.WORLD_PUSH_BINDING, decoration(module, ubo, BINDING), shader);
+                }
+            }
+        }
+        for (var mode : new RtPipeline.Variant[]{GENERAL, GENERAL_VOLUME}) {
+            String miss = mode.missShaders()[0];
+            ByteBuffer module = shader(miss);
+            int ubo = idNamed(module, "worldPush");
+            assertEquals(0, decoration(module, ubo, DESCRIPTOR_SET), miss);
+            assertEquals(RtPipeline.WORLD_PUSH_BINDING, decoration(module, ubo, BINDING), miss);
+        }
+        ByteBuffer chit = shader("world.rchit.spv");
+        int chitUbo = idNamed(chit, "worldPush");
+        assertEquals(0, decoration(chit, chitUbo, DESCRIPTOR_SET));
+        assertEquals(RtPipeline.WORLD_PUSH_BINDING, decoration(chit, chitUbo, BINDING));
+
+        ByteBuffer ahit = shader("world.rahit.spv");
+        int ahitUbo = idNamed(ahit, "worldPush");
+        assertEquals(0, decoration(ahit, ahitUbo, DESCRIPTOR_SET));
+        assertEquals(RtPipeline.WORLD_PUSH_BINDING, decoration(ahit, ahitUbo, BINDING));
+    }
+
+    @Test
     void baseVariantsStripPsrAndLightingProbeWhilePsrVariantsKeepPsr() throws IOException {
         for (boolean ser : new boolean[]{false, true}) {
             for (var mode : RtPipeline.Variant.values()) {

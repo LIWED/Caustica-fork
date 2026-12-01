@@ -7,6 +7,7 @@
 // through worldPushAddr first would cost an extra global-memory load just to find the address of the
 // load we actually want. The cold WorldPush struct is dereferenced for breaking and eligible POM.
 import world_common;
+import world_push;
 import math;
 import parallax;
 import rain_surface;
@@ -162,7 +163,7 @@ float2 materialParallaxUv(MaterialHeader header, float2 atlasUv, float lod,
     cavityOcclusion = 1.0;
     reliefNormal = n;
     if ((header.features & MATERIAL_FEATURE_NORMAL) == 0u) return atlasUv;
-    uint flags = ConstPtr<WorldPush>(pc.worldPushAddr)[0].flags;
+    uint flags = worldPush.flags;
     if ((flags & PARALLAX_ENABLED) == 0u) return atlasUv;
     if (any(header.albedoUv.zw <= float2(0.0))) return atlasUv;
 
@@ -193,7 +194,7 @@ float2 materialParallaxUv(MaterialHeader header, float2 atlasUv, float lod,
             (uv2 - uv0) * uvScale, n, depth);
     float hitDepth = saturate(dot(displaced - local, ray) / dot(ray, ray));
     cavityOcclusion = 1.0 - 0.35 * smoothstep(0.25, 0.9, hitDepth);
-    float3 lightDir = normalize(ConstPtr<WorldPush>(pc.worldPushAddr)[0].lightDir.xyz);
+    float3 lightDir = normalize(worldPush.lightDir.xyz);
     float cameraFade = (1.0 - smoothstep(1.0, 4.0, lod))
             * smoothstep(0.05, 0.15, dot(n, view));
     float2 lightRay = parallaxProjectedRay(p0, p1, p2, float2(0.0),
@@ -261,15 +262,14 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
 // SheetedDecalTextureGenerator) and multiply-blends the matching destroy-stage crack texture in,
 // mirroring vanilla's crumbling blend (DST_COLOR*SRC_COLOR, doubled).
 float3 applyBreaking(float3 albedo, uint rayCone, float3 rayOrigin, float3 rayDir, float hitT, float3 n) {
-    ConstPtr<WorldPush> pcRef = ConstPtr<WorldPush>(pc.worldPushAddr);
-    uint breakCount = pcRef[0].breakCount;
+    uint breakCount = worldPush.breakCount;
     if (breakCount == 0u) {
         return albedo;
     }
     float3 hitPos = rayOrigin + rayDir * hitT;
     int3 blockPos = int3(floor(hitPos - n * 0.01));
     for (uint bi = 0u; bi < breakCount; ++bi) {
-        int4 ps = pcRef[0].breaking[bi].posSlot;
+        int4 ps = worldPush.breaking[bi].posSlot;
         if (all(ps.xyz == blockPos)) {
             float3 local = hitPos - float3(blockPos);
             float3 an = abs(n);
@@ -290,9 +290,8 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     uint rayCone = payload.rayCone;
 
     if(isLodInstance(InstanceID())){
-        WorldPush push=ConstPtr<WorldPush>(pc.worldPushAddr)[0];
         LodPrimitive prim;
-        if(!lodLoad(push,InstanceID(),PrimitiveIndex(),prim)){payload.hitT=-1.0;return;}
+        if(!lodLoad(worldPush,InstanceID(),PrimitiveIndex(),prim)){payload.hitT=-1.0;return;}
         float3 bary=float3(1.0-attribs.x-attribs.y,attribs.x,attribs.y);
         float3 albedo=lodAlbedo(prim,bary);
         fillLodSurfacePayload(payload,albedo,lodFaceNormal(prim.surface&7u),WorldRayDirection(),RayTCurrent(),lodMaterial(prim.surface));
@@ -500,7 +499,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         // Isolation experiment: keep texture, tint, AO and roughness, but use the
         // oriented real triangle normal for BOTH radiance and Guide optics.
         // Do not smooth only the Guide; that would disagree with the sampled path.
-        bool flatGlassOptics = (uint(ConstPtr<WorldPush>(pc.worldPushAddr)[0].fogFeatures.w) & 128u) != 0u;
+        bool flatGlassOptics = (uint(worldPush.fogFeatures.w) & 128u) != 0u;
         float3 opticalNormal = flatGlassOptics ? glassGeometricNormal : n;
         payload.normal = half3(opticalNormal);
         payload.hitT = RayTCurrent();
@@ -549,7 +548,6 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     if (material == MATERIAL_OPAQUE && (pr.flags & TERRAIN_PRIM_RAIN_BIOME) != 0u
             && pr.normal.y >= -0.05 && dot(pr.normal.xyz, vdir) > 0.0
             && surface.emission < 0.01 && surface.metalness < 0.5) {
-        ConstPtr<WorldPush> weatherPush = ConstPtr<WorldPush>(pc.worldPushAddr);
         // Three packed corner samples are interpolated using the hit barycentrics. Neighboring
         // blocks share corner exposure, so the wet film fades across shelter edges without sky rays.
         // Match the compact payload exposure used when reconstructing puddle reflection history.
@@ -557,11 +555,11 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         // Upright faces collect a thinner film than the horizontal ground; only top faces may
         // form puddles. CUTOUT overlays from solid blocks use the same exposure as their base.
         float faceWetness = lerp(0.65, 1.0, smoothstep(0.0, 0.85, pr.normal.y));
-        float wet = weatherPush[0].waterTuning.z * exposure * faceWetness;
-        float rain = weatherPush[0].weather.x * exposure * faceWetness;
+        float wet = worldPush.waterTuning.z * exposure * faceWetness;
+        float rain = worldPush.weather.x * exposure * faceWetness;
         if (wet > 0.001 || rain > 0.02) {
             float3 hitPos = WorldRayOrigin() + WorldRayDirection() * RayTCurrent();
-            float puddle = rainPuddle(hitPos, pr.normal.xyz, wet, rain, weatherPush[0].cloudAnchor.xy);
+            float puddle = rainPuddle(hitPos, pr.normal.xyz, wet, rain, worldPush.cloudAnchor.xy);
             if (puddle > 0.0 && rain > 0.0) rippleExposure = exposure;
             float dryRoughness = surface.roughness;
             // Thin wet film darkens porous ground and smooths its microfacets everywhere, while
@@ -574,10 +572,10 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             n = normalize(lerp(n, pr.normal.xyz, puddle * 0.9));
             float rippleFootprint = rayConeHitWidth(rayCone)
                     / max(abs(vdir.y), 0.2);
-            n = normalize(n + rainRipple(rainImpactDomain(hitPos.xz, weatherPush[0].cloudAnchor.xy),
-                    weatherPush[0].waterParams.w, rain, puddle, rippleFootprint));
-            float runoff = rainRunoff(hitPos, pr.normal.xyz, weatherPush[0].cloudAnchor.xy,
-                    weatherPush[0].weather.w, rain);
+            n = normalize(n + rainRipple(rainImpactDomain(hitPos.xz, worldPush.cloudAnchor.xy),
+                    worldPush.waterParams.w, rain, puddle, rippleFootprint));
+            float runoff = rainRunoff(hitPos, pr.normal.xyz, worldPush.cloudAnchor.xy,
+                    worldPush.weather.w, rain);
             if (runoff > 0.001) {
                 payload.albedo *= half(1.0 - 0.10 * runoff);
                 surface.roughness = lerp(surface.roughness, min(surface.roughness, 0.035), runoff * 0.65);

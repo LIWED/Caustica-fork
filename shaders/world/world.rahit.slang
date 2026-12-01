@@ -12,6 +12,7 @@
 // a trace. Shadow traversal uses albedo.rgb as accumulated transmittance and hitT as the nearest-water
 // crossing; radiance cutout paths do not touch either field.
 import world_common;
+import world_push;
 import math;
 import rain_streak;
 import lod;
@@ -66,9 +67,8 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         return;
     }
     if(isLodInstance(InstanceID())){
-        WorldPush push=ConstPtr<WorldPush>(pc.worldPushAddr)[0];
         LodPrimitive prim;
-        if(!lodLoad(push,InstanceID(),pid,prim)){IgnoreHit();return;}
+        if(!lodLoad(worldPush,InstanceID(),pid,prim)){IgnoreHit();return;}
         float3 outward=lodFaceNormal(prim.surface&7u);
         // DH's raster terrain is one-sided. Its open column/section skirts must
         // not become visible surfaces from behind in ordinary radiance/guide rays.
@@ -76,7 +76,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         bool shadowRay = (RayFlags() & RAY_FLAG_SKIP_CLOSEST_HIT_SHADER) != 0u;
         if(!shadowRay && lodMaterial(prim.surface)!=12u
                 && dot(outward,WorldRayDirection())>0.0){IgnoreHit();return;}
-        if(lodNearCovered(push,WorldRayOrigin()+WorldRayDirection()*RayTCurrent(),outward)){IgnoreHit();return;}
+        if(lodNearCovered(worldPush,WorldRayOrigin()+WorldRayDirection()*RayTCurrent(),outward)){IgnoreHit();return;}
         if(shadowRay && lodMaterial(prim.surface)==12u){
             payload.albedo*=half3(lerp(float3(1.0),lodAlbedo(prim,bary),WATER_SHADOW_TINT));
             payload.hitT=payload.hitT<0?RayTCurrent():min(payload.hitT,RayTCurrent());
@@ -112,10 +112,9 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         }
         if (rain) {
             if (rainQuery) {
-                WorldPush weatherPush = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
                 float coverage = rainStreakAlpha(uv) * saturate(asfloat(epr.aux0));
-                float3 color = rainLayerColor(weatherPush.weatherColor.xyz,
-                        weatherPush.lightRadiance.xyz, epr.tint.rgb);
+                float3 color = rainLayerColor(worldPush.weatherColor.xyz,
+                        worldPush.lightRadiance.xyz, epr.tint.rgb);
                 float4 layer = rainLayerAccumulate(float4(asfloat(payload.roughMetal),
                         asfloat(payload.emissionSss), asfloat(payload.iorTransmission), payload.hitT),
                         color, coverage);
@@ -217,7 +216,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // entity and translucent handling identical. Host forbids this flag with OMM.
     if (bucket == BUCKET_CUTOUT && (RayFlags() & RAY_FLAG_SKIP_CLOSEST_HIT_SHADER) == 0u
             && !rainQuery) {
-        WorldPush push = ConstPtr<WorldPush>(pc.worldPushAddr)[0];
+        ConstantBuffer<WorldPush> push = worldPush;
         if ((push.flags & 2u) != 0u) {
             TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[tri];
             MaterialHeader header = ConstPtr<MaterialHeader>(pc.materialTableAddr)[pr.materialId];

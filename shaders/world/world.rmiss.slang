@@ -9,6 +9,7 @@
 // disc isn't double-counted against the direct light → fireflies). The atmosphere gradient + stars are
 // added on every miss (any bounce): stars aren't a NEE light, so they never double-count.
 import world_common;
+import world_push;
 #ifdef CAUSTICA_VOLUME_CLOUDS
 import cloud_nubis;
 import cloud_nubis_math;
@@ -18,10 +19,6 @@ import cloud_volume;
 import sunset_halo;
 
 [[vk::push_constant]] WorldPushConstants pc;
-
-property WorldPush missPush {
-    get { return ConstPtr<WorldPush>(pc.worldPushAddr)[0]; }
-}
 
 // Vanilla celestials atlas (sun + moon-phase sprites), bound by RtComposite. Sampled with an explicit
 // LOD (no derivatives in a miss shader). The sun/moon discs are drawn from its real texels.
@@ -281,13 +278,13 @@ WeatherCloudResult weatherCloud(WorldPush worldPush, float3 rayOrigin, float3 di
 void main(inout Payload payload) {
     if ((payload.flags & PAYLOAD_RAIN_QUERY) != 0u) return;
     float3 dir = normalize(WorldRayDirection());
-    float day = missPush.sunDir.w;
-    float3 sd = missPush.sunDir.xyz;
+    float day = worldPush.sunDir.w;
+    float3 sd = worldPush.sunDir.xyz;
     float SdotU = sd.y;
     float VdotS = dot(dir, sd);
     float sunUp = clamp((SdotU + 0.0625) / 0.125, 0.0, 1.0); // 0 well below horizon .. 1 above
-    float starBrightness = missPush.lightRadiance.w;
-    float weatherSky = weatherSkyFactor(missPush.weather);
+    float starBrightness = worldPush.lightRadiance.w;
+    float weatherSky = weatherSkyFactor(worldPush.weather);
     float weatherDirect = 1.0;
     bool showCelestial = (payload.flags & PAYLOAD_SHOW_CELESTIAL) != 0u;
 
@@ -311,24 +308,24 @@ void main(inout Payload payload) {
     // Luminance-preserving vibrance on the in-scatter only (see SKY_SATURATION).
     float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
     col = max(lerp(float3(lum, lum, lum), col, SKY_SATURATION), float3(0.0, 0.0, 0.0));
-    col = sunsetHaloTint(col, dir, sd, missPush.fogFeatures.y);
+    col = sunsetHaloTint(col, dir, sd, worldPush.fogFeatures.y);
     float up = clamp(dir.y, 0.0, 1.0);
     float3 nightAmbient = lerp(NIGHT_HORIZON, NIGHT_ZENITH, up);
     col += nightAmbient * (1.0 - day);
     col *= downFade;
     col *= weatherSky;
-    col += stars(dir, starBrightness, VdotS, missPush.celestial) * weatherDirect;
+    col += stars(dir, starBrightness, VdotS, worldPush.celestial) * weatherDirect;
 
     // Sun & moon discs — sampled from the vanilla celestials atlas, gated to rays that haven't already
     // accounted for the light via diffuse NEE. squareBody gives the body-local [-1,1] coord; the
     // sprite's own texel coverage (alpha) shapes the disc.
     float3 celestialRadiance = float3(0.0, 0.0, 0.0);
     if (showCelestial) {
-        float3 celestial = missPush.celestial.xyz;
+        float3 celestial = worldPush.celestial.xyz;
         float2 local;
         squareBody(dir, sd, SUN_DISC_HALF_ANGLE, celestial, local);
         if (all(abs(local) < float2(1.0, 1.0))) {
-            float4 sunUv = missPush.sunUv;
+            float4 sunUv = worldPush.sunUv;
             float2 uv = lerp(sunUv.xy, sunUv.zw, local * 0.5 + 0.5);
             float3 t = celestialsAtlas.SampleLevel(uv, 0.0).rgb;
             // The vanilla sun sprite bakes a soft glow gradient into its texels; scaling that raw to HDR
@@ -340,11 +337,11 @@ void main(inout Payload payload) {
         }
         // Same horizon gate as the sun: with the soft-horizon change, below-horizon rays no longer clip
         // at the planet, so without this the moon disc would stay visible after it set.
-        float3 moonDir = missPush.moonDir.xyz;
+        float3 moonDir = worldPush.moonDir.xyz;
         float moonUp = clamp((moonDir.y + 0.0625) / 0.125, 0.0, 1.0);
         squareBody(dir, moonDir, MOON_DISC_HALF_ANGLE, celestial, local);
         if (all(abs(local) < float2(1.0, 1.0)) && moonUp > 0.0) {
-            float4 moonUv = missPush.moonUv;
+            float4 moonUv = worldPush.moonUv;
             float2 uv = lerp(moonUv.xy, moonUv.zw, local * 0.5 + 0.5);
             float3 t = celestialsAtlas.SampleLevel(uv, 0.0).rgb;
             // Moon: a smoothstep contrast ramp suppresses the faint halo while keeping the lit phase
@@ -354,7 +351,7 @@ void main(inout Payload payload) {
         }
     }
 
-    WeatherCloudResult cloud = weatherCloud(missPush, WorldRayOrigin(), dir, weatherSky
+    WeatherCloudResult cloud = weatherCloud(worldPush, WorldRayOrigin(), dir, weatherSky
 #ifdef CAUSTICA_VOLUME_CLOUDS
             , (payload.flags & PAYLOAD_CAMERA_CLOUD) != 0u
 #endif

@@ -732,7 +732,8 @@ public final class RtComposite {
                 pushRing = new PushSlot[PUSH_RING];
                 for (int i = 0; i < PUSH_RING; i++) {
                     pushRing[i] = new PushSlot(ctx.createBuffer(WORLD_PUSH_SIZE,
-                            VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, "rt world push " + i));
+                            VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK10.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                            true, "rt world push " + i));
                 }
             }
             if (output != null) {
@@ -1412,7 +1413,7 @@ public final class RtComposite {
                 frameTlas = RtAccel.prepareTlas(ctx, fe.baseInstances(), fe.dynamicInstances(), tlasRing,
                         graphicsUse);
             }
-            active.setTlas(frameTlas.accel.handle, graphicsUse, graphicsUseWaiter);
+            active.setTlas(frameTlas.accel.handle, pushBuf.handle, WORLD_PUSH_SIZE, graphicsUse, graphicsUseWaiter);
             currentTlasHandle = frameTlas.accel.handle;
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("frame.recordTlas")) {
                 gpuTimings.beginStage(cmd,gpuStageTokens,2);
