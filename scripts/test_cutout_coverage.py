@@ -63,9 +63,11 @@ for (name, expected), value in zip(cases, values):
 # These checks pin the experimental host gate and the untouched shadow path.
 host = (root / "src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java").read_text(encoding="utf-8")
 shader = (root / "shaders/world/world.rahit.slang").read_text(encoding="utf-8")
+shadow_shader = (root / "shaders/world/world_shadow.rahit.slang").read_text(encoding="utf-8")
 assert "&& !RtDeviceBringup.ommEnabled();" in host
 assert "if (cutoutCoverage) flags |= 1 << 1;" in host
 assert "if (cutoutCoverage != cutoutCoverageLastFrame)" in host
 assert "bucket == BUCKET_CUTOUT && (RayFlags() & RAY_FLAG_SKIP_CLOSEST_HIT_SHADER) == 0u" in shader
 assert "(push.flags & 2u) != 0u" in shader
+assert "cutout_coverage" not in shadow_shader and "cutoutFootprint" not in shadow_shader
 print(f"{len(cases)} cutout coverage CPU cases and host integration checks passed")

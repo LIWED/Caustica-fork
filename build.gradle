@@ -171,9 +171,10 @@ abstract class CompileShaders extends DefaultTask {
 			def spv = new File(scratchDir, "${base}.spv")
 			if (src.name.endsWith(".slang")) {
 				def volume = ["-DCAUSTICA_VOLUME_CLOUDS=1"]
+				def probeFlags = lightingProbe.get() ? ["-DCAUSTICA_LIGHTING_PROBE=1"] : []
 				if (base in ["world.rgen", "world_primary.rgen"]) {
 					def near = ["-DCAUSTICA_NEAR_ONLY=1"]
-					def probe = (base == "world.rgen" && lightingProbe.get()) ? ["-DCAUSTICA_LIGHTING_PROBE=1"] : []
+					def probe = (base == "world.rgen") ? probeFlags : []
 					def variantFlags = [world: [], world_volume: volume, world_near: near, world_near_volume: near + volume]
 					def stage = base.substring("world".length())
 					variantFlags.each { prefix, flags ->
@@ -193,7 +194,9 @@ abstract class CompileShaders extends DefaultTask {
 					if (base == "world.rmiss") {
 						compileOneSlang(src, new File(scratchDir, "world_volume.rmiss.spv"), volume)
 					}
-					compileOneSlang(src, spv, base == "cloud_environment.comp" ? ["-DCLOUD_DESCRIPTOR_SET=0"] : [])
+					def extra = base == "cloud_environment.comp" ? ["-DCLOUD_DESCRIPTOR_SET=0"]
+							: (base in ["world_shadow.rahit", "shadow.rmiss"]) ? probeFlags : []
+					compileOneSlang(src, spv, extra)
 				}
 			} else {
 				compileOne(src, spv, [])

@@ -93,6 +93,7 @@ public final class RtPipeline {
     private final long nativeDescriptorLayout;
     private final String closestHitShader;
     private final String anyHitShader;
+    private final String shadowAnyHitShader;
     private final Map<ProgramKey, ShaderProgram> programs = new HashMap<>();
     private boolean destroyed;
 
@@ -137,7 +138,8 @@ public final class RtPipeline {
         }
 
         String[] missShaders() {
-            return new String[]{volumeClouds ? "world_volume.rmiss.spv" : "world.rmiss.spv", "world_guide.rmiss.spv"};
+            return new String[]{volumeClouds ? "world_volume.rmiss.spv" : "world.rmiss.spv",
+                    "world_guide.rmiss.spv", "shadow.rmiss.spv"};
         }
     }
 
@@ -151,7 +153,8 @@ public final class RtPipeline {
 
     private RtPipeline(RtContext ctx, long dsl, long pool, long[] sets, long layout,
                        int pushConstantSize, int pushConstantStages, long bindlessLayout, long bindlessPool, long bindlessSet,
-                       long cloudDescriptorLayout, long nativeDescriptorLayout, String closestHitShader, String anyHitShader) {
+                       long cloudDescriptorLayout, long nativeDescriptorLayout,
+                       String closestHitShader, String anyHitShader, String shadowAnyHitShader) {
         this.ctx = ctx;
         this.descriptorSetLayout = dsl;
         this.descriptorPool = pool;
@@ -171,6 +174,7 @@ public final class RtPipeline {
         this.nativeDescriptorLayout = nativeDescriptorLayout;
         this.closestHitShader = closestHitShader;
         this.anyHitShader = anyHitShader;
+        this.shadowAnyHitShader = shadowAnyHitShader;
     }
 
     /** The cloud and native surface layouts are borrowed and must outlive this pipeline. */
@@ -185,12 +189,21 @@ public final class RtPipeline {
     public static RtPipeline create(RtContext ctx, Variant variant, boolean psr, String rchit, String rahit,
                                     int pushConstantSize, int bindlessTextures,
                                     long cloudDescriptorLayout, long nativeDescriptorLayout) {
+        return create(ctx, variant, psr, rchit, rahit, rahit != null ? "world_shadow.rahit.spv" : null,
+                pushConstantSize, bindlessTextures, cloudDescriptorLayout, nativeDescriptorLayout);
+    }
+
+    /** The cloud and native surface layouts are borrowed and must outlive this pipeline. */
+    public static RtPipeline create(RtContext ctx, Variant variant, boolean psr,
+                                    String rchit, String rahit, String shadowRahit,
+                                    int pushConstantSize, int bindlessTextures,
+                                    long cloudDescriptorLayout, long nativeDescriptorLayout) {
         if(nativeDescriptorLayout!=0&&cloudDescriptorLayout==0)throw new IllegalArgumentException("native set3 requires the world set2 layout");
         if (cloudDescriptorLayout != 0L && bindlessTextures <= 0) {
             throw new IllegalArgumentException("cloud set 2 requires the world bindless set 1");
         }
         VkDevice vk = ctx.vk();
-        boolean hasAhit = rahit != null;
+        boolean hasAhit = rahit != null || shadowRahit != null;
         String label = "world RT pipeline";
         if (bindlessTextures > 0) {
             long requiredCombinedSamplers = Math.addExact(
@@ -314,7 +327,8 @@ public final class RtPipeline {
             RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_PIPELINE_LAYOUT, layout, label + " pipeline layout");
 
             RtPipeline world = new RtPipeline(ctx, dsl, pool, sets, layout, pushConstantSize, pcStages,
-                    bindlessLayout, bindlessPool, bindlessSet, cloudDescriptorLayout, nativeDescriptorLayout, rchit, rahit);
+                    bindlessLayout, bindlessPool, bindlessSet, cloudDescriptorLayout, nativeDescriptorLayout,
+                    rchit, rahit, shadowRahit);
             try {
                 world.ensureVariant(variant, psr);
                 return world;
@@ -339,7 +353,8 @@ public final class RtPipeline {
                 throw new IllegalStateException("pipeline has no cloud layout");
             }
             ShaderProgram program = createProgram(ctx, pipelineLayout, variant.raygenShaders(RtDeviceBringup.serExtEnabled(), psr),
-                    variant.missShaders(), closestHitShader, anyHitShader, "world RT " + variant + (psr ? " PSR" : ""));
+                    variant.missShaders(), closestHitShader, anyHitShader, shadowAnyHitShader,
+                    "world RT " + variant + (psr ? " PSR" : ""));
             programs.put(key, program);
         }
     }
@@ -348,27 +363,29 @@ public final class RtPipeline {
                                  int raygenCount, int missCount, int hitGroupCount) {}
 
     private static ShaderProgram createProgram(RtContext ctx, long layout, String[] rgen, String[] rmiss,
-                                               String rchit, String rahit, String label) {
+                                               String rchit, String rahit, String shadowRahit, String label) {
         VkDevice vk = ctx.vk();
         boolean hasAhit = rahit != null;
+        boolean hasShadowAhit = shadowRahit != null && !shadowRahit.equals(rahit);
+        boolean hasAnyAhit = hasAhit || shadowRahit != null;
         long pipeline = 0L;
         RtBuffer sbt = null;
         boolean success = false;
-        long[] modules = new long[rgen.length + rmiss.length + 1 + (hasAhit ? 1 : 0)];
+        int stageCount = rgen.length + rmiss.length + 1 + (hasAhit ? 1 : 0) + (hasShadowAhit ? 1 : 0);
+        long[] modules = new long[stageCount];
         try (MemoryStack stack = MemoryStack.stackPush()) {
             // Stages: one per rgen entry, one miss per rmiss entry, the closest-hit, then (optionally)
-            // the any-hit. Groups are N raygen + M miss + the hit records selected by traceRayEXT's SBT
-            // offset/stride. Multiple raygens share one pipeline and are selected at dispatch by pointing
-            // the raygen SBT region at a different record — that is how the primary/guide pass and the
-            // indirect pass coexist without duplicating the hit and miss tables.
+            // the radiance any-hit and dedicated shadow any-hit. Shadow hit groups leave closest-hit unused
+            // and bind shadow any-hit so Vulkan never couples shadow traversal with the 48B radiance Payload.
             int raygenCount = rgen.length;
             int missCount = rmiss.length;
-            int hitGroupCount = hasAhit ? RtAccel.SBT_HIT_GROUP_COUNT : 1;
+            int hitGroupCount = hasAnyAhit ? RtAccel.SBT_HIT_GROUP_COUNT : 1;
             int groupCount = raygenCount + missCount + hitGroupCount;
             int hitGroupIdx = raygenCount + missCount;
             int chitStage = raygenCount + missCount;
-            int ahitStage = chitStage + 1;
-            int stageCount = raygenCount + missCount + 1 + (hasAhit ? 1 : 0);
+            int ahitStage = hasAhit ? chitStage + 1 : -1;
+            int shadowAhitStage = hasShadowAhit ? (hasAhit ? chitStage + 2 : chitStage + 1)
+                    : (shadowRahit != null ? ahitStage : -1);
             long[] mGen = new long[raygenCount];
             for (int g = 0; g < raygenCount; g++) {
                 mGen[g] = modules[g] = loadModule(vk, stack, rgen[g]);
@@ -385,6 +402,10 @@ public final class RtPipeline {
             if (hasAhit) {
                 RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_SHADER_MODULE, mAhit, label + " " + rahit);
             }
+            long mShadowAhit = hasShadowAhit ? (modules[shadowAhitStage] = loadModule(vk, stack, shadowRahit)) : 0L;
+            if (hasShadowAhit) {
+                RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_SHADER_MODULE, mShadowAhit, label + " " + shadowRahit);
+            }
             ByteBuffer entry = stack.UTF8("main");
             VkPipelineShaderStageCreateInfo.Buffer stages = VkPipelineShaderStageCreateInfo.calloc(stageCount, stack);
             for (int g = 0; g < raygenCount; g++) {
@@ -397,6 +418,9 @@ public final class RtPipeline {
             if (hasAhit) {
                 stages.get(ahitStage).sType$Default().stage(VK_SHADER_STAGE_ANY_HIT_BIT_KHR).module(mAhit).pName(entry);
             }
+            if (hasShadowAhit) {
+                stages.get(shadowAhitStage).sType$Default().stage(VK_SHADER_STAGE_ANY_HIT_BIT_KHR).module(mShadowAhit).pName(entry);
+            }
 
             VkRayTracingShaderGroupCreateInfoKHR.Buffer groups = VkRayTracingShaderGroupCreateInfoKHR.calloc(groupCount, stack);
             for (int g = 0; g < raygenCount; g++) {
@@ -408,9 +432,18 @@ public final class RtPipeline {
                         .generalShader(raygenCount + m).closestHitShader(VK_SHADER_UNUSED_KHR).anyHitShader(VK_SHADER_UNUSED_KHR).intersectionShader(VK_SHADER_UNUSED_KHR);
             }
             for (int h = 0; h < hitGroupCount; h++) {
+                boolean shadowGroup = hitGroupIsShadow(h);
+                int groupClosestHit = shadowGroup ? VK_SHADER_UNUSED_KHR : chitStage;
+                int groupAnyHit = VK_SHADER_UNUSED_KHR;
+                if (hitGroupUsesAnyHit(h)) {
+                    int candidate = shadowGroup ? shadowAhitStage : ahitStage;
+                    if (candidate >= 0) {
+                        groupAnyHit = candidate;
+                    }
+                }
                 groups.get(hitGroupIdx + h).sType$Default().type(VK_RAY_TRACING_SHADER_GROUP_TYPE_TRIANGLES_HIT_GROUP_KHR)
-                        .generalShader(VK_SHADER_UNUSED_KHR).closestHitShader(chitStage)
-                        .anyHitShader(hasAhit && hitGroupUsesAnyHit(h) ? ahitStage : VK_SHADER_UNUSED_KHR)
+                        .generalShader(VK_SHADER_UNUSED_KHR).closestHitShader(groupClosestHit)
+                        .anyHitShader(groupAnyHit)
                         .intersectionShader(VK_SHADER_UNUSED_KHR);
             }
 
@@ -458,7 +491,14 @@ public final class RtPipeline {
         }
     }
 
-    private static boolean hitGroupUsesAnyHit(int relativeHitGroup) {
+    static boolean hitGroupIsShadow(int relativeHitGroup) {
+        if (relativeHitGroup < RtAccel.SBT_ENTITY_OFFSET) {
+            return (relativeHitGroup / RtAccel.TERRAIN_BUCKETS) == RtAccel.SBT_RAY_SHADOW;
+        }
+        return ((relativeHitGroup - RtAccel.SBT_ENTITY_OFFSET) / RtAccel.TERRAIN_BUCKETS) == RtAccel.SBT_RAY_SHADOW;
+    }
+
+    static boolean hitGroupUsesAnyHit(int relativeHitGroup) {
         if (relativeHitGroup < RtAccel.SBT_ENTITY_OFFSET) {
             int rayType = relativeHitGroup / RtAccel.TERRAIN_BUCKETS;
             int bucket = relativeHitGroup % RtAccel.TERRAIN_BUCKETS;

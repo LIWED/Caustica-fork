@@ -723,7 +723,8 @@ public final class RtComposite {
     private RtPipeline ensureWorld(RtContext ctx, RtPipeline.Variant variant, boolean psrRequested) {
         if (worldPipeline == null) {
             bindlessTextureCapacity = RtEntityTextures.maxTextures();
-            worldPipeline = RtPipeline.create(ctx, variant, psrRequested, "world.rchit.spv", "world.rahit.spv",
+            worldPipeline = RtPipeline.create(ctx, variant, psrRequested,
+                    "world.rchit.spv", "world.rahit.spv", "world_shadow.rahit.spv",
                     WorldPushConstantsData.BYTE_SIZE, bindlessTextureCapacity,
                     cloudVolume.ensureLayout(ctx), nativeSurface.ensureLayout(ctx));
             lastWorldVariant = null;

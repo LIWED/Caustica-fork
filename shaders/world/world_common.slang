@@ -193,6 +193,18 @@ public struct Payload {
     public uint   rayCone;     // packHalf2x16(width, spread)
 };
 
+// Dedicated shadow/visibility ray payload (location 0). Kept compact (12B: f16x3 transmittance +
+// f16 miss marker + f32 water crossing) so shadow TraceRay sites never pay the 48B Payload cost.
+public struct ShadowPayload {
+    public half3 transmittance; // accumulated linear transmittance [0, 1]
+    public half  missed;        // 0.0h while occluded/in-flight; set to 1.0h by shadow.rmiss
+    public float waterHitT;     // nearest water crossing (< 0.0 until a water any-hit records RayTCurrent)
+#ifdef CAUSTICA_LIGHTING_PROBE
+    public uint  blockerId;
+    public float blockerDistance;
+#endif
+};
+
 public static const uint PAYLOAD_SHOW_CELESTIAL = 4u;
 // Auxiliary camera-rain query only. Its local Payload reuses three uint lanes for f32 weighted
 // colour and hitT for optical depth; ordinary hit/guide payloads never carry this bit.

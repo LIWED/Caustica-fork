@@ -1,12 +1,15 @@
 package dev.comfyfluffy.caustica.rt.pipeline;
 
+import dev.comfyfluffy.caustica.rt.accel.RtAccel;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 import static dev.comfyfluffy.caustica.rt.pipeline.RtPipeline.Variant.*;
@@ -15,6 +18,10 @@ import static org.junit.jupiter.api.Assertions.*;
 class RtWorldShaderVariantTest {
     private static final int NAME = 5;
     private static final int STRING = 7;
+    private static final int TYPE_INT = 21;
+    private static final int TYPE_FLOAT = 22;
+    private static final int TYPE_VECTOR = 23;
+    private static final int TYPE_STRUCT = 30;
     private static final int DECORATE = 71;
     private static final int BINDING = 33;
     private static final int DESCRIPTOR_SET = 34;
@@ -97,6 +104,60 @@ class RtWorldShaderVariantTest {
         int ahitUbo = idNamed(ahit, "worldPush");
         assertEquals(0, decoration(ahit, ahitUbo, DESCRIPTOR_SET));
         assertEquals(RtPipeline.WORLD_PUSH_BINDING, decoration(ahit, ahitUbo, BINDING));
+
+        ByteBuffer shadowAhit = shader("world_shadow.rahit.spv");
+        int shadowAhitUbo = idNamed(shadowAhit, "worldPush");
+        assertEquals(0, decoration(shadowAhit, shadowAhitUbo, DESCRIPTOR_SET));
+        assertEquals(RtPipeline.WORLD_PUSH_BINDING, decoration(shadowAhit, shadowAhitUbo, BINDING));
+    }
+
+    @Test
+    void dedicatedShadowMissAndAnyHitMatchCompactShadowPayloadAbi() throws IOException {
+        String expectedShadowAbi = "v3f16,f16,f32";
+        String expectedRadianceAbi = "v3f16,v3f16,f32,v3f16,v3f16,u32,u32,u32,u32,u32";
+
+        for (var mode : RtPipeline.Variant.values()) {
+            String[] misses = mode.missShaders();
+            assertEquals(3, misses.length, mode.name());
+            assertEquals("world_guide.rmiss.spv", misses[1]);
+            assertEquals("shadow.rmiss.spv", misses[2]);
+            for (boolean ser : new boolean[]{false, true}) {
+                String indirect = mode.raygenShaders(ser, false)[1];
+                ByteBuffer module = shader(indirect);
+                assertEquals(expectedRadianceAbi, structSignature(module, "Payload"), indirect);
+                assertEquals(expectedShadowAbi, structSignature(module, "ShadowPayload"), indirect);
+            }
+        }
+
+        ByteBuffer shadowMiss = shader("shadow.rmiss.spv");
+        assertEquals(expectedShadowAbi, structSignature(shadowMiss, "ShadowPayload"), "shadow.rmiss.spv");
+        for (int set = 0; set < 4; set++) {
+            assertFalse(hasDescriptorSet(shadowMiss, set), "shadow.rmiss.spv set " + set);
+        }
+
+        ByteBuffer shadowAhit = shader("world_shadow.rahit.spv");
+        assertEquals(expectedShadowAbi, structSignature(shadowAhit, "ShadowPayload"), "world_shadow.rahit.spv");
+        Set<String> shadowNames = names(shadowAhit);
+        assertFalse(shadowNames.contains("Payload"), "world_shadow.rahit.spv must not reference Payload");
+        assertFalse(shadowNames.contains("cutoutFootprint"), "world_shadow.rahit.spv must omit ray-cone cutout");
+        assertFalse(shadowNames.contains("rainStreakAlpha"), "world_shadow.rahit.spv must omit rain streaks");
+
+        for (String radianceStage : new String[]{"world.rchit.spv", "world.rahit.spv",
+                "world.rmiss.spv", "world_volume.rmiss.spv", "world_guide.rmiss.spv"}) {
+            ByteBuffer module = shader(radianceStage);
+            assertEquals(expectedRadianceAbi, structSignature(module, "Payload"), radianceStage);
+            assertFalse(names(module).contains("ShadowPayload"), radianceStage);
+        }
+    }
+
+    @Test
+    void shadowHitGroupsCoverTerrainEntityAndLodRecordsWithoutClosestHit() {
+        Set<Integer> expectedShadowGroups = Set.of(4, 5, 6, 7, 12, 13, 14, 15);
+        Set<Integer> expectedAnyHitGroups = Set.of(1, 5, 6, 7, 9, 13);
+        for (int h = 0; h < RtAccel.SBT_HIT_GROUP_COUNT; h++) {
+            assertEquals(expectedShadowGroups.contains(h), RtPipeline.hitGroupIsShadow(h), "hitGroup " + h);
+            assertEquals(expectedAnyHitGroups.contains(h), RtPipeline.hitGroupUsesAnyHit(h), "anyHit " + h);
+        }
     }
 
     @Test
@@ -198,6 +259,43 @@ class RtWorldShaderVariantTest {
             }
         }
         return result;
+    }
+
+    private static String structSignature(ByteBuffer module, String structName) {
+        int structId = idNamed(module, structName);
+        Map<Integer, String> types = new HashMap<>();
+        int[] memberIds = null;
+        for (int offset = 20; offset < module.limit(); offset = next(module, offset)) {
+            int opcode = module.getInt(offset) & 0xffff;
+            int words = module.getInt(offset) >>> 16;
+            if (opcode == TYPE_INT && words >= 4) {
+                int id = module.getInt(offset + 4);
+                int width = module.getInt(offset + 8);
+                int signed = module.getInt(offset + 12);
+                types.put(id, (signed == 0 ? "u" : "i") + width);
+            } else if (opcode == TYPE_FLOAT && words >= 3) {
+                int id = module.getInt(offset + 4);
+                int width = module.getInt(offset + 8);
+                types.put(id, "f" + width);
+            } else if (opcode == TYPE_VECTOR && words >= 4) {
+                int id = module.getInt(offset + 4);
+                int elem = module.getInt(offset + 8);
+                int count = module.getInt(offset + 12);
+                types.put(id, "v" + count + types.getOrDefault(elem, "?"));
+            } else if (opcode == TYPE_STRUCT && module.getInt(offset + 4) == structId) {
+                memberIds = new int[words - 2];
+                for (int i = 0; i < memberIds.length; i++) {
+                    memberIds[i] = module.getInt(offset + 8 + i * 4);
+                }
+            }
+        }
+        assertNotNull(memberIds, structName);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < memberIds.length; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(types.getOrDefault(memberIds[i], "type#" + memberIds[i]));
+        }
+        return sb.toString();
     }
 
     private static int decoration(ByteBuffer module, int id, int decoration) {

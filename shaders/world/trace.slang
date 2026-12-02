@@ -28,6 +28,7 @@ public static const uint SBT_SHADOW = TERRAIN_BUCKETS;
 public static const uint SBT_STRIDE_BUCKET = 1u;
 public static const uint MISS_RADIANCE = 0u;
 public static const uint MISS_GUIDE = 1u;
+public static const uint MISS_SHADOW = 2u;
 
 public RayDesc makeRay(float3 origin, float tmin, float3 dir, float tmax) {
     RayDesc r;
@@ -160,53 +161,47 @@ public void traceCameraRadiance(float3 ro, float tmin, float3 rd, float tmax,
         traceRadiance(CULL_PRIMARY, ro, tmin, rd, tmax, showCelestial, rayConeWidth, rayConeSpread);
 }
 
-public Payload makeShadowPayload() {
-    Payload shadowPayload;
-    shadowPayload.albedo = half3(1.0h, 1.0h, 1.0h);
-    shadowPayload.hitT = -1.0; // water-crossing sentinel, filled by the water any-hit
-    shadowPayload.normal = half3(0.0h, 0.0h, 0.0h);
-    shadowPayload.motionPrev = half3(0.0h, 0.0h, 0.0h);
-    shadowPayload.f0 = half3(0.0h, 0.0h, 0.0h);
-    // world_guide.rmiss clears this sentinel. An accepted opaque hit skips closest-hit and therefore
-    // leaves it set, while ignored translucent/water hits continue until either a later opaque hit or miss.
-    shadowPayload.flags = 1u;
-    shadowPayload.roughMetal = 0u;
-    shadowPayload.emissionSss = 0u;
-    shadowPayload.iorTransmission = 0u;
-    shadowPayload.rayCone = 0u;
+public ShadowPayload makeShadowPayload() {
+    ShadowPayload shadowPayload;
+    shadowPayload.transmittance = half3(1.0h, 1.0h, 1.0h);
+    // shadow.rmiss sets missed = 1.0h. An accepted opaque hit ends search without invoking miss and
+    // therefore leaves it 0.0h, while ignored translucent/water hits continue until block or miss.
+    shadowPayload.missed = 0.0h;
+    shadowPayload.waterHitT = -1.0; // water-crossing sentinel, filled by world_shadow.rahit
+#ifdef CAUSTICA_LIGHTING_PROBE
+    shadowPayload.blockerId = SHADOW_PROBE_UNTESTED;
+    shadowPayload.blockerDistance = -1.0;
+#endif
     return shadowPayload;
 }
 
 public VisibilityResult visibility(float3 origin, float3 dir, float tmax,
                                    bool waterReceiver = false, bool recordBlocker = false) {
-    // Vulkan requires an identical payload structure for every stage reachable by this trace. The shadow
-    // path uses only albedo as accumulated transmittance and hitT as the nearest-water crossing.
-    Payload shadowPayload = makeShadowPayload();
-    if (recordBlocker) shadowPayload.roughMetal = SHADOW_PROBE_UNTESTED;
-    // Shadow SBT records run any-hit only for cutout/translucent/water. Cutout alpha-tests; translucent
-    // and water tint shadowPayload.albedo and pass through. Solid blocks terminate traversal. There is no
-    // closest shader worth executing. The lightweight guide miss clears the flags sentinel so this path
-    // needs only ordinary TraceRay and no invocation-reorder capability.
+    ShadowPayload shadowPayload = makeShadowPayload();
+    // Shadow SBT records set ClosestHit unused and run world_shadow.rahit only for cutout/translucent/
+    // water/entity-anyhit/LOD. Dedicated shadow.rmiss (MISS_SHADOW) marks miss without full Payload.
     TraceRay(topLevelAS,
             RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
-            worldTraceMask(CULL_SECONDARY), SBT_SHADOW, SBT_STRIDE_BUCKET, MISS_GUIDE,
+            worldTraceMask(CULL_SECONDARY), SBT_SHADOW, SBT_STRIDE_BUCKET, MISS_SHADOW,
             makeRay(origin, RAY_TMIN, dir, tmax), shadowPayload);
     VisibilityResult result;
-    result.transmittance = shadowPayload.flags == 0u
-            ? shadowPayload.albedo : float3(0.0, 0.0, 0.0);
-    result.waterHitT = shadowPayload.hitT;
+    bool missed = shadowPayload.missed != 0.0h;
+    result.transmittance = missed ? float3(shadowPayload.transmittance) : float3(0.0, 0.0, 0.0);
+    result.waterHitT = shadowPayload.waterHitT;
     result.blockerId = SHADOW_PROBE_UNTESTED;
     result.blockerDistance = -1.0;
+#ifdef CAUSTICA_LIGHTING_PROBE
     if (recordBlocker) {
-        if (shadowPayload.flags == 0u) {
+        if (missed) {
             result.blockerId = 0u;
-        } else if (shadowPayload.roughMetal == SHADOW_PROBE_UNTESTED) {
+        } else if (shadowPayload.blockerId == SHADOW_PROBE_UNTESTED) {
             result.blockerId = SHADOW_PROBE_UNTAGGED_BLOCKER;
         } else {
-            result.blockerId = shadowPayload.roughMetal;
-            result.blockerDistance = asfloat(shadowPayload.emissionSss);
+            result.blockerId = shadowPayload.blockerId;
+            result.blockerDistance = shadowPayload.blockerDistance;
         }
     }
+#endif
     if(waterReceiver&&result.waterHitT<0.0&&max(result.transmittance.x,max(result.transmittance.y,result.transmittance.z))>0.0) {
         NativeSurfaceHit boundary;
         if(nativeWaterBoundaryCandidate(origin,dir,RAY_TMIN,tmax,boundary)&&dot(boundary.outward,dir)>0.0) {
