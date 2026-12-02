@@ -6,6 +6,22 @@ import world_common;
 
 public static const uint GLOBAL_LIGHT_POOL_SIZE = 8192u;
 public static const uint GLOBAL_LIGHT_POOL_MASK = GLOBAL_LIGHT_POOL_SIZE - 1u;
+public static const uint CELL_LIGHT_POOL_SHIFT = 8u;
+public static const uint CELL_LIGHT_POOL_SIZE = 1u << CELL_LIGHT_POOL_SHIFT;
+public static const uint CELL_LIGHT_POOL_MASK = CELL_LIGHT_POOL_SIZE - 1u;
+public static const uint LIGHT_CELL_POOLED_BIT = 0x80000000u;
+
+public uint presampleHash(uint x) {
+    uint state = x * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+public float presampleFloat01(inout uint state) {
+    state = state * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return float(((word >> 22u) ^ word) >> 8u) * (1.0 / 16777216.0);
+}
 
 public uint selectGlobalLightIndex(uint64_t lightAliasAddr, uint lightCount, float u01) {
     float aliasSample = u01 * float(lightCount);
@@ -16,6 +32,27 @@ public uint selectGlobalLightIndex(uint64_t lightAliasAddr, uint lightCount, flo
         return self ? column : a.x;
     }
     return column;
+}
+
+public uint selectGridSpanSection(uint64_t lightGridSpanAddr, uint packedSpan, float u01,
+                                   out uint lightCount) {
+    uint spanOffset = packedSpan & 0x00ffffffu;
+    uint spanCount = packedSpan >> 24u;
+    float aliasSample = u01 * float(spanCount);
+    uint column = min(uint(aliasSample), spanCount - 1u);
+    uint4 span = ConstPtr<uint4>(lightGridSpanAddr)[spanOffset + column];
+    bool self = aliasSample - float(column) < asfloat(span.w);
+    lightCount = self ? (span.z & 0xffffu) : (span.z >> 16u);
+    return self ? span.x : span.y;
+}
+
+public uint selectSectionLightIndex(uint64_t lightLocalAliasAddr, uint firstLight,
+                                     uint lightCount, float u01) {
+    float aliasSample = u01 * float(lightCount);
+    uint column = min(uint(aliasSample), lightCount - 1u);
+    uint2 alias = ConstPtr<uint2>(lightLocalAliasAddr)[firstLight + column];
+    bool self = aliasSample - float(column) < asfloat(alias.y);
+    return firstLight + (self ? column : alias.x);
 }
 
 public float unpackUnsignedFloat(uint bits, uint mantissaBits) {

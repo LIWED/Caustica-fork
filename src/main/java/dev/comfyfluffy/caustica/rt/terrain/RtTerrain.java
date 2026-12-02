@@ -344,6 +344,14 @@ public final class RtTerrain {
         return lightGrid.published().spanAddress();
     }
 
+    public int lightGridPooledCellCount() {
+        return lightGrid.published().pooledCellCount();
+    }
+
+    public long lightGridCellPoolSpanAddress() {
+        return lightGrid.published().cellPoolSpanAddress();
+    }
+
     public int lightGridOriginX() {
         RtLightGridManager.PublishedState hierarchy = lightGrid.published();
         return hierarchy.originX() + hierarchy.rebaseX() - blockX;

@@ -69,7 +69,7 @@ fn_unpack(ctypes.byref(d1), None, ctypes.byref(g1))
 for i in range(3072):
     fast, ref = out_f[i].x, out_f[i].y
     assert math.isfinite(fast) and fast == ref, (i, fast, ref)
-assert list(out_u[:7]) == [8192, 8, 4, 2, 2, 1, 0], list(out_u[:7])
+assert list(out_u[:9]) == [8192, 8, 4, 2, 2, 1, 0, 256, 0x80000000], list(out_u[:9])
 
 # 2. Equivalence between evalSampleContrib, fast Light cross-cancellation, and PresampledLight
 def float_to_half_bits(v):

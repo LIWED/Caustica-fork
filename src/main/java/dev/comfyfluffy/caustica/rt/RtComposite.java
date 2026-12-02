@@ -1333,6 +1333,9 @@ public final class RtComposite {
             int risCandidates = CausticaConfig.Rt.Lights.RIS_CANDIDATES.value();
             long lightGlobalPoolAddr = terrain.lightBufferAddress() != 0L
                     ? lightPresampler.ensurePoolAddress(ctx, terrain.lightCount(), risCandidates) : 0L;
+            int pooledCellCount = terrain.lightGridPooledCellCount();
+            long lightCellPoolAddr = terrain.lightBufferAddress() != 0L && pooledCellCount > 0
+                    ? lightPresampler.ensureLocalPoolAddress(ctx, pooledCellCount, risCandidates) : 0L;
             WorldPushData framePush = new WorldPushData(
                     frameInvViewProj,
                     new Float3((float) (camX - terrain.blockX), (float) (camY - terrain.blockY),
@@ -1385,13 +1388,16 @@ public final class RtComposite {
                     lodFrame.tableAddress(),lodFrame.coverageAddress(),lodFrame.coverageOrigin(),lodFrame.coverageDims(),nativeSurfaceAddress,
                     lodFrame.columnShadowAddress(), lodFrame.columnShadowOrigin(),
                     lightGlobalPoolAddr,
-                    primaryHitBuffer != null ? primaryHitBuffer.deviceAddress : 0L
+                    primaryHitBuffer != null ? primaryHitBuffer.deviceAddress : 0L,
+                    lightCellPoolAddr
             );
             framePush.write(push);
             gpuTimings.frameContext(terrain.lightCount(),framePush.risCandidates(),framePush.spp(),framePush.maxBounces(),flags&0xf0);
             pushBuf.flush(0L, WORLD_PUSH_SIZE);
             lightPresampler.prepare(ctx, cmd, pushBuf.deviceAddress, terrain.lightBufferAddress(),
-                    terrain.lightAliasBufferAddress(), terrain.lightCount(), risCandidates);
+                    terrain.lightAliasBufferAddress(), terrain.lightLocalAliasBufferAddress(),
+                    terrain.lightGridSpanBufferAddress(), terrain.lightGridCellPoolSpanAddress(),
+                    terrain.lightCount(), pooledCellCount, risCandidates);
             long cloudSet = 0L;
             if (volumeClouds) {
                 gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);

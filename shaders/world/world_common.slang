@@ -95,6 +95,7 @@ public struct WorldPush {
     public float4 lodShadowOrigin;   // atlas corner in terrain-rebased coordinates
     public uint64_t lightGlobalPoolAddr; // per-frame L2-cached presampled global light pool (0 = direct alias)
     public uint64_t primaryHitAddr;      // per-pixel Pass A -> Pass B non-dielectric hit cache (0 = retrace)
+    public uint64_t lightCellPoolAddr;   // per-frame L2-resident presampled uint32 cell local light indices (0 = alias walk)
 };
 
 // 32-byte hot area-light record. Radiance uses packed R11G11B10 and the grid-relative owner section
@@ -125,7 +126,8 @@ public struct LightAlias {
 };
 
 // Dense light grid cell entry (8 B, naturally 8 B aligned). Empty coordinates have spanCount=0
-// (packedSpan bits 24..31); populated cells encode spanOffset in bits 0..23 and spanCount in 24..31.
+// (packedSpan bits 24..30). Populated cells with bit 31 set index into the presampled uint32
+// local cell pool via bits 0..30; unpooled cells encode spanOffset in 0..23 and spanCount in 24..30.
 public struct LightGridCell {
     public uint packedSpan;
     public float invWeightSum;

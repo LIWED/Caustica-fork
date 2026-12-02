@@ -89,7 +89,9 @@ final class RtLightGrid {
                 maxCellSpans = Math.max(maxCellSpans, count);
             }
         }
-        if (maxCellSpans > 255 || prefix > 0x00ffffff) {
+        // Bit 31 of LightGridCell.packedSpan distinguishes pooled cells from span-table fallback
+        // (max neighborhood spans = (2*2+1)^3 = 125 <= 127).
+        if (maxCellSpans > 127 || prefix > 0x00ffffff) {
             return null;
         }
         int[] spanFirstLights = new int[prefix];

@@ -67,6 +67,8 @@ void testUnpackAndPool(uint3 tid : SV_DispatchThreadID) {
         outUint[4] = risCandidateBudget(8u, 7);
         outUint[5] = risCandidateBudget(1u, 2);
         outUint[6] = risCandidateBudget(0u, 0);
+        outUint[7] = CELL_LIGHT_POOL_SIZE;
+        outUint[8] = LIGHT_CELL_POOLED_BIT;
     }
 }
 

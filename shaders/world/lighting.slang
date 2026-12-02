@@ -127,12 +127,8 @@ public void selectSectionLight(uint firstLight, uint lightCount, inout uint prop
         lightIndex = firstLight;
         return;
     }
-    float aliasSample = rndf(proposalSeed) * float(lightCount);
-    uint column = min(uint(aliasSample), lightCount - 1u);
-    uint2 alias = ConstPtr<uint2>(pc.lightLocalAliasAddr)[firstLight + column];
-    bool self = aliasSample - float(column) < asfloat(alias.y);
-    uint localIndex = self ? column : alias.x;
-    lightIndex = firstLight + localIndex;
+    lightIndex = selectSectionLightIndex(pc.lightLocalAliasAddr, firstLight, lightCount,
+            rndf(proposalSeed));
 }
 
 float mixProposalPdf(float globalPdf, float power, int3 lightSection, LightGridCell cell,
@@ -163,15 +159,16 @@ public float proposalPdf(Light light, float3 le, LightGridCell cell, int3 cellCo
 
 public void selectLightGridSpanLight(LightGridCell cell, inout uint proposalSeed,
                               out uint lightIndex) {
-    uint spanOffset = cell.packedSpan & 0x00ffffffu;
-    uint spanCount = cell.packedSpan >> 24u;
-    ConstPtr<uint4> spans = ConstPtr<uint4>(pc.lightGridSpanAddr);
-    float aliasSample = rndf(proposalSeed) * float(spanCount);
-    uint column = min(uint(aliasSample), spanCount - 1u);
-    uint4 span = spans[spanOffset + column];
-    bool self = aliasSample - float(column) < asfloat(span.w);
-    uint firstLight = self ? span.x : span.y;
-    uint lightCount = self ? (span.z & 0xffffu) : (span.z >> 16u);
+    uint64_t cellPoolAddr = worldPush.lightCellPoolAddr;
+    if ((cell.packedSpan & LIGHT_CELL_POOLED_BIT) != 0u && cellPoolAddr != 0) {
+        uint poolSlot = cell.packedSpan & ~LIGHT_CELL_POOLED_BIT;
+        lightIndex = ConstPtr<uint>(cellPoolAddr)[(poolSlot << CELL_LIGHT_POOL_SHIFT)
+                + (pcg(proposalSeed) & CELL_LIGHT_POOL_MASK)];
+        return;
+    }
+    uint lightCount;
+    uint firstLight = selectGridSpanSection(pc.lightGridSpanAddr, cell.packedSpan,
+            rndf(proposalSeed), lightCount);
     selectSectionLight(firstLight, lightCount, proposalSeed, lightIndex);
 }
 

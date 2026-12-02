@@ -12,12 +12,6 @@ struct PresamplePush {
 
 [[vk::push_constant]] PresamplePush pc;
 
-uint presampleHash(uint x) {
-    uint state = x * 747796405u + 2891336453u;
-    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void main(uint3 dispatchThreadId : SV_DispatchThreadID) {

@@ -27,6 +27,41 @@ final class RtLightGridTest {
         for (float accept : data.spanAccept()) assertEquals(1f, accept, 0f);
         assertEquals(125L * 8L, data.cellBytes());
         assertEquals(125L * 16L, data.spanBytes());
+
+        RtLightGridManager.PooledCells pooled = RtLightGridManager.selectPooledCells(
+                data, RtLightGridManager.MAX_POOLED_CELLS);
+        assertEquals(125, pooled.poolSpans().length);
+        for (int i = 0; i < data.cellCounts().length; i++) {
+            int slot = pooled.slotByCell()[i];
+            assertEquals(i, slot);
+            assertEquals((data.cellOffsets()[i] & 0x00ff_ffff) | (data.cellCounts()[i] << 24),
+                    pooled.poolSpans()[slot]);
+        }
+    }
+
+    @Test
+    void pooledCellSelectionPrioritizesHighestWeightCellsWhenCapped() {
+        List<RtLightGrid.SectionLights> sections = List.of(
+                new RtLightGrid.SectionLights(0, 1, 0, 0, 0, 100.0),
+                new RtLightGrid.SectionLights(1, 1, 2, 0, 0, 1.0));
+        RtLightGrid.Data data = RtLightGrid.build(sections, 0, 0, 0, () -> false);
+
+        RtLightGridManager.PooledCells pooled = RtLightGridManager.selectPooledCells(data, 4);
+        assertEquals(4, pooled.poolSpans().length);
+        int selected = 0;
+        double maxSelectedInvWeight = 0.0;
+        double minUnselectedInvWeight = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < data.cellCounts().length; i++) {
+            if (data.cellCounts()[i] == 0) continue;
+            if (pooled.slotByCell()[i] >= 0) {
+                selected++;
+                maxSelectedInvWeight = Math.max(maxSelectedInvWeight, data.cellInvWeightSums()[i]);
+            } else {
+                minUnselectedInvWeight = Math.min(minUnselectedInvWeight, data.cellInvWeightSums()[i]);
+            }
+        }
+        assertEquals(4, selected);
+        assertEquals(true, maxSelectedInvWeight <= minUnselectedInvWeight);
     }
 
     @Test
