@@ -698,6 +698,12 @@ public uint resolveTransmittedMirrorGuide(float3 entry, float3 axis, float thick
 
 public static const uint PSR_TIR_PREVIOUS_PATH=28u;
 
+// This reason is emitted after the finite current guide and both projections
+// have passed validation. The predicted previous optical path did not exist.
+public bool keepCurrentTirGuide(uint options, uint reason, bool sky) {
+    return (options & 6144u) == 4096u && reason == PSR_TIR_PREVIOUS_PATH && !sky;
+}
+
 // Deliberately narrow first experiment: mark only the measured TIR
 // previous-path mismatch, not arbitrary solver errors or all glass pixels.
 public float glassDisocclusionMask(uint options,uint reason) {
@@ -963,8 +969,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
         if (dot(nextDirection, nextDirection) <= 0.0) {
 #ifdef CAUSTICA_PSR
             if (directGlass) gv_psrReason=PSR_TIR_UNRESOLVED;
-            // Keep the old fallback tuple intact unless both unfolded
-            // projections validate. The radiance payload is restored.
+            // Restore the radiance payload regardless of guide selection.
             if (directGlass && crossing==0u && !isWater && !entering
                     && (uint(worldPush.fogFeatures.w)&512u)!=0u
                     && mediumIsAir(medium.outer) && !medium.current.water
@@ -979,12 +984,14 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                         rayConeWidth,rayConeSpread,worldPush.maxBounces-(crossing+1u),
                         float2(DispatchRaysDimensions().xy),terminal);
                 payload=savedTirPayload;
-                if (actualPsrApplied(reason)) {
+                bool keepCurrent=keepCurrentTirGuide(uint(worldPush.fogFeatures.w),reason,terminal.sky);
+                if (actualPsrApplied(reason) || keepCurrent) {
                     setTransmissionGuide(terminal.geometry.position,terminal.geometry.previousPosition,float3(0),
                             terminal.geometry.normal,terminal.roughness,terminal.diffuse);
                     gv_directGlassApplied=true;
                     gv_directGlassSky=terminal.sky;
                     gv_tirApplied=true;
+                    if (keepCurrent) gv_psrReason=reason;
                     gv_transmittedSpecAlbedo=terminal.specular;
                     return;
                 }
@@ -1080,7 +1087,13 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
     // vector that DLSS-RR reprojects with. No valid previous position exists in that case, so report no
     // motion and let RR fall back instead of handing it garbage.
     float2 motion;
-    if (prevClip.w > 0.0 && (!gv_motionUseRefracted || curClipMotion.w > 0.0)) {
+    if (gv_tirApplied && gv_psrReason==PSR_TIR_PREVIOUS_PATH) {
+        // The disocclusion mask flags the unavailable optical history.
+        // Use the current entry surface as the motion reference at the edge.
+        motion=reflectionGuideMotion(worldPush.curViewProj,worldPush.prevViewProj,
+                float4(gv_spec.camRel,1.0),
+                float4(gv_spec.camRel+worldPush.camDelta-gv_spec.motionPrev,1.0),size);
+    } else if (prevClip.w > 0.0 && (!gv_motionUseRefracted || curClipMotion.w > 0.0)) {
         if (gv_motionUseRefracted) curNdc = curClipMotion.xy / curClipMotion.w;
         motion = (prevClip.xy / prevClip.w - curNdc) * 0.5 * size;
     } else {

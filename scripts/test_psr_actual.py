@@ -58,6 +58,7 @@ direct += "\n" + function(guides, "public bool validateTirPrevious(")
 direct += "\n" + function(guides, "public uint resolveSingleTirGuide(")
 direct += "\n" + function(guides, "public bool glassEdgePhysicalFallback(")
 direct += "\n" + function(guides, "public float glassDisocclusionMask(")
+direct += "\n" + function(guides, "public bool keepCurrentTirGuide(")
 direct += "\n" + "\n".join(function(segment, signature) for signature in (
     "public float2 octEncode(", "public float3 octDecode(",
     "public uint packUnorm16x2(", "public float2 unpackUnorm16x2("))
@@ -284,6 +285,13 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x>=181) {
+        uint options=id.x==182 ? 512u : id.x==183 ? 6656u : 4608u;
+        uint reason=id.x==185 ? PSR_TIR_PREVIOUS_VISIBILITY : PSR_TIR_PREVIOUS_PATH;
+        data[id.x]=float2(float(keepCurrentTirGuide(options,reason,id.x==184)),
+                glassDisocclusionMask(options,reason));
+        return;
+    }
     if(id.x>=175) {
         float3 incoming=normalize(float3(0.5,0,1)),axis=float3(0,0,1),side=float3(-1,0,0);
         float3 entry=float3(1.5,0,3);
@@ -867,6 +875,11 @@ cases.extend([
     ("TIR sub-threshold eye translation uses separate optical solves", (1,222)),
     ("TIR eye translation checks both paths and previous visibility", (1,226)),
     ("TIR stationary sky reuses the plane path", (1,12)),
+    ("finite current TIR guide retained with disocclusion", (1,1)),
+    ("TIR history failure without mask keeps original fallback", (0,0)),
+    ("explicit physical edge fallback retains priority", (0,1)),
+    ("TIR sky keeps original fallback", (0,1)),
+    ("TIR visibility failure keeps original fallback", (0,0)),
 ])
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))
