@@ -9,7 +9,10 @@ public static const uint GLOBAL_LIGHT_POOL_MASK = GLOBAL_LIGHT_POOL_SIZE - 1u;
 public static const uint CELL_LIGHT_POOL_SHIFT = 8u;
 public static const uint CELL_LIGHT_POOL_SIZE = 1u << CELL_LIGHT_POOL_SHIFT;
 public static const uint CELL_LIGHT_POOL_MASK = CELL_LIGHT_POOL_SIZE - 1u;
+public static const uint CELL_LIGHT_POOL_QUAD_MASK = (CELL_LIGHT_POOL_SIZE >> 2u) - 1u;
 public static const uint LIGHT_CELL_POOLED_BIT = 0x80000000u;
+public static const uint LIGHT_CELL_SINGLE_BIT = 0x40000000u;
+public static const uint LIGHT_CELL_VALUE_MASK = 0x3fffffffu;
 
 public uint presampleHash(uint x) {
     uint state = x * 747796405u + 2891336453u;

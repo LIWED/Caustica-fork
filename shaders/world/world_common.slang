@@ -126,8 +126,9 @@ public struct LightAlias {
 };
 
 // Dense light grid cell entry (8 B, naturally 8 B aligned). Empty coordinates have spanCount=0
-// (packedSpan bits 24..30). Populated cells with bit 31 set index into the presampled uint32
-// local cell pool via bits 0..30; unpooled cells encode spanOffset in 0..23 and spanCount in 24..30.
+// (packedSpan bits 24..30). When bit 31 is 1: bit 30 = 0 indexes the presampled uint32 cell pool
+// via bits 0..29; bit 30 = 1 stores a direct single-light index in bits 0..29. Unpooled cells
+// have bit 31 = 0 and encode spanOffset in 0..23 and spanCount in 24..30.
 public struct LightGridCell {
     public uint packedSpan;
     public float invWeightSum;

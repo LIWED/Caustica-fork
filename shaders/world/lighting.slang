@@ -159,12 +159,18 @@ public float proposalPdf(Light light, float3 le, LightGridCell cell, int3 cellCo
 
 public void selectLightGridSpanLight(LightGridCell cell, inout uint proposalSeed,
                               out uint lightIndex) {
-    uint64_t cellPoolAddr = worldPush.lightCellPoolAddr;
-    if ((cell.packedSpan & LIGHT_CELL_POOLED_BIT) != 0u && cellPoolAddr != 0) {
-        uint poolSlot = cell.packedSpan & ~LIGHT_CELL_POOLED_BIT;
-        lightIndex = ConstPtr<uint>(cellPoolAddr)[(poolSlot << CELL_LIGHT_POOL_SHIFT)
-                + (pcg(proposalSeed) & CELL_LIGHT_POOL_MASK)];
-        return;
+    if ((cell.packedSpan & LIGHT_CELL_POOLED_BIT) != 0u) {
+        uint cellValue = cell.packedSpan & LIGHT_CELL_VALUE_MASK;
+        if ((cell.packedSpan & LIGHT_CELL_SINGLE_BIT) != 0u) {
+            lightIndex = cellValue;
+            return;
+        }
+        uint64_t cellPoolAddr = worldPush.lightCellPoolAddr;
+        if (cellPoolAddr != 0) {
+            lightIndex = ConstPtr<uint>(cellPoolAddr)[(cellValue << CELL_LIGHT_POOL_SHIFT)
+                    + (pcg(proposalSeed) & CELL_LIGHT_POOL_MASK)];
+            return;
+        }
     }
     uint lightCount;
     uint firstLight = selectGridSpanSection(pc.lightGridSpanAddr, cell.packedSpan,
@@ -234,6 +240,17 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
     uint localCandidateCount = candidateCount - globalCandidateCount;
     float localProbability = float(localCandidateCount) / float(candidateCount);
     bool hasGlobalPool = globalPoolAddr != 0;
+    uint cellFastMode = 0u; // 0 = fallback/alias, 1 = direct single-light, 2 = pooled uint4
+    uint cellRef = gridCell.packedSpan & LIGHT_CELL_VALUE_MASK;
+    if (hasGridCell && (gridCell.packedSpan & LIGHT_CELL_POOLED_BIT) != 0u) {
+        if ((gridCell.packedSpan & LIGHT_CELL_SINGLE_BIT) != 0u) {
+            cellFastMode = 1u;
+        } else if (worldPush.lightCellPoolAddr != 0) {
+            cellFastMode = 2u;
+            cellRef <<= (CELL_LIGHT_POOL_SHIFT - 2u);
+        }
+    }
+    uint4 localBatch = uint4(0u);
 
     for (uint c = 0u; c < candidateCount; c++) {
         bool useLocal = c < localCandidateCount;
@@ -272,7 +289,20 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
                     gridCell, gridCellCoord, localProbability);
         } else {
             uint li;
-            selectLightGridLight(gridCell, useLocal, proposalSeed, li);
+            if (useLocal && cellFastMode != 0u) {
+                if (cellFastMode == 1u) {
+                    li = cellRef;
+                } else {
+                    if ((c & 3u) == 0u) {
+                        uint quadIdx = pcg(proposalSeed) & CELL_LIGHT_POOL_QUAD_MASK;
+                        localBatch = ConstPtr<uint4>(worldPush.lightCellPoolAddr)[cellRef + quadIdx];
+                    }
+                    li = localBatch.x;
+                    localBatch = uint4(localBatch.yzw, 0u);
+                }
+            } else {
+                selectLightGridLight(gridCell, useLocal, proposalSeed, li);
+            }
             ConstPtr<uint4> lights4 = ConstPtr<uint4>(pc.lightBufAddr);
             uint base4 = li << 1u;
             uint4 lw0 = lights4[base4];
