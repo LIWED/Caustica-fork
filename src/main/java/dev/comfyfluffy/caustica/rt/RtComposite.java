@@ -702,6 +702,14 @@ public final class RtComposite {
         return DH_INSTALLED && CausticaConfig.Rt.Composite.DISTANT_HORIZONS.value() && debugView() == 0;
     }
 
+    public static RtOpticalGuideStatus.State opticalGuideBlocker() {
+        if (debugView() != 0) return RtOpticalGuideStatus.State.DEBUG_VIEW;
+        return RtOpticalGuideStatus.compatibilityBlocker(RtDlssRr.enabled(),
+                CausticaConfig.Rt.Fg.ENABLED.value() || RtFramePresenter.INSTANCE.isActive(),
+                distantHorizonsEnabled(), CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value(),
+                CausticaConfig.Rt.Composite.MOTION_BLUR.value());
+    }
+
     private static boolean distantRaysRequested(boolean distantEnabled) {
         return distantEnabled && CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING.value();
     }
@@ -1090,6 +1098,7 @@ public final class RtComposite {
         RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_COMMAND_BUFFER, cmd.address(), "composite command buffer");
         int debugView = debugView();
         RtTerrain terrain = RtTerrain.currentOrNull();
+        int opticalGuideFrame;
         try (MemoryStack stack = MemoryStack.stackPush(); RtDebugLabels.Scope frameLabel = RtDebugLabels.scope(ctx, cmd, "composite frame")) {
             // RR drives the upscale: trace + jitter at render res, DLSS-RR denoises+upscales to display.
             // Jitter is suppressed for the no-RR reference and for the debug guide views (raw inspection).
@@ -1124,13 +1133,12 @@ public final class RtComposite {
             if (distantFrame != null) flags |= 1 << 13;
             // P0 reuses the ordinary RR guides. Do not send virtual geometry to consumers
             // expecting physical depth/motion until their images are separated from RR.
-            boolean virtualGuideCompatible = (rrPath || (RtDlssRr.enabled() && debugView != 0))
-                    && !CausticaConfig.Rt.Fg.ENABLED.value()
-                    && !RtFramePresenter.INSTANCE.isActive()
-                    && !distantHorizonsEnabled()
-                    && distantFrame == null
-                    && !CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value()
-                    && !CausticaConfig.Rt.Composite.MOTION_BLUR.value();
+            boolean virtualGuideCompatible = RtOpticalGuideStatus.compatibilityBlocker(
+                    rrPath || (RtDlssRr.enabled() && debugView != 0),
+                    CausticaConfig.Rt.Fg.ENABLED.value() || RtFramePresenter.INSTANCE.isActive(),
+                    distantHorizonsEnabled() || distantFrame != null,
+                    CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value(),
+                    CausticaConfig.Rt.Composite.MOTION_BLUR.value()) == null;
             // The mask diagnostic belongs to Pass A; prevent Pass B from overwriting it.
             boolean mirrorPsr = virtualGuideCompatible && debugView != 10 && CausticaConfig.Rt.DlssRr.MIRROR_PSR.value();
             if (mirrorPsr) flags |= 1 << 15;
@@ -1470,6 +1478,8 @@ public final class RtComposite {
                 }
             }
 
+            opticalGuideFrame = RtOpticalGuideStatus.frameBits(rrDone, psrRequested, mirrorPsr, psrOptions);
+
             // When DLSS-RR did not produce the display-res image (disabled, debug view, or a runtime
             // failure), bring the render-res trace up to display res with a linear blit so the display mapper
             // always has a display-res RT image. With RR off render == display, so this is a 1:1 copy.
@@ -1576,6 +1586,7 @@ public final class RtComposite {
             throw new IllegalStateException("vkEndCommandBuffer(rt composite) failed");
         }
         encoder.execute(cmd); // deferred into the frame's submission — correct for per-frame work
+        RtOpticalGuideStatus.observe(opticalGuideFrame);
         gpuTimings.submitStages(gpuStageTokens,encoder::createFence);timingEnqueued=true;
         if(distantTerrain!=null)distantTerrain.submittedProbe(graphicsUse);
         lodScene.submitted(ctx,lodFrame,graphicsUse);
@@ -1821,6 +1832,7 @@ public final class RtComposite {
     }
 
     public void destroy() {
+        RtOpticalGuideStatus.clear();
         RtGpuFrameTimings.INSTANCE.destroy();
         DistantLodBridge.setEnabled(false);
         lodScene.destroy();

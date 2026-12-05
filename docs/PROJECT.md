@@ -1,5 +1,9 @@
 # Caustica 项目状态
 
+- 2026-12-05 光学 Guide 状态显示在 `codex/mc26.3-guide-status` 上接入视频设置，基线为 `af9f4ac`。依据已记录并交给帧编码器的 RR 结果报告 10 项状态，包含前置设置、运行阻塞、原生遮罩支持和本帧未提交。110 个状态断言通过，26.3 Vulkan 隔离客户端在 RR 平衡档验证了 10 行及 TIR 状态即时更新。
+
+- e-22 结项见 `codex/mc26.3-sss-integration` 的 `02dd19b`。复杂玻璃开发先复用现有的 `PSR_TIR_UNRESOLVED`、`PSR_TIR_NONPARALLEL` 及楔形可见性回退分类，按多层有限透射、非平行面、外侧介质变化建立确定性覆盖。兼容性前置依赖已核对，RR、远景合成、景深、动态模糊和帧生成共享 `gDepth` 与 `gMotion`，解除互斥的前提是下游使用物理深度与运动，保留 RR 的虚拟 Guide。
+
 - 2026-12-02 在 P1 local-pool `751b7db` 上接入 e-15 玻璃移动修正。四个 PSR 主 Shader 通过校验，整包其余 535 项与原 P1 一致。同条件轻量启动对照通过，集成包已部署至 26.3。[同步记录](research/PSR_EXPERIMENTS.md)
 
 - 2026-12-02 e-15 保留有效的当前有限 TIR Guide，标记解析路径回退的历史失效。原街口移动对照的目标区亮度差 P95 为 0.17169→0.11040。实机画质与 Nsight 待验。[实验记录](research/PSR_EXPERIMENTS.md)

@@ -2,15 +2,22 @@ package dev.comfyfluffy.caustica.mixin;
 
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.client.RtVideoOptions;
+import dev.comfyfluffy.caustica.rt.RtOpticalGuideStatus;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
 import net.minecraft.client.gui.components.OptionsList;
+import net.minecraft.client.gui.components.StringWidget;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.options.VideoSettingsScreen;
 import net.minecraft.network.chat.Component;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -36,6 +43,10 @@ public abstract class VideoSettingsScreenMixin {
     }
 
     private static final Component CAUSTICA$RT_HEADER = Component.translatable("caustica.options.rt.header");
+    @Unique private final EnumMap<RtOpticalGuideStatus.Guide, StringWidget> caustica$guideRows =
+            new EnumMap<>(RtOpticalGuideStatus.Guide.class);
+    @Unique private final EnumMap<RtOpticalGuideStatus.Guide, RtOpticalGuideStatus.State> caustica$shownGuideStates =
+            new EnumMap<>(RtOpticalGuideStatus.Guide.class);
 
     @Redirect(
         method = "addOptions",
@@ -60,6 +71,8 @@ public abstract class VideoSettingsScreenMixin {
 
     @Inject(method = "addOptions", at = @At("HEAD"))
     private void caustica$addRtOptions(CallbackInfo ci) {
+        caustica$guideRows.clear();
+        caustica$shownGuideStates.clear();
         if (!CausticaConfig.Rt.ENABLED.value()) {
             return;
         }
@@ -71,7 +84,43 @@ public abstract class VideoSettingsScreenMixin {
         for (RtVideoOptions.Section section : RtVideoOptions.runtimeSections()) {
             list.addHeader(Component.translatable(section.titleKey()));
             list.addSmall(section.options());
+            if ("caustica.options.rt.group.render".equals(section.titleKey())) {
+                caustica$addGuideStatus(list);
+            }
         }
+    }
+
+    @Unique
+    private void caustica$addGuideStatus(OptionsList list) {
+        list.addHeader(Component.translatable("caustica.options.rt.guideStatus.header"));
+        for (RtOpticalGuideStatus.Guide guide : RtOpticalGuideStatus.Guide.values()) {
+            StringWidget row = new StringWidget(list.getRowWidth(), 20, Component.empty(), Minecraft.getInstance().font);
+            row.setMaxWidth(list.getRowWidth());
+            caustica$guideRows.put(guide, row);
+            list.addBig(row);
+        }
+        caustica$updateGuideStatus();
+    }
+
+    @Unique
+    private void caustica$updateGuideStatus() {
+        boolean inWorld = Minecraft.getInstance().level != null;
+        caustica$guideRows.forEach((guide, row) -> {
+            RtOpticalGuideStatus.State state = RtOpticalGuideStatus.state(guide, inWorld);
+            if (caustica$shownGuideStates.put(guide, state) == state) return;
+            ChatFormatting color = state == RtOpticalGuideStatus.State.ACTIVE ? ChatFormatting.GREEN
+                    : state == RtOpticalGuideStatus.State.OFF ? ChatFormatting.GRAY : ChatFormatting.YELLOW;
+            Component status = Component.translatable(state.translationKey()).withStyle(color);
+            Component message = Component.translatable("caustica.options.rt.guideStatus.entry",
+                    Component.translatable(guide.titleKey()), status);
+            row.setMessage(message);
+            row.setTooltip(Tooltip.create(message));
+        });
+    }
+
+    @Inject(method = "tick", at = @At("TAIL"))
+    private void caustica$updateRtGuideRows(CallbackInfo ci) {
+        caustica$updateGuideStatus();
     }
 
     @Inject(method = "removed", at = @At("TAIL"))
