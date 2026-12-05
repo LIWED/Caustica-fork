@@ -84,7 +84,7 @@ public abstract class VideoSettingsScreenMixin {
         for (RtVideoOptions.Section section : RtVideoOptions.runtimeSections()) {
             list.addHeader(Component.translatable(section.titleKey()));
             list.addSmall(section.options());
-            if ("caustica.options.rt.group.render".equals(section.titleKey())) {
+            if (RtVideoOptions.PSR_DIAGNOSTICS.equals(section.titleKey())) {
                 caustica$addGuideStatus(list);
             }
         }
@@ -104,17 +104,20 @@ public abstract class VideoSettingsScreenMixin {
 
     @Unique
     private void caustica$updateGuideStatus() {
-        boolean inWorld = Minecraft.getInstance().level != null;
+        var guideMenu = RtOpticalGuideStatus.menu(Minecraft.getInstance().level != null);
         caustica$guideRows.forEach((guide, row) -> {
-            RtOpticalGuideStatus.State state = RtOpticalGuideStatus.state(guide, inWorld);
+            RtOpticalGuideStatus.State state = guideMenu.state(guide);
             if (caustica$shownGuideStates.put(guide, state) == state) return;
-            ChatFormatting color = state == RtOpticalGuideStatus.State.ACTIVE ? ChatFormatting.GREEN
+            boolean allowed = state == RtOpticalGuideStatus.State.ALLOWED || state == RtOpticalGuideStatus.State.MASK_SUBMITTED;
+            ChatFormatting color = allowed ? ChatFormatting.GREEN
                     : state == RtOpticalGuideStatus.State.OFF ? ChatFormatting.GRAY : ChatFormatting.YELLOW;
             Component status = Component.translatable(state.translationKey()).withStyle(color);
             Component message = Component.translatable("caustica.options.rt.guideStatus.entry",
                     Component.translatable(guide.titleKey()), status);
             row.setMessage(message);
-            row.setTooltip(Tooltip.create(message));
+            Component tooltip = allowed ? message.copy().append("\n")
+                    .append(Component.translatable("caustica.options.rt.guideStatus.pixelScope")) : message;
+            row.setTooltip(Tooltip.create(tooltip));
         });
     }
 

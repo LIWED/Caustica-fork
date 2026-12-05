@@ -144,9 +144,8 @@ public final class RtPipeline {
     public static boolean psrVariantRequested(int debugView, boolean rrEnabled, boolean fgActive,
             boolean distantEnabled, boolean dofEnabled, boolean motionBlurEnabled,
             boolean mirrorPsr, boolean directGlassPsr) {
-        if (debugView == 8 || debugView == 9 || debugView == 10) return true;
-        return rrEnabled && !fgActive && !distantEnabled && !dofEnabled && !motionBlurEnabled
-                && (mirrorPsr || directGlassPsr);
+        return dev.comfyfluffy.caustica.rt.RtOpticalGuideStatus.psrVariantRequested(debugView,
+                rrEnabled, fgActive, distantEnabled, dofEnabled, motionBlurEnabled, mirrorPsr, directGlassPsr);
     }
 
     private RtPipeline(RtContext ctx, long dsl, long pool, long[] sets, long layout,

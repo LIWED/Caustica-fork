@@ -33,14 +33,23 @@ public final class RtVideoOptions {
     public record Section(String titleKey, OptionInstance<?>[] options) {
     }
 
+    public static final String PSR_DIAGNOSTICS = "caustica.options.rt.group.psrDiagnostics";
+
     public static List<Section> runtimeSections() {
         return List.of(
             new Section("caustica.options.rt.group.render", new OptionInstance<?>[] {
-                spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), mirrorPsr(),
-                multiMirrorPsr(), psrMirrorLimit(), emissivePsr(), glassPsr(), directGlassPsr(),
-                flatGlassOptics(), transmittedMirrorPsr(), glassTirPsr(), glassWedgePsr(),
-                glassEdgeFallback(), glassDisocclusionMask(), rrResetEveryFrame(), fgEnabled(),
+                spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), fgEnabled(),
                 distantHorizons(), distantRayTracing(), distantLowResolution(),
+            }),
+            new Section("caustica.options.rt.group.psrCandidates", new OptionInstance<?>[] {
+                mirrorPsr(), multiMirrorPsr(), psrMirrorLimit(), emissivePsr(),
+                directGlassPsr(), flatGlassOptics(), glassTirPsr(), glassDisocclusionMask(),
+            }),
+            new Section("caustica.options.rt.group.psrExperiments", new OptionInstance<?>[] {
+                glassPsr(), transmittedMirrorPsr(), glassWedgePsr(), glassEdgeFallback(),
+            }),
+            new Section(PSR_DIAGNOSTICS, new OptionInstance<?>[] {
+                rrResetEveryFrame(),
             }),
             new Section("caustica.options.rt.group.materials", new OptionInstance<?>[] {
                 parallax(), parallaxDepth(), sunSize(), cutoutCoverage(), opacityMicromap(),

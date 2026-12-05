@@ -580,10 +580,11 @@ public final class RtComposite {
             // allocated before recordFrame's exposure.record() below needs them, or it throws.
             exposure.ensureResources(ctx);
             refreshPipelineShapeIfNeeded(ctx);
-            boolean distantEnabled = distantHorizonsEnabled();
+            var guideInputs = opticalGuideInputs();
+            boolean distantEnabled = guideInputs.dh();
             boolean lodRequested = distantRaysRequested(distantEnabled);
             RtPipeline.Variant variant = worldVariant(lodRequested);
-            boolean psrRequested = psrVariantRequested(debugView(), distantEnabled);
+            boolean psrRequested = guideInputs.psrVariant();
             RtPipeline active = ensureWorld(ctx, variant, psrRequested);
             if (materialEpochTraceGate) {
                 materialEpochTraceGate = false;
@@ -644,7 +645,7 @@ public final class RtComposite {
                     replaceDistantProtectionAfterIdle(ctx, 1, 1);
                 }
             }
-            recordFrame(ctx, active, variant, psrRequested, nativeColor);
+            recordFrame(ctx, active, variant, guideInputs, nativeColor);
             if (lastWorldVariant != variant || lastWorldPsr != psrRequested || lastDistantEnabled != distantEnabled || lastDistantRaysRequested != lodRequested) {
                 CausticaMod.LOGGER.info("[RT world shader] variant={} dh={} ser={} psr={} forceGeneral={} distantRt={}",
                         variant, distantEnabled, RtDeviceBringup.serExtEnabled(), psrRequested, FORCE_GENERAL_WORLD_SHADERS, lodRequested);
@@ -684,9 +685,8 @@ public final class RtComposite {
             return;
         }
         try {
-            boolean distantEnabled = distantHorizonsEnabled();
-            ensureWorld(ctx, worldVariant(distantRaysRequested(distantEnabled)),
-                    psrVariantRequested(debugView(), distantEnabled));
+            var guideInputs = opticalGuideInputs();
+            ensureWorld(ctx, worldVariant(distantRaysRequested(guideInputs.dh())), guideInputs.psrVariant());
         } catch (Throwable t) {
             failed = true;
             CausticaMod.LOGGER.error("RT resource bring-up failed; reverting to vanilla path", t);
@@ -702,12 +702,11 @@ public final class RtComposite {
         return DH_INSTALLED && CausticaConfig.Rt.Composite.DISTANT_HORIZONS.value() && debugView() == 0;
     }
 
-    public static RtOpticalGuideStatus.State opticalGuideBlocker() {
-        if (debugView() != 0) return RtOpticalGuideStatus.State.DEBUG_VIEW;
-        return RtOpticalGuideStatus.compatibilityBlocker(RtDlssRr.enabled(),
+    static RtOpticalGuideStatus.Inputs opticalGuideInputs() {
+        return RtOpticalGuideStatus.readInputs(debugView(),
                 CausticaConfig.Rt.Fg.ENABLED.value() || RtFramePresenter.INSTANCE.isActive(),
                 distantHorizonsEnabled(), CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value(),
-                CausticaConfig.Rt.Composite.MOTION_BLUR.value());
+                CausticaConfig.Rt.Composite.MOTION_BLUR.value(), maxBounces());
     }
 
     private static boolean distantRaysRequested(boolean distantEnabled) {
@@ -716,16 +715,6 @@ public final class RtComposite {
 
     private static RtPipeline.Variant worldVariant(boolean distantRaysRequested) {
         return RtPipeline.Variant.select(distantRaysRequested, volumeClouds(), FORCE_GENERAL_WORLD_SHADERS);
-    }
-
-    private static boolean psrVariantRequested(int debugView, boolean distantEnabled) {
-        return RtPipeline.psrVariantRequested(debugView, RtDlssRr.enabled(),
-                CausticaConfig.Rt.Fg.ENABLED.value() || RtFramePresenter.INSTANCE.isActive(),
-                distantEnabled,
-                CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value(),
-                CausticaConfig.Rt.Composite.MOTION_BLUR.value(),
-                CausticaConfig.Rt.DlssRr.MIRROR_PSR.value(),
-                CausticaConfig.Rt.DlssRr.DIRECT_GLASS_PSR.value());
     }
 
     private RtPipeline ensureWorld(RtContext ctx, RtPipeline.Variant variant, boolean psrRequested) {
@@ -1078,7 +1067,8 @@ public final class RtComposite {
         mvHasPrev = true;
     }
 
-    private void recordFrame(RtContext ctx, RtPipeline active, RtPipeline.Variant variant, boolean psrRequested, GpuTexture nativeColor) {
+    private void recordFrame(RtContext ctx, RtPipeline active, RtPipeline.Variant variant,
+                             RtOpticalGuideStatus.Inputs guideInputs, GpuTexture nativeColor) {
         var gpuTimings=RtGpuFrameTimings.INSTANCE;
         gpuTimings.ensureResources(ctx);gpuTimings.poll();
         gpuTimings.frameSize(renderW,renderH,displayW,displayH,CausticaConfig.Rt.Hdr.enabled());
@@ -1096,13 +1086,17 @@ public final class RtComposite {
         RtNativeSurface.Frame nativeSurfaceFrame=null;
         VkCommandBuffer cmd = encoder.allocateAndBeginTransientCommandBuffer();
         RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_COMMAND_BUFFER, cmd.address(), "composite command buffer");
-        int debugView = debugView();
+        int debugView = guideInputs.debugView();
+        boolean psrRequested = guideInputs.psrVariant();
+        var maskSupport = RtDlssRr.INSTANCE.maskSupport();
+        var guidePlan = guideInputs.resolve(distantFrame != null, maskSupport);
         RtTerrain terrain = RtTerrain.currentOrNull();
-        int opticalGuideFrame;
+        RtDlssRr.Evaluation rrResult = guideInputs.rrPath()
+                ? RtDlssRr.Evaluation.UNAVAILABLE : RtDlssRr.Evaluation.NOT_ATTEMPTED;
         try (MemoryStack stack = MemoryStack.stackPush(); RtDebugLabels.Scope frameLabel = RtDebugLabels.scope(ctx, cmd, "composite frame")) {
             // RR drives the upscale: trace + jitter at render res, DLSS-RR denoises+upscales to display.
             // Jitter is suppressed for the no-RR reference and for the debug guide views (raw inspection).
-            boolean rrPath = RtDlssRr.enabled() && debugView == 0;
+            boolean rrPath = guideInputs.rrPath();
             float jitterX = 0f;
             float jitterY = 0f;
             if (rrPath) {
@@ -1115,7 +1109,6 @@ public final class RtComposite {
             fgGuideJitterX = RtFgCamera.clipJitter(jitterX, renderW);
             fgGuideJitterY = RtFgCamera.clipJitter(jitterY, renderH);
 
-            boolean rrDone = false;
             // Select the next BDA ring slot; the generated WorldPushData serializer fills it once all
             // frame-derived values (including entity addresses and block-breaking entries) are known.
             pushSlot = (pushSlot + 1) % PUSH_RING;
@@ -1131,41 +1124,10 @@ public final class RtComposite {
             // now, so that bit is unused rather than reassigned, to avoid a stale reader elsewhere.
             int flags = 0;
             if (distantFrame != null) flags |= 1 << 13;
-            // P0 reuses the ordinary RR guides. Do not send virtual geometry to consumers
-            // expecting physical depth/motion until their images are separated from RR.
-            boolean virtualGuideCompatible = RtOpticalGuideStatus.compatibilityBlocker(
-                    rrPath || (RtDlssRr.enabled() && debugView != 0),
-                    CausticaConfig.Rt.Fg.ENABLED.value() || RtFramePresenter.INSTANCE.isActive(),
-                    distantHorizonsEnabled() || distantFrame != null,
-                    CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value(),
-                    CausticaConfig.Rt.Composite.MOTION_BLUR.value()) == null;
-            // The mask diagnostic belongs to Pass A; prevent Pass B from overwriting it.
-            boolean mirrorPsr = virtualGuideCompatible && debugView != 10 && CausticaConfig.Rt.DlssRr.MIRROR_PSR.value();
-            if (mirrorPsr) flags |= 1 << 15;
-            // Reuse the reserved fogFeatures.w lane, exactly representable as a float.
-            // Low nibble = effective chain limit; bit 4 = emissive, bit 5 = reflected glass, bit 6 = direct glass.
-            int psrOptions = mirrorPsr ? (CausticaConfig.Rt.DlssRr.MULTI_MIRROR_PSR.value()
-                    ? Math.min(maxBounces(), Math.clamp(CausticaConfig.Rt.DlssRr.PSR_MIRROR_LIMIT.value(), 1, 8))
-                    : 1) | (CausticaConfig.Rt.DlssRr.EMISSIVE_PSR.value() ? 16 : 0)
-                    | (CausticaConfig.Rt.DlssRr.GLASS_PSR.value() ? 32 : 0) : 0;
-            if (virtualGuideCompatible && CausticaConfig.Rt.DlssRr.DIRECT_GLASS_PSR.value()) psrOptions |= 64;
-            // Diagnostic material A/B, independent of PSR: both radiance and guide hits
-            // receive the same optical normal. Bit 7 is exact in the existing float lane.
-            if (CausticaConfig.Rt.DlssRr.FLAT_GLASS_OPTICS.value()) psrOptions |= 128;
-            // Requires both the mirror and direct-slab guide gates; no queue ABI change.
-            if (mirrorPsr && (psrOptions & 64) != 0
-                    && CausticaConfig.Rt.DlssRr.TRANSMITTED_MIRROR_PSR.value()) psrOptions |= 256;
-            // Single internal reflection requires true flat optical normals and the direct slab gate.
-            if ((psrOptions & 192) == 192 && CausticaConfig.Rt.DlssRr.GLASS_TIR_PSR.value()) psrOptions |= 512;
-            // Inverse two-plane refraction is independent of the TIR experiment.
-            if ((psrOptions & 192) == 192 && CausticaConfig.Rt.DlssRr.GLASS_WEDGE_PSR.value()) psrOptions |= 1024;
-            // Only active for an enabled optical solver; uses the original physical surface tuple.
-            if ((psrOptions & 1536) != 0 && CausticaConfig.Rt.DlssRr.GLASS_EDGE_FALLBACK.value()) psrOptions |= 2048;
-            // Debug can display candidate pixels even with a legacy shim. Normal rendering
-            // only supplies the mask if the native bridge explicitly advertises the ABI.
-            if ((psrOptions & 512) != 0 && (debugView == 10 ||
-                    (rrPath && CausticaConfig.Rt.DlssRr.GLASS_DISOCCLUSION_MASK.value()
-                    && RtDlssRr.INSTANCE.hasDisocclusionMask()))) psrOptions |= 4096;
+            // Physical depth/motion consumers still share the RR images.
+            flags |= guidePlan.flags();
+            boolean mirrorPsr = guidePlan.flags() != 0;
+            int psrOptions = guidePlan.options();
             if (mirrorPsr != mirrorPsrLastFrame || psrOptions != psrOptionsLastFrame) {
                 RtDlssRr.INSTANCE.requestHistoryReset();
                 mirrorPsrLastFrame = mirrorPsr;
@@ -1468,8 +1430,8 @@ public final class RtComposite {
                 try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "DLSS-RR evaluate");
                      RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.dlssRr")) {
                     gpuTimings.beginStage(cmd,gpuStageTokens,5);
-                    rrDone = RtDlssRr.INSTANCE.evaluate(cmd.address(), output, gDepth, gMotion, gAlbedo,
-                            gSpecAlbedo, gNormal, gSpecMotion, (psrOptions & 4096) != 0 ? gDisocclusionMask : null,
+                    rrResult = RtDlssRr.INSTANCE.evaluate(cmd.address(), output, gDepth, gMotion, gAlbedo,
+                            gSpecAlbedo, gNormal, gSpecMotion, guidePlan.mask() ? gDisocclusionMask : null,
                             rrOutput, renderW, renderH, displayW, displayH,
                             // Ray sampling at pixel+j moves the projected image by -j. NGX wants
                             // that image/projection displacement in render pixels (X right, Y down).
@@ -1478,12 +1440,10 @@ public final class RtComposite {
                 }
             }
 
-            opticalGuideFrame = RtOpticalGuideStatus.frameBits(rrDone, psrRequested, mirrorPsr, psrOptions);
-
             // When DLSS-RR did not produce the display-res image (disabled, debug view, or a runtime
             // failure), bring the render-res trace up to display res with a linear blit so the display mapper
             // always has a display-res RT image. With RR off render == display, so this is a 1:1 copy.
-            if (!rrDone) {
+            if (!rrResult.successful()) {
                 VulkanCommandEncoder.memoryBarrier(cmd, stack);
                 try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "fallback upscale");
                      RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.upscale")) {
@@ -1586,7 +1546,7 @@ public final class RtComposite {
             throw new IllegalStateException("vkEndCommandBuffer(rt composite) failed");
         }
         encoder.execute(cmd); // deferred into the frame's submission — correct for per-frame work
-        RtOpticalGuideStatus.observe(opticalGuideFrame);
+        RtOpticalGuideStatus.observe(new RtOpticalGuideStatus.Frame(guideInputs, guidePlan, maskSupport, rrResult));
         gpuTimings.submitStages(gpuStageTokens,encoder::createFence);timingEnqueued=true;
         if(distantTerrain!=null)distantTerrain.submittedProbe(graphicsUse);
         lodScene.submitted(ctx,lodFrame,graphicsUse);

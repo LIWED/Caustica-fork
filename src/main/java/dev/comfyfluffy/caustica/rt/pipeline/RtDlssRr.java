@@ -52,6 +52,7 @@ public final class RtDlssRr {
     private MemorySegment feature = MemorySegment.NULL;
     private boolean initialized;
     private boolean failed;
+    private boolean sizingUnavailable;
     private boolean loggedAvailable;
 
     private int featureRenderWidth = -1;
@@ -74,23 +75,46 @@ public final class RtDlssRr {
     public boolean isReady() {
         return initialized && !failed && !isNull(feature);
     }
+
+    public boolean unavailable() {
+        return failed || sizingUnavailable;
+    }
     public void requestHistoryReset() { resetHistory = true; }
-    public boolean hasDisocclusionMask() { return lib != null && lib.hasDisocclusionMask(); }
+    public enum MaskSupport { UNKNOWN, MISSING, PRESENT }
+
+    public enum Evaluation {
+        NOT_ATTEMPTED, UNAVAILABLE, COMPLETE, MASK_SUBMITTED;
+
+        public boolean successful() {
+            return this == COMPLETE || this == MASK_SUBMITTED;
+        }
+
+        static Evaluation completed(boolean maskSubmitted) {
+            return maskSubmitted ? MASK_SUBMITTED : COMPLETE;
+        }
+    }
+
+    public MaskSupport maskSupport() {
+        if (lib == null) return MaskSupport.UNKNOWN;
+        return lib.hasDisocclusionMask() ? MaskSupport.PRESENT : MaskSupport.MISSING;
+    }
+
+    public boolean hasDisocclusionMask() { return maskSupport() == MaskSupport.PRESENT; }
 
     /**
      * Record a DLSS-RR evaluation: denoise + upscale the noisy path-traced color (at render res) using
      * the guide buffers, writing the display-res result into {@code out}. {@code jitterX/jitterY} is the
      * projection/image displacement this frame, in render pixels (X right, Y down), the negative of
-     * the primary ray's sample-location offset. Returns false
-     * (disabling RR) on failure. MVs are already in render-pixel space (scale 1).
+     * the primary ray's sample-location offset. Returns the evaluation result, including whether the
+     * mask was forwarded on success. MVs are already in render-pixel space (scale 1).
      */
-    public boolean evaluate(long cmd, RtImage color, RtImage depth, RtImage motion,
+    public Evaluation evaluate(long cmd, RtImage color, RtImage depth, RtImage motion,
                             RtImage diffuseAlbedo, RtImage specularAlbedo, RtImage normals,
                             RtImage specularMotion, RtImage disocclusionMask, RtImage out,
                             int renderWidth, int renderHeight, int displayWidth, int displayHeight,
                             float jitterX, float jitterY, Matrix4fc worldToView, Matrix4fc viewToClip) {
         if (!isReady()) {
-            return false;
+            return Evaluation.UNAVAILABLE;
         }
         try {
             long now = System.nanoTime();
@@ -147,11 +171,11 @@ public final class RtDlssRr {
             lastResetEveryFrame = resetEveryFrame;
             lastMaskSubmitted = maskSubmitted;
             lastMaskRequested = maskRequested;
-            return true;
+            return Evaluation.completed(maskSubmitted);
         } catch (Throwable t) {
             failed = true;
             CausticaMod.LOGGER.error("DLSS-RR evaluate failed; RT composite continues without it", t);
-            return false;
+            return Evaluation.UNAVAILABLE;
         }
     }
 
@@ -167,13 +191,14 @@ public final class RtDlssRr {
             return null;
         }
         if (!(((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device)) {
+            sizingUnavailable = true;
             return null;
         }
-        ensureInitialized(device);
-        if (!lib.hasQueryOptimalDlssd()) {
-            throw new IllegalStateException("ngxshim is missing ngxshim_query_optimal_dlssd (stale native shim)");
-        }
         try (Arena arena = Arena.ofConfined()) {
+            ensureInitialized(device);
+            if (!lib.hasQueryOptimalDlssd()) {
+                throw new IllegalStateException("ngxshim is missing ngxshim_query_optimal_dlssd (stale native shim)");
+            }
             MemorySegment outWidth = arena.allocate(ValueLayout.JAVA_INT);
             MemorySegment outHeight = arena.allocate(ValueLayout.JAVA_INT);
             MemorySegment outSharpness = arena.allocate(ValueLayout.JAVA_FLOAT);
@@ -187,7 +212,11 @@ public final class RtDlssRr {
                 throw new IllegalStateException(
                         "ngxshim_query_optimal_dlssd returned invalid render size " + renderWidth + "x" + renderHeight);
             }
+            sizingUnavailable = false;
             return new int[] { renderWidth, renderHeight };
+        } catch (RuntimeException | Error failure) {
+            sizingUnavailable = true;
+            throw failure;
         }
     }
 
@@ -267,6 +296,7 @@ public final class RtDlssRr {
         }
         initialized = false;
         lib = null;
+        sizingUnavailable = false;
     }
 
     private void releaseFeature(VulkanDevice device) {

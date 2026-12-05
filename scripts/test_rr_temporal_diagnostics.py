@@ -19,6 +19,7 @@ assert "maskSubmitted ? VK10.VK_FORMAT_R8_UNORM : 0" in rr
 assert rr.index('throw new IllegalStateException("ngxshim_evaluate_dlssd failed') < rr.index("if (logDiagnostics)")
 assert "lastResetEveryFrame = resetEveryFrame;" in rr
 assert "lastMaskSubmitted = maskSubmitted;" in rr
+assert rr.index("if (NgxRuntime.ngxFailed(rc))") < rr.index("return Evaluation.completed(maskSubmitted);")
 assert "lastMaskRequested = maskRequested;" in rr
 assert "loggedEvaluationDiagnostics = false;" in rr
 assert re.search(r"eval\.InReset\s*=\s*reset", native)

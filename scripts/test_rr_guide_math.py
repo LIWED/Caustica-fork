@@ -94,41 +94,36 @@ primary = (root / "shaders/world/world_primary.rgen.slang").read_text(encoding="
 assert "psrMirrorEligible(material == MATERIAL_OPAQUE, exactSpecular," in primary
 assert "gv_psrProbeOrigin = hitPos + n * SURF_BIAS;" in primary
 composite = (root / "src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java").read_text(encoding="utf-8")
-assert "if (mirrorPsr) flags |= 1 << 15;" in composite
 assert "if (mirrorPsr != mirrorPsrLastFrame || psrOptions != psrOptionsLastFrame)" in composite
 assert "psrOptionsLastFrame = psrOptions;" in composite
+# RtOpticalGuideStatusTest covers the bit layout and eligibility matrix.
+assert "flags |= guidePlan.flags();" in composite
+assert "int psrOptions = guidePlan.options();" in composite
+assert "guidePlan.mask() ? gDisocclusionMask : null" in composite
 assert "uint(bounce) < psrMirrorLimit()" in indirect
 assert "&& payloadMaterial() == MATERIAL_DIELECTRIC && mediumIsAir(medium.current)" in indirect
 assert indirect.index("Payload original = payload;") < indirect.index("reason = resolvePsrGlass(") < indirect.index("payload = original;")
-assert "CausticaConfig.Rt.DlssRr.GLASS_PSR.value() ? 32 : 0" in composite
-assert "if (virtualGuideCompatible && CausticaConfig.Rt.DlssRr.DIRECT_GLASS_PSR.value()) psrOptions |= 64;" in composite
 assert "(uint(worldPush.fogFeatures.w) & 64u)!=0u" in primary
 assert "directGlassGeometry(worldPush.curViewProj,worldPush.prevViewProj,worldPush.camDelta," in guides
 assert "setTransmissionGuide(geometry.position,geometry.previousPosition,float3(0)," in guides
 assert "float opticalW=gv_directGlassSky ? 0.0 : 1.0;" in guides
-assert "CausticaConfig.Rt.DlssRr.FLAT_GLASS_OPTICS.value()) psrOptions |= 128;" in composite
 closest = (root / "shaders/world/world.rchit.slang").read_text(encoding="utf-8")
 glass_hit = closest[closest.index("if (materialHeader.model == MATERIAL_DIELECTRIC) {"):]
 assert glass_hit.index("float3 glassGeometricNormal = n;") < glass_hit.index("n = glassSurface.normal;")
 assert "float3 opticalNormal = flatGlassOptics ? glassGeometricNormal : n;" in glass_hit
 assert "payload.normal = half3(opticalNormal);" in glass_hit
 assert "PSR_GLASS_NORMAL" in guides and "PSR_GLASS_PROJECTION" in guides
-assert "CausticaConfig.Rt.DlssRr.TRANSMITTED_MIRROR_PSR.value()) psrOptions |= 256;" in composite
 assert "&& psrActualPrimaryReason(false,true,1u)==PSR_APPLIED)" in guides
 assert guides.index("Payload original=payload;") < guides.index("uint reason=resolveTransmittedMirrorGuide(") < guides.index("payload=original;")
 assert "gSpecMotion[pix] = (gv_transmittedMirrorApplied || gv_tirApplied) ? motion : specMotion;" in guides
 assert "worldPush.maxBounces-(crossing+1u)" in guides
-assert "CausticaConfig.Rt.DlssRr.GLASS_TIR_PSR.value()) psrOptions |= 512;" in composite
 assert guides.index("Payload savedTirPayload=payload;") < guides.index("uint reason=resolveSingleTirGuide(") < guides.index("payload=savedTirPayload;")
 assert "length(prevEye-curEye)>0.00001 && !validateTirPrevious" in guides
 assert "length(current.bounce-tirLocal)>0.02" in guides
 assert "PSR_TIR_PREVIOUS_VISIBILITY=33u" in guides
-assert "CausticaConfig.Rt.DlssRr.GLASS_WEDGE_PSR.value()) psrOptions |= 1024;" in composite
 assert "wedgeInverse(prevEye,endpoint,incoming" in guides
 assert "validateWedgePrevious(prevEye,prevIncoming,previous," in guides
 assert guides.count("payload=savedWedgePayload;")==2
-assert "CausticaConfig.Rt.DlssRr.GLASS_EDGE_FALLBACK.value()) psrOptions |= 2048;" in composite
-assert "&& RtDlssRr.INSTANCE.hasDisocclusionMask()))) psrOptions |= 4096;" in composite
 assert "worldPipeline.setExtraStorageImage(7, gDisocclusionMask.view);" in composite
 assert "gDisocclusionMask[pix] = glassDisocclusionMask(uint(worldPush.fogFeatures.w),gv_psrReason);" in guides
 assert '[[vk::binding(11, 0)]] [format("r8")]' in (root / "shaders/world/world_core.slang").read_text(encoding="utf-8")
