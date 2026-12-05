@@ -710,6 +710,35 @@ public float glassDisocclusionMask(uint options,uint reason) {
     return (options&4096u)!=0u && reason==PSR_TIR_PREVIOUS_PATH ? 1.0 : 0.0;
 }
 
+#ifdef CAUSTICA_PSR
+// Match Pass B's stored half normal even when the guide's payload arithmetic
+// retains the unrounded value. Round the magnitude, then restore its sign.
+public float roundWedgeNormalComponent(float value) {
+    uint bits = asuint(value);
+    uint magnitude = bits & 0x7fffffffu;
+    uint signBit = bits & 0x80000000u;
+    if (magnitude >= 0x38800000u) {
+        uint rounded = (magnitude + 0xfffu + ((magnitude >> 13u) & 1u)) & 0x7fffe000u;
+        return asfloat(signBit | rounded);
+    }
+    float scaled = abs(value) * 16777216.0;
+    uint lower = uint(scaled);
+    float fraction = scaled - float(lower);
+    if (fraction > 0.5 || (fraction == 0.5 && (lower & 1u) != 0u)) lower++;
+    return asfloat(signBit | asuint(float(lower) / 16777216.0));
+}
+
+public bool staticWedgeExit(float3 entryNormal, float ior) {
+    float3 normal = float3(payload.normal);
+    return payload.hitT > 0.0 && payloadMaterial() == MATERIAL_DIELECTRIC
+            && !payloadDielectricEntering() && (payload.flags & PAYLOAD_FIRST_PERSON) == 0u
+            && all(isfinite(float3(payload.motionPrev))) && all(abs(float3(payload.motionPrev)) <= 0.0001)
+            && isfinite(payloadIor()) && abs(payloadIor()-ior) <= 0.002
+            && all(isfinite(normal)) && dot(normal,normal) > 0.25
+            && dot(normalize(normal),entryNormal) < 0.9999;
+}
+#endif
+
 // Resolve the guide behind the first interface. If a distant-water transmission misses, share
 // the validated straight-through direction with the queued radiance continuation.
 public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmittedDir,
@@ -759,6 +788,33 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
 #endif
         traceCameraContinuationGuide(traceMask, ro, traceMin, direction, 10000.0,
                 rayConeWidth, rayConeSpread);
+#ifdef CAUSTICA_PSR
+        bool alignWedge = directGlass && crossing == 0u && (uint(worldPush.fogFeatures.w) & 1024u) != 0u
+                && mediumIsAir(medium.outer) && staticWedgeExit(surfaceBiasNormal, slabIor);
+        if (alignWedge && (uint(worldPush.fogFeatures.w) & 512u) == 0u) {
+            // Identify the finite wedge with the original ray. The guarded
+            // retry preserves the mask and minimum distance and accepts only
+            // a nearby hit with the same exit plane and transmission mode.
+            float3 normal = normalize(float3(payload.normal));
+            float incidence = clamp(dot(-direction, normal), 0.0, 1.0);
+            if (psrGlassMode(fresnelDielectric(incidence, slabIor, 1.0)) == 1u) {
+                float3 queued = octDecode(unpackUnorm16x2(packUnorm16x2(octEncode(direction))));
+                if (any(queued != direction)) {
+                    Payload original = payload;
+                    float3 originalPoint = ro + direction * payload.hitT;
+                    traceCameraContinuationGuide(traceMask, ro, traceMin, queued, 10000.0,
+                            rayConeWidth, rayConeSpread);
+                    float3 displacement = ro + queued * payload.hitT - originalPoint;
+                    alignWedge = staticWedgeExit(surfaceBiasNormal, slabIor)
+                            && dot(normal, normalize(float3(payload.normal))) > 0.99999
+                            && length(displacement) < 0.005 && abs(dot(displacement, normal)) < 0.0001
+                            && psrGlassMode(fresnelDielectric(clamp(dot(-queued, normal),0.0,1.0),slabIor,1.0)) == 1u;
+                    if (alignWedge) direction = queued;
+                    else payload = original;
+                }
+            }
+        }
+#endif
         if (crossing == 0u && payload.hitT <= 0.0 && distantWaterFallbackDirection.y < 0.0) {
             Payload miss = payload;
             float3 straight = distantWaterFallbackDirection;
@@ -964,6 +1020,19 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                 && psrGlassMode(fresnelDielectric(clamp(dot(-direction,geometricNormal),0.0,1.0),slabIor,1.0))==1u) {
             wedgeClosed=true;
             wedgeExit=interfacePos-worldPush.camOffset; wedgeNormal=geometricNormal;
+            if (alignWedge) {
+                float3 raw = float3(payload.normal);
+                float3 rounded = normalize(float3(roundWedgeNormalComponent(raw.x),
+                        roundWedgeNormalComponent(raw.y), roundWedgeNormalComponent(raw.z)));
+                float3 outgoing = refract(direction, rounded, medium.current.ior / etaT);
+                if (dot(outgoing,outgoing)>0.25
+                        && psrGlassMode(fresnelDielectric(clamp(dot(-direction,rounded),0.0,1.0),slabIor,1.0))==1u) {
+                    wedgeNormal=rounded;
+                    geometricNormal=rounded;
+                    previousRefractionNormal=rounded;
+                    nextDirection=outgoing;
+                }
+            }
         }
 #endif
         if (dot(nextDirection, nextDirection) <= 0.0) {

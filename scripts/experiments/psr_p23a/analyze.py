@@ -22,7 +22,7 @@ def read(path):
     _, _, rw, rh = m["rrRect"]
     raw = path.with_suffix(".bin").read_bytes()
     g, c = m["guideBytes"], m["colorBytes"]
-    guides = np.frombuffer(raw, "<f4", count=g//4).reshape(h, w, 80) if g else None
+    guides = np.frombuffer(raw, "<f4", count=g//4).reshape(h, w, -1) if g else None
     noisy = np.frombuffer(raw, "<f2", count=c//2, offset=g).reshape(h,w,4)[...,:3]
     rr = np.frombuffer(raw, "<f2", count=m["rrBytes"]//2, offset=g+c).reshape(rh,rw,4)[...,:3]
     return m, guides, noisy, rr
@@ -237,7 +237,7 @@ def log_luma(rgb):
     return np.log1p(4*np.maximum(rgb@LUMA,0))
 
 
-def reference_scores(meta, guide, rr, ref):
+def reference_scores(meta, guide, rr, ref, groups=None):
     mx,my,w,h = meta["rect"]
     rx,ry,rw,rh = meta["rrRect"]
     width,height = meta["rrSize"]
@@ -253,7 +253,7 @@ def reference_scores(meta, guide, rr, ref):
     err=observed-oracle
     detail=err-ndimage.gaussian_filter(err,1.5)
     scores={}
-    for tag,subset in class_masks(guide,meta).items():
+    for tag,subset in (class_masks(guide,meta) if groups is None else groups).items():
         mask=valid&subset
         if mask.sum()<10:
             continue

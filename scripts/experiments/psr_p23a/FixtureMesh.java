@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /** Change one disposable fixture block before the normal and BLAS are built. */
 @Mixin(targets = "dev.comfyfluffy.caustica.rt.terrain.RtTerrainMesher$QuadCapture", remap = false)
 public abstract class FixtureMesh {
+    @Unique private static final boolean wedge$mixed = Boolean.getBoolean("wedge.mixed");
     @Shadow private BlockPos pos;
     @Shadow private BlockState state;
     @Unique private final float[] wedge$original = new float[12];
@@ -21,8 +22,12 @@ public abstract class FixtureMesh {
 
     @Inject(method = "putFabric", at = @At("HEAD"))
     private void wedge$shape(MutableQuadView quad, CallbackInfo callback) {
-        wedge$changed = pos.getX() == -27744 && pos.getY() == 280 && pos.getZ() == 36570
-                && state.is(Blocks.GLASS);
+        int xBlock = pos.getX();
+        int yBlock = pos.getY();
+        boolean prism = xBlock == -27744 && yBlock == 280;
+        boolean steep = wedge$mixed && xBlock == -27746 && yBlock == 282;
+        boolean thin = wedge$mixed && xBlock == -27742 && yBlock == 282;
+        wedge$changed = (prism || steep || thin) && pos.getZ() == 36570 && state.is(Blocks.GLASS);
         if (!wedge$changed) return;
         for (int i = 0; i < 4; i++) {
             float qx = quad.x(i);
@@ -32,7 +37,8 @@ public abstract class FixtureMesh {
             wedge$original[3*i+1] = qy;
             wedge$original[3*i+2] = qz;
             float x = 0.0625f + 0.875f * qx;
-            float exitZ = 0.6875f + 0.41421356f * (x - 0.5f);
+            float slope = steep ? -0.57735027f : 0.41421356f;
+            float exitZ = thin ? 0.1884f : 0.6875f + slope * (x - 0.5f);
             quad.pos(i, x, 0.0625f + 0.875f * qy, 0.1875f + (exitZ - 0.1875f) * qz);
         }
     }

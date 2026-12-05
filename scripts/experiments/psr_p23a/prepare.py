@@ -17,15 +17,16 @@ sys.path.insert(0, str(old / "dh-first-appearance"))
 from run_matrix import GAME, JAVA, NEW, arg_file, fabric_api, version_files
 
 parser = argparse.ArgumentParser()
-parser.add_argument("mode", choices=("preflight", "prism", "aligned", "observed", "integer", "direction", "play"))
+parser.add_argument("mode", choices=("preflight", "prism", "aligned", "observed", "integer", "direction", "mixed", "mixed-retry", "mixed-control", "play"))
 config = parser.parse_args()
-game = root / ("run-wedge-" + config.mode)
+mixed = config.mode.startswith("mixed")
+game = (repo/"build/psr-p23c" if mixed else root) / ("run-wedge-" + config.mode)
 for name in ("mods", "config", "classes", "temp", "resourcepacks"):
     (game/name).mkdir(parents=True, exist_ok=True)
 mods = game/"mods"
 pkg_name = "wedge-play.jar" if config.mode == "play" else (
     "wedge-probe.jar" if config.mode in ("prism", "preflight") else f"wedge-probe-{config.mode}.jar")
-pkg = root/pkg_name
+pkg = game.parent/"wedge-probe-mixed.jar" if mixed else root/pkg_name
 if config.mode == "play":
     # The interactive copy uses the validated P2.2 renderer with the existing wedge Guide.
     # Only the disposable fixture driver needs the audit class for linkage.
@@ -93,6 +94,11 @@ with zipfile.ZipFile(game/"resourcepacks/P2.3a-optics.zip", "w", zipfile.ZIP_DEF
     pack.writestr("assets/minecraft/models/block/gray_concrete.json",json.dumps(near))
     pack.writestr("assets/minecraft/textures/block/gray_concrete.png",tile([(32,42,57),(230,174,21)]))
     pack.writestr("assets/minecraft/textures/block/white_concrete.png",tile([(41,52,77),(214,229,240)]))
+    if mixed:
+        mirror_pack = old/"psr-e22-mixed-albedo/run-stained-verified/resourcepacks/PSR-P0-test-materials.zip"
+        with zipfile.ZipFile(mirror_pack) as mirrors:
+            texture = "assets/minecraft/textures/block/iron_block_s.png"
+            pack.writestr(texture, mirrors.read(texture))
 api = [*root.glob("fabric-renderer-api-v1-*.jar"), *list((old/"sharc-budget").glob("fabric-api-base-*.jar")),
        *list((old/"sharc-budget").glob("fabric-lifecycle-events-v1-*.jar"))]
 folder = Path(__file__).resolve().parent
@@ -108,7 +114,8 @@ with zipfile.ZipFile(mods/"p23a-driver.jar","w",zipfile.ZIP_DEFLATED) as jar:
     for file in (game/"classes").rglob("*.class"):
         jar.write(file,file.relative_to(game/"classes").as_posix())
 
-flags={"preflight":["-Dwedge.preflight=true"], "play":["-Dwedge.interactive=true"]}.get(config.mode,[])
+flags=(["-Dwedge.compare=true"] if config.mode == "mixed-control" else ["-Dwedge.mixed=true"]) if mixed else {
+    "preflight":["-Dwedge.preflight=true"], "play":["-Dwedge.interactive=true"]}.get(config.mode,[])
 arg_file(game/"client.args",["-Xmx8G","-XX:+UseG1GC","-Xss16m","--enable-native-access=ALL-UNNAMED",
     "-Dfile.encoding=UTF-8","-Djava.io.tmpdir="+(game/"temp").as_posix(),*flags,
     "-classpath",";".join(p.as_posix() for p in libs),version["mainClass"],

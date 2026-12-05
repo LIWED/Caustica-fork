@@ -1,5 +1,6 @@
 """Build an isolated diagnostic overlay from the P2.2 sources and verified runtime."""
 from pathlib import Path
+import argparse
 import shutil
 import subprocess
 import sys
@@ -8,7 +9,10 @@ import zipfile
 repo = Path(__file__).resolve().parents[3]
 workspace = repo.parent
 source = workspace / "Caustica-26.3/build"
-runroot = repo / "build/psr-p23a"
+parser = argparse.ArgumentParser()
+parser.add_argument("--mixed", action="store_true")
+mixed = parser.parse_args().mixed
+runroot = repo / ("build/psr-p23c" if mixed else "build/psr-p23a")
 runroot.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(source / "dh-first-appearance"))
 from run_matrix import JAVA, NEW, arg_file, fabric_api, version_files
@@ -19,6 +23,10 @@ base = repo / "build/p2.2-verify/run/mods/guide-status-smoke-runtime.jar"
 shaders = runroot / "shaders"
 shutil.copytree(repo / "shaders", shaders, dirs_exist_ok=True)
 world = shaders / "world"
+if not mixed:
+    # Keep the earlier prism and alignment replays on their original guide.
+    legacy = subprocess.check_output(["git", "show", "9c7d2c1:shaders/world/guides.slang"], cwd=repo)
+    (world/"guides.slang").write_bytes(legacy)
 
 
 def replace(text, old, new):
@@ -155,6 +163,75 @@ edit(world / "world.rgen.slang", [
             }"""),
 ])
 
+if mixed:
+    for name in ("world_core.slang", "world_primary.rgen.slang"):
+        path = world/name
+        path.write_text(path.read_text("utf-8").replace("184, 132", "248, 132").replace("* 80u;", "* 112u;").replace("i < 80u", "i < 112u"), "utf-8")
+    edit(world/"world_core.slang", [
+        ("(worldPush.flags & (1u << 24u)) != 0u", "(uint(worldPush.fogFeatures.w) & (1u << 18u)) != 0u"),
+    ])
+    guide = world/"guides.slang"
+    gate = "bool alignWedge = directGlass && crossing == 0u"
+    guide.write_text("public static float experimentalWedgeDepth = -1.0;\n" + guide.read_text("utf-8"), "utf-8")
+    edit(guide, [
+        (gate, "bool alignWedge = (uint(worldPush.fogFeatures.w) & (1u << 16u)) != 0u && directGlass && crossing == 0u"),
+        ("                    if (alignWedge) direction = queued;",
+         """                    if (alignWedge) {
+                        direction = queued;
+                        if (inspect) {
+                            auditVec(inspectData, 13u, ro + queued * payload.hitT - worldPush.camOffset);
+                            auditVec(inspectData, 22u, queued);
+                        }
+                    }"""),
+        ("                    nextDirection=outgoing;", """                    nextDirection=outgoing;
+                    if (inspect) {
+                        auditVec(inspectData, 16u, rounded);
+                        auditVec(inspectData, 29u, normalize(outgoing));
+                    }"""),
+        ("""            n0,n1,ior,endpoint,sky,coneWidth,coneSpread)) return PSR_WEDGE_VISIBILITY;
+    return PSR_APPLIED;""", """            n0,n1,ior,endpoint,sky,coneWidth,coneSpread)) return PSR_WEDGE_VISIBILITY;
+    if (!sky && (uint(worldPush.fogFeatures.w) & (1u << 17u)) != 0u) {
+        float3 tangent = normalize(cross(float3(0,1,0),incoming));
+        float3 left, right;
+        WedgePath scratch;
+        if (wedgeInverse(eye-tangent*0.005,endpoint,incoming,p0,n0,p1,n1,ior,left,scratch)
+                && wedgeInverse(eye+tangent*0.005,endpoint,incoming,p0,n0,p1,n1,ior,right,scratch)) {
+            float slope = dot(left-right,tangent) * 100.0;
+            float proxy = length(geometry.position-eye);
+            if (isfinite(slope) && slope > 0.0 && slope*proxy > 0.5 && slope*proxy < 2.0) {
+                float4 clip = mul(worldPush.curViewProj,float4(eye+incoming/slope,1.0));
+                if (clip.w>0.0 && all(isfinite(clip))) experimentalWedgeDepth = clip.z/clip.w;
+            }
+        }
+    }
+    return PSR_APPLIED;"""),
+    ])
+    edit(world/"world_primary.rgen.slang", [
+        ("    writeGuides(pix, dir, jndc, size, rayConeSpread);", """    writeGuides(pix, dir, jndc, size, rayConeSpread);
+    if (gv_wedgeApplied && experimentalWedgeDepth > 0.0) gDepth[pix]=experimentalWedgeDepth;
+    if (inspect && data[0] != 0.0) {
+        data[80] = gv_tirApplied ? 1.0 : 0.0;
+        data[81] = gv_transmittedMirrorApplied ? 1.0 : 0.0;
+        data[82] = gDisocclusionMask[pix];
+        float2 smv = gSpecMotion[pix];
+        data[83] = smv.x; data[84] = smv.y;
+        auditVec(data, 85u, gSpecAlbedo[pix].xyz);
+        auditVec(data, 88u, gNormal[pix].xyz);
+        data[91] = gNormal[pix].w;
+        auditVec(data, 92u, gAlbedo[pix].xyz);
+        data[95] = experimentalWedgeDepth;
+        auditVec(data, 101u, gv_hitCamRel);
+    }"""),
+    ])
+    edit(world/"world.rgen.slang", [
+        ("        if (inspect && bounce == 2) {", """        if (inspect && bounce == 3) {
+            auditVec(data, 96u, payload.hitT < 0.0 ? rd : ro + rd * payload.hitT - worldPush.camOffset);
+            data[99] = payload.hitT < 0.0 ? -1.0 : float(payloadMaterial());
+            data[100] = payload.hitT;
+        }
+        if (inspect && bounce == 2) {"""),
+    ])
+
 shader_files = {}
 for name, stage, ser in (
     ("world_near_psr_primary", "world_primary.rgen.slang", False),
@@ -179,8 +256,7 @@ edit(runroot / "RtComposite.java", [
     ("            boolean psrRequested = guideInputs.psrVariant();", "            boolean psrRequested = true;"),
     ("        boolean psrRequested = guideInputs.psrVariant();\n        var maskSupport", "        boolean psrRequested = true;\n        var maskSupport"),
     ("            int flags = 0;","""            int flags = 0;
-            String auditArm = RtTirAudit.arm();
-            if (auditArm != null) flags |= 1 << 24;"""),
+            String auditArm = RtTirAudit.arm();""" + ("" if mixed else "\n            if (auditArm != null) flags |= 1 << 24;")),
     ("            WorldPushData framePush = new WorldPushData(",
      """            int replayPhase = RtTirAudit.ownerMode();
             if (replayPhase >= 0 && (rrPath || auditArm != null)) {
@@ -210,11 +286,18 @@ edit(runroot / "RtComposite.java", [
 # Warmup and actual trace select the same diagnostic PSR variant; flags still come from P2.2.
 r = runroot / "RtComposite.java"
 r.write_text(r.read_text("utf-8").replace("guideInputs.psrVariant());", "true);"), "utf-8")
+if mixed:
+    edit(r, [("int replayPhase = RtTirAudit.ownerMode();",
+              "int replayPhase = RtTirAudit.ownerMode();\n"
+              "            int diagnostics = auditArm == null ? 0 : 1 << 18;\n"
+              "            if (replayPhase >= 0) { diagnostics |= replayPhase & (3 << 16); replayPhase &= 65535; }"),
+             ("? 1.0f : 0.0f, psrOptions),", "? 1.0f : 0.0f, psrOptions | diagnostics),")])
 edit(runroot / "RtTirAudit.java", [
-    ("WIDTH=320, HEIGHT=320, RECORD=128", "WIDTH=184, HEIGHT=132, RECORD=320"),
+    ("WIDTH=320, HEIGHT=320, RECORD=128", "WIDTH=248, HEIGHT=132, RECORD=448" if mixed else "WIDTH=184, HEIGHT=132, RECORD=320"),
     ("volatile int ownerMode;", "volatile int ownerMode = -1;"),
     ("int w=noisy.width,h=noisy.height,cw=Math.min(w,WIDTH),ch=Math.min(h,HEIGHT);",
-     "boolean reference=arm.startsWith(\"reference-\");\n        int w=noisy.width,h=noisy.height,cw=Math.min(w,reference?340:WIDTH),ch=Math.min(h,reference?250:HEIGHT);"),
+     "boolean reference=arm.startsWith(\"reference-\");\n        int w=noisy.width,h=noisy.height,cw=Math.min(w,reference?"
+     + ("460" if mixed else "340") + ":WIDTH),ch=Math.min(h,reference?250:HEIGHT);"),
     ("long guideBytes=pixels*RECORD;", "long guideBytes=reference ? 0 : pixels*RECORD;"),
     ("        vkCmdCopyBuffer(cmd,queue.handle,buffer.handle,values);",
      "        if (!reference) vkCmdCopyBuffer(cmd,queue.handle,buffer.handle,values);"),
@@ -238,9 +321,9 @@ arg_file(jargs, ["-proc:none", "-encoding", "UTF-8", "-classpath",
 subprocess.run([str(JAVA/"javac.exe"), "@"+str(jargs)], check=True)
 patch = {p.relative_to(classes).as_posix(): p.read_bytes() for p in classes.rglob("*.class")}
 patch.update(shader_files)
-with zipfile.ZipFile(base) as old, zipfile.ZipFile(runroot/"wedge-probe.jar", "w", zipfile.ZIP_DEFLATED) as new:
+with zipfile.ZipFile(base) as old, zipfile.ZipFile(runroot/("wedge-probe-mixed.jar" if mixed else "wedge-probe.jar"), "w", zipfile.ZIP_DEFLATED) as new:
     for entry in old.infolist():
         new.writestr(entry, patch.pop(entry.filename, None) or old.read(entry.filename))
     for name, content in patch.items():
         new.writestr(name, content)
-print("Verified isolated wedge overlay:", runroot/"wedge-probe.jar", flush=True)
+print("Verified isolated wedge overlay:", runroot, flush=True)
