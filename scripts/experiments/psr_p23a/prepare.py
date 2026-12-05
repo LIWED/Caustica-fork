@@ -17,14 +17,15 @@ sys.path.insert(0, str(old / "dh-first-appearance"))
 from run_matrix import GAME, JAVA, NEW, arg_file, fabric_api, version_files
 
 parser = argparse.ArgumentParser()
-parser.add_argument("mode", choices=("preflight", "prism", "aligned", "observed", "play"))
+parser.add_argument("mode", choices=("preflight", "prism", "aligned", "observed", "integer", "direction", "play"))
 config = parser.parse_args()
 game = root / ("run-wedge-" + config.mode)
 for name in ("mods", "config", "classes", "temp", "resourcepacks"):
     (game/name).mkdir(parents=True, exist_ok=True)
 mods = game/"mods"
-pkg = root/{"aligned":"wedge-probe-aligned.jar", "observed":"wedge-probe-observed.jar",
-            "play":"wedge-play.jar"}.get(config.mode,"wedge-probe.jar")
+pkg_name = "wedge-play.jar" if config.mode == "play" else (
+    "wedge-probe.jar" if config.mode in ("prism", "preflight") else f"wedge-probe-{config.mode}.jar")
+pkg = root/pkg_name
 if config.mode == "play":
     # The interactive copy uses the validated P2.2 renderer with the existing wedge Guide.
     # Only the disposable fixture driver needs the audit class for linkage.

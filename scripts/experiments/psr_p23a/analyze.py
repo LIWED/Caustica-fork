@@ -395,7 +395,7 @@ def compare(game):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
-    parser.add_argument("mode",choices=("preflight","replay","retry","prism","aligned","observed"))
+    parser.add_argument("mode",choices=("preflight","replay","retry","prism","aligned","observed","integer","direction"))
     args=parser.parse_args()
     game=ROOT/("run-wedge-"+args.mode)
     if args.mode=="preflight":
@@ -406,7 +406,7 @@ if __name__=="__main__":
         result=fixture_summary(m,g)
     else:
         result=compare(game)
-        if args.mode in ("prism","aligned","observed"):
+        if args.mode in ("prism","aligned","observed","integer","direction"):
             assert result["referenceFrames"]=={0:24,1:24,2:24}, "Incomplete no-RR reference"
             for arm in ("direct","wedge","wedge-tir"):
                 assert result["matching"][arm]["exact"]==44, f"Incomplete phase match for {arm}"
