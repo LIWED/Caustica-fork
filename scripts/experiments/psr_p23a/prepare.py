@@ -1,0 +1,104 @@
+"""Prepare a disposable Minecraft profile with a finite wedge and two depth targets."""
+from pathlib import Path
+import argparse
+from io import BytesIO
+import json
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from PIL import Image
+
+repo = Path(__file__).resolve().parents[3]
+old = repo.parent / "Caustica-26.3/build"
+root = repo / "build/psr-p23a"
+sys.path.insert(0, str(old / "dh-first-appearance"))
+from run_matrix import GAME, JAVA, NEW, arg_file, fabric_api, version_files
+
+parser = argparse.ArgumentParser()
+parser.add_argument("mode", choices=("preflight", "prism"))
+config = parser.parse_args()
+game = root / ("run-wedge-" + config.mode)
+for name in ("mods", "config", "classes", "temp", "resourcepacks"):
+    (game/name).mkdir(parents=True, exist_ok=True)
+mods = game/"mods"
+pkg = root/"wedge-probe.jar"
+shutil.copy2(pkg, mods)
+shutil.copy2(fabric_api(NEW), mods)
+fixture = repo/"build/p2.2-verify/run"
+shutil.copy2(fixture/"config/caustica.toml", game/"config")
+options = (fixture/"options.txt").read_text("utf-8")
+settings = dict(resourcePacks=json.dumps(["vanilla","file/P2.3a-optics.zip"]),
+                incompatibleResourcePacks="[]", enableVsync="false", fullscreen="false",
+                pauseOnLostFocus="false", hideGui="true", lang="en_us")
+for key,value in settings.items():
+    options, count = re.subn(rf"(?m)^{key}:.*$", lambda _: f"{key}:{value}", options)
+    if not count:
+        options += f"\n{key}:{value}\n"
+(game/"options.txt").write_text(options, "utf-8")
+origin = old/"psr-e14-motion/run-motion/saves/world"
+world = game/"saves/world"
+if not (world/"level.dat").exists():
+    world.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(origin/"level.dat", world)
+    for d in ("data","datapacks","players"):
+        if (origin/d).is_dir():
+            shutil.copytree(origin/d, world/d, ignore=shutil.ignore_patterns("DistantHorizons.sqlite*"))
+    for name in ("region","entities","poi"):
+        rel = Path("dimensions/minecraft/overworld")/name
+        (world/rel).mkdir(parents=True, exist_ok=True)
+        for x in (-56,-55,-54):
+            for z in (70,71,72):
+                region=origin/rel/f"r.{x}.{z}.mca"
+                if region.is_file():
+                    shutil.copy2(region, world/rel)
+
+def plane(bounds, face):
+    return {"from":bounds[:3],"to":bounds[3:],"faces":{face:{"uv":[0,0,16,16],"texture":"#surface"}}}
+
+near = {"textures":{"particle":"block/gray_concrete","surface":"block/gray_concrete"},
+        "elements":[plane([0,0,0,9,8,16],"north")]}
+def tile(colors):
+    img = Image.new("RGB",(32,32))
+    for y in range(32):
+        for x in range(32):
+            high = ((x//4) ^ (y//8)) & 1
+            img.putpixel((x,y),colors[high])
+    stream=BytesIO()
+    img.save(stream,format="PNG")
+    return stream.getvalue()
+version,libs = version_files(NEW)
+with zipfile.ZipFile(GAME/"versions"/NEW/(NEW+".jar")) as vanilla:
+    formats=json.loads(vanilla.read("version.json"))["pack_version"]
+    current_format=[formats["resource_major"],formats["resource_minor"]]
+with zipfile.ZipFile(game/"resourcepacks/P2.3a-optics.zip", "w", zipfile.ZIP_DEFLATED) as pack:
+    pack.writestr("pack.mcmeta",json.dumps({"pack":{"min_format":current_format,"max_format":current_format,
+                                                 "description":"P2.3a finite optical fixture"}}))
+    pack.writestr("assets/minecraft/models/block/gray_concrete.json",json.dumps(near))
+    pack.writestr("assets/minecraft/textures/block/gray_concrete.png",tile([(32,42,57),(230,174,21)]))
+    pack.writestr("assets/minecraft/textures/block/white_concrete.png",tile([(41,52,77),(214,229,240)]))
+api = [*root.glob("fabric-renderer-api-v1-*.jar"), *list((old/"sharc-budget").glob("fabric-api-base-*.jar")),
+       *list((old/"sharc-budget").glob("fabric-lifecycle-events-v1-*.jar"))]
+folder = Path(__file__).resolve().parent
+args = game/"javac.args"
+arg_file(args,["-proc:none","-encoding","UTF-8","-classpath",";".join(x.as_posix() for x in [*libs,*api,pkg]),
+               "-d",game/"classes",folder/"Replay.java",folder/"CameraHook.java",folder/"FixtureMesh.java"])
+subprocess.run([str(JAVA/"javac.exe"),"@"+str(args)],check=True)
+with zipfile.ZipFile(mods/"p23a-driver.jar","w",zipfile.ZIP_DEFLATED) as jar:
+    jar.writestr("fabric.mod.json",json.dumps({"schemaVersion":1,"id":"p23a_driver","version":"1",
+        "environment":"client","entrypoints":{"client":["e8probe.Replay"]},"mixins":["wedge.mixins.json"]}))
+    jar.writestr("wedge.mixins.json",json.dumps({"required":True,"minVersion":"0.8","package":"e8probe.mixin",
+        "compatibilityLevel":"JAVA_21","client":["CameraHook","FixtureMesh"],"injectors":{"defaultRequire":1}}))
+    for file in (game/"classes").rglob("*.class"):
+        jar.write(file,file.relative_to(game/"classes").as_posix())
+
+flags=["-Dwedge.preflight=true"] if config.mode=="preflight" else []
+arg_file(game/"client.args",["-Xmx8G","-XX:+UseG1GC","-Xss16m","--enable-native-access=ALL-UNNAMED",
+    "-Dfile.encoding=UTF-8","-Djava.io.tmpdir="+(game/"temp").as_posix(),*flags,
+    "-classpath",";".join(p.as_posix() for p in libs),version["mainClass"],
+    "--username","TirProbe","--version","26.3","--gameDir",game,"--assetsDir",GAME/"assets",
+    "--assetIndex",version["assetIndex"]["id"],"--accessToken","0",
+    "--uuid","ee2bfc8753304ecaa34bd41f81518242","--width","960","--height","544",
+    "--graphicsBackend","vulkan","--quickPlaySingleplayer","world"])
+print(game)

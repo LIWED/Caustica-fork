@@ -1,0 +1,246 @@
+"""Build an isolated diagnostic overlay from the P2.2 sources and verified runtime."""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import zipfile
+
+repo = Path(__file__).resolve().parents[3]
+workspace = repo.parent
+source = workspace / "Caustica-26.3/build"
+runroot = repo / "build/psr-p23a"
+runroot.mkdir(parents=True, exist_ok=True)
+sys.path.insert(0, str(source / "dh-first-appearance"))
+from run_matrix import JAVA, NEW, arg_file, fabric_api, version_files
+
+template = source / "psr-e22-mixed-albedo"
+sdk = workspace / "Caustica-fork/.toolchain/VulkanSDK/1.4.350.0/Bin"
+base = repo / "build/p2.2-verify/run/mods/guide-status-smoke-runtime.jar"
+shaders = runroot / "shaders"
+shutil.copytree(repo / "shaders", shaders, dirs_exist_ok=True)
+world = shaders / "world"
+
+
+def replace(text, old, new):
+    if text.count(old) != 1:
+        raise ValueError(f"Expected one occurrence of {old!r}, found {text.count(old)}")
+    return text.replace(old, new)
+
+
+def edit(path, replacements, source_path=None):
+    text = (source_path or path).read_text("utf-8")
+    for old, new in replacements:
+        text = replace(text, old, new)
+    path.write_text(text, "utf-8")
+
+
+# 80 floats per pixel after both existing 48-byte path record arrays.
+with (world / "world_core.slang").open("a", encoding="utf-8") as file:
+    file.write("""
+public bool wedgeAuditPixel(uint2 pix, uint2 size) {
+    uint2 area = min(size, uint2(184, 132));
+    uint2 start = (size - area) / 2u;
+    return (worldPush.flags & (1u << 24u)) != 0u
+        && all(pix >= start) && all(pix < start + area);
+}
+
+public DevicePtr<float> wedgeAudit(uint2 pix, uint2 size) {
+    uint2 area = min(size, uint2(184, 132));
+    uint2 local = pix - (size - area) / 2u;
+    return DevicePtr<float>(pc.pathQueueAddr + uint64_t(size.x * size.y) * 96u)
+        + (local.y * area.x + local.x) * 80u;
+}
+
+public void auditVec(DevicePtr<float> data, uint lane, float3 v) {
+    data[lane] = v.x; data[lane + 1u] = v.y; data[lane + 2u] = v.z;
+}
+""")
+
+guide_header = """    uint2 wpix = DispatchRaysIndex().xy, wsize = DispatchRaysDimensions().xy;
+    bool inspect = wedgeAuditPixel(wpix, wsize);
+    DevicePtr<float> inspectData = inspect ? wedgeAudit(wpix, wsize) : DevicePtr<float>(0);
+"""
+trace_anchor = """        traceCameraContinuationGuide(traceMask, ro, traceMin, direction, 10000.0,
+                rayConeWidth, rayConeSpread);"""
+edit(world / "guides.slang", [
+    ("    bool previousOpticalValid =", guide_header + """    if (inspect) inspectData[0] = directGlass ? 1.0 : 0.0;
+    bool previousOpticalValid ="""),
+    (trace_anchor, trace_anchor + """
+        if (inspect && directGlass) {
+            if (crossing == 0u) {
+                auditVec(inspectData, 13u, ro + direction * max(payload.hitT, 0.0) - worldPush.camOffset);
+                auditVec(inspectData, 16u, float3(payload.normal));
+                auditVec(inspectData, 19u, ro - worldPush.camOffset);
+                auditVec(inspectData, 22u, direction);
+                inspectData[25] = traceMin;
+                inspectData[26] = float(traceMask);
+                inspectData[27] = payload.hitT < 0.0 ? -1.0 : float(payloadMaterial()) +
+                        (payloadDielectricEntering() ? 16.0 : 0.0);
+                inspectData[28] = medium.current.ior;
+                inspectData[79] = payload.hitT;
+            } else if (crossing == 1u) {
+                inspectData[3] = payload.hitT < 0.0 ? 2.0 : 1.0;
+                auditVec(inspectData, 32u, payload.hitT < 0.0 ? direction
+                        : ro + direction * payload.hitT - worldPush.camOffset);
+            }
+        }"""),
+    ("""        float3 nextDirection = refract(direction, refractionNormal, medium.current.ior / etaT);
+#ifdef CAUSTICA_PSR""",
+     """        float3 nextDirection = refract(direction, refractionNormal, medium.current.ior / etaT);
+        if (inspect && directGlass && crossing == 0u) {
+            auditVec(inspectData, 29u, nextDirection);
+        }
+#ifdef CAUSTICA_PSR"""),
+    ("""    if (length(prevEye-eye)>0.00001 && !validateWedgePrevious""",
+     guide_header + """    if (inspect) {
+        auditVec(inspectData, 38u, prevIncoming);
+        inspectData[41] = 1.0;
+        auditVec(inspectData, 42u, previous.entry);
+        auditVec(inspectData, 45u, previous.exit);
+        auditVec(inspectData, 48u, geometry.position);
+        auditVec(inspectData, 51u, geometry.previousPosition);
+    }
+    if (length(prevEye-eye)>0.00001 && !validateWedgePrevious"""),
+])
+
+edit(world / "world_primary.rgen.slang", [
+    ("    seed = pcg(seed);", """    bool inspect = wedgeAuditPixel(dispatchIndex, dimensions);
+    DevicePtr<float> data = inspect ? wedgeAudit(dispatchIndex, dimensions) : DevicePtr<float>(0);
+    if (inspect) {
+        for (uint i = 0u; i < 80u; ++i) data[i] = 0.0;
+    }
+    seed = pcg(seed);"""),
+    ("    writeGuides(pix, dir, jndc, size, rayConeSpread);",
+     """    writeGuides(pix, dir, jndc, size, rayConeSpread);
+    if (inspect && data[0] != 0.0) {
+        data[1] = float(gv_psrReason); data[2] = gv_wedgeApplied ? 1.0 : 0.0;
+        auditVec(data, 4u, gv_spec.camRel);
+        auditVec(data, 7u, gv_spec.biasNormal);
+        auditVec(data, 10u, dir);
+        float2 mv = gMotion[pix];
+        data[35] = mv.x; data[36] = mv.y; data[37] = gDepth[pix];
+    }"""),
+])
+
+edit(world / "world.rgen.slang", [
+    ("    int indirectDepth = 0;", """    uint2 auditSize = DispatchRaysDimensions().xy;
+    bool inspect = seg.bounce == 1 && sampleIndex == max(worldPush.spp, 1u)
+        && wedgeAuditPixel(pix, auditSize);
+    DevicePtr<float> data = inspect ? wedgeAudit(pix, auditSize) : DevicePtr<float>(0);
+    if (inspect) inspect = data[0] > 0.0;
+    int indirectDepth = 0;"""),
+    ("        if (bounce == 0) firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;",
+     """        if (bounce == 0) firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
+        if (inspect && bounce == 1) {
+            auditVec(data, 54u, ro + rd * max(payload.hitT, 0.0) - worldPush.camOffset);
+            auditVec(data, 57u, float3(payload.normal));
+            auditVec(data, 60u, rd);
+            data[63] = payload.hitT < 0.0 ? -1.0 : float(payloadMaterial()) +
+                (payloadDielectricEntering() ? 16.0 : 0.0);
+            data[67] = 0.0;
+            auditVec(data, 71u, ro - worldPush.camOffset);
+            data[75] = medium.current.ior;
+            data[77] = float(secondaryMask);
+            data[78] = payload.hitT;
+        }
+        if (inspect && bounce == 2) {
+            auditVec(data, 64u, payload.hitT < 0.0 ? rd : ro + rd * payload.hitT - worldPush.camOffset);
+            data[67] = payload.hitT < 0.0 ? 2.0 : 1.0;
+            auditVec(data, 68u, rd);
+        }"""),
+    ("            bool chooseReflection = rndf(seed) < F;", """            bool chooseReflection = rndf(seed) < F;
+            if (inspect && bounce == 1) {
+                data[74] = F;
+                data[76] = dot(transmittedDir, transmittedDir) <= 0.0 ? 2.0 : chooseReflection ? 1.0 : 0.0;
+            }"""),
+])
+
+shader_files = {}
+for name, stage, ser in (
+    ("world_near_psr_primary", "world_primary.rgen.slang", False),
+    ("world_near_psr", "world.rgen.slang", False),
+    ("world_near_psr_ser", "world.rgen.slang", True),
+):
+    out = runroot / (name + ".rgen.spv")
+    args = ["-DCAUSTICA_NEAR_ONLY=1", "-DCAUSTICA_PSR=1"]
+    if ser:
+        args += ["-DCAUSTICA_ENABLE_EXT_SER", "-capability", "spvShaderInvocationReorderEXT"]
+    subprocess.run([str(sdk / "slangc.exe"), str(world / stage), "-target", "spirv", "-profile", "spirv_1_5",
+                    "-matrix-layout-column-major", "-warnings-as-errors", "all", "-warnings-disable", "41012",
+                    *args, "-g", "-o", str(out)], check=True)
+    subprocess.run([str(sdk / "spirv-val.exe"), "--target-env", "vulkan1.2", str(out)], check=True)
+    shader_files["caustica/rt/" + out.name] = out.read_bytes()
+
+rtcomposite = "src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java"
+edit(runroot / "RtComposite.java", [
+    ("    private int psrOptionsLastFrame;", "    private int psrOptionsLastFrame;\n    private RtTirAudit.Frame wedgeAuditFrame;"),
+    ("        continuationQueue = ctx.createBuffer(continuationBytes,",
+     "        continuationBytes += RtTirAudit.storageBytes(renderW, renderH);\n        continuationQueue = ctx.createBuffer(continuationBytes,"),
+    ("            boolean psrRequested = guideInputs.psrVariant();", "            boolean psrRequested = true;"),
+    ("        boolean psrRequested = guideInputs.psrVariant();\n        var maskSupport", "        boolean psrRequested = true;\n        var maskSupport"),
+    ("            int flags = 0;","""            int flags = 0;
+            String auditArm = RtTirAudit.arm();
+            if (auditArm != null) flags |= 1 << 24;"""),
+    ("            WorldPushData framePush = new WorldPushData(",
+     """            int replayPhase = RtTirAudit.ownerMode();
+            if (replayPhase >= 0 && (rrPath || auditArm != null)) {
+                jitterX = (float)(((replayPhase * 17) % 31) + 0.5) / 31.0f - 0.5f;
+                jitterY = (float)(((replayPhase * 11) % 29) + 0.5) / 29.0f - 0.5f;
+            }
+            int sampleFrame = replayPhase < 0 ? (int)frameCounter : replayPhase;
+            WorldPushData framePush = new WorldPushData("""),
+    ("                            (float) (camZ - terrain.blockZ)),\n                    (int) frameCounter,",
+     "                            (float) (camZ - terrain.blockZ)),\n                    sampleFrame,"),
+    ("                    (int) frameCounter, debugView).write(pushConstants);",
+     "                    sampleFrame, debugView).write(pushConstants);"),
+    ("            hdrWrittenThisFrame = displayHasHdr;", """            hdrWrittenThisFrame = displayHasHdr;
+            if (auditArm != null) {
+                wedgeAuditFrame = RtTirAudit.record(ctx, cmd, stack, continuationQueue, output, rrOutput, displayImage,
+                        auditArm, frameCounter, jitterX, jitterY, mvCamDeltaX, mvCamDeltaY, mvCamDeltaZ,
+                        terrain.blockX, terrain.blockY, terrain.blockZ, camX, camY, camZ,
+                        mvCurProjView, mvPushMatrix, sampleFrame);
+            }"""),
+    ("        encoder.execute(cmd); // deferred into the frame's submission — correct for per-frame work",
+     """        encoder.execute(cmd); // deferred into the frame's submission — correct for per-frame work
+        if (wedgeAuditFrame != null) {
+            RtTirAudit.submitted(ctx, graphicsUse, wedgeAuditFrame);
+            wedgeAuditFrame = null;
+        }"""),
+], repo / rtcomposite)
+# Warmup and actual trace select the same diagnostic PSR variant; flags still come from P2.2.
+r = runroot / "RtComposite.java"
+r.write_text(r.read_text("utf-8").replace("guideInputs.psrVariant());", "true);"), "utf-8")
+edit(runroot / "RtTirAudit.java", [
+    ("WIDTH=320, HEIGHT=320, RECORD=128", "WIDTH=184, HEIGHT=132, RECORD=320"),
+    ("volatile int ownerMode;", "volatile int ownerMode = -1;"),
+    ("int w=noisy.width,h=noisy.height,cw=Math.min(w,WIDTH),ch=Math.min(h,HEIGHT);",
+     "boolean reference=arm.startsWith(\"reference-\");\n        int w=noisy.width,h=noisy.height,cw=Math.min(w,reference?340:WIDTH),ch=Math.min(h,reference?250:HEIGHT);"),
+    ("long guideBytes=pixels*RECORD;", "long guideBytes=reference ? 0 : pixels*RECORD;"),
+    ("        vkCmdCopyBuffer(cmd,queue.handle,buffer.handle,values);",
+     "        if (!reference) vkCmdCopyBuffer(cmd,queue.handle,buffer.handle,values);"),
+    ("int bx,int by,int bz,double camX,double camY,double camZ)",
+     "int bx,int by,int bz,double camX,double camY,double camZ,\n            org.joml.Matrix4fc cur, org.joml.Matrix4fc prev, int phase)"),
+    ('+camY+","+camZ+"]}";',
+     '+camY+","+camZ+"],\\"phase\\":"+phase+",\\"cur\\":"+java.util.Arrays.toString(cur.get(new float[16]))\n'
+     '                +",\\"prev\\":"+java.util.Arrays.toString(prev.get(new float[16]))+"}";'),
+], template/"RtTirAudit.java")
+_, libs = version_files(NEW)
+with zipfile.ZipFile(fabric_api(NEW)) as api:
+    renderer = next(name for name in api.namelist() if "/fabric-renderer-api-v1-" in name and name.endswith(".jar"))
+    api_jar = runroot/Path(renderer).name
+    api_jar.write_bytes(api.read(renderer))
+classes = runroot/"rt-classes"
+classes.mkdir(exist_ok=True)
+jargs = runroot/"javac.args"
+arg_file(jargs, ["-proc:none", "-encoding", "UTF-8", "-classpath",
+                ";".join(p.as_posix() for p in [*libs, base]), "-d", classes,
+                runroot/"RtComposite.java", runroot/"RtTirAudit.java"])
+subprocess.run([str(JAVA/"javac.exe"), "@"+str(jargs)], check=True)
+patch = {p.relative_to(classes).as_posix(): p.read_bytes() for p in classes.rglob("*.class")}
+patch.update(shader_files)
+with zipfile.ZipFile(base) as old, zipfile.ZipFile(runroot/"wedge-probe.jar", "w", zipfile.ZIP_DEFLATED) as new:
+    for entry in old.infolist():
+        new.writestr(entry, patch.pop(entry.filename, None) or old.read(entry.filename))
+    for name, content in patch.items():
+        new.writestr(name, content)
+print("Verified isolated wedge overlay:", runroot/"wedge-probe.jar", flush=True)

@@ -1,0 +1,170 @@
+package e8probe;
+
+import dev.comfyfluffy.caustica.CausticaConfig.Rt;
+import dev.comfyfluffy.caustica.rt.RtTirAudit;
+import dev.comfyfluffy.caustica.rt.pipeline.RtDlssRr;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.InactivityFpsLimit;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.player.LocalPlayer;
+
+public final class Replay implements ClientModInitializer {
+    private static final double X = -27743.5;
+    private static final double Y = 278.83; // Player feet. Camera eye is 1.62 blocks higher.
+    private static final double Z = 36568.2;
+    private static final int WARMUP = 192, ARM = 96, AFTER_ARMS = WARMUP + 3 * ARM;
+    private static final int REFERENCE = 32, TOTAL = AFTER_ARMS + 3 * REFERENCE;
+    private static final String[] ARMS = {"direct", "wedge", "wedge-tir"};
+    private static final boolean PREFLIGHT = Boolean.getBoolean("wedge.preflight");
+    private static int ticks;
+    private static volatile boolean sceneReady;
+    private static boolean ready;
+    private static int frame = -1;
+    private static long exitAt;
+
+    @Override public void onInitializeClient() {
+        if (!FabricLoader.getInstance().getGameDir().getFileName().toString().startsWith("run-wedge-")) {
+            throw new IllegalStateException("Requires a disposable wedge test profile");
+        }
+        Rt.ENABLED.set(true);
+        Rt.Composite.DISTANT_HORIZONS.set(false);
+        Rt.Composite.DISTANT_RAY_TRACING.set(false);
+        Rt.Composite.AIR_FOG.set(false);
+        Rt.Composite.WATER_FOG.set(false);
+        Rt.Composite.WATER_WAVES.set(false);
+        Rt.Composite.DEPTH_OF_FIELD.set(false);
+        Rt.Composite.MOTION_BLUR.set(false);
+        Rt.Composite.PLANAR_CLOUDS.set(false);
+        Rt.Composite.DEBUG_VIEW.set(0);
+        Rt.Composite.MAX_BOUNCES.set(8);
+        Rt.Composite.SPP.set(1);
+        Rt.Hdr.ENABLED.set(false);
+        Rt.Fg.ENABLED.set(false);
+        Rt.Reflex.ENABLED.set(false);
+        Rt.DlssRr.ENABLED.set(true);
+        Rt.DlssRr.QUALITY.set(1);
+        Rt.DlssRr.PRESET.set(0);
+        Rt.DlssRr.DIRECT_GLASS_PSR.set(true);
+        Rt.DlssRr.FLAT_GLASS_OPTICS.set(true);
+        Rt.DlssRr.MIRROR_PSR.set(false);
+        Rt.DlssRr.TRANSMITTED_MIRROR_PSR.set(false);
+        Rt.DlssRr.GLASS_TIR_PSR.set(false);
+        Rt.DlssRr.GLASS_WEDGE_PSR.set(PREFLIGHT);
+        Rt.DlssRr.GLASS_EDGE_FALLBACK.set(false);
+        Rt.DlssRr.GLASS_DISOCCLUSION_MASK.set(false);
+        Rt.DlssRr.RESET_HISTORY_EVERY_FRAME.set(false);
+        Rt.Exposure.MODE.set("manual");
+        Rt.Exposure.MANUAL_EV.set(0.3f);
+        ClientTickEvents.END_CLIENT_TICK.register(Replay::tick);
+    }
+
+    private static void tick(Minecraft client) {
+        if (exitAt != 0) {
+            if (System.nanoTime() >= exitAt) {
+                RtTirAudit.end();
+                client.stop();
+            }
+            return;
+        }
+        if (client.player == null || client.level == null) return;
+        if (client.gui.screen() != null) {
+            client.gui.setScreen(null);
+            return;
+        }
+        if (++ticks == 1) {
+            client.options.enableVsync().set(false);
+            client.options.inactivityFpsLimit().set(InactivityFpsLimit.MINIMIZED);
+            client.options.renderDistance().set(8);
+            client.options.fov().set(57);
+            client.options.bobView().set(false);
+            var server = client.getSingleplayerServer();
+            server.execute(() -> {
+                var commands = server.getCommands();
+                var sender = server.createCommandSourceStack();
+                for (String cmd : new String[]{"gamemode spectator @a", "forceload add -27748 36565 -27742 36578",
+                        "time set 3500", "time pause", "weather clear 240s",
+                        "fill -27750 276 36564 -27739 285 36581 air",
+                        "setblock -27744 280 36570 glass",
+                        "setblock -27744 280 36572 gray_concrete",
+                        "fill -27749 280 36576 -27742 280 36576 white_concrete",
+                        "tp @a " + X + " " + Y + " " + Z + " 0 0", "tick freeze"}) {
+                    commands.performPrefixedCommand(sender, cmd);
+                }
+                sceneReady = true;
+                System.out.println("[p23a] isolated wedge scene commands applied");
+            });
+        }
+        if (sceneReady && ticks > 160) ready = true;
+        if (frame >= (PREFLIGHT ? WARMUP + 6 : TOTAL)) {
+            ready = false;
+            exitAt = System.nanoTime() + 4_000_000_000L;
+            client.disconnect(new TitleScreen(), false);
+        }
+    }
+
+    public static void beforeExtract() {
+        var client = Minecraft.getInstance();
+        LocalPlayer p = client.player;
+        if (!ready || p == null) return;
+        int n = ++frame;
+        RtTirAudit.setArm(null);
+        if (n >= TOTAL) return;
+        double x = X;
+        float yaw = 0.0f;
+        String arm = null;
+        if (PREFLIGHT && n >= WARMUP && n < WARMUP + 6) {
+            arm = "preflight";
+            RtTirAudit.setOwnerMode(n - WARMUP);
+        } else if (!PREFLIGHT && n >= WARMUP && n < AFTER_ARMS) {
+            int group = (n - WARMUP) / ARM;
+            int local = (n - WARMUP) % ARM;
+            RtTirAudit.setOwnerMode(local);
+            if (local == 0) {
+                Rt.DlssRr.GLASS_WEDGE_PSR.set(group != 0);
+                Rt.DlssRr.GLASS_TIR_PSR.set(group == 2);
+                RtDlssRr.INSTANCE.requestHistoryReset();
+            }
+            String prefix = ARMS[group] + "-";
+            if (local >= 44 && local < 48) arm = prefix + "hold";
+            if (local >= 48 && local < 68) {
+                int k = 10 - Math.abs(10 - (local - 47));
+                x = X + 0.024 * k;
+                arm = prefix + "translate";
+            }
+            if (local >= 68 && local < 80) {
+                int k = 6 - Math.abs(6 - (local - 67));
+                yaw = 1.0f * k;
+                arm = prefix + "rotate";
+            }
+            if (local >= 80 && local < 88) arm = prefix + "settle";
+        } else if (!PREFLIGHT && n >= AFTER_ARMS) {
+            if (n == AFTER_ARMS) {
+                Rt.DlssRr.ENABLED.set(false);
+                Rt.Composite.SPP.set(8);
+            }
+            int ref = (n - AFTER_ARMS) / REFERENCE;
+            int local = (n - AFTER_ARMS) % REFERENCE;
+            if (ref == 1) x += 0.24;
+            if (ref == 2) yaw = 6.0f;
+            RtTirAudit.setOwnerMode(128 + ref * REFERENCE + local);
+            if (local >= 8) arm = "reference-" + ref;
+        }
+        p.setPos(x, Y, Z);
+        p.xo = x; p.yo = Y; p.zo = Z;
+        p.setYRot(yaw); p.yRotO = yaw;
+        p.setXRot(0); p.xRotO = 0;
+        if (arm != null) RtTirAudit.setArm(arm);
+    }
+
+    public static void afterRender() {
+        if (!ready || (frame != WARMUP + 1 && frame != WARMUP + 45)) return;
+        var client = Minecraft.getInstance();
+        Screenshot.grab(client.gameDirectory, "wedge-" + frame + ".png",
+                client.gameRenderer.mainRenderTarget(), 1,
+                text -> System.out.println("[p23a] " + text.getString()));
+    }
+}
