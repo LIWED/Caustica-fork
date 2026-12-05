@@ -20,6 +20,7 @@ public final class Replay implements ClientModInitializer {
     private static final int REFERENCE = 32, TOTAL = AFTER_ARMS + 3 * REFERENCE;
     private static final String[] ARMS = {"direct", "wedge", "wedge-tir"};
     private static final boolean PREFLIGHT = Boolean.getBoolean("wedge.preflight");
+    private static final boolean INTERACTIVE = Boolean.getBoolean("wedge.interactive");
     private static int ticks;
     private static volatile boolean sceneReady;
     private static boolean ready;
@@ -52,10 +53,10 @@ public final class Replay implements ClientModInitializer {
         Rt.DlssRr.FLAT_GLASS_OPTICS.set(true);
         Rt.DlssRr.MIRROR_PSR.set(false);
         Rt.DlssRr.TRANSMITTED_MIRROR_PSR.set(false);
-        Rt.DlssRr.GLASS_TIR_PSR.set(false);
-        Rt.DlssRr.GLASS_WEDGE_PSR.set(PREFLIGHT);
+        Rt.DlssRr.GLASS_TIR_PSR.set(INTERACTIVE);
+        Rt.DlssRr.GLASS_WEDGE_PSR.set(PREFLIGHT || INTERACTIVE);
         Rt.DlssRr.GLASS_EDGE_FALLBACK.set(false);
-        Rt.DlssRr.GLASS_DISOCCLUSION_MASK.set(false);
+        Rt.DlssRr.GLASS_DISOCCLUSION_MASK.set(INTERACTIVE);
         Rt.DlssRr.RESET_HISTORY_EVERY_FRAME.set(false);
         Rt.Exposure.MODE.set("manual");
         Rt.Exposure.MANUAL_EV.set(0.3f);
@@ -71,7 +72,7 @@ public final class Replay implements ClientModInitializer {
             return;
         }
         if (client.player == null || client.level == null) return;
-        if (client.gui.screen() != null) {
+        if (!INTERACTIVE && client.gui.screen() != null) {
             client.gui.setScreen(null);
             return;
         }
@@ -91,13 +92,20 @@ public final class Replay implements ClientModInitializer {
                         "setblock -27744 280 36570 glass",
                         "setblock -27744 280 36572 gray_concrete",
                         "fill -27749 280 36576 -27742 280 36576 white_concrete",
-                        "tp @a " + X + " " + Y + " " + Z + " 0 0", "tick freeze"}) {
+                        "tp @a " + X + " " + Y + " " + Z + " 0 0"}) {
                     commands.performPrefixedCommand(sender, cmd);
+                }
+                if (INTERACTIVE) {
+                    commands.performPrefixedCommand(sender,"tick unfreeze");
+                    commands.performPrefixedCommand(sender,"tellraw @a {\"text\":\"P2.3b glass test — strafe or turn to compare the checkerboards through glass.\"}");
+                } else {
+                    commands.performPrefixedCommand(sender,"tick freeze");
                 }
                 sceneReady = true;
                 System.out.println("[p23a] isolated wedge scene commands applied");
             });
         }
+        if (INTERACTIVE) return;
         if (sceneReady && ticks > 160) ready = true;
         if (frame >= (PREFLIGHT ? WARMUP + 6 : TOTAL)) {
             ready = false;

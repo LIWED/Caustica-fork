@@ -17,13 +17,25 @@ sys.path.insert(0, str(old / "dh-first-appearance"))
 from run_matrix import GAME, JAVA, NEW, arg_file, fabric_api, version_files
 
 parser = argparse.ArgumentParser()
-parser.add_argument("mode", choices=("preflight", "prism"))
+parser.add_argument("mode", choices=("preflight", "prism", "aligned", "observed", "play"))
 config = parser.parse_args()
 game = root / ("run-wedge-" + config.mode)
 for name in ("mods", "config", "classes", "temp", "resourcepacks"):
     (game/name).mkdir(parents=True, exist_ok=True)
 mods = game/"mods"
-pkg = root/"wedge-probe.jar"
+pkg = root/{"aligned":"wedge-probe-aligned.jar", "observed":"wedge-probe-observed.jar",
+            "play":"wedge-play.jar"}.get(config.mode,"wedge-probe.jar")
+if config.mode == "play":
+    # The interactive copy uses the validated P2.2 renderer with the existing wedge Guide.
+    # Only the disposable fixture driver needs the audit class for linkage.
+    base = repo/"build/p2.2-verify/run/mods/guide-status-smoke-runtime.jar"
+    with zipfile.ZipFile(base) as original, zipfile.ZipFile(root/"wedge-probe.jar") as diagnostic, \
+            zipfile.ZipFile(pkg,"w",zipfile.ZIP_DEFLATED) as copy:
+        for item in original.infolist():
+            copy.writestr(item, original.read(item.filename))
+        for item in diagnostic.infolist():
+            if item.filename.startswith("dev/comfyfluffy/caustica/rt/RtTirAudit"):
+                copy.writestr(item,diagnostic.read(item.filename))
 shutil.copy2(pkg, mods)
 shutil.copy2(fabric_api(NEW), mods)
 fixture = repo/"build/p2.2-verify/run"
@@ -32,6 +44,8 @@ options = (fixture/"options.txt").read_text("utf-8")
 settings = dict(resourcePacks=json.dumps(["vanilla","file/P2.3a-optics.zip"]),
                 incompatibleResourcePacks="[]", enableVsync="false", fullscreen="false",
                 pauseOnLostFocus="false", hideGui="true", lang="en_us")
+if config.mode == "play":
+    settings.update(hideGui="false", lang="zh_cn")
 for key,value in settings.items():
     options, count = re.subn(rf"(?m)^{key}:.*$", lambda _: f"{key}:{value}", options)
     if not count:
@@ -93,7 +107,7 @@ with zipfile.ZipFile(mods/"p23a-driver.jar","w",zipfile.ZIP_DEFLATED) as jar:
     for file in (game/"classes").rglob("*.class"):
         jar.write(file,file.relative_to(game/"classes").as_posix())
 
-flags=["-Dwedge.preflight=true"] if config.mode=="preflight" else []
+flags={"preflight":["-Dwedge.preflight=true"], "play":["-Dwedge.interactive=true"]}.get(config.mode,[])
 arg_file(game/"client.args",["-Xmx8G","-XX:+UseG1GC","-Xss16m","--enable-native-access=ALL-UNNAMED",
     "-Dfile.encoding=UTF-8","-Djava.io.tmpdir="+(game/"temp").as_posix(),*flags,
     "-classpath",";".join(p.as_posix() for p in libs),version["mainClass"],
