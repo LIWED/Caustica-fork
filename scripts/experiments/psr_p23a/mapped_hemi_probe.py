@@ -1,7 +1,7 @@
 """Add geometric exit instrumentation to the isolated mapped-glass shader copy."""
 
 
-def instrument(world, edit):
+def instrument(world, edit, reflections=False):
     common = world/"world_common.slang"
     with common.open("a", encoding="utf-8") as file:
         file.write("""
@@ -96,3 +96,25 @@ public bool fixtureWrongTransmission(float3 direction,float3 geometric) {
          """            previousRo = offsetSurfaceOrigin(previousInterfacePos, biasNormal,
                     previousDirection,"""),
     ])
+    if reflections:
+        edit(world/"world.rgen.slang", [
+            ("""            if (chooseReflection) {
+                rd = reflect(rd, n);
+                ro = offsetSurfaceOrigin(hitPos, geometricNormal, rd, SURF_BIAS);
+            } else {""", """            if (chooseReflection) {
+                float3 reflected = reflect(rd,n);
+                bool wrongSide = fixtureExit && dot(reflected,exitPlane)<=0.0;
+                bool corrected = wrongSide && (uint(worldPush.fogFeatures.w)&(1u<<22u))!=0u;
+                bool useFaceBias = corrected && (uint(worldPush.fogFeatures.w)&(1u<<23u))!=0u;
+                rd = corrected ? reflect(rd,exitPlane) : reflected;
+                ro = offsetSurfaceOrigin(hitPos,useFaceBias ? exitPlane : geometricNormal,rd,SURF_BIAS);
+                bool repairOrigin = fixtureExit && (uint(worldPush.fogFeatures.w)&(1u<<19u))!=0u
+                        && dot(rd,exitPlane)>0.0 && dot(ro-hitPos,exitPlane)<=0.0;
+                if (repairOrigin) ro = offsetSurfaceOrigin(hitPos,exitPlane,rd,SURF_BIAS);
+                if (inspect && fixtureExit) {
+                    data[168]=wrongSide ? 1.0 : 0.0;
+                    data[169]=corrected ? 1.0 : 0.0;
+                    data[176]=repairOrigin ? 1.0 : 0.0;
+                }
+            } else {"""),
+        ])
