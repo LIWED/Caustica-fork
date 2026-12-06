@@ -67,8 +67,8 @@ public final class RtNativeSurface {
                 writes.get(i).sType$Default().dstSet(slot.set).dstBinding(i).descriptorCount(1).descriptorType(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE).pImageInfo(VkDescriptorImageInfo.create(images.get(i).address(),1));
             }
             vkUpdateDescriptorSets(ctx.vk(),writes,null);
-            var barrier=VkMemoryBarrier.calloc(1,stack);barrier.get(0).sType$Default().srcAccessMask(VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
-            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR,0,barrier,null,null);
+            var barrier=VkMemoryBarrier.calloc(1,stack);barrier.get(0).sType$Default().srcAccessMask(VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT|VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR,0,barrier,null,null);
         }
         return new Frame(valid?slot.parameters.deviceAddress:0,slot.set,slot.use);
     }

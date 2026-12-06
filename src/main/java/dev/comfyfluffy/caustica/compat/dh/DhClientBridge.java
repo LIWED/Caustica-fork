@@ -94,7 +94,8 @@ public final class DhClientBridge implements FarTerrainSource {
         renderState.mcModelViewMatrix = captureModelView;
         try {
             // DH's terrain and TAA hooks suppress jitter while capturing the surface.
-            DhSurfaceCapture.begin(sequence, CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING.value());
+            DhSurfaceCapture.begin(sequence, CausticaConfig.Rt.Composite.DISTANT_RAY_TRACING.value(),
+                    DistantHorizonsCompat.dedicatedRtRequested(), DistantHorizonsCompat.fastMaterialRequested());
             ClientApi.INSTANCE.renderLods();
             if (proxy.getDeferTransparentRendering()) ClientApi.INSTANCE.renderDeferredLodsForShaders();
         } catch (RuntimeException | Error failure) {

@@ -20,6 +20,37 @@ class DhSurfaceShadersTest {
         assertThrows(IllegalArgumentException.class,()->DhSurfaceShaders.adapt(changed,fs));
     }
 
+    @Test void rtOnlyDropsLightMapAndLitColorWhileKeepingWaterAndSharedCompute() throws Exception {
+        var base = DhSurfaceShaders.nativeSources(resource("vert.vsh"), resource("frag.fsh"));
+        var rt = DhSurfaceShaders.adaptRtOnly(base);
+        assertFalse(rt.vertex().contains("uLightMap"));
+        assertFalse(rt.vertex().contains("vertexColor"));
+        assertFalse(rt.fragment().contains("layout(location = 0) out vec4 fragColor"));
+        assertFalse(rt.fragment().contains("vertexColor"));
+        String mainBody = rt.fragment().substring(rt.fragment().indexOf("void main()"));
+        assertFalse(mainBody.contains("fragColor"));
+        assertEquals(1, countOccurrences(mainBody, "texture(uBlockAtlas,"));
+        assertEquals(1, countOccurrences(mainBody, "bayerMatrix4x4("));
+        assertEquals(1, countOccurrences(mainBody, "dFdx("));
+        assertTrue(mainBody.contains("if (!causticaIsWater && vTextureTileId != 0u)"));
+        var packed = DhSurfaceShaders.packOpaque(rt);
+        assertTrue(packed.vertex().contains("packedNormalAndTile"));
+    }
+
+    @Test void fastMaterialDropsBlockAtlasAndAppliesNoiseToAllNonWater() throws Exception {
+        var base = DhSurfaceShaders.nativeSources(resource("vert.vsh"), resource("frag.fsh"));
+        var fastRt = DhSurfaceShaders.fastMaterial(DhSurfaceShaders.adaptRtOnly(base), true);
+        assertFalse(fastRt.vertex().contains("vBlockPos"));
+        assertFalse(fastRt.vertex().contains("vTextureTileId"));
+        assertFalse(fastRt.fragment().contains("uBlockAtlas"));
+        assertFalse(fastRt.fragment().contains("blockFaceUv"));
+        assertTrue(fastRt.fragment().contains("if (!causticaIsWater && uNoiseEnabled)"));
+        assertTrue(fastRt.fragment().contains("causticaSurfaceMeta"));
+        var fastMrt = DhSurfaceShaders.fastMaterial(DhSurfaceShaders.adapt(base), false);
+        assertFalse(fastMrt.fragment().contains("uBlockAtlas"));
+        assertTrue(fastMrt.fragment().contains("fragColor"));
+    }
+
     private static int countOccurrences(String text, String needle) {
         int count = 0, index = 0;
         while ((index = text.indexOf(needle, index)) >= 0) {

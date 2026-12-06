@@ -112,6 +112,18 @@ public final class RtDistantTerrainPipeline {
         output = ctx.createStorageImage(width, height, VK_FORMAT_R16G16B16A16_SFLOAT);
     }
 
+    /** Releases the display-resolution output image when unified native surface ownership renders composite redundant. */
+    public void releaseOutput(RtContext context) {
+        if (context != ctx || destroyed || output == null) return;
+        ctx.waitIdle();
+        output.destroy();
+        output = null;
+    }
+
+    public boolean hasOutput() {
+        return output != null;
+    }
+
     /**
      * Returns HDR output to use for exposure and display. Guide depth/motion are updated only after
      * the display-resolution merge has finished reading the original guides. Existing specular

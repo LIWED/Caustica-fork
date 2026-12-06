@@ -120,10 +120,16 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
     if (debugModeInit || (packed.pathFlags & PATH_AIR_VOLUME_CONSUMED) != 0u) {
         pathState |= LOOP_AIR_CONSUMED;
     }
+#ifdef CAUSTICA_SPECIALIZE_PRIMARY_HIT
+    if (startBounce == 0 && (packed.pathFlags & PATH_PRIMARY_HIT) != 0u) {
+        pathState |= LOOP_USE_PRIMARY_HIT;
+    }
+#else
     if (startBounce == 0 && (packed.pathFlags & PATH_PRIMARY_HIT) != 0u
             && worldPush.primaryHitAddr != 0) {
         pathState |= LOOP_USE_PRIMARY_HIT;
     }
+#endif
     if (startBounce == 0 && worldPush.fogFeatures.z > 0.5) {
         pathState |= LOOP_TWO_POINT_PUFFS;
     }
@@ -160,6 +166,15 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
         int preMax = int(worldPush.maxBounces);
         int preRr = preMax <= 3 ? 1 : 2;
         uint pathPhaseHint = preBounce >= preMax ? 2u : (preBounce >= preRr ? 1u : 0u);
+#ifdef CAUSTICA_SPECIALIZE_PRIMARY_HIT
+        if (preBounce == 0) {
+            traceRadianceReordered(0u, ro, 0.0, rd, 10000.0,
+                    preShowCelestial, rayConeWidth, rayConeSpread, pathPhaseHint, false, true);
+        } else {
+            traceRadianceReordered(preSecondaryMask, ro, 0.0, rd, 10000.0,
+                    preShowCelestial, rayConeWidth, rayConeSpread, pathPhaseHint, preDistantOptics);
+        }
+#else
         if (preBounce == 0) {
             if (worldPush.primaryHitAddr != 0) {
                 traceRadianceReordered(0u, ro, 0.0, rd, 10000.0,
@@ -171,6 +186,16 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
         } else {
             traceRadianceReordered(preSecondaryMask, ro, 0.0, rd, 10000.0,
                     preShowCelestial, rayConeWidth, rayConeSpread, pathPhaseHint, preDistantOptics);
+        }
+#endif
+#else
+#ifdef CAUSTICA_SPECIALIZE_PRIMARY_HIT
+        if ((pathState & LOOP_BOUNCE_MASK) == 0u) {
+            traceRadiance(0u, ro, 0.0, rd, 10000.0,
+                    preShowCelestial, rayConeWidth, rayConeSpread, false, true);
+        } else {
+            traceRadiance(preSecondaryMask, ro, 0.0, rd, 10000.0,
+                    preShowCelestial, rayConeWidth, rayConeSpread, preDistantOptics);
         }
 #else
         if ((pathState & LOOP_BOUNCE_MASK) == 0u) {
@@ -184,6 +209,7 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
             traceRadiance(preSecondaryMask, ro, 0.0, rd, 10000.0,
                     preShowCelestial, rayConeWidth, rayConeSpread, preDistantOptics);
         }
+#endif
 #endif
         }
         int bounce = int(pathState & LOOP_BOUNCE_MASK);
@@ -507,24 +533,47 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
         float ndl = max(0.0, dot(n, lightDir));
         if (ndl > 0.0) {
             bool recordPrimarySun = bounce == 0 && lightingProbeWantsPrimarySun();
-            VisibilityResult shadow = visibility(hitPos + n * SURF_BIAS, lightDir, 10000.0, curWater, recordPrimarySun);
-            float3 vis = shadow.transmittance * parallaxShadow;
+            VisibilityResult shadow;
+            float3 vis;
+            if (bounce == 0 && nativeSurfaceHit && useNativeLightmap
+                    && !curWater && !recordPrimarySun && (worldPush.flags & (1u << 2u)) != 0u) {
+                // Opt-in lightweight DH diffuse shadow: heightfield column trace without 10k-block BVH traversal.
+                shadow.transmittance = float3(1.0, 1.0, 1.0);
+                shadow.waterHitT = -1.0;
+                shadow.blockerId = SHADOW_PROBE_UNTESTED;
+                shadow.blockerDistance = -1.0;
+                vis = float3(parallaxShadow);
 #ifndef CAUSTICA_NEAR_ONLY
-            if (bounce == 0 && nativeSurfaceHit && worldPush.lodShadowAddr != 0
-                    && any(shadow.transmittance > 0.0)) {
-                LodShadowReader reader;
-                float hit = traceLodShadowColumns(reader, worldPush.lodShadowOrigin.xyz,
-                        hitPos + n * SURF_BIAS, lightDir, 10000.0);
-                if (hit >= 0.0) {
-                    shadow.transmittance = float3(0.0);
-                    vis = float3(0.0);
-                    if (recordPrimarySun) {
-                        shadow.blockerId = SHADOW_PROBE_COLUMN_BLOCKER;
-                        shadow.blockerDistance = hit;
+                if (worldPush.lodShadowAddr != 0) {
+                    LodShadowReader reader;
+                    float hit = traceLodShadowColumns(reader, worldPush.lodShadowOrigin.xyz,
+                            hitPos + n * SURF_BIAS, lightDir, 10000.0);
+                    if (hit >= 0.0) {
+                        shadow.transmittance = float3(0.0);
+                        vis = float3(0.0);
                     }
                 }
-            }
 #endif
+            } else {
+                shadow = visibility(hitPos + n * SURF_BIAS, lightDir, 10000.0, curWater, recordPrimarySun);
+                vis = shadow.transmittance * parallaxShadow;
+#ifndef CAUSTICA_NEAR_ONLY
+                if (bounce == 0 && nativeSurfaceHit && worldPush.lodShadowAddr != 0
+                        && any(shadow.transmittance > 0.0)) {
+                    LodShadowReader reader;
+                    float hit = traceLodShadowColumns(reader, worldPush.lodShadowOrigin.xyz,
+                            hitPos + n * SURF_BIAS, lightDir, 10000.0);
+                    if (hit >= 0.0) {
+                        shadow.transmittance = float3(0.0);
+                        vis = float3(0.0);
+                        if (recordPrimarySun) {
+                            shadow.blockerId = SHADOW_PROBE_COLUMN_BLOCKER;
+                            shadow.blockerDistance = hit;
+                        }
+                    }
+                }
+#endif
+            }
             float cloudTransmittance = (recordPrimarySun || max(vis.r, max(vis.g, vis.b)) > 0.0)
                     ? cloudSunTransmittance(worldPush, hitPos + n * SURF_BIAS, lightDir)
                     : 1.0;

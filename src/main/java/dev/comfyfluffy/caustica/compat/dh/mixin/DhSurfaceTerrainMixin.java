@@ -26,7 +26,7 @@ public abstract class DhSurfaceTerrainMixin {
 
     @WrapMethod(method="render",remap=false)
     private void caustica$terrain(RenderParams p,boolean opaque,SortedArraySet<LodBufferContainer> buffers,IProfilerWrapper profiler,Operation<Void> original){
-        DhSurfaceCapture.terrainBegin(opaque);
+        DhSurfaceCapture.terrainBegin(opaque, buffers);
         try {
             try (var ignored = RtGpuFrameTimings.INSTANCE.beginDistantStage(opaque ? DistantStage.OPAQUE : DistantStage.TRANSPARENT)) {
                 original.call(p,opaque,buffers,profiler);
