@@ -1,5 +1,18 @@
 # 更新日志
 
+## 26.3 Pass B / RIS / SER 性能演进与 P0-F / P1-F 实测记录 - 2026-12-06
+
+- 完整 Nsight 14 份对照表、同 SPIR-V 双态（Mode A / Mode B）分析与各轮定位见 [2026-12-06 Pass B / RIS / SER 性能演进记录](performance/2026-12-06-passb-ris-ser-optimization.md)。
+- **RIS 全局池与 Pass A/B 交接（11-30，`af9a5f1`、`558be35`）**：加入全局 RIS 预采样池（[presample_lights.comp.slang](../shaders/world/presample_lights.comp.slang)）；通过 `primaryHitAddr` 将 Pass A 主命中传给 Pass B 跳过首弹重追，合并 `air_field` brick 并延迟读取 `WorldPush`。整帧自 O3 基线 `28.859 ms`（Pass A `5.135` / Pass B `14.401`）降至 `24.544 ms`（Pass A `2.165` / Pass B `12.766`），DRAM 吞吐 `35.11% -> 24.92%`。
+- **UBO 共享、降 Live-State 与局部池（12-01..12-02，`1da070b`..`a2e5377`）**：
+  - 将 `WorldPush` 改为 Set 0 Binding 12 跨阶段 UBO（`1da070b`，整帧 `21.977 ms`）；实测并回退两项负收益尝试：`water.slang` 波浪循环展开（`ff42baa`/`cf8927a`，Pass B 反弹 `11.748 ms`）与 `lighting.slang` 交叠候选预取（`22bcbe1`/`f5b0874`，`GCC 5.88%`、Pass B `11.135 ms`）。
+  - `P0-live`（`f46aeff`）压低跨 `TraceRay` Live-State 与循环 `OpPhi`，首次稳定进入 **Mode A**（Pass B `8.316 ms`，整帧 `19.168 ms`）；后续完成 `LightGridCell` 8 B 紧致化（`9b0b237`，`19.751 ms`）、4 B 局部 RIS 索引预采样池（`751b7db`，[presample_local_lights.comp.slang](../shaders/world/presample_local_lights.comp.slang)，整帧 `19.180 ms`、`smsp` 指令全系列最低 `1274.7M`）、单光源直编与 `uint4` 批加载（`744a45e`，同包两次抓帧揭示 Mode B `10.553 ms` vs Mode A `8.108 ms`），以及 Shadow SBT 与 `12 B ShadowPayload` 隔离（`a2e5377`，[world_shadow.rahit.slang](../shaders/world/world_shadow.rahit.slang)，抓帧落 Mode B `11.187 ms`，`world_near_ser.rgen.spv` 缩小 `3,128 B`）。
+- **P0-F 跨 `TraceRay / SER` Live-State 压缩（12-04 工作树，`caustica-0.5-mc26.3-p0f-passb-livestate-test-20261204-223331.jar`）**：[world.rgen.slang](../shaders/world/world.rgen.slang) 直接传 `PackedPathSegment`、以单 `uint pathState` 压缩循环态并用 `rgb9e5`/`fp16` 存介质、延迟读取 UBO 与 `cloudSunTransmittance()`。`world_near_ser.rgen.spv` 挂起边界活跃状态大幅收窄（`OpHitObjectTraceRayEXT` `55->30 regs`、`water_volume` `67->47 regs`、`Sun NEE` `60->41 regs`、`RIS` `57->36 regs`、`SSS` `56->35 regs`），Nsight 稳居 **Mode A**、**Pass B 降至全系列最低 `7.968 ms`**、整帧 `19.790 ms`（`DLSS-RR` `8.648 ms`，`Traversal` `174,076`，`AnyHit` `6,539`）。
+- **P1-F 审计收尾与稳定基线定稿（12-06 收尾，部署包 `caustica-0.5-mc26.3-passb-baseline-20261206-114005.jar`，SHA-256 `ba9d538288adb62f7aa6d4231a53608c3fb8d213596d274a54bae10afcef492c`）**：
+  - 早期探索包 `230918`（[world_common.slang](../shaders/world/world_common.slang) `packHalf2x16` + [lighting.slang](../shaders/world/lighting.slang) 背面预剔除/`10-bit`/`16-bit` 位打包 + [water_volume.slang](../shaders/world/water_volume.slang) / [cloud_volume.slang](../shaders/world/cloud_volume.slang) 收尾）在 `1485×818` Nsight 下维持 **Mode A**（`19.943 ms`、Pass B `8.258 ms`、`l1tex 6.05%`），但 `reg_alloc 26.05%`、Warp 有效道 `87.39%` 未优于 `P0-F`。
+  - 经 10,000 组 `slangc -target cpp` 与 Monte Carlo 审计：回退引入固定格点偏差（`-1/2048` jitter、`-1/65536` `(s,t)`）且增加分歧体积（`+592 B`）的 RIS 位压缩与背面预剔除，保留 `P0-F` 介质压缩、`packHalf2x16`（10k `0` 差异）、`water_volume` `directSliceScale`（10k `max_diff 7.45e-9`）及 `cloud_volume` 截断外提（10k `max_diff 1.16e-4`），并将 [world.rgen.slang](../shaders/world/world.rgen.slang) `risOn` 移至 `MATERIAL_PARTICLE` 前消除重复读取同时维持 `270 B` 峰值活跃态。
+  - 验证通过：`run_13_regressions.py`（13/13）、[test_cutout_coverage.py](../scripts/test_cutout_coverage.py)（16 用例）及 Gradle `test --rerun-tasks build`（67 suites / 309 tests、0 failures/errors/skipped、`49/49` SPIR-V 校验通过）；仅遗留已知旧测试 [test_lod_rt_shader.py](../scripts/test_lod_rt_shader.py) L71 `WorldPush` 尾字段断言失败（来自既往新增全局/局部光池地址提交）。基于本提交新建独立 DH 性能分支。
+
 - 2026-11-30 P2.1e-9 复用偏移起点与续段编码，使直视 TIR 首段 Guide 使用 Pass B 的相交范围和次级掩码。保留现有 PSR 分流及辐射采样。
 
 ## 26.3 Pass A/B 空气噪声去膨胀与 8x8x8→4x4x4 双层暴露场加速 - 2026-11-29

@@ -103,6 +103,15 @@ public float3 unpackHalfAxisV(uint halfUzVx, uint halfVyz) {
     return float3(unpackHalf2(halfUzVx).y, unpackHalf2(halfVyz));
 }
 
+public void unpackLightAxes(uint halfUxy, uint halfUzVx, uint halfVyz,
+                            out float3 halfU, out float3 halfV) {
+    float2 uxy = unpackHalf2(halfUxy);
+    float2 uzvx = unpackHalf2(halfUzVx);
+    float2 vyz = unpackHalf2(halfVyz);
+    halfU = float3(uxy.x, uxy.y, uzvx.x);
+    halfV = float3(uzvx.y, vyz.x, vyz.y);
+}
+
 public float3 lightHalfU(Light light) {
     return unpackHalfAxisU(light.halfUxy, light.halfUzVx);
 }

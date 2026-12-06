@@ -21,6 +21,7 @@ import world_common;
 import world_core;
 import math;
 import medium;
+import radiance_pack;
 import segment;
 import water;
 import trace;
@@ -53,161 +54,204 @@ float worldWaterWaveStrength() { return worldWaterWavesEnabled() ? clamp(worldPu
 bool worldWaterFogEnabled() { return (worldPush.flags & 32u) != 0u; }
 float worldWaterFogStrength() { return clamp(worldPush.waterAnchor.w, 0.0, 2.0); }
 
-public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVolumeConsumed,
-                        uint opticalRecord, bool usePrimaryHit = false, uint pixelIndex = 0u) {
+// Compact per-path state carried across bounce TraceRay/SER boundaries in a single uint.
+static const uint LOOP_BOUNCE_MASK     = 0xFFu;
+static const uint LOOP_DEPTH_SHIFT     = 8u;
+static const uint LOOP_DEPTH_MASK      = 0xFF00u;
+static const uint LOOP_CUR_WATER       = 1u << 16u;
+static const uint LOOP_OUT_WATER       = 1u << 17u;
+static const uint LOOP_SHOW_CELESTIAL  = 1u << 18u;
+static const uint LOOP_FIRST_PERSON    = 1u << 19u;
+static const uint LOOP_AIR_CONSUMED    = 1u << 20u;
+static const uint LOOP_USE_PRIMARY_HIT = 1u << 21u;
+static const uint LOOP_TWO_POINT_PUFFS = 1u << 22u;
+static const uint LOOP_PSR_PREFIX      = 1u << 23u;
+static const uint LOOP_CAPTURE_PSR     = 1u << 24u;
+static const uint LOOP_OPTICAL_PENDING = 1u << 25u;
+
+bool traceMediumIsAir(bool water, float ior, uint extBits) {
+    if (water || abs(ior - 1.0) >= 1.0e-4) return false;
+    if ((extBits & 0x07FFFFFFu) == 0u) return true;
+    float3 ext = unpackRgb9e5(extBits);
+    return max(ext.x, max(ext.y, ext.z)) < 1.0e-6;
+}
+
+public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint opticalRecord,
+                        uint pixelIndex) {
     float3 L = float3(0.0, 0.0, 0.0);
-    float3 ro = seg.ro;
-    float3 rd = seg.rd;
-    float3 throughput = seg.throughput;
+    float3 ro = packed.ro;
+    float3 rd = octDecode(unpackUnorm16x2(packed.rd));
+    float3 throughput = unpackRgb9e5(packed.throughput);
     // Pass A is fixed at one sample per pixel. Decorrelate each Pass B resample here so configured SPP
     // produces independent lighting/BSDF paths from the shared terminal continuation.
-    uint seed = seg.seed ^ sampleIndex * 2246822519u;
+    uint seed = packed.seed ^ sampleIndex * 2246822519u;
     seed = pcg(seed);
-    float rayConeWidth = seg.rayConeWidth;
-    float rayConeSpread = max(seg.rayConeSpread, RAY_CONE_MIN_SPREAD);
-    int maxBounces = int(worldPush.maxBounces);
-    int rrStart = maxBounces <= 3 ? 1 : 2;
-    // RIS emitter NEE: direct lighting from block emitters is active when lights are published and the
-    // candidate count is non-zero. Off => emitters are gathered only on path hits (legacy behaviour).
-    bool risOn = worldPush.risCandidates > 0u && worldPush.lightCount > 0u && pc.lightBufAddr != 0;
+    float2 cone = unpackHalf2(packed.rayCone);
+    float rayConeWidth = cone.x;
+    float rayConeSpread = max(cone.y, RAY_CONE_MIN_SPREAD);
     // Independent light-proposal RNG. Screen-space coherent selection is intentionally deferred until
     // there is a real presampled RIS tile buffer; direct sharing made tile-shaped lighting noise visible.
-    // Measured: making a 16x16 tile share this seed recovers at most 1.3ms, so a future pool should share
-    // the POOL rather than the seed — the win is in removing dependent loads, not in coherence.
-    uint proposalSeed = pix.x * 1973u + pix.y * 9277u + 26699u
+    uint2 startPix = DispatchRaysIndex().xy;
+    uint proposalSeed = startPix.x * 1973u + startPix.y * 9277u + 26699u
             ^ worldPush.frameIndex * 2654435761u ^ sampleIndex * 2246822519u;
     proposalSeed = pcg(proposalSeed);
-    // The medium the segment starts in. For the camera segment that is water when the eye is submerged
-    // (so the first ray already carries the right relative index and absorption); for a segment split off
-    // a dielectric it is whatever the parent was travelling through.
-    MediumStack medium = seg.medium;
-    // Sky-disc gate (see world.rmiss): the sun/moon disc is shown to the primary ray and to rays spawned
-    // by a specular/dielectric bounce (mirror reflections + refractions of the sun/moon), but hidden from
-    // diffuse-sampled continuation rays — those are already covered by the sun NEE, so the tiny disc
-    // would be a double-counted firefly. Reset true on every specular/water bounce, false on a diffuse one.
-    bool showCelestial = seg.showCelestial;
-    // Pass B treats every hit it sees as one indirect-depth step, regardless of material or selected
-    // continuation lobe. Deliberately start at zero instead of seg.bounce: the first hit of either
-    // queued split branch is still the primary-terminal shading point. Hits 0 and 1 retain SSS; RIS
-    // remains active with its full configured candidate count at every hit. Pass A's primary/interface
-    // prefix is outside this SSS quality budget.
-    int indirectDepth = 0;
-    bool firstPerson = seg.firstPerson;
-    // Only the first sample of the unsplit camera leaf may replace guide images.
-    // All other SPP/optical leaves leave them untouched.
+    // Keep medium extinctions in rgb9e5 (matching PackedPathSegment) and both IORs in fp16 so
+    // bounce-to-bounce live state across TraceRay / SER stays compact without altering segment handoff.
+    uint curExtBits = packed.currentExtinction;
+    uint outExtBits = packed.outerExtinction;
+    uint mediumIors = packed.mediumIors;
+    int startBounce = int(packed.pathFlags & 15u);
+    uint pathState = uint(startBounce);
+    if ((packed.pathFlags & (1u << 9u)) != 0u) pathState |= LOOP_CUR_WATER;
+    if ((packed.pathFlags & (1u << 10u)) != 0u) pathState |= LOOP_OUT_WATER;
+    if ((packed.pathFlags & (1u << 8u)) != 0u) pathState |= LOOP_SHOW_CELESTIAL;
+    if ((packed.pathFlags & PATH_FIRST_PERSON) != 0u) pathState |= LOOP_FIRST_PERSON;
+    bool debugModeInit = false;
 #ifdef CAUSTICA_PSR
-    bool psrPrefix = (worldPush.flags & (1u << 15u)) != 0u && seg.bounce == 0;
+    debugModeInit = pc.debugView != 0u;
+    bool psrPrefix = (worldPush.flags & (1u << 15u)) != 0u && startBounce == 0;
     bool capturePsr = psrPrefix && sampleIndex == 0u;
-    bool psrDebug = pc.debugView != 0u;
+    if (debugModeInit && !capturePsr) return outImage[int2(startPix)].xyz;
+    if (psrPrefix) pathState |= LOOP_PSR_PREFIX;
+    if (capturePsr) pathState |= LOOP_CAPTURE_PSR;
     PsrMirrorChain psrChain = emptyPsrChain();
     float2 psrSize = float2(DispatchRaysDimensions().xy);
-    if (psrDebug && !capturePsr) return outImage[int2(pix)].xyz;
 #endif
-    bool twoPointFogPuffs = seg.bounce == 0 && worldPush.fogFeatures.z > 0.5;
-    for (int bounce = seg.bounce; bounce <= maxBounces; bounce++) {
+    if (debugModeInit || (packed.pathFlags & PATH_AIR_VOLUME_CONSUMED) != 0u) {
+        pathState |= LOOP_AIR_CONSUMED;
+    }
+    if (startBounce == 0 && (packed.pathFlags & PATH_PRIMARY_HIT) != 0u
+            && worldPush.primaryHitAddr != 0) {
+        pathState |= LOOP_USE_PRIMARY_HIT;
+    }
+    if (startBounce == 0 && worldPush.fogFeatures.z > 0.5) {
+        pathState |= LOOP_TWO_POINT_PUFFS;
+    }
+    if (opticalRecord != PATH_NO_NEXT) {
+        pathState |= LOOP_OPTICAL_PENDING;
+    }
+
+    for (;; pathState += 1u) {
+        if (int(pathState & LOOP_BOUNCE_MASK) > int(worldPush.maxBounces)) break;
+
         // Clear module-global payload at bounce entry so previous-bounce fields never merge across loop OpPhis.
         payload = {};
         // Radiance SBT records run any-hit only for true alpha cutout. Translucent/water go straight to
         // closest-hit for dielectric handling. Geometry is double-sided; the chit flips the normal.
         // Primary (bounce 0) is the camera ray (CULL_PRIMARY): sees particles but not the first-person
         // player. Bounce rays are secondary (CULL_SECONDARY): exclude particles, include the player.
-        uint secondaryMask = CULL_SECONDARY | (firstPerson ? CULL_FIRST_PERSON : 0u);
+        uint preSecondaryMask = CULL_SECONDARY | ((pathState & LOOP_FIRST_PERSON) != 0u ? CULL_FIRST_PERSON : 0u);
         // Far geometry serves camera hits, direct shadows and optics. Diffuse continuation
         // traces the local scene, avoiding repeated path segments against the coarse world.
-        bool distantOptics = showCelestial || medium.current.water;
-        bool nativeWaterExit = bounce > 0 && medium.current.water
-                && traceNativeWaterExitOnly(secondaryMask, ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
-        bool nativeContinuation = !nativeWaterExit && bounce > 0 && indirectDepth == 0 && distantOptics
-                && traceNativeContinuationOnly(secondaryMask, ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
-        if (bounce == 0 && usePrimaryHit) {
+        bool preDistantOptics = (pathState & (LOOP_SHOW_CELESTIAL | LOOP_CUR_WATER)) != 0u;
+        bool nativeWaterExit = (pathState & LOOP_BOUNCE_MASK) != 0u && (pathState & LOOP_CUR_WATER) != 0u
+                && traceNativeWaterExitOnly(preSecondaryMask, ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
+        bool nativeContinuation = !nativeWaterExit && (pathState & LOOP_BOUNCE_MASK) != 0u
+                && (pathState & LOOP_DEPTH_MASK) == 0u && preDistantOptics
+                && traceNativeContinuationOnly(preSecondaryMask, ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
+        if ((pathState & LOOP_BOUNCE_MASK) == 0u && (pathState & LOOP_USE_PRIMARY_HIT) != 0u) {
             payload = unpackPrimaryHit(ConstPtr<PackedPrimaryHit>(worldPush.primaryHitAddr)[pixelIndex]);
         } else if (!nativeWaterExit && !nativeContinuation) {
+            bool preShowCelestial = (pathState & LOOP_SHOW_CELESTIAL) != 0u;
 #ifdef CAUSTICA_ENABLE_EXT_SER
         // SER lifetime phase: keep paths that are not roulette-eligible, paths that may terminate via
         // roulette, and paths guaranteed to end at the bounce cap in separate coherence groups.
-        uint pathPhaseHint = bounce >= maxBounces ? 2u : (bounce >= rrStart ? 1u : 0u);
-        if (bounce == 0) {
+        int preBounce = int(pathState & LOOP_BOUNCE_MASK);
+        int preMax = int(worldPush.maxBounces);
+        int preRr = preMax <= 3 ? 1 : 2;
+        uint pathPhaseHint = preBounce >= preMax ? 2u : (preBounce >= preRr ? 1u : 0u);
+        if (preBounce == 0) {
             if (worldPush.primaryHitAddr != 0) {
                 traceRadianceReordered(0u, ro, 0.0, rd, 10000.0,
-                        showCelestial, rayConeWidth, rayConeSpread, pathPhaseHint, false, true);
+                        preShowCelestial, rayConeWidth, rayConeSpread, pathPhaseHint, false, true);
             } else if (!traceCameraNativeOnly(ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread)) {
                 traceRadianceReordered(CULL_PRIMARY, ro, 0.0, rd, 10000.0,
-                        showCelestial, rayConeWidth, rayConeSpread, pathPhaseHint);
+                        preShowCelestial, rayConeWidth, rayConeSpread, pathPhaseHint);
             }
         } else {
-            traceRadianceReordered(secondaryMask, ro, 0.0, rd, 10000.0,
-                    showCelestial, rayConeWidth, rayConeSpread, pathPhaseHint, distantOptics);
+            traceRadianceReordered(preSecondaryMask, ro, 0.0, rd, 10000.0,
+                    preShowCelestial, rayConeWidth, rayConeSpread, pathPhaseHint, preDistantOptics);
         }
 #else
-        if (bounce == 0) {
+        if ((pathState & LOOP_BOUNCE_MASK) == 0u) {
             if (worldPush.primaryHitAddr != 0) {
                 traceRadiance(0u, ro, 0.0, rd, 10000.0,
-                        showCelestial, rayConeWidth, rayConeSpread, false, true);
+                        preShowCelestial, rayConeWidth, rayConeSpread, false, true);
             } else {
-                traceCameraRadiance(ro, 0.0, rd, 10000.0, showCelestial, rayConeWidth, rayConeSpread);
+                traceCameraRadiance(ro, 0.0, rd, 10000.0, preShowCelestial, rayConeWidth, rayConeSpread);
             }
         } else {
-            traceRadiance(secondaryMask, ro, 0.0, rd, 10000.0,
-                    showCelestial, rayConeWidth, rayConeSpread, distantOptics);
+            traceRadiance(preSecondaryMask, ro, 0.0, rd, 10000.0,
+                    preShowCelestial, rayConeWidth, rayConeSpread, preDistantOptics);
         }
 #endif
         }
-        bool columnReflection = bounce > 0 && indirectDepth == 0 && showCelestial && mediumIsAir(medium.current)
+        int bounce = int(pathState & LOOP_BOUNCE_MASK);
+        bool curWater = (pathState & LOOP_CUR_WATER) != 0u;
+        bool showCelestial = (pathState & LOOP_SHOW_CELESTIAL) != 0u;
+        bool firstPerson = (pathState & LOOP_FIRST_PERSON) != 0u;
+        bool curIsAir = traceMediumIsAir(curWater, unpackHalf2(mediumIors).x, curExtBits);
+        bool columnReflection = bounce > 0 && (pathState & LOOP_DEPTH_MASK) == 0u && showCelestial && curIsAir
                 && traceNativeColumnReflection(ro, rd, RAY_TMIN, 10000.0);
-        if (opticalRecord != PATH_NO_NEXT && bounce == seg.bounce) {
-            lightingProbeOpticalHit(opticalRecord, ro, rd, medium.current.water, nativeWaterExit, nativeContinuation,
+        if ((pathState & LOOP_OPTICAL_PENDING) != 0u) {
+            lightingProbeOpticalHit(opticalRecord, ro, rd, curWater, nativeWaterExit, nativeContinuation,
                     columnReflection);
+            pathState &= ~LOOP_OPTICAL_PENDING;
         }
-        if (bounce == 0) firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
+        if (bounce == 0) {
+            firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
+            pathState = firstPerson ? (pathState | LOOP_FIRST_PERSON) : (pathState & ~LOOP_FIRST_PERSON);
+        }
 
         // Before shading can overwrite the payload, extend the deterministic prefix or
         // commit its actual terminal. Only sample zero writes; all samples share the
         // same bounded roulette deferral so survival does not randomly select guides.
 #ifdef CAUSTICA_PSR
         bool psrContinue = false;
-        if (psrPrefix) {
-            uint reason = psrActualPrimaryReason(firstPerson || (payload.flags & PAYLOAD_FIRST_PERSON) != 0u, mediumIsAir(medium.current),
-                    uint(maxBounces - bounce));
+        if ((pathState & LOOP_PSR_PREFIX) != 0u) {
+            uint reason = psrActualPrimaryReason(firstPerson || (payload.flags & PAYLOAD_FIRST_PERSON) != 0u, curIsAir,
+                    uint(int(worldPush.maxBounces) - bounce));
             psrContinue = reason == PSR_APPLIED && uint(bounce) < psrMirrorLimit();
             if (psrContinue) {
                 PsrActualMirror mirror = captureActualMirror(ro + rd * payload.hitT, rd);
-                if (capturePsr) appendPsrMirror(psrChain, mirror);
-                if (psrDebug) {
+                if ((pathState & LOOP_CAPTURE_PSR) != 0u) appendPsrMirror(psrChain, mirror);
+                if (pc.debugView != 0u) {
                     // A pure delta metal has exactly one continuation; the same origin, direction
                     // and cone are used by the normal lighting branch below, without evaluating NEE.
                     rayConeWidth = max(rayConeWidth + rayConeSpread * max(payload.hitT, 0.0), RAY_CONE_MIN_WIDTH);
                     ro = ro + rd * payload.hitT + mirror.normal * SURF_BIAS;
                     rd = reflect(rd, mirror.normal);
-                    showCelestial = true;
-                    indirectDepth++;
+                    pathState = (pathState | LOOP_SHOW_CELESTIAL) + (1u << LOOP_DEPTH_SHIFT);
                     continue;
                 }
             } else {
-                if (capturePsr && psrChain.count > 0u) {
+                int2 psrPix = int2(DispatchRaysIndex().xy);
+                if ((pathState & LOOP_CAPTURE_PSR) != 0u && psrChain.count > 0u) {
                     if (psrGlassEnabled() && payload.hitT > 0.0
-                            && payloadMaterial() == MATERIAL_DIELECTRIC && mediumIsAir(medium.current)
+                            && payloadMaterial() == MATERIAL_DIELECTRIC && curIsAir
                             && !firstPerson) {
                         // Guide-only deterministic probe: actual stochastic dielectric shading below
                         // sees exactly the original payload, RNG and medium state.
                         Payload original = payload;
-                        reason = resolvePsrGlass(int2(pix),psrSize,psrChain,ro,rd,
-                                rayConeWidth,rayConeSpread,uint(maxBounces-bounce));
+                        reason = resolvePsrGlass(psrPix,psrSize,psrChain,ro,rd,
+                                rayConeWidth,rayConeSpread,uint(int(worldPush.maxBounces)-bounce));
                         payload = original;
                     } else {
-                        reason = writeActualPsrGuides(int2(pix), psrSize, psrChain, ro, rd);
+                        reason = writeActualPsrGuides(psrPix, psrSize, psrChain, ro, rd);
                     }
                 }
-                if (psrDebug) return actualPsrDebugColor(int2(pix), reason);
-                psrPrefix = false;
+                if (pc.debugView != 0u) return actualPsrDebugColor(psrPix, reason);
+                pathState &= ~LOOP_PSR_PREFIX;
             }
         }
 #endif
 
         float segmentDistance = payload.hitT < 0.0 ? 10000.0 : payload.hitT;
+        bool airVolumeConsumed = (pathState & LOOP_AIR_CONSUMED) != 0u;
         bool skipConsumedCameraSegment = airVolumeConsumed && bounce == 0;
-        if (mediumIsAir(medium.current) && !skipConsumedCameraSegment) {
+        if (curIsAir && !skipConsumedCameraSegment) {
             AirVolumeResult air = integrateAirVolume(ro, rd, segmentDistance, false, seed,
-                    twoPointFogPuffs && bounce > 0 && !firstPerson);
+                    (pathState & LOOP_TWO_POINT_PUFFS) != 0u && bounce > 0 && !firstPerson);
             float3 contribution=throughput*air.radiance;L+=contribution;lightingProbeAdd(6u,contribution);
             throughput *= air.transmittance;
         }
@@ -215,27 +259,30 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         // Pass A already integrated its terminal finite segment, including a
         // queued dielectric branch. Other finite rays may also cross a deck;
         // use the bounded fallback rather than leaving reflected terrain clear.
-        if (!airVolumeConsumed && payload.hitT >= 0.0 && mediumIsAir(medium.current)) {
+        if (!airVolumeConsumed && payload.hitT >= 0.0 && curIsAir) {
             VolumeCloudResult cloud = integrateCloudCoarse(worldPush, ro, rd, segmentDistance);
             float3 contribution=throughput*cloud.radiance;L+=contribution;lightingProbeAdd(6u,contribution);
             throughput *= cloud.transmittance;
         }
 #endif
-        airVolumeConsumed = false;
-        if (any(medium.current.extinction > 0.0)) {
-            float3 effectiveExtinction = waterEffectiveExtinction(
-                    medium.current.extinction, medium.current.water, worldPush.waterTuning.y);
-            float3 segmentTransmittance = exp(-effectiveExtinction * segmentDistance);
-            if (medium.current.water && worldWaterFogEnabled() && worldWaterFogStrength() > 0.0) {
-                float3 rawLightDirForWater = worldPush.lightDir.xyz;
-                float lightDirLengthSq = dot(rawLightDirForWater, rawLightDirForWater);
-                float3 lightDirForWater = rawLightDirForWater * rsqrt(max(lightDirLengthSq, 1.0e-8));
-                float3 contribution = throughput * integrateWaterSingleScatter(
-                        ro, rd, segmentDistance, medium.current.extinction, effectiveExtinction, segmentTransmittance,
-                        worldPush.lightRadiance.xyz, lightDirForWater, worldWaterFogStrength(), seed);
-                L+=contribution;lightingProbeAdd(7u,contribution);
+        pathState &= ~LOOP_AIR_CONSUMED;
+        if ((curExtBits & 0x07FFFFFFu) != 0u) {
+            float3 curExt = unpackRgb9e5(curExtBits);
+            if (any(curExt > 0.0)) {
+                float3 effectiveExtinction = waterEffectiveExtinction(
+                        curExt, curWater, worldPush.waterTuning.y);
+                float3 segmentTransmittance = exp(-effectiveExtinction * segmentDistance);
+                if (curWater && worldWaterFogEnabled() && worldWaterFogStrength() > 0.0) {
+                    float3 rawLightDirForWater = worldPush.lightDir.xyz;
+                    float lightDirLengthSq = dot(rawLightDirForWater, rawLightDirForWater);
+                    float3 lightDirForWater = rawLightDirForWater * rsqrt(max(lightDirLengthSq, 1.0e-8));
+                    float3 contribution = throughput * integrateWaterSingleScatter(
+                            ro, rd, segmentDistance, curExt, effectiveExtinction, segmentTransmittance,
+                            worldPush.lightRadiance.xyz, lightDirForWater, worldWaterFogStrength(), seed);
+                    L+=contribution;lightingProbeAdd(7u,contribution);
+                }
+                throughput *= segmentTransmittance;
             }
-            throughput *= segmentTransmittance;
         }
 
         if (payload.hitT < 0.0) {
@@ -255,7 +302,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         rayConeWidth = max(rayConeWidth + rayConeSpread * max(payload.hitT, 0.0), RAY_CONE_MIN_WIDTH);
         uint material = payloadMaterial();
         lightingProbeHit(payload.flags);
-        int hitDepth = indirectDepth++;
+        int hitDepth = int((pathState & LOOP_DEPTH_MASK) >> LOOP_DEPTH_SHIFT);
+        pathState += (1u << LOOP_DEPTH_SHIFT);
 
         // ---- Dielectric interface: water, stained glass, ice. ONE handler and one behaviour — every
         // dielectric is a volume. Fresnel from the relative index across the face, then reflect or
@@ -268,10 +316,11 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         // (payloadDielectricEntering), so a stray or missing face cannot desync the medium for the rest
         // of the path.
         if (material == MATERIAL_WATER || material == MATERIAL_DIELECTRIC) {
-            twoPointFogPuffs = false;
+            pathState &= ~LOOP_TWO_POINT_PUFFS;
             // A dielectric has no local shading term. At the path cap its continuation cannot be traced,
             // so avoid computing an unused Fresnel choice, medium update, and roulette step.
-            if (bounce >= maxBounces) {
+            int maxBouncesDiel = int(worldPush.maxBounces);
+            if (bounce >= maxBouncesDiel) {
                 break;
             }
             bool isWater = material == MATERIAL_WATER;
@@ -294,8 +343,9 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             // The medium this face opens into, and the one it returns to on the way out — which is what
             // the stack remembers.
             Medium entered = makeDielectricMedium(isWater, max(payloadIor(), 1.0), tint, transmission);
-            float etaI = medium.current.ior;
-            float etaT = entering ? entered.ior : medium.outer.ior;
+            float2 curIors = unpackHalf2(mediumIors);
+            float etaI = curIors.x;
+            float etaT = entering ? entered.ior : curIors.y;
 
             float cosI = clamp(dot(-rd, n), 0.0, 1.0);
             float F = fresnelDielectric(cosI, etaI, etaT);
@@ -323,13 +373,24 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 // Crossing into or out of the volume. Absorption is the medium's job from here, so the
                 // tint is NOT also multiplied into the throughput — that would double-count it.
                 if (entering) {
-                    mediumPush(medium, entered);
+                    outExtBits = curExtBits;
+                    curExtBits = packRgb9e5(entered.extinction);
+                    mediumIors = packHalf2(float2(entered.ior, curIors.x));
+                    pathState = (pathState & ~(LOOP_CUR_WATER | LOOP_OUT_WATER))
+                            | (entered.water ? LOOP_CUR_WATER : 0u)
+                            | (curWater ? LOOP_OUT_WATER : 0u);
                 } else {
-                    mediumPop(medium);
+                    curExtBits = outExtBits;
+                    outExtBits = 0u;
+                    mediumIors = packHalf2(float2(curIors.y, 1.0));
+                    bool outWater = (pathState & LOOP_OUT_WATER) != 0u;
+                    pathState = (pathState & ~(LOOP_CUR_WATER | LOOP_OUT_WATER))
+                            | (outWater ? LOOP_CUR_WATER : 0u);
                 }
             }
-            showCelestial = true; // specular interface: the continuation ray may see the sun/moon disc
-            if (bounce >= rrStart) {
+            pathState |= LOOP_SHOW_CELESTIAL; // specular interface: the continuation ray may see the sun/moon disc
+            int rrStartDiel = maxBouncesDiel <= 3 ? 1 : 2;
+            if (bounce >= rrStartDiel) {
                 float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.02, 1.0);
                 if (rndf(seed) > q) {
                     break;
@@ -338,6 +399,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             }
             continue;
         }
+
+        bool risOn = worldPush.risCandidates > 0u && worldPush.lightCount > 0u && pc.lightBufAddr != 0;
 
         // Particles (material == 2): camera-facing receiver billboard. The instance mask keeps particles
         // off secondary rays, so this only fires at bounce 0; they receive direct light and one diffuse
@@ -359,10 +422,12 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             if (ndl > 0.0) {
                 float3 shadowOrigin = hitPos + (signedNdl >= 0.0 ? n : -n) * SURF_BIAS;
                 float3 vis = visibility(shadowOrigin, lightDir, 10000.0).transmittance;
-                vis *= cloudSunTransmittance(worldPush, shadowOrigin, lightDir);
                 if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
-                    float3 contribution=throughput*albedo*INV_PI*worldPush.lightRadiance.xyz*ndl*vis;
-                    L+=contribution;lightingProbeAdd(2u,contribution);
+                    vis *= cloudSunTransmittance(worldPush, shadowOrigin, lightDir);
+                    if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
+                        float3 contribution=throughput*albedo*INV_PI*worldPush.lightRadiance.xyz*ndl*vis;
+                        L+=contribution;lightingProbeAdd(2u,contribution);
+                    }
                 }
             }
 
@@ -377,14 +442,14 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 L+=contribution;lightingProbeAdd(3u,contribution);lightingProbeSource(1u,contribution,r.pos,0u,hitPos,uint(bounce));
             }
 
-            if (bounce >= maxBounces) {
+            if (bounce >= int(worldPush.maxBounces)) {
                 break;
             }
             throughput *= albedo;
             ro = hitPos + n * SURF_BIAS;
             rd = cosineDir(n, seed);
             rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
-            showCelestial = false; // diffuse receiver: direct sun/moon was handled by NEE above
+            pathState &= ~LOOP_SHOW_CELESTIAL; // diffuse receiver: direct sun/moon was handled by NEE above
             continue;
         }
 
@@ -442,15 +507,17 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         float ndl = max(0.0, dot(n, lightDir));
         if (ndl > 0.0) {
             bool recordPrimarySun = bounce == 0 && lightingProbeWantsPrimarySun();
-            VisibilityResult shadow = visibility(hitPos + n * SURF_BIAS, lightDir, 10000.0, medium.current.water, recordPrimarySun);
-            float3 shadowOrigin = hitPos + n * SURF_BIAS;
+            VisibilityResult shadow = visibility(hitPos + n * SURF_BIAS, lightDir, 10000.0, curWater, recordPrimarySun);
+            float3 vis = shadow.transmittance * parallaxShadow;
 #ifndef CAUSTICA_NEAR_ONLY
             if (bounce == 0 && nativeSurfaceHit && worldPush.lodShadowAddr != 0
                     && any(shadow.transmittance > 0.0)) {
                 LodShadowReader reader;
-                float hit = traceLodShadowColumns(reader, worldPush.lodShadowOrigin.xyz, shadowOrigin, lightDir, 10000.0);
+                float hit = traceLodShadowColumns(reader, worldPush.lodShadowOrigin.xyz,
+                        hitPos + n * SURF_BIAS, lightDir, 10000.0);
                 if (hit >= 0.0) {
                     shadow.transmittance = float3(0.0);
+                    vis = float3(0.0);
                     if (recordPrimarySun) {
                         shadow.blockerId = SHADOW_PROBE_COLUMN_BLOCKER;
                         shadow.blockerDistance = hit;
@@ -458,16 +525,18 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 }
             }
 #endif
-            float3 vis = shadow.transmittance * parallaxShadow;
-            float cloudTransmittance = cloudSunTransmittance(worldPush, shadowOrigin, lightDir);
+            float cloudTransmittance = (recordPrimarySun || max(vis.r, max(vis.g, vis.b)) > 0.0)
+                    ? cloudSunTransmittance(worldPush, hitPos + n * SURF_BIAS, lightDir)
+                    : 1.0;
             vis *= cloudTransmittance;
             if (recordPrimarySun) lightingProbeRecordPrimarySun(shadow, cloudTransmittance);
             // Underwater receiver whose shadow ray crossed a water surface: scale the direct light by
             // the wave-refraction caustic at the exit point. Focusing scales the incident irradiance,
             // so it applies to the whole NEE term (diffuse + specular).
-            if (medium.current.water && worldWaterWavesEnabled() && shadow.waterHitT > 0.0) {
+            if (curWater && worldWaterWavesEnabled() && shadow.waterHitT > 0.0) {
                 float causticDepth = shadow.waterHitT * max(lightDir.y, 0.0);
-                vis *= waterCaustic(shadowOrigin, normalize(worldPush.lightDir.xyz), causticDepth, worldWaterWaveStrength());
+                vis *= waterCaustic(hitPos + n * SURF_BIAS, normalize(worldPush.lightDir.xyz),
+                        causticDepth, worldWaterWaveStrength());
             }
             float3 v = -rd;
             if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
@@ -509,29 +578,33 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
         if (sss > 0.0 && hitDepth <= MAX_SSS_INDIRECT_DEPTH) {
             float backNdl = max(0.0, dot(-n, lightDir));
             if (backNdl > 0.0) {
-                VisibilityResult shadowBack = visibility(hitPos - n * SURF_BIAS, lightDir, 10000.0,medium.current.water);
+                VisibilityResult shadowBack = visibility(hitPos - n * SURF_BIAS, lightDir, 10000.0, curWater);
                 float3 visB = shadowBack.transmittance;
-                visB *= cloudSunTransmittance(worldPush, hitPos - n * SURF_BIAS, lightDir);
-                // Same caustic as the front-face NEE — underwater kelp/seagrass transmission should
-                // flicker with the same light bands as the floor around it.
-                if (medium.current.water && worldWaterWavesEnabled() && shadowBack.waterHitT > 0.0) {
-                    float causticDepthBack = shadowBack.waterHitT * max(lightDir.y, 0.0);
-                    visB *= waterCaustic(
-                            hitPos, normalize(worldPush.lightDir.xyz), causticDepthBack, worldWaterWaveStrength());
-                }
                 if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
-                    float cosT = dot(lightDir, rd);
-                    float3 contribution=throughput*diffAlb*sss*SSS_STRENGTH*hg(cosT,SSS_G)*backNdl*worldPush.lightRadiance.xyz*visB;
-                    L+=contribution;lightingProbeAdd(2u,contribution);
+                    visB *= cloudSunTransmittance(worldPush, hitPos - n * SURF_BIAS, lightDir);
+                    // Same caustic as the front-face NEE — underwater kelp/seagrass transmission should
+                    // flicker with the same light bands as the floor around it.
+                    if (curWater && worldWaterWavesEnabled() && shadowBack.waterHitT > 0.0) {
+                        float causticDepthBack = shadowBack.waterHitT * max(lightDir.y, 0.0);
+                        visB *= waterCaustic(
+                                hitPos, normalize(worldPush.lightDir.xyz), causticDepthBack, worldWaterWaveStrength());
+                    }
+                    if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
+                        float cosT = dot(lightDir, rd);
+                        float3 contribution=throughput*diffAlb*sss*SSS_STRENGTH*hg(cosT,SSS_G)*backNdl*worldPush.lightRadiance.xyz*visB;
+                        L+=contribution;lightingProbeAdd(2u,contribution);
+                    }
                 }
             }
         }
 
         // Preserve all local lighting at the terminal hit, but do not sample a continuation that the
         // bounce loop cannot trace.
+        int maxBounces = int(worldPush.maxBounces);
         if (bounce >= maxBounces) {
             break;
         }
+        int rrStart = maxBounces <= 3 ? 1 : 2;
 
         // Indirect continuation: importance-sample the diffuse OR the GGX specular lobe, chosen by their
         // relative reflectance.
@@ -539,7 +612,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                        ? 1.0
                        : clamp(luminance(F0) / (luminance(F0) + luminance(diffAlb) + 1.0e-4), 0.1, 0.9);
         if (rndf(seed) < ps) {
-            twoPointFogPuffs = false;
+            pathState &= ~LOOP_TWO_POINT_PUFFS;
             float3 l;
             if (exactSpecular) {
                 // Authored zero is a delta distribution, not a narrow finite GGX lobe. This avoids the
@@ -566,7 +639,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             }
             ro = hitPos + n * SURF_BIAS;
             rd = l;
-            showCelestial = true; // specular lobe: this ray is a (glossy) mirror — show the disc
+            pathState |= LOOP_SHOW_CELESTIAL; // specular lobe: this ray is a (glossy) mirror — show the disc
         } else {
 #ifdef CAUSTICA_PSR
             psrContinue = false;
@@ -575,14 +648,14 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             ro = hitPos + n * SURF_BIAS;
             rd = cosineDir(n, seed);
             rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
-            showCelestial = false; // diffuse lobe: disc covered by NEE, hide it (anti-firefly)
+            pathState &= ~LOOP_SHOW_CELESTIAL; // diffuse lobe: disc covered by NEE, hide it (anti-firefly)
         }
 
         // Defer roulette only over the bounded deterministic mirror prefix.
         // This keeps the estimator unbiased (survival probability 1), while avoiding
         // a random missing terminal guide. Max bounces is unchanged.
 #ifdef CAUSTICA_PSR
-        psrPrefix = psrPrefix && psrContinue;
+        if (!psrContinue) pathState &= ~LOOP_PSR_PREFIX;
         if (bounce >= rrStart && !psrContinue) {
 #else
         if (bounce >= rrStart) {
@@ -608,45 +681,42 @@ void main() {
 #endif
     uint2 dispatchIndex = DispatchRaysIndex().xy;
     uint2 dimensions = DispatchRaysDimensions().xy;
-    int2 pix = int2(dispatchIndex);
     uint spp = debugMode ? 1u : max(worldPush.spp, 1u);
     uint pixelIndex = dispatchIndex.y * dimensions.x + dispatchIndex.x;
-    ConstPtr<PackedPathSegment> queue = ConstPtr<PackedPathSegment>(pc.pathQueueAddr);
     float3 frameRadiance = float3(0.0, 0.0, 0.0);
     uint recordIndex = pixelIndex;
     bool opticalProbe = false;
     bool opticalWritten = false;
     uint leafLimit = debugMode ? 1u : MAX_PATH_SEGMENTS;
     for (uint leaf = 0u; leaf < leafLimit; ++leaf) {
-        PackedPathSegment packed = queue[recordIndex];
-        if (debugMode && (packed.pathFlags & 15u) != 0u) return;
-        uint nextRecord = packed.nextRecord;
-        if (leaf == 0u && !debugMode) {
-            lightingProbeBegin(nextRecord == PATH_NO_NEXT);
-            opticalProbe = lightingProbeOwnsSplit(nextRecord, pixelIndex,
-                    DispatchRaysDimensions().x * DispatchRaysDimensions().y);
-        }
-        PathSegment segment = unpackPathSegment(packed);
-        bool airVolumeConsumed = debugMode || (packed.pathFlags & PATH_AIR_VOLUME_CONSUMED) != 0u;
-        bool usePrimaryHit = segment.bounce == 0 && (packed.pathFlags & PATH_PRIMARY_HIT) != 0u
-                && worldPush.primaryHitAddr != 0;
-        bool captureLeaf = !debugMode && opticalProbe && segment.bounce <= int(worldPush.maxBounces)
-                && (leaf == 0u || nextRecord == PATH_NO_NEXT);
+        uint nextRecord = PATH_NO_NEXT;
+        bool stopAfterLeaf = true;
         for (uint s = 0u; s < spp; ++s) {
+            PackedPathSegment packed = ConstPtr<PackedPathSegment>(pc.pathQueueAddr)[recordIndex];
+            if (debugMode && (packed.pathFlags & 15u) != 0u) return;
+            nextRecord = packed.nextRecord;
+            stopAfterLeaf = debugMode || nextRecord == PATH_NO_NEXT;
+            if (leaf == 0u && s == 0u && !debugMode) {
+                lightingProbeBegin(nextRecord == PATH_NO_NEXT);
+                opticalProbe = lightingProbeOwnsSplit(nextRecord, pixelIndex,
+                        dimensions.x * dimensions.y);
+            }
+            bool captureLeaf = !debugMode && opticalProbe && int(packed.pathFlags & 15u) <= int(worldPush.maxBounces)
+                    && (leaf == 0u || nextRecord == PATH_NO_NEXT);
             uint sampleRecord = captureLeaf && s == 0u ? recordIndex : PATH_NO_NEXT;
-            float3 radiance = tracePath(segment, uint2(pix), s + leaf * spp, airVolumeConsumed,
-                    sampleRecord, usePrimaryHit, pixelIndex);
+            float3 radiance = tracePath(packed, s + leaf * spp, sampleRecord, pixelIndex);
             frameRadiance += radiance;
             if (sampleRecord != PATH_NO_NEXT) {
                 lightingProbeOpticalRadiance(sampleRecord, radiance);
                 opticalWritten = leaf == 1u;
             }
         }
-        if (debugMode || nextRecord == PATH_NO_NEXT) {
+        if (stopAfterLeaf) {
             break;
         }
         recordIndex = nextRecord;
     }
+    int2 pix = int2(DispatchRaysIndex().xy);
     if (debugMode) {
         outImage[pix] = float4(frameRadiance, 1.0);
         return;

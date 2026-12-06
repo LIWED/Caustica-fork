@@ -67,7 +67,7 @@ public float3 integrateWaterSingleScatter(float3 rayOrigin, float3 rayDir, float
     float3 sliceScatteredEnergy = sliceLostEnergy * scatteringFraction;
     float3 viewTransmittance = float3(1.0, 1.0, 1.0);
     float phaseBoost = clamp(4.0 * PI * waterTyndallPhase(dot(rayDir, lightDir)), 0.15, 6.0);
-    float3 directionalLight = normalizedLight * (0.35 * phaseBoost * scatterShare);
+    float3 directSliceScale = sliceScatteredEnergy * palette * (normalizedLight * (0.35 * phaseBoost * scatterShare));
 
     for (uint slice = 0u; slice < WATER_VOLUME_SLICE_COUNT; ++slice) {
         // Independent strata move between frames and converge through the existing temporal denoiser.
@@ -80,7 +80,7 @@ public float3 integrateWaterSingleScatter(float3 rayOrigin, float3 rayDir, float
         float3 lightPathTransmittance = shadow.waterHitT > 0.0
                 ? exp(-effectiveExtinction * (shadow.waterHitT * absorption))
                 : float3(1.0, 1.0, 1.0);
-        result += viewTransmittance * sliceScatteredEnergy * palette * directionalLight
+        result += viewTransmittance * directSliceScale
                 * clamp(shadow.transmittance, 0.0, 1.0) * lightPathTransmittance;
         viewTransmittance *= volumeStepTransmittance;
     }

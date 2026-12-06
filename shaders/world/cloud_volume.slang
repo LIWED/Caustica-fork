@@ -204,10 +204,19 @@ public float cloudSunTransmittance(WorldPush push, float3 worldPos, float3 light
     // Surface NEE jitters lightDir for geometric soft shadows. Cloud coverage uses
     // the canonical light direction so a stationary cloud shadow never flickers.
     float3 stableDir = push.lightDir.xyz;
-    if ((push.flags & (1u << 9u)) == 0u || stableDir.y <= 0.00001) return 1.0;
+    if ((push.flags & (1u << 9u)) == 0u || stableDir.y <= 0.00001 || push.cloudAnchor.z <= 0.0) return 1.0;
     int layers = clamp(int(push.cloudTuning.x), 1, 2);
     int quality = int((push.flags >> 10u) & 3u);
     float strength = float((push.flags >> 24u) & 255u) * 0.01;
+    // sqrt(y*y + e*e) replaces the singular 1/y projection, not the light
+    // direction used for lighting or visible clouds. Same smooth angular
+    // response for both layers; still exactly one density sample per layer.
+    float elevation = sqrt(stableDir.y * stableDir.y
+                         + CLOUD_SHADOW_ELEVATION_SMOOTH * CLOUD_SHADOW_ELEVATION_SMOOTH);
+    // The 1/sin(sun) path stretch is floored well above the true grazing value: with the thicker
+    // decks above, a nearly-horizontal sun would take clear-weather ground light below 10%, which
+    // reads as the world switching off at sunset rather than as cloud shading.
+    float depthScale = CLOUD_SHADOW_OPTICAL_DEPTH * strength / max(stableDir.y, 0.35);
     float opticalDepth = 0.0;
     for (int layer = 0; layer < layers; ++layer) {
         // Intersect the layer's mid-plane rather than its base: the visible deck is a slab, so the
@@ -215,24 +224,16 @@ public float cloudSunTransmittance(WorldPush push, float3 worldPos, float3 light
         float midOffset = cloudLayerThickness(push, layer) * 0.5;
         float heightDelta = cloudPlaneHeight(push, layer) + midOffset - worldPos.y;
         if (heightDelta <= 0.0) continue;
-        // sqrt(y*y + e*e) replaces the singular 1/y projection, not the light
-        // direction used for lighting or visible clouds. Same smooth angular
-        // response for both layers; still exactly one density sample per layer.
-        float elevation = sqrt(stableDir.y * stableDir.y
-                             + CLOUD_SHADOW_ELEVATION_SMOOTH * CLOUD_SHADOW_ELEVATION_SMOOTH);
         float t = heightDelta / elevation;
-        float2 offset = stableDir.xz * t;
-        float2 xz = worldPos.xz + offset;
+        float2 xz = worldPos.xz + stableDir.xz * t;
         float density = cloudLayerDensity(push, xz, midOffset, layer, quality, false,
                                           worldPos, stableDir, t);
-        // The 1/sin(sun) path stretch is floored well above the true grazing value: with the thicker
-        // decks above, a nearly-horizontal sun would take clear-weather ground light below 10%, which
-        // reads as the world switching off at sunset rather than as cloud shading.
-        opticalDepth += CLOUD_SHADOW_OPTICAL_DEPTH
-                      * cloudDepth(push, layer) * density
-                      * strength / max(stableDir.y, 0.35);
+        if (density > 0.0) {
+            opticalDepth += depthScale * cloudDepth(push, layer) * density;
+            if (opticalDepth >= 9.0) break;
+        }
     }
-    return exp(-opticalDepth);
+    return opticalDepth > 0.0 ? exp(-opticalDepth) : 1.0;
 }
 public VolumeCloudResult integrateVolumetricCloud(WorldPush push, float3 origin,
                                                    float3 dir, float limit, float weatherSky) {

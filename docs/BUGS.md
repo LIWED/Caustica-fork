@@ -1,5 +1,13 @@
 # Bug 记录
 
+## `scripts/test_lod_rt_shader.py` 第 71 行 `WorldPush` 尾字段断言过时（已知测试脚本滞后）
+
+- 2026-12-06 基线验证实测 `python scripts/test_lod_rt_shader.py` 在第 71 行断言失败（预期末尾 4 字段为 `["lodTableAddr","lodCoverageAddr","lodCoverageOrigin","lodCoverageDims"]`），原因系既往提交（`af9a5f1`、`558be35`、`751b7db`）已在 `WorldPush` 末尾依次追加 `lightGlobalPoolAddr`、`primaryHitAddr`、`lightCellPoolAddr`（见 [WorldPush / world_common.slang](../shaders/world/world_common.slang)），而该独立回归脚本未同步更新，JUnit 与运行期反射本身正常。
+
+## Pass B 同 SPIR-V 双态性能跳变
+
+- 2026-12-06 Nsight 实测发现 Pass B（`world.rgen`）在同一份 SPIR-V 与固定 GPU 时钟（`gpc 1919.8 MHz` / `sys 1691.7 MHz` / `dram 8162.8 MHz`）下会出现离散双态（Mode A vs Mode B）：`26.3-p1-quad-single-test-20261202-225133` 两次重采的 Pass B `shaderHash` 逐字相同（`fd983ce18ccc2675`），第 1 次落入 **Mode B**（Pass B `10.553 ms`、整帧 `22.474 ms`、`No Instructions 3.92%`、`GCC 5.01%`、`reg_alloc 27.69%`、`world.rgen` `419,096` 样本），同包第 2 次落入 **Mode A**（Pass B `8.108 ms`、整帧 `19.247 ms`、`No Instructions 2.73%`、`GCC 3.01%`、`reg_alloc 25.52%`、`world.rgen` `244,421` 样本）。`11-30` 至 `12-06` 期间 `PassAB`/`UBO`/`Unroll`/`P1-ovlp`/`P0-E` 的 `10.55–12.77 ms` 样本均符合 Mode B 特征，因此单次抓帧停留在 `11 ms` 档不能直接判作源码回退，需结合 SPIR-V live-state 实测与多次抓帧形态归属共同判断。详情见 [2026-12-06 Pass B / RIS / SER 性能演进记录](performance/2026-12-06-passb-ris-ser-optimization.md)。
+
 ## 玻璃 TIR Guide 漏过近侧面
 
 - 2026-11-30 首段 Guide 的 0.001 格距离下限会跳过 Pass B 在偏移后命中的玻璃侧面。TIR 实验开启时对齐该首段，隔离重放 207 个近面候选全部匹配，未见入口回击或近乎重合的后续命中。玻璃的 Guide 类型切换与 RR 残留位置误差另由 e-10 跟踪。

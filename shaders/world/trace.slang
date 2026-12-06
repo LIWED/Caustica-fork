@@ -202,7 +202,7 @@ public VisibilityResult visibility(float3 origin, float3 dir, float tmax,
         }
     }
 #endif
-    if(waterReceiver&&result.waterHitT<0.0&&max(result.transmittance.x,max(result.transmittance.y,result.transmittance.z))>0.0) {
+    if(waterReceiver & (result.waterHitT < 0.0) & (max(result.transmittance.x,max(result.transmittance.y,result.transmittance.z)) > 0.0)) {
         NativeSurfaceHit boundary;
         if(nativeWaterBoundaryCandidate(origin,dir,RAY_TMIN,tmax,boundary)&&dot(boundary.outward,dir)>0.0) {
             result.waterHitT=boundary.distance;

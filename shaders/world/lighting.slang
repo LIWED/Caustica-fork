@@ -43,7 +43,7 @@ float3 evalAcceptedSample(float3 toL, float dist2, float cosLAreaTimesDist, floa
         ndl = abs(ndl);
     }
     float3 contrib = float3(0.0, 0.0, 0.0);
-    float gAreaScale = (cosLAreaTimesDist * invDist) / dist2;
+    float gAreaScale = (cosLAreaTimesDist * invDist) * (invDist * invDist);
     if (ndl > 0.0) {
         float G_area = ndl * gAreaScale;
         float3 brdf = diffAlb * INV_PI;
@@ -134,7 +134,7 @@ public void selectSectionLight(uint firstLight, uint lightCount, inout uint prop
 float mixProposalPdf(float globalPdf, float power, int3 lightSection, LightGridCell cell,
                      int3 cellCoord, float localProbability) {
     float localPdf = 0.0;
-    if (localProbability > 0.0 && power > 0.0) {
+    if ((localProbability > 0.0) & (power > 0.0)) {
         int3 delta = lightSection - cellCoord;
         if (all(abs(delta) <= int3(2, 2, 2))) {
             float3 deltaF = float3(delta);
@@ -254,6 +254,7 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
 
     for (uint c = 0u; c < candidateCount; c++) {
         bool useLocal = c < localCandidateCount;
+        bool useGlobalPool = (!useLocal) & hasGlobalPool;
 
         float s = rndf(seed) * 2.0 - 1.0;
         float t = rndf(seed) * 2.0 - 1.0;
@@ -262,21 +263,24 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
         float phat = 0.0;
         float sourcePdf = 0.0;
 
-        if (!useLocal && hasGlobalPool) {
+        if (useGlobalPool) {
             uint poolIdx = pcg(proposalSeed) & GLOBAL_LIGHT_POOL_MASK;
             ConstPtr<uint4> pool4 = ConstPtr<uint4>(globalPoolAddr);
             uint base4 = poolIdx << 2u;
             uint4 pw0 = pool4[base4];
             uint4 pw1 = pool4[base4 + 1u];
+            float3 center = asfloat(pw0.xyz);
+            float3 emitNrm = asfloat(pw1.xyz);
             uint4 pw3 = pool4[base4 + 3u];
-            sp = asfloat(pw0.xyz) + s * unpackHalfAxisU(pw3.x, pw3.y)
-                                  + t * unpackHalfAxisV(pw3.y, pw3.z);
+            float3 axisU, axisV;
+            unpackLightAxes(pw3.x, pw3.y, pw3.z, axisU, axisV);
+            sp = center + s * axisU + t * axisV;
             float3 toL = sp - hitPos;
             float dist2 = dot(toL, toL);
-            float cosDot = dot(asfloat(pw1.xyz), -toL);
+            float cosDot = dot(emitNrm, -toL);
             float ndlRaw = dot(n, toL);
             float ndlSign = twoSided ? abs(ndlRaw) : ndlRaw;
-            if (dist2 < 1.0e-6 || cosDot <= 0.0 || (ndlSign <= 0.0 && sss <= 0.0)) {
+            if ((dist2 < 1.0e-6) | (cosDot <= 0.0) | ((ndlSign <= 0.0) & (sss <= 0.0))) {
                 continue;
             }
             uint4 pw2 = pool4[base4 + 2u];
@@ -285,12 +289,15 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
             if (phat <= 0.0) {
                 continue;
             }
-            sourcePdf = mixProposalPdf(asfloat(pw1.w), asfloat(pw2.w), unpackSectionCoord(pw3.w),
-                    gridCell, gridCellCoord, localProbability);
+            sourcePdf = localProbability > 0.0
+                    ? mixProposalPdf(asfloat(pw1.w), asfloat(pw2.w), unpackSectionCoord(pw3.w),
+                            gridCell, gridCellCoord, localProbability)
+                    : asfloat(pw1.w);
         } else {
             uint li;
-            if (useLocal && cellFastMode != 0u) {
-                if (cellFastMode == 1u) {
+            uint activeCellMode = useLocal ? cellFastMode : 0u;
+            if (activeCellMode != 0u) {
+                if (activeCellMode == 1u) {
                     li = cellRef;
                 } else {
                     if ((c & 3u) == 0u) {
@@ -307,16 +314,16 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
             uint base4 = li << 1u;
             uint4 lw0 = lights4[base4];
             uint4 lw1 = lights4[base4 + 1u];
-            float3 halfU = unpackHalfAxisU(lw1.x, lw1.y);
-            float3 halfV = unpackHalfAxisV(lw1.y, lw1.z);
+            float3 halfU, halfV;
+            unpackLightAxes(lw1.x, lw1.y, lw1.z, halfU, halfV);
+            float3 crossUV = lightSignedCrossUV(halfU, halfV, lw1.w);
             sp = asfloat(lw0.xyz) + lightRebasePos + s * halfU + t * halfV;
             float3 toL = sp - hitPos;
             float dist2 = dot(toL, toL);
-            float3 crossUV = lightSignedCrossUV(halfU, halfV, lw1.w);
             float cosDot = dot(crossUV, -toL);
             float ndlRaw = dot(n, toL);
             float ndlSign = twoSided ? abs(ndlRaw) : ndlRaw;
-            if (dist2 < 1.0e-6 || cosDot <= 0.0 || (ndlSign <= 0.0 && sss <= 0.0)) {
+            if ((dist2 < 1.0e-6) | (cosDot <= 0.0) | ((ndlSign <= 0.0) & (sss <= 0.0))) {
                 continue;
             }
             float3 le = lightRadianceBits(lw0.w);

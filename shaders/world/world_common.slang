@@ -334,12 +334,10 @@ public static const uint BUCKET_CUTOUT = 1u;
 public static const uint BUCKET_TRANSLUCENT = 2u;
 public static const uint BUCKET_WATER = 3u;
 
-// packHalf2x16 equivalent (Slang core module has no GLSL pack builtin; f32tof16 returns the half
-// bit-pattern in the low 16 bits).
 public uint packHalf2(float2 v) {
-    return (f32tof16(v.y) << 16) | (f32tof16(v.x) & 0xFFFFu);
+    return packHalf2x16(v);
 }
 
 public float2 unpackHalf2(uint p) {
-    return float2(f16tof32(p & 0xFFFFu), f16tof32(p >> 16));
+    return unpackHalf2x16ToFloat(p);
 }
