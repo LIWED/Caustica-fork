@@ -44,11 +44,12 @@ public final class DhSurfaceShaders {
         vs=insertBefore(vs,"    gl_Position = uCombinedMatrix",emission);
         int begin=fs.indexOf("void main()"),open=fs.indexOf('{',begin),close=fs.lastIndexOf('}');
         if(begin<0||open<0||close<open)throw new IllegalArgumentException("Missing native fragment main");
-        String body=fs.substring(open+1,close);
+        // Verify expected native fragment helpers exist before replacing main() with a shared-compute MRT body.
+        if(!fs.contains("texture(uBlockAtlas, uv)")||!fs.contains("bayerMatrix4x4(gl_FragCoord.xy)")||!fs.contains("applyNoise(fragColor, viewDist)"))
+            throw new IllegalArgumentException("Unexpected native fragment body");
         // Minecraft's intermediary compiler renumbers fragment outputs by first use, even with
-        // explicit layout locations. Keep this helper local: referencing albedo's global output
-        // here would make it attachment0 and silently move the original lit color to attachment1.
-        String unlit=body.replace("vertexColor","causticaUnlitColor").replace("fragColor","causticaLocalAlbedo");
+        // explicit layout locations. Write fragColor (location 0) first and keep causticaLocalAlbedo local
+        // until the end so causticaSurfaceAlbedo stays attachment1 and causticaSurfaceMeta stays attachment2.
         String fragmentDecl="""
                 layout(location=8) in vec4 causticaUnlitColor;
                 layout(location=9) flat in uint causticaSurfaceTag;
@@ -56,11 +57,67 @@ public final class DhSurfaceShaders {
                 layout(location=1) out vec4 causticaSurfaceAlbedo;
                 layout(location=2) out vec4 causticaSurfaceMeta;
                 """;
-        fs=fs.substring(0,begin)+"vec4 causticaUnlitMain(){ vec4 causticaLocalAlbedo;"+unlit+"\nreturn causticaLocalAlbedo; }\nvoid main(){"+body
-                +"\nif ((causticaSurfaceTag & 255u) == " + water + ") causticaSurfaceAlbedo = causticaUnlitColor; else causticaSurfaceAlbedo = causticaUnlitMain();\n"
-                +"uvec2 causticaLight = uvec2(clamp(floor(causticaLightLevels + 0.5), 0.0, 15.0));\n"
-                +"uint causticaPackedLight = causticaLight.x | (causticaLight.y << 4u);\n"
-                +"causticaSurfaceMeta=vec4(float(vNormalIndex)/255.0,float(causticaSurfaceTag&255u)/255.0,(causticaSurfaceTag&256u)!=0u?192.0/255.0:0.0,float(causticaPackedLight)/255.0);\n}\n";
+        String noiseHelper="""
+                vec3 causticaShadeNoise(vec4 col, float randUnit, bool hasDropoff, float distF) {
+                    float noiseAmplification = uNoiseIntensity;
+                    float lum = (col.r + col.g + col.b) / 3.0;
+                    noiseAmplification = (1.0 - pow(lum * 2.0 - 1.0, 2.0)) * noiseAmplification;
+                    noiseAmplification *= col.a;
+                    float randomValue = randUnit * 2.0 * noiseAmplification - noiseAmplification;
+                    vec3 newCol = clamp(col.rgb + (1.0 - col.rgb) * randomValue, 0.0, 1.0);
+                    return hasDropoff ? mix(newCol, col.rgb, distF) : newCol;
+                }
+                """;
+        String sharedMain="""
+                void main() {
+                    fragColor = vertexColor;
+                    vec4 causticaLocalAlbedo = causticaUnlitColor;
+                    bool causticaIsWater = (causticaSurfaceTag & 255u) == %s;
+
+                    if (vTextureTileId != 0u) {
+                        ivec2 atlasSize = textureSize(uBlockAtlas, 0);
+                        vec2 tileOrigin = vec2(float(vTextureTileId %% 256u), float(vTextureTileId / 256u)) * 16.0;
+                        vec2 uv = (tileOrigin + blockFaceUv() * 16.0) / vec2(atlasSize);
+                        vec4 tile = texture(uBlockAtlas, uv);
+
+                        vec3 clampedColor = clamp(fragColor.rgb * (tile.rgb * 2.0), 0.0, 1.0);
+                        fragColor.rgb = mix(fragColor.rgb, clampedColor, tile.a);
+                        if (!causticaIsWater) {
+                            vec3 causticaClamped = clamp(causticaLocalAlbedo.rgb * (tile.rgb * 2.0), 0.0, 1.0);
+                            causticaLocalAlbedo.rgb = mix(causticaLocalAlbedo.rgb, causticaClamped, tile.a);
+                        }
+                    }
+
+                    float viewDist = length(vertexWorldPos);
+                    if (uDitherDhRendering) {
+                        float worldNoise = bayerMatrix4x4(gl_FragCoord.xy) + 0.001;
+                        float fadeStep = smoothstep(uClipDistance, uClipDistance * 1.5, viewDist);
+                        if (fadeStep <= worldNoise) {
+                            discard;
+                        }
+                    } else if (viewDist < uClipDistance && uClipDistance > 0.0) {
+                        discard;
+                    }
+
+                    if (uNoiseEnabled && vTextureTileId == 0u) {
+                        vec3 vertexNormal = normalize(cross(dFdy(vPos.xyz), dFdx(vPos.xyz)));
+                        vec3 fixedVPos = vPos.xyz + vertexNormal * 0.001;
+                        float randUnit = rand(quantize(fixedVPos, uNoiseSteps));
+                        bool hasDropoff = uNoiseDropoff != 0;
+                        float distF = hasDropoff ? min(viewDist / uNoiseDropoff, 1.0) : 0.0;
+                        fragColor.rgb = causticaShadeNoise(fragColor, randUnit, hasDropoff, distF);
+                        if (!causticaIsWater) {
+                            causticaLocalAlbedo.rgb = causticaShadeNoise(causticaLocalAlbedo, randUnit, hasDropoff, distF);
+                        }
+                    }
+
+                    causticaSurfaceAlbedo = causticaLocalAlbedo;
+                    uvec2 causticaLight = uvec2(clamp(floor(causticaLightLevels + 0.5), 0.0, 15.0));
+                    uint causticaPackedLight = causticaLight.x | (causticaLight.y << 4u);
+                    causticaSurfaceMeta = vec4(float(vNormalIndex)/255.0, float(causticaSurfaceTag&255u)/255.0, (causticaSurfaceTag&256u)!=0u?192.0/255.0:0.0, float(causticaPackedLight)/255.0);
+                }
+                """.formatted(water);
+        fs=fs.substring(0,begin)+noiseHelper+sharedMain;
         fs=insertBefore(fs,"layout (std140) uniform fragUniformBlock",fragmentDecl);
         return new Sources(vs,fs);
     }

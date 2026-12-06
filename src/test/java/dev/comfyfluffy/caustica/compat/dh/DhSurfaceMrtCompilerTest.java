@@ -100,6 +100,23 @@ class DhSurfaceMrtCompilerTest {
             vertex.reflect().descriptors().forEach(descriptor -> uniforms.add(descriptor.name()));
             fragment.reflect().descriptors().forEach(descriptor -> uniforms.add(descriptor.name()));
             assertTrue(uniforms.contains("uLightMap") && uniforms.contains("uBlockAtlas"));
+            if (attachments.size() == 3) {
+                assertEquals(1, countOpcode(fragment.spv(), 87), "Expected single OpImageSampleImplicitLod in shared MRT fragment");
+                assertEquals(1, countOpcode(fragment.spv(), 103), "Expected single OpImageQuerySizeLod in shared MRT fragment");
+                assertEquals(1, countOpcode(fragment.spv(), 207), "Expected single OpDPdx in shared MRT fragment");
+                assertEquals(1, countOpcode(fragment.spv(), 208), "Expected single OpDPdy in shared MRT fragment");
+            }
         }
+    }
+
+    private static int countOpcode(ByteBuffer source, int targetOpcode) {
+        var words = source.duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+        int count = 0;
+        for (int i = 5; i < words.limit(); ) {
+            int size = words.get(i) >>> 16, opcode = words.get(i) & 65535;
+            if (opcode == targetOpcode) count++;
+            i += size;
+        }
+        return count;
     }
 }

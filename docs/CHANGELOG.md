@@ -1,5 +1,12 @@
 # 更新日志
 
+## 26.3 DH MRT Fragment 公共计算合并（第二阶段 P0） - 2026-12-06
+
+- 完整分析、SPIR-V 对照与 RTX 离屏 3-MRT 逐像素等价验证见 [2026-12-06 DH MRT 优化记录](performance/2026-12-06-dh-mrt-opt.md)。
+- **问题定位**：实机 Nsight（`BASE_B` vs `BASE_C`/`DH1B2_2`）与 `spirv-opt -O` 证实 [DhSurfaceShaders.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceShaders.java) 原版 `causticaUnlitMain()` 整体复制原生片元导致 `DH FRAG` 样本 `+62%`（`219k -> 355k`，`5.402 -> 7.705/7.938 ms`）、函数体 ops 翻倍（`229 -> 471`），且驱动未消除双份 `texture(uBlockAtlas)`（两处 PC 各自等待 `24k+26k` `Long Scoreboard`）、`textureSize`（`20k+20k`）、`bayerMatrix4x4`（`56k`）及 `applyNoise`。
+- **代码改动**：重构 [DhSurfaceShaders.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceShaders.java#L45-L120) 将 UV、图集采样、视距、Bayer/裁剪 `discard`、Noise 导数/随机因子及距离衰减合并为单次计算，抽出 `causticaShadeNoise` 分别调制原生色与非水体 `causticaLocalAlbedo`，水体直通 `causticaUnlitColor`；同步更新 [DhSurfaceShadersTest.java](../src/test/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceShadersTest.java)、[DhWaterSurfaceContractTest.java](../src/test/java/dev/comfyfluffy/caustica/compat/dh/DhWaterSurfaceContractTest.java) 与 [DhSurfaceMrtCompilerTest.java](../src/test/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceMrtCompilerTest.java)。
+- **验证与部署**：`spirv-opt -O` 体积由 `11,228 B` 降至 `8,684 B`（函数体 ops `471 -> 328`，`-30.4%`）；RTX 无头 Vulkan 96 组（`393,216` 像素）离屏对比原生及旧 MRT 均 `max_diff = 0`；`309/309` JUnit（67 组）、`30/30` 列反射及 18 项独立 Python 回归通过（已知历史失败同前：`test_lod_rt_shader.py` L71 及调用方）。已部署 `caustica-0.5-mc26.3-dh-mrt-shared-test-20261206-162304.jar`（SHA-256 `ce93865c14127a3374edc79e507e68bfcc6f8edb1fb988b90447f6b44d450b1d`），旧包禁用保留，待实机复测 C 组 `DH.OPAQUE`。
+
 ## 26.3 DH 远景光追 DH-0 基准与 DH-1 首轮（DH-1B） - 2026-12-06
 
 - **DH-0（A/B/C/D 同包基准矩阵，基于基线包 `caustica-0.5-mc26.3-passb-baseline-20261206-114005.jar`）**：完整日志均值与 4 份 Nsight GPU Trace 分析见 [2026-12-06 DH-0 基准报告](performance/2026-12-06-dh0-benchmark.md)。证实 Pass A 开启远景 RT（C vs B `1.728 -> 2.070–2.074 ms`）首号热点为 [native_surface_math.slang](../shaders/world/native_surface_math.slang#L25)（`17,495` 样本 `Long Scoreboard`），同时 Pass B 在关闭 DH 时强制 `GENERAL`（D vs A `8.096 -> 9.419 ms`）存在明显指令与寄存器固定膨胀。
