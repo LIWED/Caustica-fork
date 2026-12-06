@@ -197,7 +197,7 @@ def motion(game, anchors=4):
         for stage in STAGES:
             original,candidate=packets(game,f"{trajectory}-legacy-{stage}"),packets(game,f"{trajectory}-entry-{stage}")
             assert len(original)==len(candidate) and original
-            for frame,(a,b) in enumerate(zip(original,candidate)):
+            for a,b in zip(original,candidate):
                 m,g,raw,rr=read(a)
                 n,h,new,trial=read(b)
                 assert paired_pose(m,n)
@@ -208,9 +208,9 @@ def motion(game, anchors=4):
                 counts["mv_changed_outside_mask"]+=int((changed&~mask).sum())
                 counts["raw_difference"]+=int((~np.all(raw==new,axis=-1)).sum())
                 counts["other_guides_changed"]+=int(np.any(g[...,GUIDES[2:]]!=h[...,GUIDES[2:]],axis=-1).sum())
-                midpoint=stage=="translate" and anchors==4 and frame in (4,14)
+                midpoint=stage=="translate" and anchors==4 and m["phase"] in (53,63)
                 i=3 if midpoint else 0 if stage in ("hold","settle") else 1 if stage=="translate" else 2
-                label=("outbound" if frame==4 else "return") if midpoint else stage
+                label=("outbound" if m["phase"]==53 else "return") if midpoint else stage
                 ref=refs[i]
                 if m["camera"]!=ref[0]["camera"] or m["cur"]!=ref[0]["cur"]:
                     continue
@@ -237,6 +237,9 @@ def motion(game, anchors=4):
                     for key,result in patches.items():
                         displacement[key+"-"+label].extend(result[k] for k in sorted(common))
         assert counts["frames"]==44
+        if anchors==4:
+            assert all(len(scores[f"{arm}-{label}"])==1 for arm in ("legacy","entry")
+                       for label in ("outbound","return")), "Missing paired midpoint pose"
         report[trajectory]={"counts":dict(counts),
               "quality":{k:{"frames":len(v),"detail_rms":float(np.median(np.array(v)[:,1])),
                             "log_luma_mae":float(np.median(np.array(v)[:,0]))} for k,v in scores.items()},
@@ -249,7 +252,13 @@ def main():
     parser.add_argument("mode",choices=("accept","accept-retry","accept-final","accept-motion","accept-motion-final"),default="accept",nargs="?")
     mode=parser.parse_args().mode
     game=ROOT/f"run-wedge-{mode}"
-    result=motion(game,3 if mode=="accept-motion" else 4) if mode.startswith("accept-motion") else geometry(game)
+    if mode.startswith("accept-motion"):
+        has_midpoint = bool(packets(game,"reference-motion-11"))
+        if mode=="accept-motion-final":
+            assert has_midpoint, "Missing midpoint reference captures"
+        result=motion(game,4 if has_midpoint else 3)
+    else:
+        result=geometry(game)
     (game/"results.json").write_text(json.dumps(result,indent=2),"utf-8")
     print(json.dumps(result,indent=2))
 
