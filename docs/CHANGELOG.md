@@ -1,5 +1,13 @@
 # 更新日志
 
+## 26.3 DH 远景光追 DH-0 基准与 DH-1 首轮（DH-1B） - 2026-12-06
+
+- **DH-0（A/B/C/D 同包基准矩阵，基于基线包 `caustica-0.5-mc26.3-passb-baseline-20261206-114005.jar`）**：完整日志均值与 4 份 Nsight GPU Trace 分析见 [2026-12-06 DH-0 基准报告](performance/2026-12-06-dh0-benchmark.md)。证实 Pass A 开启远景 RT（C vs B `1.728 -> 2.070–2.074 ms`）首号热点为 [native_surface_math.slang](../shaders/world/native_surface_math.slang#L25)（`17,495` 样本 `Long Scoreboard`），同时 Pass B 在关闭 DH 时强制 `GENERAL`（D vs A `8.096 -> 9.419 ms`）存在明显指令与寄存器固定膨胀。
+- **DH-1 首轮（`DH-1B`：`nativeCameraSurface` 延迟表面读取）**：详细实验数据见 [2026-12-06 DH-1 优化记录](performance/2026-12-06-dh1-opt.md)。
+  - 在 [native_surface_math.slang](../shaders/world/native_surface_math.slang) 与 [native_surface.slang](../shaders/world/native_surface.slang) 中为 `INativeSurfaceReader` / `NativeGpuReader` 增加按字段读取（`loadMetadata`、`loadDepth`、`loadAlbedo`），将 `nativeCameraSurface` 的 `3×3` 循环拆为 `metadata`（共享 `nativeSurfacePlaneMeta`）→ `depth` 平面求交/裁剪 → `nearCovered` → 最终仅对通过候选读取 `albedo` 并保留 `NaN/Inf` 邻域回退等价性。
+  - 编译产物：`world_primary` 执行 ops 仅 `+17` / `OpPhi +8`，`world_ser` 执行 ops `+10` / `OpPhi +4`，`NEAR_ONLY` 全变体 `+0`。
+  - 验证通过：4,000 组 `slangc -target cpp` 位等价测试 `0` 差异（均值纹理读取 `25.95 -> 13.23` 次，`-49.0%`；`albedo` `-97.8%`）、[test_dh_column_reflection.py](../scripts/test_dh_column_reflection.py)（30/30）、18 项独立 Python/Slang 回归、`67` 组 / `309` 项 JUnit（0 失败/0 跳过）及 `49/49` SPIR-V 校验（已知遗留失败：[test_lod_rt_shader.py](../scripts/test_lod_rt_shader.py) L71 及调用它的两个接口脚本）。已部署测试包 `caustica-0.5-mc26.3-dh1b-cam-split-test-20261206-124017.jar`（SHA-256 `8c5a6c566d7685b834bad827a95ee40f3e9cc625c3099b08fa230d9568d64eaf`），旧包已禁用保留，待实机复测 C 组。
+
 ## 26.3 Pass B / RIS / SER 性能演进与 P0-F / P1-F 实测记录 - 2026-12-06
 
 - 完整 Nsight 14 份对照表、同 SPIR-V 双态（Mode A / Mode B）分析与各轮定位见 [2026-12-06 Pass B / RIS / SER 性能演进记录](performance/2026-12-06-passb-ris-ser-optimization.md)。
