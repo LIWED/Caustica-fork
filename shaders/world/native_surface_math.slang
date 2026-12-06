@@ -57,10 +57,10 @@ public bool nativeCameraSurface<T:INativeSurfaceReader>(T reader,NativeSurfacePa
     [unroll] for(int y=-1;y<=1;y++)[unroll] for(int x=-1;x<=1;x++) {
         int2 pixel=center+int2(x,y);if(any(pixel<0)||any(pixel>=int2(p.sizes.xy)))continue;
         float4 meta=reader.loadMetadata(pixel,false);
-        uint face,material;float3 normal;float denom;
-        if(!nativeSurfacePlaneMeta(meta,rd,face,material,normal,denom))continue;
         float depth=reader.loadDepth(pixel,false);
         if(!(depth>0)||depth>1||!isfinite(depth))continue;
+        uint face,material;float3 normal;float denom;
+        if(!nativeSurfacePlaneMeta(meta,rd,face,material,normal,denom))continue;
         float3 point;if(!distantUnproject(p.inverseDh,(float2(pixel)+.5)/p.sizes.xy,depth,point))continue;
         float distance=dot(normal,point-ro)/denom;
         if(!isfinite(distance)||distance<tmin||distance>nearest)continue;
