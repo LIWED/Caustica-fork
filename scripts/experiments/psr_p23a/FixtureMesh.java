@@ -15,6 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(targets = "dev.comfyfluffy.caustica.rt.terrain.RtTerrainMesher$QuadCapture", remap = false)
 public abstract class FixtureMesh {
     @Unique private static final boolean wedge$mixed = Boolean.getBoolean("wedge.mixed");
+    @Unique private static final boolean wedge$mapped = Boolean.getBoolean("wedge.mapped");
     @Shadow private BlockPos pos;
     @Shadow private BlockState state;
     @Unique private final float[] wedge$original = new float[12];
@@ -24,7 +25,7 @@ public abstract class FixtureMesh {
     private void wedge$shape(MutableQuadView quad, CallbackInfo callback) {
         int xBlock = pos.getX();
         int yBlock = pos.getY();
-        boolean prism = xBlock == -27744 && yBlock == 280;
+        boolean prism = !wedge$mapped && xBlock == -27744 && yBlock == 280;
         boolean steep = wedge$mixed && xBlock == -27746 && yBlock == 282;
         boolean thin = wedge$mixed && xBlock == -27742 && yBlock == 282;
         wedge$changed = (prism || steep || thin) && pos.getZ() == 36570 && state.is(Blocks.GLASS);

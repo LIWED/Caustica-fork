@@ -10,9 +10,12 @@ repo = Path(__file__).resolve().parents[3]
 workspace = repo.parent
 source = workspace / "Caustica-26.3/build"
 parser = argparse.ArgumentParser()
-parser.add_argument("--mixed", action="store_true")
-mixed = parser.parse_args().mixed
-runroot = repo / ("build/psr-p23c" if mixed else "build/psr-p23a")
+variants = parser.add_mutually_exclusive_group()
+variants.add_argument("--mixed", action="store_true")
+variants.add_argument("--mapped", action="store_true")
+options = parser.parse_args()
+extended = options.mixed or options.mapped
+runroot = repo / ("build/psr-p24" if options.mapped else "build/psr-p23c" if options.mixed else "build/psr-p23a")
 runroot.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(source / "dh-first-appearance"))
 from run_matrix import JAVA, NEW, arg_file, fabric_api, version_files
@@ -23,7 +26,7 @@ base = repo / "build/p2.2-verify/run/mods/guide-status-smoke-runtime.jar"
 shaders = runroot / "shaders"
 shutil.copytree(repo / "shaders", shaders, dirs_exist_ok=True)
 world = shaders / "world"
-if not mixed:
+if not extended:
     # Keep the earlier prism and alignment replays on their original guide.
     legacy = subprocess.check_output(["git", "show", "9c7d2c1:shaders/world/guides.slang"], cwd=repo)
     (world/"guides.slang").write_bytes(legacy)
@@ -163,7 +166,7 @@ edit(world / "world.rgen.slang", [
             }"""),
 ])
 
-if mixed:
+if extended:
     for name in ("world_core.slang", "world_primary.rgen.slang"):
         path = world/name
         path.write_text(path.read_text("utf-8").replace("184, 132", "248, 132").replace("* 80u;", "* 112u;").replace("i < 80u", "i < 112u"), "utf-8")
@@ -232,6 +235,28 @@ if mixed:
         if (inspect && bounce == 2) {"""),
     ])
 
+if options.mapped:
+    edit(world/"world.rchit.slang", [
+        ("        payload.normal = half3(opticalNormal);", """        payload.normal = half3(opticalNormal);
+        // Keep this diagnostic in the isolated build. Only the primary entry
+        // ray originates on the camera's near plane in this fixed fixture.
+        uint2 size = DispatchRaysDimensions().xy;
+        uint2 pixel = DispatchRaysIndex().xy;
+        uint2 area = min(size,uint2(248,132));
+        uint2 start = (size-area)/2u;
+        float3 fromEye = WorldRayOrigin()-worldPush.camOffset;
+        if ((uint(worldPush.fogFeatures.w)&(1u<<18u))!=0u && entering
+                && dot(fromEye,fromEye)<0.04 && all(pixel>=start) && all(pixel<start+area)) {
+            uint2 local = pixel-start;
+            DevicePtr<float> data = DevicePtr<float>(pc.pathQueueAddr+uint64_t(size.x*size.y)*96u)
+                    +(local.y*area.x+local.x)*112u;
+            data[104]=glassGeometricNormal.x; data[105]=glassGeometricNormal.y; data[106]=glassGeometricNormal.z;
+            data[107]=uv.x; data[108]=uv.y; data[109]=blockLod;
+            data[110]=dot(glassGeometricNormal, n);
+            data[111]=float(materialHeader.features & MATERIAL_FEATURE_NORMAL);
+        }"""),
+    ])
+
 shader_files = {}
 for name, stage, ser in (
     ("world_near_psr_primary", "world_primary.rgen.slang", False),
@@ -248,6 +273,14 @@ for name, stage, ser in (
     subprocess.run([str(sdk / "spirv-val.exe"), "--target-env", "vulkan1.2", str(out)], check=True)
     shader_files["caustica/rt/" + out.name] = out.read_bytes()
 
+if options.mapped:
+    out = runroot/"world.rchit.spv"
+    subprocess.run([str(sdk/"slangc.exe"), str(world/"world.rchit.slang"), "-target", "spirv",
+                    "-profile", "spirv_1_5", "-matrix-layout-column-major", "-warnings-as-errors", "all",
+                    "-warnings-disable", "41012", "-g", "-o", str(out)], check=True)
+    subprocess.run([str(sdk/"spirv-val.exe"), "--target-env", "vulkan1.2", str(out)], check=True)
+    shader_files["caustica/rt/" + out.name] = out.read_bytes()
+
 rtcomposite = "src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java"
 edit(runroot / "RtComposite.java", [
     ("    private int psrOptionsLastFrame;", "    private int psrOptionsLastFrame;\n    private RtTirAudit.Frame wedgeAuditFrame;"),
@@ -256,7 +289,7 @@ edit(runroot / "RtComposite.java", [
     ("            boolean psrRequested = guideInputs.psrVariant();", "            boolean psrRequested = true;"),
     ("        boolean psrRequested = guideInputs.psrVariant();\n        var maskSupport", "        boolean psrRequested = true;\n        var maskSupport"),
     ("            int flags = 0;","""            int flags = 0;
-            String auditArm = RtTirAudit.arm();""" + ("" if mixed else "\n            if (auditArm != null) flags |= 1 << 24;")),
+            String auditArm = RtTirAudit.arm();""" + ("" if extended else "\n            if (auditArm != null) flags |= 1 << 24;")),
     ("            WorldPushData framePush = new WorldPushData(",
      """            int replayPhase = RtTirAudit.ownerMode();
             if (replayPhase >= 0 && (rrPath || auditArm != null)) {
@@ -286,18 +319,18 @@ edit(runroot / "RtComposite.java", [
 # Warmup and actual trace select the same diagnostic PSR variant; flags still come from P2.2.
 r = runroot / "RtComposite.java"
 r.write_text(r.read_text("utf-8").replace("guideInputs.psrVariant());", "true);"), "utf-8")
-if mixed:
+if extended:
     edit(r, [("int replayPhase = RtTirAudit.ownerMode();",
               "int replayPhase = RtTirAudit.ownerMode();\n"
               "            int diagnostics = auditArm == null ? 0 : 1 << 18;\n"
               "            if (replayPhase >= 0) { diagnostics |= replayPhase & (3 << 16); replayPhase &= 65535; }"),
              ("? 1.0f : 0.0f, psrOptions),", "? 1.0f : 0.0f, psrOptions | diagnostics),")])
 edit(runroot / "RtTirAudit.java", [
-    ("WIDTH=320, HEIGHT=320, RECORD=128", "WIDTH=248, HEIGHT=132, RECORD=448" if mixed else "WIDTH=184, HEIGHT=132, RECORD=320"),
+    ("WIDTH=320, HEIGHT=320, RECORD=128", "WIDTH=248, HEIGHT=132, RECORD=448" if extended else "WIDTH=184, HEIGHT=132, RECORD=320"),
     ("volatile int ownerMode;", "volatile int ownerMode = -1;"),
     ("int w=noisy.width,h=noisy.height,cw=Math.min(w,WIDTH),ch=Math.min(h,HEIGHT);",
      "boolean reference=arm.startsWith(\"reference-\");\n        int w=noisy.width,h=noisy.height,cw=Math.min(w,reference?"
-     + ("460" if mixed else "340") + ":WIDTH),ch=Math.min(h,reference?250:HEIGHT);"),
+     + ("460" if extended else "340") + ":WIDTH),ch=Math.min(h,reference?250:HEIGHT);"),
     ("long guideBytes=pixels*RECORD;", "long guideBytes=reference ? 0 : pixels*RECORD;"),
     ("        vkCmdCopyBuffer(cmd,queue.handle,buffer.handle,values);",
      "        if (!reference) vkCmdCopyBuffer(cmd,queue.handle,buffer.handle,values);"),
@@ -321,7 +354,8 @@ arg_file(jargs, ["-proc:none", "-encoding", "UTF-8", "-classpath",
 subprocess.run([str(JAVA/"javac.exe"), "@"+str(jargs)], check=True)
 patch = {p.relative_to(classes).as_posix(): p.read_bytes() for p in classes.rglob("*.class")}
 patch.update(shader_files)
-with zipfile.ZipFile(base) as old, zipfile.ZipFile(runroot/("wedge-probe-mixed.jar" if mixed else "wedge-probe.jar"), "w", zipfile.ZIP_DEFLATED) as new:
+package = "wedge-probe-mapped.jar" if options.mapped else "wedge-probe-mixed.jar" if options.mixed else "wedge-probe.jar"
+with zipfile.ZipFile(base) as old, zipfile.ZipFile(runroot/package, "w", zipfile.ZIP_DEFLATED) as new:
     for entry in old.infolist():
         new.writestr(entry, patch.pop(entry.filename, None) or old.read(entry.filename))
     for name, content in patch.items():

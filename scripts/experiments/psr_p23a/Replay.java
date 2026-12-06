@@ -14,16 +14,17 @@ import net.minecraft.client.player.LocalPlayer;
 
 public final class Replay implements ClientModInitializer {
     private static final boolean MIXED = Boolean.getBoolean("wedge.mixed");
+    private static final boolean MAPPED = Boolean.getBoolean("wedge.mapped");
     private static final boolean COMPARE = MIXED || Boolean.getBoolean("wedge.compare");
     private static final double X = -27743.5;
     private static final double Y = MIXED ? 279.93 : 278.83; // Player feet, with the camera higher by 1.62 blocks.
     private static final double Z = MIXED ? 36562.4 : 36568.2;
-    private static final String[] ARMS = MIXED
+    private static final String[] ARMS = MAPPED ? new String[]{"flat","mapped","mapped-reset"} : MIXED
             ? new String[]{"legacy-wedge","aligned-wedge","legacy-tir","aligned-tir","depth-tir"}
             : COMPARE ? new String[]{"legacy-wedge","aligned-wedge","legacy-tir","aligned-tir"}
             : new String[]{"direct", "wedge", "wedge-tir"};
     private static final int WARMUP = 192, ARM = 96, AFTER_ARMS = WARMUP + ARMS.length * ARM;
-    private static final int REFERENCE = 32, TOTAL = AFTER_ARMS + 3 * REFERENCE;
+    private static final int REFERENCE = 32, TOTAL = AFTER_ARMS + (MAPPED ? 6 : 3) * REFERENCE;
     private static final boolean PREFLIGHT = Boolean.getBoolean("wedge.preflight");
     private static final boolean INTERACTIVE = Boolean.getBoolean("wedge.interactive");
     private static int ticks;
@@ -147,8 +148,12 @@ public final class Replay implements ClientModInitializer {
             int mode = COMPARE ? (group == 4 ? 3 : group == 1 || group == 3 ? 1 : 0) : 0;
             RtTirAudit.setOwnerMode(local | mode << 16);
             if (local == 0) {
-                Rt.DlssRr.GLASS_WEDGE_PSR.set(COMPARE || group != 0);
-                Rt.DlssRr.GLASS_TIR_PSR.set(COMPARE ? group >= 2 : group == 2);
+                Rt.DlssRr.GLASS_WEDGE_PSR.set(!MAPPED && (COMPARE || group != 0));
+                Rt.DlssRr.GLASS_TIR_PSR.set(!MAPPED && (COMPARE ? group >= 2 : group == 2));
+                if (MAPPED) {
+                    Rt.DlssRr.FLAT_GLASS_OPTICS.set(group == 0);
+                    Rt.DlssRr.RESET_HISTORY_EVERY_FRAME.set(group == 2);
+                }
                 if (MIXED) {
                     Rt.DlssRr.GLASS_DISOCCLUSION_MASK.set(group >= 2);
                 }
@@ -170,14 +175,16 @@ public final class Replay implements ClientModInitializer {
         } else if (!PREFLIGHT && n >= AFTER_ARMS) {
             if (n == AFTER_ARMS) {
                 Rt.DlssRr.ENABLED.set(false);
+                Rt.DlssRr.RESET_HISTORY_EVERY_FRAME.set(false);
                 Rt.Composite.SPP.set(8);
             }
             int ref = (n - AFTER_ARMS) / REFERENCE;
             int local = (n - AFTER_ARMS) % REFERENCE;
-            if (ref == 1) x += 0.24;
-            if (ref == 2) yaw = 6.0f;
+            if (MAPPED && local == 0) Rt.DlssRr.FLAT_GLASS_OPTICS.set(ref < 3);
+            if (ref % 3 == 1) x += 0.24;
+            if (ref % 3 == 2) yaw = 6.0f;
             RtTirAudit.setOwnerMode(128 + ref * REFERENCE + local);
-            if (local >= 8) arm = "reference-" + ref;
+            if (local >= 8) arm = "reference-" + (MAPPED ? (ref < 3 ? "flat-" : "mapped-") + ref % 3 : ref);
         }
         p.setPos(x, Y, Z);
         p.xo = x; p.yo = Y; p.zo = Z;
