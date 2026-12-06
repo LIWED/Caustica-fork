@@ -3,6 +3,7 @@ package e8probe.mixin;
 import net.fabricmc.fabric.api.client.renderer.v1.mesh.MutableQuadView;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.StainedGlassBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -16,6 +17,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class FixtureMesh {
     @Unique private static final boolean wedge$mixed = Boolean.getBoolean("wedge.mixed");
     @Unique private static final boolean wedge$mapped = Boolean.getBoolean("wedge.mapped");
+    @Unique private static final boolean wedge$accept = Boolean.getBoolean("wedge.accept");
     @Shadow private BlockPos pos;
     @Shadow private BlockState state;
     @Unique private final float[] wedge$original = new float[12];
@@ -25,10 +27,11 @@ public abstract class FixtureMesh {
     private void wedge$shape(MutableQuadView quad, CallbackInfo callback) {
         int xBlock = pos.getX();
         int yBlock = pos.getY();
-        boolean prism = !wedge$mapped && xBlock == -27744 && yBlock == 280;
+        boolean prism = (!wedge$mapped || wedge$accept) && xBlock == -27744 && yBlock == 280;
         boolean steep = wedge$mixed && xBlock == -27746 && yBlock == 282;
         boolean thin = wedge$mixed && xBlock == -27742 && yBlock == 282;
-        wedge$changed = (prism || steep || thin) && pos.getZ() == 36570 && state.is(Blocks.GLASS);
+        boolean glass = state.is(Blocks.GLASS) || wedge$accept && state.getBlock() instanceof StainedGlassBlock;
+        wedge$changed = (prism || steep || thin) && pos.getZ() == 36570 && glass;
         if (!wedge$changed) return;
         for (int i = 0; i < 4; i++) {
             float qx = quad.x(i);

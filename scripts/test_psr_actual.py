@@ -33,7 +33,7 @@ slab = function(actual, "public bool psrGlassSlabShift(")
 actual = actual.replace(slab, slab.replace("{", "{\n    slabCalls++;", 1))
 glass = re.sub(r"^import .+;\n", "", (WORLD / "psr_glass.slang").read_text(encoding="utf-8"), flags=re.M)
 guides = (WORLD / "guides.slang").read_text(encoding="utf-8")
-segment = (WORLD / "segment.slang").read_text(encoding="utf-8")
+common = (WORLD / "world_common.slang").read_text(encoding="utf-8")
 direct = "\n".join(function(guides, "public bool " + name + "(") for name in
                    ("glassProjectionEye", "directGlassGeometry", "directGlassExitValid"))
 direct += "\n" + function(guides, "public struct TransmittedMirrorGuide") + ";\n"
@@ -59,7 +59,7 @@ direct += "\n" + function(guides, "public uint resolveSingleTirGuide(")
 direct += "\n" + function(guides, "public bool glassEdgePhysicalFallback(")
 direct += "\n" + function(guides, "public float glassDisocclusionMask(")
 direct += "\n" + function(guides, "public bool keepCurrentTirGuide(")
-direct += "\n" + "\n".join(function(segment, signature) for signature in (
+direct += "\n" + "\n".join(function(common, signature) for signature in (
     "public float2 octEncode(", "public float3 octDecode(",
     "public uint packUnorm16x2(", "public float2 unpackUnorm16x2("))
 images = ("gDepth", "gNormal", "gMotion", "gAlbedo", "gSpecAlbedo", "gSpecMotion", "outImage")

@@ -297,12 +297,15 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             float etaI = medium.current.ior;
             float etaT = entering ? entered.ior : medium.outer.ior;
 
-            float cosI = clamp(dot(-rd, n), 0.0, 1.0);
-            float F = fresnelDielectric(cosI, etaI, etaT);
             float3 refractionNormal = isWater ? waterRefractionNormal(
                     geometricNormal, waterDomain, worldPush.waterParams.w,
                     waterFootprint, worldWaterWaveStrength()) : n;
             float3 transmittedDir = refract(rd, refractionNormal, etaI / etaT);
+            float3 mappedFace = mappedGlassFace(payload);
+            if (dot(mappedFace,mappedFace)>0.5) {
+                n = guardMappedGlass(rd,n,mappedFace,etaI/etaT,transmittedDir);
+            }
+            float F = fresnelDielectric(clamp(dot(-rd,n),0.0,1.0),etaI,etaT);
             if (dot(transmittedDir, transmittedDir) <= 0.0) {
                 F = 1.0;
             }
@@ -315,11 +318,11 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             bool chooseReflection = rndf(seed) < F;
             if (chooseReflection) {
                 rd = reflect(rd, n);
-                ro = offsetSurfaceOrigin(hitPos, geometricNormal, rd, SURF_BIAS);
+                ro = dielectricOrigin(hitPos, geometricNormal,mappedFace,rd,SURF_BIAS);
             } else {
                 if (dot(transmittedDir, transmittedDir) <= 0.0) break; // TIR with F < 1 cannot happen
                 rd = normalize(transmittedDir);
-                ro = offsetSurfaceOrigin(hitPos, geometricNormal, rd, transmitBias);
+                ro = dielectricOrigin(hitPos, geometricNormal,mappedFace,rd,transmitBias);
                 // Crossing into or out of the volume. Absorption is the medium's job from here, so the
                 // tint is NOT also multiplied into the throughput — that would double-count it.
                 if (entering) {

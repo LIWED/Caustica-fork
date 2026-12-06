@@ -208,6 +208,8 @@ public static const uint PAYLOAD_CAMERA_CLOUD = 1u << 26u;
 // Surface source survives hit shading until the primary guide captures ownership.
 public static const uint PAYLOAD_LOD = 1u << 27u;
 public static const uint PAYLOAD_NATIVE_SURFACE = 1u << 28u;
+// On a mapped terrain dielectric hit, the input cone lane returns the geometric normal.
+public static const uint PAYLOAD_MAPPED_GLASS = 1u << 29u;
 public static const float WATER_INTERFACE_SHADOW_TINT = 0.5;
 public static const uint ENTITY_PRIM_FIRST_PERSON = 1u << 31u;
 public static const uint PAYLOAD_PARALLAX_SHADOW_SHIFT = 8u;
@@ -329,4 +331,58 @@ public uint packHalf2(float2 v) {
 
 public float2 unpackHalf2(uint p) {
     return float2(f16tof32(p & 0xFFFFu), f16tof32(p >> 16));
+}
+
+public float2 octEncode(float3 direction) {
+    float3 n = direction / max(abs(direction.x) + abs(direction.y) + abs(direction.z), 1.0e-20);
+    float2 signNotZero = float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    float2 oct = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * signNotZero;
+    return oct * 0.5 + 0.5;
+}
+
+public float3 octDecode(float2 encoded) {
+    float2 oct = encoded * 2.0 - 1.0;
+    float3 n = float3(oct, 1.0 - abs(oct.x) - abs(oct.y));
+    if (n.z < 0.0) {
+        float2 signNotZero = float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+        n.xy = (1.0 - abs(n.yx)) * signNotZero;
+    }
+    return normalize(n);
+}
+
+public uint packUnorm16x2(float2 v) {
+    uint2 q = uint2(round(clamp(v, 0.0, 1.0) * 65535.0));
+    return q.x | (q.y << 16u);
+}
+
+public float2 unpackUnorm16x2(uint p) {
+    return float2(p & 0xffffu, p >> 16u) / 65535.0;
+}
+
+// Use an even scale so the octahedral midpoint represents zero exactly.
+// This keeps axis-aligned block faces exact when testing grazing rays.
+public uint packMappedGlassFace(float3 face) {
+    uint2 q = uint2(round(octEncode(face) * 65534.0));
+    return q.x | (q.y << 16u);
+}
+
+public float3 unpackMappedGlassFace(uint packed) {
+    return octDecode(float2(packed & 0xffffu, packed >> 16u) / 65534.0);
+}
+
+// Match Pass B's stored half normal even when the guide's payload arithmetic
+// retains the unrounded value. Round the magnitude, then restore its sign.
+public float roundOpticalNormalComponent(float value) {
+    uint bits = asuint(value);
+    uint magnitude = bits & 0x7fffffffu;
+    uint signBit = bits & 0x80000000u;
+    if (magnitude >= 0x38800000u) {
+        uint rounded = (magnitude + 0xfffu + ((magnitude >> 13u) & 1u)) & 0x7fffe000u;
+        return asfloat(signBit | rounded);
+    }
+    float scaled = abs(value) * 16777216.0;
+    uint lower = uint(scaled);
+    float fraction = scaled - float(lower);
+    if (fraction > 0.5 || (fraction == 0.5 && (lower & 1u) != 0u)) lower++;
+    return asfloat(signBit | asuint(float(lower) / 16777216.0));
 }

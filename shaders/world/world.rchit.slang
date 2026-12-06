@@ -501,6 +501,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         // Do not smooth only the Guide; that would disagree with the sampled path.
         bool flatGlassOptics = (uint(worldPush.fogFeatures.w) & 128u) != 0u;
         float3 opticalNormal = flatGlassOptics ? glassGeometricNormal : n;
+        bool mappedOptics = !flatGlassOptics && (materialHeader.features & MATERIAL_FEATURE_NORMAL) != 0u;
         payload.normal = half3(opticalNormal);
         payload.hitT = RayTCurrent();
         payload.motionPrev = half3(0.0h, 0.0h, 0.0h);
@@ -509,6 +510,10 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
                 glassSurface.metalness, 0.0, 0.0, materialHeader.params.z,
                 materialHeader.params.w, EMISSION_SOURCE_NONE);
         payloadSetDielectric(payload, MATERIAL_DIELECTRIC, entering);
+        if (mappedOptics) {
+            payload.flags |= PAYLOAD_MAPPED_GLASS;
+            payload.rayCone = packMappedGlassFace(glassGeometricNormal);
+        }
         return;
     }
 

@@ -243,10 +243,18 @@ public PathSegment tracePrimary(PathSegment seg,
                                               payload.albedo, transmission);
         float etaI = medium.current.ior;
         float etaT = entering ? entered.ior : medium.outer.ior;
-        float F = fresnelDielectric(clamp(dot(-rd, n), 0.0, 1.0), etaI, etaT);
         float3 transmittedDir = refract(rd, refractionNormal, etaI / etaT);
         float3 previousTransmittedDir = refract(
                 rd, previousRefractionNormal, etaI / etaT);
+        float3 mappedFace = mappedGlassFace(payload);
+        if (dot(mappedFace,mappedFace)>0.5) {
+            n = guardMappedGlass(rd,n,mappedFace,etaI/etaT,transmittedDir);
+            previousNormal = n;
+            if (dot(transmittedDir,transmittedDir)>0.0)
+                transmittedDir = mappedGlassQueueDirection(transmittedDir,mappedFace,-1.0);
+            previousTransmittedDir = transmittedDir;
+        }
+        float F = fresnelDielectric(clamp(dot(-rd, n), 0.0, 1.0), etaI, etaT);
         if (dot(transmittedDir, transmittedDir) <= 0.0) {
             F = 1.0;
         }
@@ -289,7 +297,7 @@ public PathSegment tracePrimary(PathSegment seg,
 #else
                 bool directGlass = false;
 #endif
-                resolveTransmissionGuide(hitPos, transmittedDir, previousTransmittedDir, geometricNormal,
+                resolveTransmissionGuide(hitPos, transmittedDir, previousTransmittedDir, geometricNormal,mappedFace,
                         guideMedium, transmitBias, rayConeWidth, rayConeSpread,
                         float3(1.0, 1.0, 1.0), firstPerson, nativeWaterEntry ? rd : float3(0.0),
                         directGlass, rd);
@@ -309,7 +317,7 @@ public PathSegment tracePrimary(PathSegment seg,
             }
             float3 deferredDir = normalize(transmittedDir);
             PathSegment deferred = makePathSegment(
-                    offsetSurfaceOrigin(hitPos, geometricNormal, deferredDir, transmitBias),
+                    dielectricOrigin(hitPos, geometricNormal,mappedFace,deferredDir,transmitBias),
                     deferredDir, throughput * (1.0 - F), transmittedMedium,
                     rayConeWidth, rayConeSpread, seed, bounce + 1,
                     true, firstPerson);
@@ -317,9 +325,9 @@ public PathSegment tracePrimary(PathSegment seg,
             packedDeferred.pathFlags |= PATH_AIR_VOLUME_CONSUMED;
             queue[splitRecord] = packedDeferred;
             nextRecord = splitRecord;
-            float3 reflectedDir = reflect(rd, n);
+            float3 reflectedDir = mappedGlassQueueDirection(reflect(rd,n),mappedFace,1.0);
             PathSegment reflected = makePathSegment(
-                    offsetSurfaceOrigin(hitPos, geometricNormal, reflectedDir, SURF_BIAS),
+                    dielectricOrigin(hitPos, geometricNormal,mappedFace,reflectedDir,SURF_BIAS),
                     reflectedDir, throughput * F, medium,
                     rayConeWidth, rayConeSpread, seed ^ 0xa511e9b3u, bounce + 1,
                     true, firstPerson);
@@ -329,9 +337,9 @@ public PathSegment tracePrimary(PathSegment seg,
         bool hasTransmission = dot(transmittedDir, transmittedDir) > 0.0;
         PathSegment continuation;
         if (!hasTransmission || F >= 1.0) {
-            float3 reflectedDir = reflect(rd, n);
+            float3 reflectedDir = mappedGlassQueueDirection(reflect(rd,n),mappedFace,1.0);
             continuation = makePathSegment(
-                    offsetSurfaceOrigin(hitPos, geometricNormal, reflectedDir, SURF_BIAS),
+                    dielectricOrigin(hitPos, geometricNormal,mappedFace,reflectedDir,SURF_BIAS),
                     reflectedDir, throughput * F, medium,
                     rayConeWidth, rayConeSpread, seed, bounce + 1,
                     true, firstPerson);
@@ -343,7 +351,7 @@ public PathSegment tracePrimary(PathSegment seg,
                 mediumPop(medium);
             }
             continuation = makePathSegment(
-                    offsetSurfaceOrigin(hitPos, geometricNormal, deferredDir, transmitBias),
+                    dielectricOrigin(hitPos, geometricNormal,mappedFace,deferredDir,transmitBias),
                     deferredDir, throughput * (1.0 - F), medium,
                     rayConeWidth, rayConeSpread, seed, bounce + 1,
                     true, firstPerson);

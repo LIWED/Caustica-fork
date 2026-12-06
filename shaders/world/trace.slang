@@ -45,6 +45,40 @@ public float3 offsetSurfaceOrigin(float3 position, float3 surfaceNormal,
     return position + sideNormal * bias;
 }
 
+public float3 mappedGlassFace(Payload hit) {
+    return (hit.flags & PAYLOAD_MAPPED_GLASS) != 0u
+            ? unpackMappedGlassFace(hit.rayCone) : float3(0);
+}
+
+// Select one normal before evaluating the Fresnel mixture. Both lobes then
+// agree with the face used for the medium transition.
+public float3 guardMappedGlass(float3 incident, float3 normal, float3 face, float ratio,
+                               inout float3 transmitted) {
+    bool wrongReflection = dot(reflect(incident, normal), face) <= 0.0;
+    bool wrongTransmission = dot(transmitted, transmitted) > 0.0 && dot(transmitted, face) >= 0.0;
+    if (wrongReflection || wrongTransmission) {
+        transmitted = refract(incident, face, ratio);
+        if (dot(transmitted, face) >= 0.0) transmitted = float3(0);
+        return face;
+    }
+    return normal;
+}
+
+public float3 dielectricOrigin(float3 hit, float3 biasNormal, float3 mappedFace, float3 direction, float bias) {
+    float3 origin = offsetSurfaceOrigin(hit, biasNormal, direction, bias);
+    if (dot(mappedFace,mappedFace)>0.5 && dot(origin-hit,mappedFace)*dot(direction,mappedFace)<=0.0)
+        return offsetSurfaceOrigin(hit,mappedFace,direction,bias);
+    return origin;
+}
+
+public float3 mappedGlassQueueDirection(float3 direction, float3 face, float side) {
+    if (dot(face,face)>0.5) {
+        float3 decoded = octDecode(unpackUnorm16x2(packUnorm16x2(octEncode(normalize(direction)))));
+        if (side*dot(decoded,face)<=0.0) return normalize(direction+face*side*0.0002);
+    }
+    return direction;
+}
+
 // A radiance payload carrying only the two words the invoked hit/miss shader READS: `flags`
 // (show-celestial gate, consumed by world.rmiss) and the packed ray cone (consumed by world.rchit for
 // texture LOD). Every other member is an OUTPUT that world.rchit/world.rmiss write, so it carries no

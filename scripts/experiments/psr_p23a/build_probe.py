@@ -18,15 +18,16 @@ variants.add_argument("--mapped-hemi", action="store_true")
 variants.add_argument("--mapped-reflect", action="store_true")
 variants.add_argument("--mapped-history", action="store_true")
 variants.add_argument("--mapped-motion", action="store_true")
+variants.add_argument("--accept", action="store_true")
 options = parser.parse_args()
 mapped_history = options.mapped_history or options.mapped_motion
 mapped_reflect = options.mapped_reflect or mapped_history
 mapped_hemi = options.mapped_hemi or mapped_reflect
-mapped_exit = options.mapped_exit or mapped_hemi
+mapped_exit = options.mapped_exit or mapped_hemi or options.accept
 mapped = options.mapped or mapped_exit
 extended = options.mixed or mapped
-lanes = 184 if mapped_hemi else 160 if mapped_exit else 112
-runroot = repo / ("build/psr-p24e" if mapped_history else "build/psr-p24d" if mapped_reflect else "build/psr-p24c" if mapped_hemi else "build/psr-p24b" if mapped_exit else "build/psr-p24" if mapped else "build/psr-p23c" if options.mixed else "build/psr-p23a")
+lanes = 200 if options.accept else 184 if mapped_hemi else 160 if mapped_exit else 112
+runroot = repo / ("build/psr-p24f" if options.accept else "build/psr-p24e" if mapped_history else "build/psr-p24d" if mapped_reflect else "build/psr-p24c" if mapped_hemi else "build/psr-p24b" if mapped_exit else "build/psr-p24" if mapped else "build/psr-p23c" if options.mixed else "build/psr-p23a")
 runroot.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(source / "dh-first-appearance"))
 from run_matrix import JAVA, NEW, arg_file, fabric_api, version_files
@@ -37,6 +38,11 @@ base = repo / "build/p2.2-verify/run/mods/guide-status-smoke-runtime.jar"
 shaders = runroot / "shaders"
 shutil.copytree(repo / "shaders", shaders, dirs_exist_ok=True)
 world = shaders / "world"
+if not options.accept:
+    for name in ("world_common.slang","segment.slang","trace.slang","guides.slang",
+                 "world_primary.rgen.slang","world.rgen.slang","world.rchit.slang"):
+        legacy = subprocess.check_output(["git", "show", f"91d4841:shaders/world/{name}"], cwd=repo)
+        (world/name).write_bytes(legacy)
 if not extended:
     # Keep the earlier prism and alignment replays on their original guide.
     legacy = subprocess.check_output(["git", "show", "9c7d2c1:shaders/world/guides.slang"], cwd=repo)
@@ -106,13 +112,11 @@ edit(world / "guides.slang", [
                         : ro + direction * payload.hitT - worldPush.camOffset);
             }
         }"""),
-    ("""        float3 nextDirection = refract(direction, refractionNormal, medium.current.ior / etaT);
-#ifdef CAUSTICA_PSR""",
+    ("""        float3 nextDirection = refract(direction, refractionNormal, medium.current.ior / etaT);""",
      """        float3 nextDirection = refract(direction, refractionNormal, medium.current.ior / etaT);
         if (inspect && directGlass && crossing == 0u) {
             auditVec(inspectData, 29u, nextDirection);
-        }
-#ifdef CAUSTICA_PSR"""),
+        }"""),
     ("""    if (length(prevEye-eye)>0.00001 && !validateWedgePrevious""",
      guide_header + """    if (inspect) {
         auditVec(inspectData, 38u, prevIncoming);
@@ -358,6 +362,10 @@ if options.mapped_motion:
         ("                bool useFaceBias = corrected && (uint(worldPush.fogFeatures.w)&(1u<<23u))!=0u;",
          "                bool useFaceBias = false;"),
     ])
+
+if options.accept:
+    from mapped_accept_probe import instrument
+    instrument(world, edit)
     edit(world/"guides.slang", [
         ("public static float experimentalWedgeDepth = -1.0;",
          "public static float experimentalWedgeDepth = -1.0;\npublic static bool mappedFiniteHistory = false;"),
@@ -481,7 +489,7 @@ arg_file(jargs, ["-proc:none", "-encoding", "UTF-8", "-classpath",
 subprocess.run([str(JAVA/"javac.exe"), "@"+str(jargs)], check=True)
 patch = {p.relative_to(classes).as_posix(): p.read_bytes() for p in classes.rglob("*.class")}
 patch.update(shader_files)
-package = ("wedge-probe-mapped-motion.jar" if options.mapped_motion else "wedge-probe-mapped-reflect.jar" if mapped_reflect else "wedge-probe-mapped-hemi.jar" if mapped_hemi else "wedge-probe-mapped-exit.jar" if mapped_exit
+package = ("wedge-probe-accept.jar" if options.accept else "wedge-probe-mapped-motion.jar" if options.mapped_motion else "wedge-probe-mapped-reflect.jar" if mapped_reflect else "wedge-probe-mapped-hemi.jar" if mapped_hemi else "wedge-probe-mapped-exit.jar" if mapped_exit
            else "wedge-probe-mapped.jar" if mapped else "wedge-probe-mixed.jar" if options.mixed else "wedge-probe.jar")
 with zipfile.ZipFile(base) as old, zipfile.ZipFile(runroot/package, "w", zipfile.ZIP_DEFLATED) as new:
     for entry in old.infolist():

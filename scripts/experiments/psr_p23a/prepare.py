@@ -18,7 +18,7 @@ sys.path.insert(0, str(old / "dh-first-appearance"))
 from run_matrix import GAME, JAVA, NEW, arg_file, fabric_api, version_files
 
 parser = argparse.ArgumentParser()
-parser.add_argument("mode", choices=("preflight", "prism", "aligned", "observed", "integer", "direction", "mixed", "mixed-retry", "mixed-control", "mapped", "mapped-exit", "mapped-exit-round", "mapped-exit-bounds", "mapped-exit-hemi", "mapped-exit-reflect", "mapped-exit-reflect-origin", "mapped-exit-reflect-history", "mapped-exit-reflect-motion", "play"))
+parser.add_argument("mode", choices=("preflight", "prism", "aligned", "observed", "integer", "direction", "mixed", "mixed-retry", "mixed-control", "mapped", "mapped-exit", "mapped-exit-round", "mapped-exit-bounds", "mapped-exit-hemi", "mapped-exit-reflect", "mapped-exit-reflect-origin", "mapped-exit-reflect-history", "mapped-exit-reflect-motion", "accept", "accept-retry", "accept-final", "accept-motion", "accept-motion-final", "play"))
 config = parser.parse_args()
 mixed = config.mode.startswith("mixed")
 mapped = config.mode.startswith("mapped")
@@ -27,7 +27,8 @@ mapped_hemi = config.mode == "mapped-exit-hemi"
 mapped_reflect = config.mode.startswith("mapped-exit-reflect")
 mapped_motion = config.mode == "mapped-exit-reflect-motion"
 mapped_history = config.mode == "mapped-exit-reflect-history" or mapped_motion
-game = (repo/"build/psr-p24e" if mapped_history else repo/"build/psr-p24d" if mapped_reflect else repo/"build/psr-p24c" if mapped_hemi else repo/"build/psr-p24b" if mapped_exit else repo/"build/psr-p24" if mapped else repo/"build/psr-p23c" if mixed else root) / ("run-wedge-" + config.mode)
+accept = config.mode.startswith("accept")
+game = (repo/"build/psr-p24f" if accept else repo/"build/psr-p24e" if mapped_history else repo/"build/psr-p24d" if mapped_reflect else repo/"build/psr-p24c" if mapped_hemi else repo/"build/psr-p24b" if mapped_exit else repo/"build/psr-p24" if mapped else repo/"build/psr-p23c" if mixed else root) / ("run-wedge-" + config.mode)
 for name in ("mods", "config", "classes", "temp", "resourcepacks"):
     (game/name).mkdir(parents=True, exist_ok=True)
 mods = game/"mods"
@@ -36,6 +37,8 @@ pkg_name = "wedge-play.jar" if config.mode == "play" else (
 if mapped_exit:
     pkg_name = "wedge-probe-mapped-motion.jar" if mapped_motion else "wedge-probe-mapped-reflect.jar" if mapped_reflect else "wedge-probe-mapped-hemi.jar" if mapped_hemi else "wedge-probe-mapped-exit.jar"
 pkg = game.parent/"wedge-probe-mixed.jar" if mixed else game.parent/pkg_name if mapped else root/pkg_name
+if accept:
+    pkg = game.parent/"wedge-probe-accept.jar"
 if config.mode == "play":
     # The interactive copy uses the validated P2.2 renderer with the existing wedge Guide.
     # Only the disposable fixture driver needs the audit class for linkage.
@@ -94,13 +97,13 @@ def tile(colors):
     img.save(stream,format="PNG")
     return stream.getvalue()
 
-def glass_normal_map():
+def glass_normal_map(amplitude_x=0.83, amplitude_y=0.31):
     """LabPBR tangent XY, full ambient occlusion channel and flat height."""
     img = Image.new("RGBA", (16,16))
     for y in range(16):
         for x in range(16):
-            tangent_x = 0.83 * math.sin(2*math.pi*(x+0.5)/8)
-            tangent_y = 0.31 * math.cos(2*math.pi*(y+0.5)/8)
+            tangent_x = amplitude_x * math.sin(2*math.pi*(x+0.5)/8)
+            tangent_y = amplitude_y * math.cos(2*math.pi*(y+0.5)/8)
             img.putpixel((x,y),(round(127.5*(1+tangent_x)),round(127.5*(1+tangent_y)),255,255))
     stream=BytesIO()
     img.save(stream,format="PNG")
@@ -115,13 +118,17 @@ with zipfile.ZipFile(game/"resourcepacks/P2.3a-optics.zip", "w", zipfile.ZIP_DEF
     pack.writestr("assets/minecraft/models/block/gray_concrete.json",json.dumps(near))
     pack.writestr("assets/minecraft/textures/block/gray_concrete.png",tile([(32,42,57),(230,174,21)]))
     pack.writestr("assets/minecraft/textures/block/white_concrete.png",tile([(41,52,77),(214,229,240)]))
-    if mixed:
+    if mixed or accept:
         mirror_pack = old/"psr-e22-mixed-albedo/run-stained-verified/resourcepacks/PSR-P0-test-materials.zip"
         with zipfile.ZipFile(mirror_pack) as mirrors:
             texture = "assets/minecraft/textures/block/iron_block_s.png"
             pack.writestr(texture, mirrors.read(texture))
     if mapped:
         pack.writestr("assets/minecraft/textures/block/glass_n.png",glass_normal_map())
+    if accept:
+        for name,x,y in (("glass",0.21,0.10),("white_stained_glass",0.48,0.23),
+                         ("light_gray_stained_glass",0.83,0.31)):
+            pack.writestr(f"assets/minecraft/textures/block/{name}_n.png",glass_normal_map(x,y))
 api = [*root.glob("fabric-renderer-api-v1-*.jar"), *list((old/"sharc-budget").glob("fabric-api-base-*.jar")),
        *list((old/"sharc-budget").glob("fabric-lifecycle-events-v1-*.jar"))]
 folder = Path(__file__).resolve().parent
@@ -147,6 +154,10 @@ flags=(["-Dwedge.compare=true"] if config.mode == "mixed-control" else ["-Dwedge
     "mapped-exit-reflect-origin":["-Dwedge.mapped=true","-Dwedge.mapExit=true","-Dwedge.mapExitReflect=true","-Dwedge.mapExitReflectOrigin=true"],
     "mapped-exit-reflect-history":["-Dwedge.mapped=true","-Dwedge.mapExit=true","-Dwedge.mapExitReflect=true","-Dwedge.mapExitReflectOrigin=true","-Dwedge.mapHistory=true"],
     "mapped-exit-reflect-motion":["-Dwedge.mapped=true","-Dwedge.mapExit=true","-Dwedge.mapExitReflect=true","-Dwedge.mapHistoryMotion=true"]}.get(config.mode,[])
+if accept:
+    flags = ["-Dwedge.mixed=true","-Dwedge.accept=true"]
+    if config.mode.startswith("accept-motion"):
+        flags.append("-Dwedge.acceptMotion=true")
 arg_file(game/"client.args",["-Xmx8G","-XX:+UseG1GC","-Xss16m","--enable-native-access=ALL-UNNAMED",
     "-Dfile.encoding=UTF-8","-Djava.io.tmpdir="+(game/"temp").as_posix(),*flags,
     "-classpath",";".join(p.as_posix() for p in libs),version["mainClass"],

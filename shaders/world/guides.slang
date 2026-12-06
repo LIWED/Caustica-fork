@@ -711,23 +711,6 @@ public float glassDisocclusionMask(uint options,uint reason) {
 }
 
 #ifdef CAUSTICA_PSR
-// Match Pass B's stored half normal even when the guide's payload arithmetic
-// retains the unrounded value. Round the magnitude, then restore its sign.
-public float roundWedgeNormalComponent(float value) {
-    uint bits = asuint(value);
-    uint magnitude = bits & 0x7fffffffu;
-    uint signBit = bits & 0x80000000u;
-    if (magnitude >= 0x38800000u) {
-        uint rounded = (magnitude + 0xfffu + ((magnitude >> 13u) & 1u)) & 0x7fffe000u;
-        return asfloat(signBit | rounded);
-    }
-    float scaled = abs(value) * 16777216.0;
-    uint lower = uint(scaled);
-    float fraction = scaled - float(lower);
-    if (fraction > 0.5 || (fraction == 0.5 && (lower & 1u) != 0u)) lower++;
-    return asfloat(signBit | asuint(float(lower) / 16777216.0));
-}
-
 public bool staticWedgeExit(float3 entryNormal, float ior) {
     float3 normal = float3(payload.normal);
     return payload.hitT > 0.0 && payloadMaterial() == MATERIAL_DIELECTRIC
@@ -743,7 +726,7 @@ public bool staticWedgeExit(float3 entryNormal, float ior) {
 // the validated straight-through direction with the queued radiance continuation.
 public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmittedDir,
                               float3 previousTransmittedDir,
-                              float3 surfaceBiasNormal, MediumStack medium, float rayBias,
+                              float3 surfaceBiasNormal, float3 mappedEntryFace, MediumStack medium, float rayBias,
                               float rayConeWidth, float rayConeSpread, float3 guideFilter,
                               bool firstPerson, float3 distantWaterFallbackDirection,
                               bool directGlass, float3 incidentDir) {
@@ -753,9 +736,8 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
     bool previousOpticalValid = dot(previousTransmittedDir, previousTransmittedDir) > 0.0;
     float3 previousDirection = previousOpticalValid
             ? normalize(previousTransmittedDir) : direction;
-    float3 ro = offsetSurfaceOrigin(surfacePos, surfaceBiasNormal, direction, rayBias);
-    float3 previousRo = offsetSurfaceOrigin(
-            surfacePos, surfaceBiasNormal, previousDirection, rayBias);
+    float3 ro = dielectricOrigin(surfacePos,surfaceBiasNormal,mappedEntryFace,direction,rayBias);
+    float3 previousRo = dielectricOrigin(surfacePos,surfaceBiasNormal,mappedEntryFace,previousDirection,rayBias);
     // Reuse the existing transmission walk: only the accepted single static
     // parallel slab gets an apparent-depth correction, with no extra trace.
 #ifdef CAUSTICA_PSR
@@ -777,6 +759,8 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
     for (uint crossing = 0u; crossing < worldPush.maxBounces; ++crossing) {
         uint traceMask = mask;
         float traceMin = RAY_TMIN;
+        if (crossing == 0u && dot(mappedEntryFace,mappedEntryFace)>0.5)
+            direction = octDecode(unpackUnorm16x2(packUnorm16x2(octEncode(direction))));
 #ifdef CAUSTICA_PSR
         if (directGlass && crossing == 0u && (uint(worldPush.fogFeatures.w) & 512u) != 0u) {
             // The first TIR probe starts at the same inset origin as the queued radiance ray.
@@ -963,6 +947,12 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
         bool isWater = material == MATERIAL_WATER;
         bool entering = payloadDielectricEntering();
         float3 geometricNormal = normalize(payload.normal);
+        float3 mappedFace = mappedGlassFace(payload);
+        if (dot(mappedFace,mappedFace)>0.5) {
+            float3 raw = float3(payload.normal);
+            geometricNormal = normalize(float3(roundOpticalNormalComponent(raw.x),
+                    roundOpticalNormalComponent(raw.y), roundOpticalNormalComponent(raw.z)));
+        }
         float3 interfaceNormal = geometricNormal;
 #ifdef CAUSTICA_PSR
         slabClosed=false;
@@ -1007,6 +997,11 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                 geometricNormal, previousInterfacePos.xz + worldPush.waterAnchor.xy,
                 worldPush.waterAnchor.z, previousWaterFootprint, waterWaveStrength) : interfaceNormal;
         float3 nextDirection = refract(direction, refractionNormal, medium.current.ior / etaT);
+        if (dot(mappedFace,mappedFace)>0.5) {
+            interfaceNormal = guardMappedGlass(direction,interfaceNormal,mappedFace,
+                    medium.current.ior/etaT,nextDirection);
+            previousRefractionNormal = interfaceNormal;
+        }
 #ifdef CAUSTICA_PSR
         // Independent of the slab's parallel test; only one static glass
         // exit, no TIR or nested media. Preserve foreground specular guides.
@@ -1022,8 +1017,8 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             wedgeExit=interfacePos-worldPush.camOffset; wedgeNormal=geometricNormal;
             if (alignWedge) {
                 float3 raw = float3(payload.normal);
-                float3 rounded = normalize(float3(roundWedgeNormalComponent(raw.x),
-                        roundWedgeNormalComponent(raw.y), roundWedgeNormalComponent(raw.z)));
+                float3 rounded = normalize(float3(roundOpticalNormalComponent(raw.x),
+                        roundOpticalNormalComponent(raw.y), roundOpticalNormalComponent(raw.z)));
                 float3 outgoing = refract(direction, rounded, medium.current.ior / etaT);
                 if (dot(outgoing,outgoing)>0.25
                         && psrGlassMode(fresnelDielectric(clamp(dot(-direction,rounded),0.0,1.0),slabIor,1.0))==1u) {
@@ -1100,11 +1095,11 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
         if (slabClosed) slabExitF=fresnelDielectric(
                 clamp(dot(-normalize(interfacePos-ro),geometricNormal),0.0,1.0),slabIor,1.0);
 #endif
-        ro = offsetSurfaceOrigin(interfacePos, geometricNormal, direction,
+        ro = dielectricOrigin(interfacePos,geometricNormal,mappedFace,direction,
                 isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS);
         if (previousOpticalValid) {
             previousDirection = normalize(previousNextDirection);
-            previousRo = offsetSurfaceOrigin(previousInterfacePos, geometricNormal,
+            previousRo = dielectricOrigin(previousInterfacePos,geometricNormal,mappedFace,
                     previousDirection, isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS);
         } else {
             previousDirection = direction;

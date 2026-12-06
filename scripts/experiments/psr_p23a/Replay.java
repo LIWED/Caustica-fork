@@ -23,11 +23,15 @@ public final class Replay implements ClientModInitializer {
     private static final boolean MAP_EXIT_REFLECT_ORIGIN = Boolean.getBoolean("wedge.mapExitReflectOrigin");
     private static final boolean MAP_HISTORY = Boolean.getBoolean("wedge.mapHistory");
     private static final boolean MAP_HISTORY_MOTION = Boolean.getBoolean("wedge.mapHistoryMotion");
+    private static final boolean ACCEPT = Boolean.getBoolean("wedge.accept");
+    private static final boolean ACCEPT_MOTION = Boolean.getBoolean("wedge.acceptMotion");
     private static final boolean COMPARE = MIXED || Boolean.getBoolean("wedge.compare");
     private static final double X = -27743.5;
     private static final double Y = MIXED ? 279.93 : 278.83; // Player feet, with the camera higher by 1.62 blocks.
     private static final double Z = MIXED ? 36562.4 : 36568.2;
-    private static final String[] ARMS = MAP_HISTORY_MOTION ? new String[]{"history-legacy","history-entry"}
+    private static final String[] ARMS = ACCEPT_MOTION ? new String[]{"slow-legacy","slow-entry","fast-legacy","fast-entry","occlusion-legacy","occlusion-entry"}
+            : ACCEPT ? new String[]{"legacy-map","guarded-map","legacy-flat","guarded-flat"}
+            : MAP_HISTORY_MOTION ? new String[]{"history-legacy","history-entry"}
             : MAP_EXIT_REFLECT_ORIGIN ? new String[]{"reflect-direction", "reflect-origin"}
             : MAP_EXIT_REFLECT ? new String[]{"reflect-reference", "reflect-direction", "reflect-bias"}
             : MAP_EXIT_HEMI ? new String[]{"exit-reference","exit-bias","exit-hemi","exit-both"}
@@ -40,7 +44,7 @@ public final class Replay implements ClientModInitializer {
             : new String[]{"direct", "wedge", "wedge-tir"};
     private static final int WARMUP = 192, ARM = 96, AFTER_ARMS = WARMUP + ARMS.length * ARM;
     private static final int REFERENCE = 32, TOTAL = MAP_HISTORY ? WARMUP + 3 * 40
-            : AFTER_ARMS + (MAP_HISTORY_MOTION ? 3 : MAP_EXIT_REFLECT ? ARMS.length * 3 : MAP_EXIT ? 0 : MAPPED ? 6 : 3) * REFERENCE;
+            : AFTER_ARMS + (ACCEPT_MOTION ? 12 : ACCEPT ? 0 : MAP_HISTORY_MOTION ? 3 : MAP_EXIT_REFLECT ? ARMS.length * 3 : MAP_EXIT ? 0 : MAPPED ? 6 : 3) * REFERENCE;
     private static final boolean PREFLIGHT = Boolean.getBoolean("wedge.preflight");
     private static final boolean INTERACTIVE = Boolean.getBoolean("wedge.interactive");
     private static int ticks;
@@ -56,6 +60,14 @@ public final class Replay implements ClientModInitializer {
         if (group >= 1) mode |= 64;
         if (group >= 2) mode |= 128;
         return mode;
+    }
+
+    private static double motionX(int trajectory, int step) {
+        return step * (trajectory == 0 ? 0.012 : trajectory == 1 ? 0.045 : -0.035);
+    }
+
+    private static double motionZ(int trajectory, int step) {
+        return trajectory == 2 ? step * 0.026 : 0.0;
     }
 
     @Override public void onInitializeClient() {
@@ -135,6 +147,15 @@ public final class Replay implements ClientModInitializer {
                         commands.performPrefixedCommand(sender, cmd);
                     }
                 }
+                if (ACCEPT) {
+                    for (String cmd : new String[]{"setblock -27744 280 36570 white_stained_glass",
+                            "setblock -27742 280 36570 light_gray_stained_glass",
+                            "setblock -27746 282 36570 light_gray_stained_glass",
+                            "setblock -27744 281 36570 gray_stained_glass",
+                            "setblock -27744 282 36570 white_stained_glass"}) {
+                        commands.performPrefixedCommand(sender,cmd);
+                    }
+                }
                 if (INTERACTIVE) {
                     commands.performPrefixedCommand(sender,"tick unfreeze");
                     commands.performPrefixedCommand(sender,"tellraw @a {\"text\":\"P2.3b glass test — strafe or turn to compare the checkerboards through glass.\"}");
@@ -162,6 +183,7 @@ public final class Replay implements ClientModInitializer {
         RtTirAudit.setArm(null);
         if (n >= TOTAL) return;
         double x = X;
+        double z = Z;
         float yaw = 0.0f;
         String arm = null;
         if (MAP_HISTORY && n >= WARMUP) {
@@ -177,7 +199,7 @@ public final class Replay implements ClientModInitializer {
         } else if (!PREFLIGHT && n >= WARMUP && n < AFTER_ARMS) {
             int group = (n - WARMUP) / ARM;
             int local = (n - WARMUP) % ARM;
-            int mode = MAP_EXIT_REFLECT ? reflectionMode(group)
+            int mode = ACCEPT_MOTION ? (1 | (group & 1) << 1) : ACCEPT ? (group & 1) : MAP_EXIT_REFLECT ? reflectionMode(group)
                     : MAP_EXIT_HEMI ? (3 | group << 4) : MAP_EXIT_BOUNDS ? (group == 0 ? 3 : 11)
                     : MAP_EXIT ? (group == 2 ? 3 : group) : COMPARE ? (group == 4 ? 3 : group == 1 || group == 3 ? 1 : 0) : 0;
             RtTirAudit.setOwnerMode(local | mode << 16);
@@ -191,18 +213,26 @@ public final class Replay implements ClientModInitializer {
                 if (MIXED) {
                     Rt.DlssRr.GLASS_DISOCCLUSION_MASK.set(group >= 2);
                 }
+                if (ACCEPT) {
+                    boolean flat = !ACCEPT_MOTION && group >= 2;
+                    Rt.DlssRr.FLAT_GLASS_OPTICS.set(flat);
+                    Rt.DlssRr.GLASS_TIR_PSR.set(flat);
+                    Rt.DlssRr.GLASS_DISOCCLUSION_MASK.set(flat);
+                    Rt.DlssRr.GLASS_WEDGE_PSR.set(flat);
+                }
                 RtDlssRr.INSTANCE.requestHistoryReset();
             }
             String prefix = ARMS[group] + "-";
             if (local >= 44 && local < 48) arm = prefix + "hold";
             if (local >= 48 && local < 68) {
                 int k = 10 - Math.abs(10 - (local - 47));
-                x = X + 0.024 * k;
+                x = X + (ACCEPT_MOTION ? motionX(group / 2,k) : 0.024 * k);
+                if (ACCEPT_MOTION) z += motionZ(group / 2,k);
                 arm = prefix + "translate";
             }
             if (local >= 68 && local < 80) {
                 int k = 6 - Math.abs(6 - (local - 67));
-                yaw = 1.0f * k;
+                yaw = (ACCEPT_MOTION && group / 2 == 2 ? -1.0f : 1.0f) * k;
                 arm = prefix + "rotate";
             }
             if (local >= 80 && local < 88) arm = prefix + "settle";
@@ -215,17 +245,26 @@ public final class Replay implements ClientModInitializer {
             int ref = (n - AFTER_ARMS) / REFERENCE;
             int local = (n - AFTER_ARMS) % REFERENCE;
             if (MAPPED && local == 0) Rt.DlssRr.FLAT_GLASS_OPTICS.set(!MAP_EXIT_REFLECT && ref < 3);
-            if (ref % 3 == 1) x += 0.24;
-            if (ref % 3 == 2) yaw = 6.0f;
-            int referenceMode = MAP_EXIT_REFLECT ? reflectionMode(ref / 3) : 0;
+            int anchors = ACCEPT_MOTION ? 4 : 3;
+            int pose = ref % anchors;
+            if (ACCEPT_MOTION && (pose == 1 || pose == 3)) {
+                int step = pose == 1 ? 10 : 5;
+                x += motionX(ref / anchors,step);
+                z += motionZ(ref / anchors,step);
+            } else if (pose == 1) {
+                x += 0.24;
+            }
+            if (pose == 2) yaw = ACCEPT_MOTION && ref / anchors == 2 ? -6.0f : 6.0f;
+            int referenceMode = ACCEPT_MOTION ? 1 : MAP_EXIT_REFLECT ? reflectionMode(ref / 3) : 0;
             RtTirAudit.setOwnerMode((128 + ref * REFERENCE + local) | referenceMode << 16);
             if (local >= 8) {
-                if (MAP_EXIT_REFLECT) arm = "reference-" + ARMS[ref / 3] + "-" + ref % 3;
+                if (ACCEPT_MOTION) arm = "reference-motion-" + ref;
+                else if (MAP_EXIT_REFLECT) arm = "reference-" + ARMS[ref / 3] + "-" + ref % 3;
                 else arm = "reference-" + (MAPPED ? (ref < 3 ? "flat-" : "mapped-") + ref % 3 : ref);
             }
         }
-        p.setPos(x, Y, Z);
-        p.xo = x; p.yo = Y; p.zo = Z;
+        p.setPos(x, Y, z);
+        p.xo = x; p.yo = Y; p.zo = z;
         p.setYRot(yaw); p.yRotO = yaw;
         p.setXRot(0); p.xRotO = 0;
         if (arm != null) RtTirAudit.setArm(arm);

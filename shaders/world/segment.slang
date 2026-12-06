@@ -100,32 +100,6 @@ public Payload unpackPrimaryHit(PackedPrimaryHit h) {
     return p;
 }
 
-public float2 octEncode(float3 direction) {
-    float3 n = direction / max(abs(direction.x) + abs(direction.y) + abs(direction.z), 1.0e-20);
-    float2 signNotZero = float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
-    float2 oct = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * signNotZero;
-    return oct * 0.5 + 0.5;
-}
-
-public float3 octDecode(float2 encoded) {
-    float2 oct = encoded * 2.0 - 1.0;
-    float3 n = float3(oct, 1.0 - abs(oct.x) - abs(oct.y));
-    if (n.z < 0.0) {
-        float2 signNotZero = float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
-        n.xy = (1.0 - abs(n.yx)) * signNotZero;
-    }
-    return normalize(n);
-}
-
-public uint packUnorm16x2(float2 v) {
-    uint2 q = uint2(round(clamp(v, 0.0, 1.0) * 65535.0));
-    return q.x | (q.y << 16u);
-}
-
-public float2 unpackUnorm16x2(uint p) {
-    return float2(p & 0xffffu, p >> 16u) / 65535.0;
-}
-
 public PackedPathSegment packPathSegment(PathSegment seg, uint nextRecord) {
     PackedPathSegment p;
     p.ro = seg.ro;
