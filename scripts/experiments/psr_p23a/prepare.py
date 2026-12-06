@@ -18,19 +18,20 @@ sys.path.insert(0, str(old / "dh-first-appearance"))
 from run_matrix import GAME, JAVA, NEW, arg_file, fabric_api, version_files
 
 parser = argparse.ArgumentParser()
-parser.add_argument("mode", choices=("preflight", "prism", "aligned", "observed", "integer", "direction", "mixed", "mixed-retry", "mixed-control", "mapped", "mapped-exit", "mapped-exit-round", "mapped-exit-bounds", "play"))
+parser.add_argument("mode", choices=("preflight", "prism", "aligned", "observed", "integer", "direction", "mixed", "mixed-retry", "mixed-control", "mapped", "mapped-exit", "mapped-exit-round", "mapped-exit-bounds", "mapped-exit-hemi", "play"))
 config = parser.parse_args()
 mixed = config.mode.startswith("mixed")
 mapped = config.mode.startswith("mapped")
 mapped_exit = config.mode.startswith("mapped-exit")
-game = (repo/"build/psr-p24b" if mapped_exit else repo/"build/psr-p24" if mapped else repo/"build/psr-p23c" if mixed else root) / ("run-wedge-" + config.mode)
+mapped_hemi = config.mode == "mapped-exit-hemi"
+game = (repo/"build/psr-p24c" if mapped_hemi else repo/"build/psr-p24b" if mapped_exit else repo/"build/psr-p24" if mapped else repo/"build/psr-p23c" if mixed else root) / ("run-wedge-" + config.mode)
 for name in ("mods", "config", "classes", "temp", "resourcepacks"):
     (game/name).mkdir(parents=True, exist_ok=True)
 mods = game/"mods"
 pkg_name = "wedge-play.jar" if config.mode == "play" else (
     "wedge-probe.jar" if config.mode in ("prism", "preflight") else f"wedge-probe-{config.mode}.jar")
 if mapped_exit:
-    pkg_name = "wedge-probe-mapped-exit.jar"
+    pkg_name = "wedge-probe-mapped-hemi.jar" if mapped_hemi else "wedge-probe-mapped-exit.jar"
 pkg = game.parent/"wedge-probe-mixed.jar" if mixed else game.parent/pkg_name if mapped else root/pkg_name
 if config.mode == "play":
     # The interactive copy uses the validated P2.2 renderer with the existing wedge Guide.
@@ -137,7 +138,8 @@ flags=(["-Dwedge.compare=true"] if config.mode == "mixed-control" else ["-Dwedge
     "preflight":["-Dwedge.preflight=true"], "play":["-Dwedge.interactive=true"],
     "mapped":["-Dwedge.mapped=true"], "mapped-exit":["-Dwedge.mapped=true","-Dwedge.mapExit=true"],
     "mapped-exit-round":["-Dwedge.mapped=true","-Dwedge.mapExit=true","-Dwedge.mapExitRound=true"],
-    "mapped-exit-bounds":["-Dwedge.mapped=true","-Dwedge.mapExit=true","-Dwedge.mapExitBounds=true"]}.get(config.mode,[])
+    "mapped-exit-bounds":["-Dwedge.mapped=true","-Dwedge.mapExit=true","-Dwedge.mapExitBounds=true"],
+    "mapped-exit-hemi":["-Dwedge.mapped=true","-Dwedge.mapExit=true","-Dwedge.mapExitHemi=true"]}.get(config.mode,[])
 arg_file(game/"client.args",["-Xmx8G","-XX:+UseG1GC","-Xss16m","--enable-native-access=ALL-UNNAMED",
     "-Dfile.encoding=UTF-8","-Djava.io.tmpdir="+(game/"temp").as_posix(),*flags,
     "-classpath",";".join(p.as_posix() for p in libs),version["mainClass"],

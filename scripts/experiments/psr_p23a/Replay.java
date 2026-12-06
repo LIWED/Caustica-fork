@@ -18,11 +18,13 @@ public final class Replay implements ClientModInitializer {
     private static final boolean MAP_EXIT = Boolean.getBoolean("wedge.mapExit");
     private static final boolean MAP_EXIT_ROUND = Boolean.getBoolean("wedge.mapExitRound");
     private static final boolean MAP_EXIT_BOUNDS = Boolean.getBoolean("wedge.mapExitBounds");
+    private static final boolean MAP_EXIT_HEMI = Boolean.getBoolean("wedge.mapExitHemi");
     private static final boolean COMPARE = MIXED || Boolean.getBoolean("wedge.compare");
     private static final double X = -27743.5;
     private static final double Y = MIXED ? 279.93 : 278.83; // Player feet, with the camera higher by 1.62 blocks.
     private static final double Z = MIXED ? 36562.4 : 36568.2;
-    private static final String[] ARMS = MAP_EXIT_BOUNDS ? new String[]{"mapped-rounded","mapped-second-zero"}
+    private static final String[] ARMS = MAP_EXIT_HEMI ? new String[]{"exit-reference","exit-bias","exit-hemi","exit-both"}
+            : MAP_EXIT_BOUNDS ? new String[]{"mapped-rounded","mapped-second-zero"}
             : MAP_EXIT_ROUND ? new String[]{"mapped","mapped-packed","mapped-rounded"}
             : MAP_EXIT ? new String[]{"mapped","mapped-packed"}
             : MAPPED ? new String[]{"flat","mapped","mapped-reset"} : MIXED
@@ -151,7 +153,7 @@ public final class Replay implements ClientModInitializer {
         } else if (!PREFLIGHT && n >= WARMUP && n < AFTER_ARMS) {
             int group = (n - WARMUP) / ARM;
             int local = (n - WARMUP) % ARM;
-            int mode = MAP_EXIT_BOUNDS ? (group == 0 ? 3 : 11)
+            int mode = MAP_EXIT_HEMI ? (3 | group << 4) : MAP_EXIT_BOUNDS ? (group == 0 ? 3 : 11)
                     : MAP_EXIT ? (group == 2 ? 3 : group) : COMPARE ? (group == 4 ? 3 : group == 1 || group == 3 ? 1 : 0) : 0;
             RtTirAudit.setOwnerMode(local | mode << 16);
             if (local == 0) {

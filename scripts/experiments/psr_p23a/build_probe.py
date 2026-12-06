@@ -14,11 +14,13 @@ variants = parser.add_mutually_exclusive_group()
 variants.add_argument("--mixed", action="store_true")
 variants.add_argument("--mapped", action="store_true")
 variants.add_argument("--mapped-exit", action="store_true")
+variants.add_argument("--mapped-hemi", action="store_true")
 options = parser.parse_args()
-mapped = options.mapped or options.mapped_exit
+mapped_exit = options.mapped_exit or options.mapped_hemi
+mapped = options.mapped or mapped_exit
 extended = options.mixed or mapped
-lanes = 160 if options.mapped_exit else 112
-runroot = repo / ("build/psr-p24b" if options.mapped_exit else "build/psr-p24" if mapped else "build/psr-p23c" if options.mixed else "build/psr-p23a")
+lanes = 184 if options.mapped_hemi else 160 if mapped_exit else 112
+runroot = repo / ("build/psr-p24c" if options.mapped_hemi else "build/psr-p24b" if mapped_exit else "build/psr-p24" if mapped else "build/psr-p23c" if options.mixed else "build/psr-p23a")
 runroot.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(source / "dh-first-appearance"))
 from run_matrix import JAVA, NEW, arg_file, fabric_api, version_files
@@ -261,7 +263,7 @@ if mapped:
         }""".replace("*112u", f"*{lanes}u")),
     ])
 
-if options.mapped_exit:
+if mapped_exit:
     # These bits only tag the input payload in the diagnostic shaders. The
     # existing closest-hit packing replaces them before returning the hit.
     edit(world/"trace.slang", [
@@ -336,8 +338,12 @@ Surface evaluateMaterial(MaterialHeader header,"""),
         }
         payload.hitT = RayTCurrent();
         payload.motionPrev = half3(0.0h, 0.0h, 0.0h);
-        payload.f0 = half3(glassSurface.f0);"""),
+        payload.f0 = half3(glassSurface.f0);""".replace("*160u", f"*{lanes}u")),
     ])
+
+if options.mapped_hemi:
+    from mapped_hemi_probe import instrument
+    instrument(world, edit)
 
 shader_files = {}
 for name, stage, ser in (
@@ -402,7 +408,7 @@ edit(runroot / "RtComposite.java", [
 r = runroot / "RtComposite.java"
 r.write_text(r.read_text("utf-8").replace("guideInputs.psrVariant());", "true);"), "utf-8")
 if extended:
-    mode_mask = "((3 << 16) | (1 << 19))" if options.mapped_exit else "(3 << 16)"
+    mode_mask = "((3 << 16) | (3 << 20))" if options.mapped_hemi else "((3 << 16) | (1 << 19))" if mapped_exit else "(3 << 16)"
     edit(r, [("int replayPhase = RtTirAudit.ownerMode();",
               "int replayPhase = RtTirAudit.ownerMode();\n"
               "            int diagnostics = auditArm == null ? 0 : 1 << 18;\n"
@@ -437,7 +443,8 @@ arg_file(jargs, ["-proc:none", "-encoding", "UTF-8", "-classpath",
 subprocess.run([str(JAVA/"javac.exe"), "@"+str(jargs)], check=True)
 patch = {p.relative_to(classes).as_posix(): p.read_bytes() for p in classes.rglob("*.class")}
 patch.update(shader_files)
-package = "wedge-probe-mapped-exit.jar" if options.mapped_exit else "wedge-probe-mapped.jar" if mapped else "wedge-probe-mixed.jar" if options.mixed else "wedge-probe.jar"
+package = ("wedge-probe-mapped-hemi.jar" if options.mapped_hemi else "wedge-probe-mapped-exit.jar" if mapped_exit
+           else "wedge-probe-mapped.jar" if mapped else "wedge-probe-mixed.jar" if options.mixed else "wedge-probe.jar")
 with zipfile.ZipFile(base) as old, zipfile.ZipFile(runroot/package, "w", zipfile.ZIP_DEFLATED) as new:
     for entry in old.infolist():
         new.writestr(entry, patch.pop(entry.filename, None) or old.read(entry.filename))
