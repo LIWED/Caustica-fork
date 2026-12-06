@@ -21,11 +21,14 @@ public final class Replay implements ClientModInitializer {
     private static final boolean MAP_EXIT_HEMI = Boolean.getBoolean("wedge.mapExitHemi");
     private static final boolean MAP_EXIT_REFLECT = Boolean.getBoolean("wedge.mapExitReflect");
     private static final boolean MAP_EXIT_REFLECT_ORIGIN = Boolean.getBoolean("wedge.mapExitReflectOrigin");
+    private static final boolean MAP_HISTORY = Boolean.getBoolean("wedge.mapHistory");
+    private static final boolean MAP_HISTORY_MOTION = Boolean.getBoolean("wedge.mapHistoryMotion");
     private static final boolean COMPARE = MIXED || Boolean.getBoolean("wedge.compare");
     private static final double X = -27743.5;
     private static final double Y = MIXED ? 279.93 : 278.83; // Player feet, with the camera higher by 1.62 blocks.
     private static final double Z = MIXED ? 36562.4 : 36568.2;
-    private static final String[] ARMS = MAP_EXIT_REFLECT_ORIGIN ? new String[]{"reflect-direction", "reflect-origin"}
+    private static final String[] ARMS = MAP_HISTORY_MOTION ? new String[]{"history-legacy","history-entry"}
+            : MAP_EXIT_REFLECT_ORIGIN ? new String[]{"reflect-direction", "reflect-origin"}
             : MAP_EXIT_REFLECT ? new String[]{"reflect-reference", "reflect-direction", "reflect-bias"}
             : MAP_EXIT_HEMI ? new String[]{"exit-reference","exit-bias","exit-hemi","exit-both"}
             : MAP_EXIT_BOUNDS ? new String[]{"mapped-rounded","mapped-second-zero"}
@@ -36,7 +39,8 @@ public final class Replay implements ClientModInitializer {
             : COMPARE ? new String[]{"legacy-wedge","aligned-wedge","legacy-tir","aligned-tir"}
             : new String[]{"direct", "wedge", "wedge-tir"};
     private static final int WARMUP = 192, ARM = 96, AFTER_ARMS = WARMUP + ARMS.length * ARM;
-    private static final int REFERENCE = 32, TOTAL = AFTER_ARMS + (MAP_EXIT_REFLECT ? ARMS.length * 3 : MAP_EXIT ? 0 : MAPPED ? 6 : 3) * REFERENCE;
+    private static final int REFERENCE = 32, TOTAL = MAP_HISTORY ? WARMUP + 3 * 40
+            : AFTER_ARMS + (MAP_HISTORY_MOTION ? 3 : MAP_EXIT_REFLECT ? ARMS.length * 3 : MAP_EXIT ? 0 : MAPPED ? 6 : 3) * REFERENCE;
     private static final boolean PREFLIGHT = Boolean.getBoolean("wedge.preflight");
     private static final boolean INTERACTIVE = Boolean.getBoolean("wedge.interactive");
     private static int ticks;
@@ -47,6 +51,7 @@ public final class Replay implements ClientModInitializer {
 
     private static int reflectionMode(int group) {
         int mode = 35; // Existing entry direction, exit precision and transmission-side checks.
+        if (MAP_HISTORY_MOTION) return mode | 64 | 8 | (group == 1 ? 128 : 0);
         if (MAP_EXIT_REFLECT_ORIGIN) return mode | 64 | (group == 1 ? 8 : 0);
         if (group >= 1) mode |= 64;
         if (group >= 2) mode |= 128;
@@ -159,7 +164,14 @@ public final class Replay implements ClientModInitializer {
         double x = X;
         float yaw = 0.0f;
         String arm = null;
-        if (PREFLIGHT && n >= WARMUP && n < WARMUP + 6) {
+        if (MAP_HISTORY && n >= WARMUP) {
+            int eye = (n - WARMUP) / 40;
+            int local = (n - WARMUP) % 40;
+            x += 0.216 + eye * 0.012;
+            Rt.DlssRr.FLAT_GLASS_OPTICS.set(false);
+            RtTirAudit.setOwnerMode((256 + 32*eye + Math.max(0, local-8)) | reflectionMode(1) << 16);
+            if (local >= 8) arm = "history-eye-" + eye;
+        } else if (PREFLIGHT && n >= WARMUP && n < WARMUP + 6) {
             arm = "preflight";
             RtTirAudit.setOwnerMode(n - WARMUP);
         } else if (!PREFLIGHT && n >= WARMUP && n < AFTER_ARMS) {

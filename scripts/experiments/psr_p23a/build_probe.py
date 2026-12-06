@@ -16,13 +16,17 @@ variants.add_argument("--mapped", action="store_true")
 variants.add_argument("--mapped-exit", action="store_true")
 variants.add_argument("--mapped-hemi", action="store_true")
 variants.add_argument("--mapped-reflect", action="store_true")
+variants.add_argument("--mapped-history", action="store_true")
+variants.add_argument("--mapped-motion", action="store_true")
 options = parser.parse_args()
-mapped_hemi = options.mapped_hemi or options.mapped_reflect
+mapped_history = options.mapped_history or options.mapped_motion
+mapped_reflect = options.mapped_reflect or mapped_history
+mapped_hemi = options.mapped_hemi or mapped_reflect
 mapped_exit = options.mapped_exit or mapped_hemi
 mapped = options.mapped or mapped_exit
 extended = options.mixed or mapped
 lanes = 184 if mapped_hemi else 160 if mapped_exit else 112
-runroot = repo / ("build/psr-p24d" if options.mapped_reflect else "build/psr-p24c" if mapped_hemi else "build/psr-p24b" if mapped_exit else "build/psr-p24" if mapped else "build/psr-p23c" if options.mixed else "build/psr-p23a")
+runroot = repo / ("build/psr-p24e" if mapped_history else "build/psr-p24d" if mapped_reflect else "build/psr-p24c" if mapped_hemi else "build/psr-p24b" if mapped_exit else "build/psr-p24" if mapped else "build/psr-p23c" if options.mixed else "build/psr-p23a")
 runroot.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(source / "dh-first-appearance"))
 from run_matrix import JAVA, NEW, arg_file, fabric_api, version_files
@@ -345,10 +349,31 @@ Surface evaluateMaterial(MaterialHeader header,"""),
 
 if mapped_hemi:
     from mapped_hemi_probe import instrument
-    instrument(world, edit, options.mapped_reflect)
-if options.mapped_reflect:
+    instrument(world, edit, mapped_reflect)
+if mapped_reflect:
     # This diagnostic bit selects origin correction here, not the earlier TMin probe.
     edit(world/"guides.slang", [("        if (directGlass && crossing == 1u && (uint(worldPush.fogFeatures.w)&(1u<<19u))!=0u) traceMin = 0.0;\n", "")])
+if options.mapped_motion:
+    edit(world/"world.rgen.slang", [
+        ("                bool useFaceBias = corrected && (uint(worldPush.fogFeatures.w)&(1u<<23u))!=0u;",
+         "                bool useFaceBias = false;"),
+    ])
+    edit(world/"guides.slang", [
+        ("public static float experimentalWedgeDepth = -1.0;",
+         "public static float experimentalWedgeDepth = -1.0;\npublic static bool mappedFiniteHistory = false;"),
+        ("        if (material == MATERIAL_OPAQUE || material == MATERIAL_PARTICLE) {", """        if (material == MATERIAL_OPAQUE || material == MATERIAL_PARTICLE) {
+            mappedFiniteHistory = directGlass && crossing == 1u && material == MATERIAL_OPAQUE
+                    && mediumIsAir(medium.current);"""),
+    ])
+    edit(world/"world_primary.rgen.slang", [
+        ("    writeGuides(pix, dir, jndc, size, rayConeSpread);", """    writeGuides(pix, dir, jndc, size, rayConeSpread);
+    if (mappedFiniteHistory && (uint(worldPush.fogFeatures.w)&(1u<<23u))!=0u) {
+        float3 entry = gv_spec.camRel;
+        gMotion[pix] = reflectionGuideMotion(worldPush.curViewProj,worldPush.prevViewProj,
+                float4(entry,1.0),float4(entry+worldPush.camDelta-gv_spec.motionPrev,1.0),size);
+        if (inspect) data[177]=1.0;
+    }"""),
+    ])
 
 shader_files = {}
 for name, stage, ser in (
@@ -413,12 +438,20 @@ edit(runroot / "RtComposite.java", [
 r = runroot / "RtComposite.java"
 r.write_text(r.read_text("utf-8").replace("guideInputs.psrVariant());", "true);"), "utf-8")
 if extended:
-    mode_mask = "((3 << 16) | (31 << 19))" if options.mapped_reflect else "((3 << 16) | (3 << 20))" if mapped_hemi else "((3 << 16) | (1 << 19))" if mapped_exit else "(3 << 16)"
+    mode_mask = "((3 << 16) | (31 << 19))" if mapped_reflect else "((3 << 16) | (3 << 20))" if mapped_hemi else "((3 << 16) | (1 << 19))" if mapped_exit else "(3 << 16)"
     edit(r, [("int replayPhase = RtTirAudit.ownerMode();",
               "int replayPhase = RtTirAudit.ownerMode();\n"
               "            int diagnostics = auditArm == null ? 0 : 1 << 18;\n"
               f"            if (replayPhase >= 0) {{ diagnostics |= replayPhase & {mode_mask}; replayPhase &= 65535; }}"),
              ("? 1.0f : 0.0f, psrOptions),", "? 1.0f : 0.0f, psrOptions | diagnostics),")])
+if options.mapped_history:
+    edit(r, [("            int sampleFrame = replayPhase < 0 ? (int)frameCounter : replayPhase;",
+              """            if (replayPhase >= 256) {
+                int grid = replayPhase & 15;
+                jitterX = ((grid & 3) + 0.5f) / 4.0f - 0.5f;
+                jitterY = ((grid >> 2) + 0.5f) / 4.0f - 0.5f;
+            }
+            int sampleFrame = replayPhase < 0 ? (int)frameCounter : replayPhase;""")])
 edit(runroot / "RtTirAudit.java", [
     ("WIDTH=320, HEIGHT=320, RECORD=128", f"WIDTH=248, HEIGHT=132, RECORD={lanes*4}" if extended else "WIDTH=184, HEIGHT=132, RECORD=320"),
     ("volatile int ownerMode;", "volatile int ownerMode = -1;"),
@@ -448,7 +481,7 @@ arg_file(jargs, ["-proc:none", "-encoding", "UTF-8", "-classpath",
 subprocess.run([str(JAVA/"javac.exe"), "@"+str(jargs)], check=True)
 patch = {p.relative_to(classes).as_posix(): p.read_bytes() for p in classes.rglob("*.class")}
 patch.update(shader_files)
-package = ("wedge-probe-mapped-reflect.jar" if options.mapped_reflect else "wedge-probe-mapped-hemi.jar" if mapped_hemi else "wedge-probe-mapped-exit.jar" if mapped_exit
+package = ("wedge-probe-mapped-motion.jar" if options.mapped_motion else "wedge-probe-mapped-reflect.jar" if mapped_reflect else "wedge-probe-mapped-hemi.jar" if mapped_hemi else "wedge-probe-mapped-exit.jar" if mapped_exit
            else "wedge-probe-mapped.jar" if mapped else "wedge-probe-mixed.jar" if options.mixed else "wedge-probe.jar")
 with zipfile.ZipFile(base) as old, zipfile.ZipFile(runroot/package, "w", zipfile.ZIP_DEFLATED) as new:
     for entry in old.infolist():
