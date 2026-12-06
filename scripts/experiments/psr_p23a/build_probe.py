@@ -13,9 +13,12 @@ parser = argparse.ArgumentParser()
 variants = parser.add_mutually_exclusive_group()
 variants.add_argument("--mixed", action="store_true")
 variants.add_argument("--mapped", action="store_true")
+variants.add_argument("--mapped-exit", action="store_true")
 options = parser.parse_args()
-extended = options.mixed or options.mapped
-runroot = repo / ("build/psr-p24" if options.mapped else "build/psr-p23c" if options.mixed else "build/psr-p23a")
+mapped = options.mapped or options.mapped_exit
+extended = options.mixed or mapped
+lanes = 160 if options.mapped_exit else 112
+runroot = repo / ("build/psr-p24b" if options.mapped_exit else "build/psr-p24" if mapped else "build/psr-p23c" if options.mixed else "build/psr-p23a")
 runroot.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(source / "dh-first-appearance"))
 from run_matrix import JAVA, NEW, arg_file, fabric_api, version_files
@@ -169,7 +172,8 @@ edit(world / "world.rgen.slang", [
 if extended:
     for name in ("world_core.slang", "world_primary.rgen.slang"):
         path = world/name
-        path.write_text(path.read_text("utf-8").replace("184, 132", "248, 132").replace("* 80u;", "* 112u;").replace("i < 80u", "i < 112u"), "utf-8")
+        path.write_text(path.read_text("utf-8").replace("184, 132", "248, 132")
+                        .replace("* 80u;", f"* {lanes}u;").replace("i < 80u", f"i < {lanes}u"), "utf-8")
     edit(world/"world_core.slang", [
         ("(worldPush.flags & (1u << 24u)) != 0u", "(uint(worldPush.fogFeatures.w) & (1u << 18u)) != 0u"),
     ])
@@ -235,7 +239,7 @@ if extended:
         if (inspect && bounce == 2) {"""),
     ])
 
-if options.mapped:
+if mapped:
     edit(world/"world.rchit.slang", [
         ("        payload.normal = half3(opticalNormal);", """        payload.normal = half3(opticalNormal);
         // Keep this diagnostic in the isolated build. Only the primary entry
@@ -254,7 +258,85 @@ if options.mapped:
             data[107]=uv.x; data[108]=uv.y; data[109]=blockLod;
             data[110]=dot(glassGeometricNormal, n);
             data[111]=float(materialHeader.features & MATERIAL_FEATURE_NORMAL);
+        }""".replace("*112u", f"*{lanes}u")),
+    ])
+
+if options.mapped_exit:
+    # These bits only tag the input payload in the diagnostic shaders. The
+    # existing closest-hit packing replaces them before returning the hit.
+    edit(world/"trace.slang", [
+        ("public Payload makeRadiancePayload(uint flags, uint rayCone) {",
+         "public static uint mappedExitTag = 0u;\n\npublic Payload makeRadiancePayload(uint flags, uint rayCone) {"),
+        ("    p.flags = flags;", "    p.flags = flags | mappedExitTag;"),
+    ])
+    edit(world/"guides.slang", [
+        (trace_anchor, """        if (directGlass && crossing == 0u && (uint(worldPush.fogFeatures.w)&(1u<<16u))!=0u) {
+            direction = octDecode(unpackUnorm16x2(packUnorm16x2(octEncode(direction))));
+        }
+        if (directGlass && crossing == 1u && (uint(worldPush.fogFeatures.w)&(1u<<19u))!=0u) traceMin = 0.0;
+        mappedExitTag = inspect && directGlass && crossing == 0u ? 0x40000000u : 0u;
+""" + trace_anchor + "\n        mappedExitTag = 0u;"),
+        ("                inspectData[3] = payload.hitT < 0.0 ? 2.0 : 1.0;", """                inspectData[3] = payload.hitT < 0.0 ? 2.0 : 1.0;
+                inspectData[155]=payload.hitT;
+                inspectData[156]=payload.hitT<0.0 ? -1.0 : float(payloadMaterial());
+                inspectData[159]=traceMin;"""),
+        ("        float3 geometricNormal = normalize(payload.normal);", """        float3 geometricNormal = normalize(payload.normal);
+        if (directGlass && crossing == 0u && !isWater && !entering) {
+            float3 raw = float3(payload.normal);
+            if ((uint(worldPush.fogFeatures.w)&(1u<<17u))!=0u) {
+                geometricNormal = normalize(float3(roundWedgeNormalComponent(raw.x),
+                        roundWedgeNormalComponent(raw.y), roundWedgeNormalComponent(raw.z)));
+            }
+            if (inspect) auditVec(inspectData,152u,geometricNormal);
         }"""),
+    ])
+    edit(world/"world.rgen.slang", [
+        ("    for (int bounce = seg.bounce; bounce <= maxBounces; bounce++) {",
+         """    for (int bounce = seg.bounce; bounce <= maxBounces; bounce++) {
+        mappedExitTag = inspect && bounce == 1 ? 0x80000000u : 0u;"""),
+        ("        if (opticalRecord != PATH_NO_NEXT && bounce == seg.bounce) {",
+         """        mappedExitTag = 0u;
+        if (opticalRecord != PATH_NO_NEXT && bounce == seg.bounce) {"""),
+        ("        if (inspect && bounce == 2) {", """        if (inspect && bounce == 2) {
+            data[157]=payload.hitT;
+            data[158]=payload.hitT<0.0 ? -1.0 : float(payloadMaterial());"""),
+    ])
+    edit(world/"world.rchit.slang", [
+        ("Surface evaluateMaterial(MaterialHeader header,", """static float2 mappedPageUv;
+static float mappedLod;
+static float2 mappedTexel;
+
+Surface evaluateMaterial(MaterialHeader header,"""),
+        ("        float4 normalAo = samplePageNormalAo(page, pageUv, materialLod);",
+         """        float4 normalAo = samplePageNormalAo(page, pageUv, materialLod);
+        mappedPageUv = pageUv;
+        mappedLod = materialLod;
+        mappedTexel = normalAo.xy;"""),
+        ("        payload.hitT = RayTCurrent();\n        payload.motionPrev = half3(0.0h, 0.0h, 0.0h);\n        payload.f0 = half3(glassSurface.f0);",
+         """        uint exitTag = payload.flags & 0xc0000000u;
+        if (exitTag != 0u && !entering && (materialHeader.features&MATERIAL_FEATURE_NORMAL)!=0u
+                && (uint(worldPush.fogFeatures.w)&(1u<<18u))!=0u
+                && all(pixel>=start) && all(pixel<start+area)) {
+            uint2 local = pixel-start;
+            DevicePtr<float> data = DevicePtr<float>(pc.pathQueueAddr+uint64_t(size.x*size.y)*96u)
+                    +(local.y*area.x+local.x)*160u;
+            uint lane = exitTag == 0x40000000u ? 112u : 132u;
+            data[lane]=1.0;
+            data[lane+1]=uv.x; data[lane+2]=uv.y;
+            data[lane+3]=mappedPageUv.x; data[lane+4]=mappedPageUv.y;
+            data[lane+5]=blockLod; data[lane+6]=mappedLod;
+            float2 cone=unpackHalf2(rayCone);
+            data[lane+7]=cone.x; data[lane+8]=cone.y;
+            data[lane+9]=mappedTexel.x; data[lane+10]=mappedTexel.y;
+            data[lane+11]=n.x; data[lane+12]=n.y; data[lane+13]=n.z;
+            data[lane+14]=glassGeometricNormal.x; data[lane+15]=glassGeometricNormal.y; data[lane+16]=glassGeometricNormal.z;
+            data[lane+17]=float(pid);
+            data[lane+18]=dot(n,vdir);
+            data[lane+19]=dot(glassGeometricNormal,vdir);
+        }
+        payload.hitT = RayTCurrent();
+        payload.motionPrev = half3(0.0h, 0.0h, 0.0h);
+        payload.f0 = half3(glassSurface.f0);"""),
     ])
 
 shader_files = {}
@@ -273,7 +355,7 @@ for name, stage, ser in (
     subprocess.run([str(sdk / "spirv-val.exe"), "--target-env", "vulkan1.2", str(out)], check=True)
     shader_files["caustica/rt/" + out.name] = out.read_bytes()
 
-if options.mapped:
+if mapped:
     out = runroot/"world.rchit.spv"
     subprocess.run([str(sdk/"slangc.exe"), str(world/"world.rchit.slang"), "-target", "spirv",
                     "-profile", "spirv_1_5", "-matrix-layout-column-major", "-warnings-as-errors", "all",
@@ -320,13 +402,14 @@ edit(runroot / "RtComposite.java", [
 r = runroot / "RtComposite.java"
 r.write_text(r.read_text("utf-8").replace("guideInputs.psrVariant());", "true);"), "utf-8")
 if extended:
+    mode_mask = "((3 << 16) | (1 << 19))" if options.mapped_exit else "(3 << 16)"
     edit(r, [("int replayPhase = RtTirAudit.ownerMode();",
               "int replayPhase = RtTirAudit.ownerMode();\n"
               "            int diagnostics = auditArm == null ? 0 : 1 << 18;\n"
-              "            if (replayPhase >= 0) { diagnostics |= replayPhase & (3 << 16); replayPhase &= 65535; }"),
+              f"            if (replayPhase >= 0) {{ diagnostics |= replayPhase & {mode_mask}; replayPhase &= 65535; }}"),
              ("? 1.0f : 0.0f, psrOptions),", "? 1.0f : 0.0f, psrOptions | diagnostics),")])
 edit(runroot / "RtTirAudit.java", [
-    ("WIDTH=320, HEIGHT=320, RECORD=128", "WIDTH=248, HEIGHT=132, RECORD=448" if extended else "WIDTH=184, HEIGHT=132, RECORD=320"),
+    ("WIDTH=320, HEIGHT=320, RECORD=128", f"WIDTH=248, HEIGHT=132, RECORD={lanes*4}" if extended else "WIDTH=184, HEIGHT=132, RECORD=320"),
     ("volatile int ownerMode;", "volatile int ownerMode = -1;"),
     ("int w=noisy.width,h=noisy.height,cw=Math.min(w,WIDTH),ch=Math.min(h,HEIGHT);",
      "boolean reference=arm.startsWith(\"reference-\");\n        int w=noisy.width,h=noisy.height,cw=Math.min(w,reference?"
@@ -354,7 +437,7 @@ arg_file(jargs, ["-proc:none", "-encoding", "UTF-8", "-classpath",
 subprocess.run([str(JAVA/"javac.exe"), "@"+str(jargs)], check=True)
 patch = {p.relative_to(classes).as_posix(): p.read_bytes() for p in classes.rglob("*.class")}
 patch.update(shader_files)
-package = "wedge-probe-mapped.jar" if options.mapped else "wedge-probe-mixed.jar" if options.mixed else "wedge-probe.jar"
+package = "wedge-probe-mapped-exit.jar" if options.mapped_exit else "wedge-probe-mapped.jar" if mapped else "wedge-probe-mixed.jar" if options.mixed else "wedge-probe.jar"
 with zipfile.ZipFile(base) as old, zipfile.ZipFile(runroot/package, "w", zipfile.ZIP_DEFLATED) as new:
     for entry in old.infolist():
         new.writestr(entry, patch.pop(entry.filename, None) or old.read(entry.filename))
