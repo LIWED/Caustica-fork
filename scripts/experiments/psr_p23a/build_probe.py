@@ -21,16 +21,17 @@ variants.add_argument("--mapped-motion", action="store_true")
 variants.add_argument("--accept", action="store_true")
 variants.add_argument("--two-pane", action="store_true")
 variants.add_argument("--two-pane-facets", action="store_true")
+variants.add_argument("--two-pane-guide", action="store_true")
 options = parser.parse_args()
-two_pane = options.two_pane or options.two_pane_facets
+two_pane = options.two_pane or options.two_pane_facets or options.two_pane_guide
 mapped_history = options.mapped_history or options.mapped_motion
 mapped_reflect = options.mapped_reflect or mapped_history
 mapped_hemi = options.mapped_hemi or mapped_reflect
 mapped_exit = options.mapped_exit or mapped_hemi or options.accept
 mapped = options.mapped or mapped_exit
 extended = options.mixed or mapped or two_pane
-lanes = 344 if options.two_pane_facets else 244 if two_pane else 200 if options.accept else 184 if mapped_hemi else 160 if mapped_exit else 112
-runroot = repo / ("build/psr-p25-facets" if options.two_pane_facets else "build/psr-p25" if two_pane else "build/psr-p24f" if options.accept else "build/psr-p24e" if mapped_history else "build/psr-p24d" if mapped_reflect else "build/psr-p24c" if mapped_hemi else "build/psr-p24b" if mapped_exit else "build/psr-p24" if mapped else "build/psr-p23c" if options.mixed else "build/psr-p23a")
+lanes = 344 if options.two_pane_facets else 248 if options.two_pane_guide else 244 if two_pane else 200 if options.accept else 184 if mapped_hemi else 160 if mapped_exit else 112
+runroot = repo / ("build/psr-p25b" if options.two_pane_guide else "build/psr-p25-facets" if options.two_pane_facets else "build/psr-p25" if two_pane else "build/psr-p24f" if options.accept else "build/psr-p24e" if mapped_history else "build/psr-p24d" if mapped_reflect else "build/psr-p24c" if mapped_hemi else "build/psr-p24b" if mapped_exit else "build/psr-p24" if mapped else "build/psr-p23c" if options.mixed else "build/psr-p23a")
 runroot.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(source / "dh-first-appearance"))
 from run_matrix import JAVA, NEW, arg_file, fabric_api, version_files
@@ -392,6 +393,9 @@ if two_pane:
     if options.two_pane_facets:
         from two_pane_facets_probe import instrument_facets
         instrument_facets(world, edit)
+    if options.two_pane_guide:
+        from two_pane_guide_probe import instrument_guide
+        instrument_guide(world, edit)
 
 shader_files = {}
 for name, stage, ser in (
@@ -410,7 +414,7 @@ for name, stage, ser in (
     shader_files["caustica/rt/" + out.name] = out.read_bytes()
 
 stages = ["world.rchit"] if mapped or two_pane else []
-if options.two_pane_facets:
+if options.two_pane_facets or options.two_pane_guide:
     stages += ["world.rahit", "world.rmiss", "shadow.rmiss", "world_guide.rmiss"]
 for stage in stages:
     out = runroot/(stage+".spv")
@@ -460,6 +464,8 @@ r = runroot / "RtComposite.java"
 r.write_text(r.read_text("utf-8").replace("guideInputs.psrVariant());", "true);"), "utf-8")
 if extended:
     mode_mask = "((3 << 16) | (31 << 19))" if mapped_reflect else "((3 << 16) | (3 << 20))" if mapped_hemi else "((3 << 16) | (1 << 19))" if mapped_exit else "(3 << 16)"
+    if options.two_pane_guide:
+        mode_mask = "(3 << 19)"
     edit(r, [("int replayPhase = RtTirAudit.ownerMode();",
               "int replayPhase = RtTirAudit.ownerMode();\n"
               "            int diagnostics = auditArm == null ? 0 : 1 << 18;\n"
@@ -502,7 +508,7 @@ arg_file(jargs, ["-proc:none", "-encoding", "UTF-8", "-classpath",
 subprocess.run([str(JAVA/"javac.exe"), "@"+str(jargs)], check=True)
 patch = {p.relative_to(classes).as_posix(): p.read_bytes() for p in classes.rglob("*.class")}
 patch.update(shader_files)
-package = ("wedge-probe-two-pane-facets.jar" if options.two_pane_facets else "wedge-probe-two-pane.jar" if two_pane else "wedge-probe-accept.jar" if options.accept else "wedge-probe-mapped-motion.jar" if options.mapped_motion else "wedge-probe-mapped-reflect.jar" if mapped_reflect else "wedge-probe-mapped-hemi.jar" if mapped_hemi else "wedge-probe-mapped-exit.jar" if mapped_exit
+package = ("wedge-probe-two-pane-guide.jar" if options.two_pane_guide else "wedge-probe-two-pane-facets.jar" if options.two_pane_facets else "wedge-probe-two-pane.jar" if two_pane else "wedge-probe-accept.jar" if options.accept else "wedge-probe-mapped-motion.jar" if options.mapped_motion else "wedge-probe-mapped-reflect.jar" if mapped_reflect else "wedge-probe-mapped-hemi.jar" if mapped_hemi else "wedge-probe-mapped-exit.jar" if mapped_exit
            else "wedge-probe-mapped.jar" if mapped else "wedge-probe-mixed.jar" if options.mixed else "wedge-probe.jar")
 with zipfile.ZipFile(base) as old, zipfile.ZipFile(runroot/package, "w", zipfile.ZIP_DEFLATED) as new:
     for entry in old.infolist():

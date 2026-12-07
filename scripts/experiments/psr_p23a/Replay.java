@@ -27,11 +27,13 @@ public final class Replay implements ClientModInitializer {
     private static final boolean ACCEPT_MOTION = Boolean.getBoolean("wedge.acceptMotion");
     private static final boolean TWO_PANE = Boolean.getBoolean("wedge.twoPane");
     private static final boolean TWO_PANE_FACETS = Boolean.getBoolean("wedge.twoPaneFacets");
+    private static final boolean TWO_PANE_GUIDE = Boolean.getBoolean("wedge.twoPaneGuide");
     private static final boolean COMPARE = MIXED || Boolean.getBoolean("wedge.compare");
     private static final double X = -27743.5;
     private static final double Y = MIXED || TWO_PANE ? 279.93 : 278.83; // Player feet, with the camera higher by 1.62 blocks.
     private static final double Z = MIXED || TWO_PANE ? 36562.4 : 36568.2;
-    private static final String[] ARMS = TWO_PANE_FACETS ? new String[]{"two-pane-gap"}
+    private static final String[] ARMS = TWO_PANE_GUIDE ? new String[]{"pane-a","pane-b","pane-c"}
+            : TWO_PANE_FACETS ? new String[]{"two-pane-gap"}
             : TWO_PANE ? new String[]{"two-pane-base","two-pane-packed","two-pane-gap"}
             : ACCEPT_MOTION ? new String[]{"slow-legacy","slow-entry","fast-legacy","fast-entry","occlusion-legacy","occlusion-entry"}
             : ACCEPT ? new String[]{"legacy-map","guarded-map","legacy-flat","guarded-flat"}
@@ -48,7 +50,7 @@ public final class Replay implements ClientModInitializer {
             : new String[]{"direct", "wedge", "wedge-tir"};
     private static final int WARMUP = 192, ARM = 96, AFTER_ARMS = WARMUP + ARMS.length * ARM;
     private static final int REFERENCE = 32, TOTAL = MAP_HISTORY ? WARMUP + 3 * 40
-            : AFTER_ARMS + (ACCEPT_MOTION ? 12 : ACCEPT || TWO_PANE ? 0 : MAP_HISTORY_MOTION ? 3 : MAP_EXIT_REFLECT ? ARMS.length * 3 : MAP_EXIT ? 0 : MAPPED ? 6 : 3) * REFERENCE;
+            : AFTER_ARMS + (TWO_PANE_GUIDE ? 4 : ACCEPT_MOTION ? 12 : ACCEPT || TWO_PANE ? 0 : MAP_HISTORY_MOTION ? 3 : MAP_EXIT_REFLECT ? ARMS.length * 3 : MAP_EXIT ? 0 : MAPPED ? 6 : 3) * REFERENCE;
     private static final boolean PREFLIGHT = Boolean.getBoolean("wedge.preflight");
     private static final boolean INTERACTIVE = Boolean.getBoolean("wedge.interactive");
     private static int ticks;
@@ -213,7 +215,7 @@ public final class Replay implements ClientModInitializer {
         } else if (!PREFLIGHT && n >= WARMUP && n < AFTER_ARMS) {
             int group = (n - WARMUP) / ARM;
             int local = (n - WARMUP) % ARM;
-            int mode = TWO_PANE_FACETS ? 3 : TWO_PANE ? (1 << group) - 1 : ACCEPT_MOTION ? (1 | (group & 1) << 1) : ACCEPT ? (group & 1) : MAP_EXIT_REFLECT ? reflectionMode(group)
+            int mode = TWO_PANE_GUIDE ? group << 3 : TWO_PANE_FACETS ? 3 : TWO_PANE ? (1 << group) - 1 : ACCEPT_MOTION ? (1 | (group & 1) << 1) : ACCEPT ? (group & 1) : MAP_EXIT_REFLECT ? reflectionMode(group)
                     : MAP_EXIT_HEMI ? (3 | group << 4) : MAP_EXIT_BOUNDS ? (group == 0 ? 3 : 11)
                     : MAP_EXIT ? (group == 2 ? 3 : group) : COMPARE ? (group == 4 ? 3 : group == 1 || group == 3 ? 1 : 0) : 0;
             RtTirAudit.setOwnerMode(local | mode << 16);
@@ -240,7 +242,13 @@ public final class Replay implements ClientModInitializer {
             if (local >= 44 && local < 48) arm = prefix + "hold";
             if (local >= 48 && local < 68) {
                 int k = 10 - Math.abs(10 - (local - 47));
-                x = X + (ACCEPT_MOTION ? motionX(group / 2,k) : 0.024 * k);
+                if (TWO_PANE_GUIDE) {
+                    boolean fast = local >= 58;
+                    k = 5 - Math.abs(5 - (local - (fast ? 57 : 47)));
+                    x = X + (fast ? -0.09 : 0.024) * k;
+                } else {
+                    x = X + (ACCEPT_MOTION ? motionX(group / 2,k) : 0.024 * k);
+                }
                 if (ACCEPT_MOTION) z += motionZ(group / 2,k);
                 arm = prefix + "translate";
             }
@@ -261,18 +269,23 @@ public final class Replay implements ClientModInitializer {
             if (MAPPED && local == 0) Rt.DlssRr.FLAT_GLASS_OPTICS.set(!MAP_EXIT_REFLECT && ref < 3);
             int anchors = ACCEPT_MOTION ? 4 : 3;
             int pose = ref % anchors;
-            if (ACCEPT_MOTION && (pose == 1 || pose == 3)) {
+            if (TWO_PANE_GUIDE) {
+                if (ref == 1) x += 0.024 * 5;
+                if (ref == 2) x -= 0.09 * 5;
+                if (ref == 3) yaw = 6.0f;
+            } else if (ACCEPT_MOTION && (pose == 1 || pose == 3)) {
                 int step = pose == 1 ? 10 : 5;
                 x += motionX(ref / anchors,step);
                 z += motionZ(ref / anchors,step);
             } else if (pose == 1) {
                 x += 0.24;
             }
-            if (pose == 2) yaw = ACCEPT_MOTION && ref / anchors == 2 ? -6.0f : 6.0f;
+            if (!TWO_PANE_GUIDE && pose == 2) yaw = ACCEPT_MOTION && ref / anchors == 2 ? -6.0f : 6.0f;
             int referenceMode = ACCEPT_MOTION ? 1 : MAP_EXIT_REFLECT ? reflectionMode(ref / 3) : 0;
             RtTirAudit.setOwnerMode((128 + ref * REFERENCE + local) | referenceMode << 16);
             if (local >= 8) {
-                if (ACCEPT_MOTION) arm = "reference-motion-" + ref;
+                if (TWO_PANE_GUIDE) arm = "reference-pane-" + ref;
+                else if (ACCEPT_MOTION) arm = "reference-motion-" + ref;
                 else if (MAP_EXIT_REFLECT) arm = "reference-" + ARMS[ref / 3] + "-" + ref % 3;
                 else arm = "reference-" + (MAPPED ? (ref < 3 ? "flat-" : "mapped-") + ref % 3 : ref);
             }
