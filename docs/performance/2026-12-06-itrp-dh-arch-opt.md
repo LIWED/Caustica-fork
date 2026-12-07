@@ -130,3 +130,66 @@
 | **P2 特化（`_ph`）** | 对比 `-Dcaustica.rt.specializePrimaryHit=false` vs `true` | 对比 Pass B ms、`NONE/NEAR_ONLY/GENERAL` 占用率、寄存器/Spill 与 I-cache 指标 |
 | **P2 可选快速光照** | 视频设置开启 `DH 快速柱状阴影（实验）`（默认关） | 记录 Pass B ms 与悬空/近景阴影画质差异截图 |
 | **P3 可选快速材质** | 视频设置开启 `DH 快速程序化材质（实验）`（默认关） | 记录 `DH.OPAQUE` ms、L2/纹理吞吐与远景材质细节截图对比 |
+
+---
+
+## 8. 实机 4 组对照测试与 Nsight GPU Trace 硬件拆解（2026-12-07）
+
+基于部署包 `caustica-0.5-mc26.3-dh-itrp-opt-test-20261207-214736.jar`（提交 `9589f72`，SHA-256 `0363afa5b9838c82805341a3c574b9d9d4ebad44f8089d48f49a810f08915da3`），在相同场景、`2560×1411` 显示 / `1485×818` RT 渲染（DLSS-RR Quality 1、8 弹、8 RIS 候选）及锁定时钟（`gpc 1919.3–1919.8 MHz` / `sys 1690.2–1693.9 MHz` / `dram 8162.8 MHz`）下完成 4 组实机测试，画面渲染正常（截图 `E:\Minecraft\.minecraft\versions\26.3-Fabric 0.19.5\screenshots\2026-12-07_21.54.04.png`）。
+
+> 样本说明：当前每组已采集 **1 份 Nsight GPU Trace**（严格按“≥ 5 份 Trace”口径仍待按需补采，但运行期 `[DH GPU]` / `[RT GPU raw]` 已覆盖每组 `64–135` 帧稳态匹配机位样本与 `122–359` 帧全流程样本）。
+
+### 8.1 Trace 与稳态日志文件清单
+
+| 实验组 | 配置标签 | Nsight GPU Trace（各 1 份） | 运行日志及稳态匹配窗口 |
+|---|---|---|---|
+| **Ctrl** | `dhDedicatedRtCapture=false, specializePrimaryHit=false` | `E:\NVIDIA Nsight Graphics\documents\DH_ctrl.ngfx-gputrace` | `2026-12-07-1.log.gz`（稳态 `21:54:01..21:54:36`，`n=64`，`draws=254` / `31.27M` indices） |
+| **P0+P1** | `dhDedicatedRtCapture=true, specializePrimaryHit=false` | `E:\NVIDIA Nsight Graphics\documents\DH_P0P1.ngfx-gputrace` | `2026-12-07-2.log.gz`（稳态 `21:56:28..21:57:01`，`n=69`，`draws=254` / `31.27M` indices） |
+| **Full Off** | 默认无损（`dedicated=true, specializePrimaryHit=true`，双实验关） | `E:\NVIDIA Nsight Graphics\documents\DH_Full_关设置.ngfx-gputrace` | `latest.log`（稳态 `21:58:35..21:59:06`，`n=65`，`draws=250` / `30.86M` indices） |
+| **Full On** | 默认无损 + 开启 `distantFastMaterial` 与 `distantFastLighting` | `E:\NVIDIA Nsight Graphics\documents\DH_Full_开启设置.ngfx-gputrace` | `latest.log`（稳态 `22:00:01..22:01:02` `n=135`；抓帧后 `22:00:31..22:01:02` `n=73`，`draws=250` / `30.86M` indices） |
+
+### 8.2 Nsight 单帧硬件指标对照
+
+| 指标 | `DH_ctrl` | `DH_P0P1` | `DH_Full_Off` | `DH_Full_On` |
+|---|---:|---:|---:|---:|
+| **`frame.gpu_time_ms`（ms）** | `30.663` | **`27.655`**（`-3.008`） | `27.844`（`-2.819`） | **`27.188`**（`-3.475`） |
+| `DH.OPAQUE` 主 draw action（ms） | `8.284` | **`6.306`**（`-1.978`） | `6.272` | **`5.163`**（`-1.109` vs Off） |
+| `Pass A` `trace_rays`（ms） | `2.176` | `2.101` | `2.412` | `2.804` |
+| `Pass B` `trace_rays`（ms） | `9.284` | `9.429` | `9.287` | `9.260` |
+| `nv.ngx.dlssd.Evaluate`（ms） | `8.358` | `8.133` | `8.477` | `8.363` |
+| `pcie__read_bytes`（MB / 帧） | `15.24`（`warns=1`） | **`1.88`**（`-87.7%`） | **`2.23`**（`warns=0`） | **`2.31`** |
+| `pcie__write_bytes`（MB / 帧） | `82.63` | `71.09` | `71.42` | `69.66` |
+| `fe__cycles_stalled_cmd_wfi_queue_sync` | `6.131%` | **`3.326%`** | `3.726%` | `3.301%` |
+| `reg_alloc` 停顿 / `warps_inactive` | `18.70% / 64.92%` | `21.13% / 66.81%` | `20.77% / 66.25%` | `21.03% / 65.50%` |
+| `world.rgen` Hash / 采样占比 | `51240c467fe5` / `362,901` (`14.73%`) | `51240c467fe5` / `382,982` (`16.88%`) | `210654d330fb` (`_ph`) / `373,447` (`16.51%`) | `210654d330fb` (`_ph`) / `371,030` (`16.88%`) |
+| `DH` Shader / VS+FS 样本 | `dh_surface/terrain` `301,742 + 309,214` | `dh_rt/terrain` `259,969 + 251,137` | `dh_rt/terrain` `255,333 + 251,891` | `dh_rt/terrain_fast` `235,613 + 220,032` |
+| `DH SSAO` / `distant_terrain.comp` 样本 | `53,352 + 23,671` / `30,557` | **`0` / `0`** | **`0` / `0`** | **`0` / `0`** |
+
+### 8.3 稳态日志多帧中位数对照（同场景相机与图元负载）
+
+| 阶段（中位数 ms，括号为批均值区间） | `Ctrl`（`n=64`） | `P0+P1`（`n=69`） | `Full Off`（`n=65`） | `Full On`（`n=135` / 抓帧后 `n=73`） | 对比 `Ctrl` 变化 |
+|---|---:|---:|---:|---:|---:|
+| `DH.OPAQUE` | `7.912` `[7.46..8.20]` | **`6.344`** `[6.00..6.97]` | `6.300` `[5.59..6.44]` | `5.457` / **`5.298`** `[5.18..5.57]` | `-1.57`（无损） / **`-2.61`**（P3） |
+| `DH.OPAQUE_SNAPSHOT` | `0.167` | `0.168` | `0.171` | `0.165` | 沿海含水视角正常保留 |
+| `DH SSAO` | `0.908` `[0.91..1.13]` | **`0.000`** | **`0.000`** | **`0.000`** | **`-0.908`** |
+| `DH TRANSPARENT` | `0.059` | `0.049` | `0.049` | `0.048` / `0.047` | `-0.011` |
+| **`DH CAPTURE` 合计** | `9.078` | **`6.616`** | `6.577` | `5.716` / **`5.548`** | **`-2.462`**（无损） / **`-3.530`**（P3） |
+| `RT tlas` | `0.224` | `0.217` | `0.219` | `0.218` | 持平 |
+| `RT primary`（Pass A） | `2.254` | `2.163` | `2.189` | `2.189` / `2.196` | 持平 |
+| `RT indirect`（Pass B） | `9.654` | `9.645` | **`9.493`** | `9.473` / `9.494` | `_ph` 仅 `-0.15~-0.16`；快光 `~0` |
+| `RT dhComposite` | `0.356` `[0.35..0.44]` | **`0.000`** | **`0.000`** | **`0.000`** | **`-0.356`** |
+| `RT rr + exposure + display + copy` | `8.644` | `8.510` | `8.539` | `8.584` / `8.680` | 持平 |
+| **稳态阶段中位总和** | **`30.210`** | **`27.151`**（`-3.059`） | **`27.017`**（`-3.193`） | **`26.180` / `26.137`**（`-4.073`） | **`-10.1%~-13.5%`** |
+
+### 8.4 逐项评估与结论建议
+
+1. **P0+P1（Dedicated 2-MRT RT Capture + 生命周期释放 + 跳过 SSAO & `distant_terrain.comp`）—— 达到超预期收益（`>= 0.5 ms` 优等保留）**：
+   - 无损减少整帧 GPU 耗时 **`3.01–3.06 ms`**（`30.66 -> 27.66 ms` / 稳态日志 `30.21 -> 27.15 ms`），其中 2-MRT（去 `uLightMap` 与 `fragColor`）贡献 `DH.OPAQUE` `-1.57 ~ -1.98 ms`，跳过 DH SSAO 贡献 `-0.91 ms`，跳过 `distant_terrain.comp` 贡献 `-0.36 ms`。
+   - 同时显存生命周期精简将 PCIe 读流量从 `15.24 MB/帧` 压低至 `1.88–2.31 MB/帧`（`-85%~-88%`），同步屏障停顿 `fe__cycles_stalled_cmd_wfi_queue_sync` 由 `6.13%` 降至 `3.30–3.73%`。
+2. **P2 `CAUSTICA_SPECIALIZE_PRIMARY_HIT`（`_ph`）—— 收益边缘（`~0.14–0.16 ms`）**：
+   - 虽静态 SPIR-V 缩减 `-16.9%`、Nsight 中 `world.rgen` 采样占比亦小降（`382,982 -> 373,447`），但因活跃 Warp 仍受 `No Instructions` 与 `Long Scoreboard` 限制，Pass B 实机仅差 `-0.14 ~ -0.16 ms`（低于 `0.2 ms` 显著线）。因回退兼容版仍保留且编译期无损，可保留或依维护偏好取舍。
+3. **P2 可选 `distantFastLighting` —— 无实机收益（`~0.00–0.03 ms`，建议淘汰）**：
+   - `Full_Off` 对比 `Full_On` 中 Pass B 无论单帧 `trace_rays`（`9.287 -> 9.260 ms`）还是稳态日志（`9.493 -> 9.473/9.494 ms`）均无有效收益：仅跳过远景漫反射首跳太阳 BVH 阴影射线会被同 Warp 内近景/次级射线尾部延迟完全掩盖。按实验规范（`< 0.2 ms` 且无额外独立价值），后续可移除或保持关闭不再投入。
+4. **P3 可选 `distantFastMaterial` —— 额外显著提速 **`-0.84 ~ -1.11 ms`****：
+   - 开启后 `DH.OPAQUE` 再从 `6.27–6.30 ms` 降至 `5.16–5.30 ms`（`-16%~-18%`），`caustica:dh_rt/terrain_fast` 片段采样数降 `-12.6%`（`251,891 -> 220,032`），整帧压至 `26.14–27.19 ms`（对比 `Ctrl` 累计 `-3.48 ~ -4.07 ms`）。因省略远景方块图集纹理采样、仅保留顶点色+噪点（水体无损），维持默认关闭、作为“远景性能模式”独立选项提供给玩家非常合适。
+5. **注**：实机验证结束时测试目录 `E:\Minecraft\.minecraft\versions\26.3-Fabric 0.19.5\config\caustica.toml` 保存了 `distant-fast-material = true` 与 `distant-fast-lighting = true`，后续继续测无损默认档前需在设置中关闭这两项实验开关。

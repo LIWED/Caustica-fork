@@ -1,5 +1,12 @@
 # 更新日志
 
+## 26.3 ITRP DH 架构优化 4 组实机对照结果归档 - 2026-12-07
+
+- **实机性能结论**（基于 `caustica-0.5-mc26.3-dh-itrp-opt-test-20261207-214736.jar` / `9589f72`，完整数据见 [2026-12-06 参考 ITRP 的 DH 渲染架构优化报告 §8](performance/2026-12-06-itrp-dh-arch-opt.md#8-实机-4-组对照测试与-nsight-gpu-trace-硬件拆解2026-12-07)）：
+  - **P0+P1（默认无损，强烈保留）**：整帧由 `30.663 ms` 降至 `27.655 ms`（`-3.008 ms`，稳态日志 `30.210 -> 27.151 ms` `-3.059 ms`）；`DH.OPAQUE` `-1.57 ~ -1.98 ms`，`DH SSAO`（`-0.908 ms`）与 `distant_terrain.comp`（`-0.356 ms`）完全消除，`pcie__read` 降 `-87.7%`（`15.24 -> 1.88 MB`）。
+  - **P2 `_ph` & `distantFastLighting`**：`_ph` Pass B 仅降 `-0.14 ~ -0.16 ms`（边界收益）；`distantFastLighting` 仅 `-0.027 ms` / 稳态 `~0 ms`（无效，建议淘汰）。
+  - **P3 `distantFastMaterial`（保留为可选性能模式）**：`DH.OPAQUE` 再降 `-0.84 ~ -1.11 ms`（`6.27–6.30 -> 5.16–5.30 ms`），整帧 `27.188 ms` / 稳态 `26.137 ms`（对比基线累计 `-3.48 ~ -4.07 ms`）。
+
 ## 26.3 修复 `DhSurfaceCapture.resolveShaders()` 无限递归与回退状态清理 - 2026-12-07
 
 - **根因修复**：修正 [DhSurfaceCapture.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceCapture.java#L336-L357) 中 `resolveShaders()` 在 `if (!packed && !fastMat)` 之前先求解 `base` 导致的 `StackOverflowError`（此前在开启 `DISTANT_RAY_TRACING` 触发 `mode=mrt+lit` 时立刻异常并回退原版渲染，进而因原版区块尚未编译完成且 DH 启用 `overdrawPrevention` 造成前景区块短暂缺块；详见 [BUGS.md](BUGS.md)）。
