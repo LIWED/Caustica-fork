@@ -26,11 +26,13 @@ public final class Replay implements ClientModInitializer {
     private static final boolean ACCEPT = Boolean.getBoolean("wedge.accept");
     private static final boolean ACCEPT_MOTION = Boolean.getBoolean("wedge.acceptMotion");
     private static final boolean TWO_PANE = Boolean.getBoolean("wedge.twoPane");
+    private static final boolean TWO_PANE_FACETS = Boolean.getBoolean("wedge.twoPaneFacets");
     private static final boolean COMPARE = MIXED || Boolean.getBoolean("wedge.compare");
     private static final double X = -27743.5;
     private static final double Y = MIXED || TWO_PANE ? 279.93 : 278.83; // Player feet, with the camera higher by 1.62 blocks.
     private static final double Z = MIXED || TWO_PANE ? 36562.4 : 36568.2;
-    private static final String[] ARMS = TWO_PANE ? new String[]{"two-pane-base","two-pane-packed","two-pane-gap"}
+    private static final String[] ARMS = TWO_PANE_FACETS ? new String[]{"two-pane-gap"}
+            : TWO_PANE ? new String[]{"two-pane-base","two-pane-packed","two-pane-gap"}
             : ACCEPT_MOTION ? new String[]{"slow-legacy","slow-entry","fast-legacy","fast-entry","occlusion-legacy","occlusion-entry"}
             : ACCEPT ? new String[]{"legacy-map","guarded-map","legacy-flat","guarded-flat"}
             : MAP_HISTORY_MOTION ? new String[]{"history-legacy","history-entry"}
@@ -211,7 +213,7 @@ public final class Replay implements ClientModInitializer {
         } else if (!PREFLIGHT && n >= WARMUP && n < AFTER_ARMS) {
             int group = (n - WARMUP) / ARM;
             int local = (n - WARMUP) % ARM;
-            int mode = TWO_PANE ? (1 << group) - 1 : ACCEPT_MOTION ? (1 | (group & 1) << 1) : ACCEPT ? (group & 1) : MAP_EXIT_REFLECT ? reflectionMode(group)
+            int mode = TWO_PANE_FACETS ? 3 : TWO_PANE ? (1 << group) - 1 : ACCEPT_MOTION ? (1 | (group & 1) << 1) : ACCEPT ? (group & 1) : MAP_EXIT_REFLECT ? reflectionMode(group)
                     : MAP_EXIT_HEMI ? (3 | group << 4) : MAP_EXIT_BOUNDS ? (group == 0 ? 3 : 11)
                     : MAP_EXIT ? (group == 2 ? 3 : group) : COMPARE ? (group == 4 ? 3 : group == 1 || group == 3 ? 1 : 0) : 0;
             RtTirAudit.setOwnerMode(local | mode << 16);
