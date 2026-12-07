@@ -25,11 +25,13 @@ public final class Replay implements ClientModInitializer {
     private static final boolean MAP_HISTORY_MOTION = Boolean.getBoolean("wedge.mapHistoryMotion");
     private static final boolean ACCEPT = Boolean.getBoolean("wedge.accept");
     private static final boolean ACCEPT_MOTION = Boolean.getBoolean("wedge.acceptMotion");
+    private static final boolean TWO_PANE = Boolean.getBoolean("wedge.twoPane");
     private static final boolean COMPARE = MIXED || Boolean.getBoolean("wedge.compare");
     private static final double X = -27743.5;
-    private static final double Y = MIXED ? 279.93 : 278.83; // Player feet, with the camera higher by 1.62 blocks.
-    private static final double Z = MIXED ? 36562.4 : 36568.2;
-    private static final String[] ARMS = ACCEPT_MOTION ? new String[]{"slow-legacy","slow-entry","fast-legacy","fast-entry","occlusion-legacy","occlusion-entry"}
+    private static final double Y = MIXED || TWO_PANE ? 279.93 : 278.83; // Player feet, with the camera higher by 1.62 blocks.
+    private static final double Z = MIXED || TWO_PANE ? 36562.4 : 36568.2;
+    private static final String[] ARMS = TWO_PANE ? new String[]{"two-pane-base","two-pane-packed","two-pane-gap"}
+            : ACCEPT_MOTION ? new String[]{"slow-legacy","slow-entry","fast-legacy","fast-entry","occlusion-legacy","occlusion-entry"}
             : ACCEPT ? new String[]{"legacy-map","guarded-map","legacy-flat","guarded-flat"}
             : MAP_HISTORY_MOTION ? new String[]{"history-legacy","history-entry"}
             : MAP_EXIT_REFLECT_ORIGIN ? new String[]{"reflect-direction", "reflect-origin"}
@@ -44,7 +46,7 @@ public final class Replay implements ClientModInitializer {
             : new String[]{"direct", "wedge", "wedge-tir"};
     private static final int WARMUP = 192, ARM = 96, AFTER_ARMS = WARMUP + ARMS.length * ARM;
     private static final int REFERENCE = 32, TOTAL = MAP_HISTORY ? WARMUP + 3 * 40
-            : AFTER_ARMS + (ACCEPT_MOTION ? 12 : ACCEPT ? 0 : MAP_HISTORY_MOTION ? 3 : MAP_EXIT_REFLECT ? ARMS.length * 3 : MAP_EXIT ? 0 : MAPPED ? 6 : 3) * REFERENCE;
+            : AFTER_ARMS + (ACCEPT_MOTION ? 12 : ACCEPT || TWO_PANE ? 0 : MAP_HISTORY_MOTION ? 3 : MAP_EXIT_REFLECT ? ARMS.length * 3 : MAP_EXIT ? 0 : MAPPED ? 6 : 3) * REFERENCE;
     private static final boolean PREFLIGHT = Boolean.getBoolean("wedge.preflight");
     private static final boolean INTERACTIVE = Boolean.getBoolean("wedge.interactive");
     private static int ticks;
@@ -156,6 +158,16 @@ public final class Replay implements ClientModInitializer {
                         commands.performPrefixedCommand(sender,cmd);
                     }
                 }
+                if (TWO_PANE) {
+                    for (String cmd : new String[]{
+                            "fill -27746 279 36570 -27742 283 36570 glass",
+                            "fill -27745 279 36573 -27742 283 36573 glass",
+                            "setblock -27745 281 36572 gray_concrete",
+                            "setblock -27743 282 36572 gray_concrete",
+                            "fill -27748 278 36578 -27740 281 36578 white_concrete"}) {
+                        commands.performPrefixedCommand(sender,cmd);
+                    }
+                }
                 if (INTERACTIVE) {
                     commands.performPrefixedCommand(sender,"tick unfreeze");
                     commands.performPrefixedCommand(sender,"tellraw @a {\"text\":\"P2.3b glass test — strafe or turn to compare the checkerboards through glass.\"}");
@@ -199,13 +211,13 @@ public final class Replay implements ClientModInitializer {
         } else if (!PREFLIGHT && n >= WARMUP && n < AFTER_ARMS) {
             int group = (n - WARMUP) / ARM;
             int local = (n - WARMUP) % ARM;
-            int mode = ACCEPT_MOTION ? (1 | (group & 1) << 1) : ACCEPT ? (group & 1) : MAP_EXIT_REFLECT ? reflectionMode(group)
+            int mode = TWO_PANE ? (1 << group) - 1 : ACCEPT_MOTION ? (1 | (group & 1) << 1) : ACCEPT ? (group & 1) : MAP_EXIT_REFLECT ? reflectionMode(group)
                     : MAP_EXIT_HEMI ? (3 | group << 4) : MAP_EXIT_BOUNDS ? (group == 0 ? 3 : 11)
                     : MAP_EXIT ? (group == 2 ? 3 : group) : COMPARE ? (group == 4 ? 3 : group == 1 || group == 3 ? 1 : 0) : 0;
             RtTirAudit.setOwnerMode(local | mode << 16);
             if (local == 0) {
-                Rt.DlssRr.GLASS_WEDGE_PSR.set(!MAPPED && (COMPARE || group != 0));
-                Rt.DlssRr.GLASS_TIR_PSR.set(!MAPPED && (COMPARE ? group >= 2 : group == 2));
+                Rt.DlssRr.GLASS_WEDGE_PSR.set(!TWO_PANE && !MAPPED && (COMPARE || group != 0));
+                Rt.DlssRr.GLASS_TIR_PSR.set(!TWO_PANE && !MAPPED && (COMPARE ? group >= 2 : group == 2));
                 if (MAPPED) {
                     Rt.DlssRr.FLAT_GLASS_OPTICS.set(!MAP_EXIT && group == 0);
                     Rt.DlssRr.RESET_HISTORY_EVERY_FRAME.set(!MAP_EXIT && group == 2);

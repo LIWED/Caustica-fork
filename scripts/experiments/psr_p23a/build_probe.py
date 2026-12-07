@@ -19,15 +19,16 @@ variants.add_argument("--mapped-reflect", action="store_true")
 variants.add_argument("--mapped-history", action="store_true")
 variants.add_argument("--mapped-motion", action="store_true")
 variants.add_argument("--accept", action="store_true")
+variants.add_argument("--two-pane", action="store_true")
 options = parser.parse_args()
 mapped_history = options.mapped_history or options.mapped_motion
 mapped_reflect = options.mapped_reflect or mapped_history
 mapped_hemi = options.mapped_hemi or mapped_reflect
 mapped_exit = options.mapped_exit or mapped_hemi or options.accept
 mapped = options.mapped or mapped_exit
-extended = options.mixed or mapped
-lanes = 200 if options.accept else 184 if mapped_hemi else 160 if mapped_exit else 112
-runroot = repo / ("build/psr-p24f" if options.accept else "build/psr-p24e" if mapped_history else "build/psr-p24d" if mapped_reflect else "build/psr-p24c" if mapped_hemi else "build/psr-p24b" if mapped_exit else "build/psr-p24" if mapped else "build/psr-p23c" if options.mixed else "build/psr-p23a")
+extended = options.mixed or mapped or options.two_pane
+lanes = 244 if options.two_pane else 200 if options.accept else 184 if mapped_hemi else 160 if mapped_exit else 112
+runroot = repo / ("build/psr-p25" if options.two_pane else "build/psr-p24f" if options.accept else "build/psr-p24e" if mapped_history else "build/psr-p24d" if mapped_reflect else "build/psr-p24c" if mapped_hemi else "build/psr-p24b" if mapped_exit else "build/psr-p24" if mapped else "build/psr-p23c" if options.mixed else "build/psr-p23a")
 runroot.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(source / "dh-first-appearance"))
 from run_matrix import JAVA, NEW, arg_file, fabric_api, version_files
@@ -38,7 +39,7 @@ base = repo / "build/p2.2-verify/run/mods/guide-status-smoke-runtime.jar"
 shaders = runroot / "shaders"
 shutil.copytree(repo / "shaders", shaders, dirs_exist_ok=True)
 world = shaders / "world"
-if not options.accept:
+if not (options.accept or options.two_pane):
     for name in ("world_common.slang","segment.slang","trace.slang","guides.slang",
                  "world_primary.rgen.slang","world.rgen.slang","world.rchit.slang"):
         legacy = subprocess.check_output(["git", "show", f"91d4841:shaders/world/{name}"], cwd=repo)
@@ -383,6 +384,10 @@ if options.accept:
     }"""),
     ])
 
+if options.two_pane:
+    from two_pane_probe import instrument
+    instrument(world, edit)
+
 shader_files = {}
 for name, stage, ser in (
     ("world_near_psr_primary", "world_primary.rgen.slang", False),
@@ -399,7 +404,7 @@ for name, stage, ser in (
     subprocess.run([str(sdk / "spirv-val.exe"), "--target-env", "vulkan1.2", str(out)], check=True)
     shader_files["caustica/rt/" + out.name] = out.read_bytes()
 
-if mapped:
+if mapped or options.two_pane:
     out = runroot/"world.rchit.spv"
     subprocess.run([str(sdk/"slangc.exe"), str(world/"world.rchit.slang"), "-target", "spirv",
                     "-profile", "spirv_1_5", "-matrix-layout-column-major", "-warnings-as-errors", "all",
@@ -489,7 +494,7 @@ arg_file(jargs, ["-proc:none", "-encoding", "UTF-8", "-classpath",
 subprocess.run([str(JAVA/"javac.exe"), "@"+str(jargs)], check=True)
 patch = {p.relative_to(classes).as_posix(): p.read_bytes() for p in classes.rglob("*.class")}
 patch.update(shader_files)
-package = ("wedge-probe-accept.jar" if options.accept else "wedge-probe-mapped-motion.jar" if options.mapped_motion else "wedge-probe-mapped-reflect.jar" if mapped_reflect else "wedge-probe-mapped-hemi.jar" if mapped_hemi else "wedge-probe-mapped-exit.jar" if mapped_exit
+package = ("wedge-probe-two-pane.jar" if options.two_pane else "wedge-probe-accept.jar" if options.accept else "wedge-probe-mapped-motion.jar" if options.mapped_motion else "wedge-probe-mapped-reflect.jar" if mapped_reflect else "wedge-probe-mapped-hemi.jar" if mapped_hemi else "wedge-probe-mapped-exit.jar" if mapped_exit
            else "wedge-probe-mapped.jar" if mapped else "wedge-probe-mixed.jar" if options.mixed else "wedge-probe.jar")
 with zipfile.ZipFile(base) as old, zipfile.ZipFile(runroot/package, "w", zipfile.ZIP_DEFLATED) as new:
     for entry in old.infolist():

@@ -18,7 +18,7 @@ sys.path.insert(0, str(old / "dh-first-appearance"))
 from run_matrix import GAME, JAVA, NEW, arg_file, fabric_api, version_files
 
 parser = argparse.ArgumentParser()
-parser.add_argument("mode", choices=("preflight", "prism", "aligned", "observed", "integer", "direction", "mixed", "mixed-retry", "mixed-control", "mapped", "mapped-exit", "mapped-exit-round", "mapped-exit-bounds", "mapped-exit-hemi", "mapped-exit-reflect", "mapped-exit-reflect-origin", "mapped-exit-reflect-history", "mapped-exit-reflect-motion", "accept", "accept-retry", "accept-final", "accept-motion", "accept-motion-final", "play"))
+parser.add_argument("mode", choices=("preflight", "prism", "aligned", "observed", "integer", "direction", "mixed", "mixed-retry", "mixed-control", "mapped", "mapped-exit", "mapped-exit-round", "mapped-exit-bounds", "mapped-exit-hemi", "mapped-exit-reflect", "mapped-exit-reflect-origin", "mapped-exit-reflect-history", "mapped-exit-reflect-motion", "accept", "accept-retry", "accept-final", "accept-motion", "accept-motion-final", "two-pane-final", "play"))
 config = parser.parse_args()
 mixed = config.mode.startswith("mixed")
 mapped = config.mode.startswith("mapped")
@@ -28,7 +28,8 @@ mapped_reflect = config.mode.startswith("mapped-exit-reflect")
 mapped_motion = config.mode == "mapped-exit-reflect-motion"
 mapped_history = config.mode == "mapped-exit-reflect-history" or mapped_motion
 accept = config.mode.startswith("accept")
-game = (repo/"build/psr-p24f" if accept else repo/"build/psr-p24e" if mapped_history else repo/"build/psr-p24d" if mapped_reflect else repo/"build/psr-p24c" if mapped_hemi else repo/"build/psr-p24b" if mapped_exit else repo/"build/psr-p24" if mapped else repo/"build/psr-p23c" if mixed else root) / ("run-wedge-" + config.mode)
+two_pane = config.mode == "two-pane-final"
+game = (repo/"build/psr-p25" if two_pane else repo/"build/psr-p24f" if accept else repo/"build/psr-p24e" if mapped_history else repo/"build/psr-p24d" if mapped_reflect else repo/"build/psr-p24c" if mapped_hemi else repo/"build/psr-p24b" if mapped_exit else repo/"build/psr-p24" if mapped else repo/"build/psr-p23c" if mixed else root) / ("run-wedge-" + config.mode)
 for name in ("mods", "config", "classes", "temp", "resourcepacks"):
     (game/name).mkdir(parents=True, exist_ok=True)
 mods = game/"mods"
@@ -37,8 +38,8 @@ pkg_name = "wedge-play.jar" if config.mode == "play" else (
 if mapped_exit:
     pkg_name = "wedge-probe-mapped-motion.jar" if mapped_motion else "wedge-probe-mapped-reflect.jar" if mapped_reflect else "wedge-probe-mapped-hemi.jar" if mapped_hemi else "wedge-probe-mapped-exit.jar"
 pkg = game.parent/"wedge-probe-mixed.jar" if mixed else game.parent/pkg_name if mapped else root/pkg_name
-if accept:
-    pkg = game.parent/"wedge-probe-accept.jar"
+if accept or two_pane:
+    pkg = game.parent/("wedge-probe-two-pane.jar" if two_pane else "wedge-probe-accept.jar")
 if config.mode == "play":
     # The interactive copy uses the validated P2.2 renderer with the existing wedge Guide.
     # Only the disposable fixture driver needs the audit class for linkage.
@@ -154,6 +155,8 @@ flags=(["-Dwedge.compare=true"] if config.mode == "mixed-control" else ["-Dwedge
     "mapped-exit-reflect-origin":["-Dwedge.mapped=true","-Dwedge.mapExit=true","-Dwedge.mapExitReflect=true","-Dwedge.mapExitReflectOrigin=true"],
     "mapped-exit-reflect-history":["-Dwedge.mapped=true","-Dwedge.mapExit=true","-Dwedge.mapExitReflect=true","-Dwedge.mapExitReflectOrigin=true","-Dwedge.mapHistory=true"],
     "mapped-exit-reflect-motion":["-Dwedge.mapped=true","-Dwedge.mapExit=true","-Dwedge.mapExitReflect=true","-Dwedge.mapHistoryMotion=true"]}.get(config.mode,[])
+if two_pane:
+    flags = ["-Dwedge.twoPane=true"]
 if accept:
     flags = ["-Dwedge.mixed=true","-Dwedge.accept=true"]
     if config.mode.startswith("accept-motion"):
