@@ -142,6 +142,12 @@ public final class VanillaRenderController {
 		return null;
 	}
 
+	public void resetFailureLatch() {
+		this.failureLatched = false;
+		this.inactiveReason = null;
+		this.lastLoggedInactiveReason = null;
+	}
+
 	private void latchFailure(String reason) {
 		if (!this.failureLatched) {
 			CausticaMod.LOGGER.warn("Disabling vanilla world cancellation: {}", reason);

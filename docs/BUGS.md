@@ -1,5 +1,13 @@
 # Bug 记录
 
+## 已修复：开启远景光追后 `DhSurfaceCapture.resolveShaders()` `StackOverflowError` 致光追消失与近景短暂缺块（2026-12-07）
+
+- **现象**：部署 `caustica-0.5-mc26.3-dh-itrp-opt-test-20261206-173223.jar` 后，在游戏内开启 `DISTANT_RAY_TRACING` 时全体光追效果立即消失并回退原生渲染，且加载距离内的前景区块有时无法显示。
+- **实证定位**：
+  - `E:\Minecraft\.minecraft\versions\26.3-Fabric 0.19.5\logs\latest.log`（L2045–L2049）与 `2026-12-06-7.log.gz` 在 `[DH surface] ... mode=mrt+lit` 后立刻抛出 `java.lang.StackOverflowError`（`DhSurfaceCapture.resolveShaders(DhSurfaceCapture.java:345)`），触发 `RT composite failed; reverting to vanilla path`。原因系 [DhSurfaceCapture.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceCapture.java#L336-L357) 在判断 `if (!packed && !fastMat)` 前无条件递归调用 `resolveShaders(true, false, useRtOnly, false)` 求解 `base`。
+  - 原生近景区块缺失由同一故障链路引发：`VanillaRenderController` 在此前帧保持 `LevelRenderer.render()` 取消，原版区块网格尚未完成编译与 GPU 上传（如 `latest.log` 在重入世界后才出现 `Chunk Sections Command Buffer 2 -> ... -> 2048` 扩容）；突发异常回退后，DH `overdrawPrevention` + `ditherDhFade` 在近景边界将 LOD 淡出，导致截图 `2026-12-06_18.00.35.png` 前景出现地面空洞。此外 `DistantHorizonsCompat.capture()` 原 `catch` 块未覆盖 `Error` 以清理 `ownsRenderFrame`，且 `CausticaClient` 调用 `resetFailureLatch()` 时未同步复位 `VanillaRenderController`。
+- **修复与验证**：将 `!packed && !fastMat` 基础分支提前终止递归；在 `DistantHorizonsCompat.capture()` 捕获 `Error` 时释放 `ownsRenderFrame` 并重抛；在 `VanillaRenderController` 增加 `resetFailureLatch()` 供 `InvalidateRenderStateCallback` 同步清理；在 [DhSurfaceShadersTest.java](../src/test/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceShadersTest.java) 补充覆盖全部 16 种布尔组合的防递归测试。已重新构建部署 `caustica-0.5-mc26.3-dh-itrp-opt-test-20261207-214736.jar`，待实机复测确认。
+
 ## `scripts/test_lod_rt_shader.py` 第 71 行 `WorldPush` 尾字段断言过时（已知测试脚本滞后）
 
 - 2026-12-06 基线验证实测 `python scripts/test_lod_rt_shader.py` 在第 71 行断言失败（预期末尾 4 字段为 `["lodTableAddr","lodCoverageAddr","lodCoverageOrigin","lodCoverageDims"]`），原因系既往提交（`af9a5f1`、`558be35`、`751b7db`）已在 `WorldPush` 末尾依次追加 `lightGlobalPoolAddr`、`primaryHitAddr`、`lightCellPoolAddr`（见 [WorldPush / world_common.slang](../shaders/world/world_common.slang)），而该独立回归脚本未同步更新，JUnit 与运行期反射本身正常。

@@ -1,5 +1,11 @@
 # 更新日志
 
+## 26.3 修复 `DhSurfaceCapture.resolveShaders()` 无限递归与回退状态清理 - 2026-12-07
+
+- **根因修复**：修正 [DhSurfaceCapture.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceCapture.java#L336-L357) 中 `resolveShaders()` 在 `if (!packed && !fastMat)` 之前先求解 `base` 导致的 `StackOverflowError`（此前在开启 `DISTANT_RAY_TRACING` 触发 `mode=mrt+lit` 时立刻异常并回退原版渲染，进而因原版区块尚未编译完成且 DH 启用 `overdrawPrevention` 造成前景区块短暂缺块；详见 [BUGS.md](BUGS.md)）。
+- **状态保护**：在 [DistantHorizonsCompat.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/DistantHorizonsCompat.java#L86-L95) 中捕获 `Error` 时复位 `ownsRenderFrame`；在 [VanillaRenderController.java](../src/main/java/dev/comfyfluffy/caustica/client/VanillaRenderController.java#L145-L151) 与 [CausticaClient.java](../src/main/java/dev/comfyfluffy/caustica/client/CausticaClient.java#L69-L73) 同步复位 `failureLatched`。
+- **测试与部署**：[DhSurfaceShadersTest.java](../src/test/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceShadersTest.java#L54-L74) 新增全部 16 组 `(mrt, packed, useRtOnly, fastMat)` 防递归断言；`gradle cleanTest test build --no-daemon` 全部通过（JUnit **`316/316`**，`failures=0`, `errors=0`, `skipped=0`）；Python/Slang 回归中 [test_dh_column_reflection.py](../scripts/test_dh_column_reflection.py)（`30/30`）与 17 项 DH/Primary-Hit/PSR/Coverage 独立脚本通过（已知失败：`test_dh_capture_retry.py` 独立 `javac` 命令清单未包含 `LodShadowVolume.java`；`test_lod_rt_shader.py` 第 71 行及其调用方因既有 `WorldPush` 尾字段断言过时失败；`test_dh_late_surface.py` 需传入采集 JSON 参数）。已原子部署 `caustica-0.5-mc26.3-dh-itrp-opt-test-20261207-214736.jar`（SHA-256 `0363afa5b9838c82805341a3c574b9d9d4ebad44f8089d48f49a810f08915da3`），旧包 `20261206-173223` 已转为 `.jar.disabled`。
+
 ## 26.3 参考 ITRP 的 DH 架构精简、显存生命周期与 Pass B 编译期特化 - 2026-12-06
 
 - 完整 VRAM 盘点、ITRP 对照分析、RTX 4060 96 组离屏逐像素验证与实机 A/B 计划见 [2026-12-06 参考 ITRP 的 DH 渲染架构优化报告](performance/2026-12-06-itrp-dh-arch-opt.md)。

@@ -88,6 +88,9 @@ public final class DistantHorizonsCompat {
             ownsRenderFrame = false;
             CausticaMod.LOGGER.warn("[DH] Distant terrain disabled after compatibility failure", failure);
             return null;
+        } catch (Error error) {
+            ownsRenderFrame = false;
+            throw error;
         } finally {
             capturing = false;
         }

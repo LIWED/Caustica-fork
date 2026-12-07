@@ -51,6 +51,33 @@ class DhSurfaceShadersTest {
         assertTrue(fastMrt.fragment().contains("fragColor"));
     }
 
+    @Test void resolveShadersHandlesAllFlagCombinationsWithoutRecursion() throws Exception {
+        var raw = DhSurfaceShaders.nativeSources(resource("vert.vsh"), resource("frag.fsh"));
+        var cache = new DhSurfaceShaders.Sources[16];
+        for (int mask = 0; mask < 16; mask++) {
+            boolean mrt = (mask & 1) != 0;
+            boolean packed = (mask & 2) != 0;
+            boolean useRtOnly = (mask & 4) != 0;
+            boolean fastMat = (mask & 8) != 0;
+            var first = DhSurfaceCapture.resolveShaders(raw, mrt, packed, useRtOnly, fastMat, cache);
+            assertNotNull(first);
+            assertSame(first, DhSurfaceCapture.resolveShaders(raw, mrt, packed, useRtOnly, fastMat, cache));
+            String mainBody = first.fragment().substring(first.fragment().indexOf("void main()"));
+            if (mrt && useRtOnly) {
+                assertFalse(first.fragment().contains("layout(location = 0) out vec4 fragColor"));
+                assertFalse(mainBody.contains("fragColor"));
+            } else {
+                assertTrue(first.fragment().contains("layout(location = 0) out vec4 fragColor"));
+                assertTrue(mainBody.contains("fragColor"));
+            }
+            if (mrt && fastMat) {
+                assertFalse(first.fragment().contains("uBlockAtlas"));
+            } else {
+                assertTrue(first.fragment().contains("uBlockAtlas"));
+            }
+        }
+    }
+
     private static int countOccurrences(String text, String needle) {
         int count = 0, index = 0;
         while ((index = text.indexOf(needle, index)) >= 0) {

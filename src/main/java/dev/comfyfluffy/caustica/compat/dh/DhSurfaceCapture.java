@@ -334,24 +334,27 @@ public final class DhSurfaceCapture {
     }
 
     private static DhSurfaceShaders.Sources resolveShaders(boolean mrt, boolean packed, boolean useRtOnly, boolean fastMat) {
+        return resolveShaders(null, mrt, packed, useRtOnly, fastMat, SHADER_CACHE);
+    }
+
+    static DhSurfaceShaders.Sources resolveShaders(DhSurfaceShaders.Sources rawNative,
+                                                   boolean mrt, boolean packed, boolean useRtOnly, boolean fastMat,
+                                                   DhSurfaceShaders.Sources[] cache) {
         int key = (mrt ? 1 : 0) | (packed ? 2 : 0) | (useRtOnly ? 4 : 0) | (fastMat ? 8 : 0);
-        if (SHADER_CACHE[key] != null) return SHADER_CACHE[key];
+        if (cache[key] != null) return cache[key];
+        DhSurfaceShaders.Sources baseNative = rawNative != null ? rawNative : nativeShaders();
         DhSurfaceShaders.Sources result;
         if (!mrt) {
-            result = packed ? DhSurfaceShaders.packOpaque(nativeShaders()) : nativeShaders();
+            result = packed ? DhSurfaceShaders.packOpaque(baseNative) : baseNative;
+        } else if (!packed && !fastMat) {
+            result = useRtOnly ? DhSurfaceShaders.adaptRtOnly(baseNative) : DhSurfaceShaders.adapt(baseNative);
         } else {
-            DhSurfaceShaders.Sources base = useRtOnly
-                    ? resolveShaders(true, false, true, false)
-                    : resolveShaders(true, false, false, false);
-            if (!packed && !fastMat) {
-                result = useRtOnly ? DhSurfaceShaders.adaptRtOnly(nativeShaders()) : DhSurfaceShaders.adapt(nativeShaders());
-            } else if (fastMat) {
-                result = DhSurfaceShaders.fastMaterial(base, useRtOnly);
-            } else {
-                result = DhSurfaceShaders.packOpaque(base);
-            }
+            DhSurfaceShaders.Sources base = resolveShaders(baseNative, true, false, useRtOnly, false, cache);
+            result = fastMat
+                    ? DhSurfaceShaders.fastMaterial(base, useRtOnly)
+                    : DhSurfaceShaders.packOpaque(base);
         }
-        SHADER_CACHE[key] = result;
+        cache[key] = result;
         return result;
     }
 

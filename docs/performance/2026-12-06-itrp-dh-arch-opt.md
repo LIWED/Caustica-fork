@@ -2,8 +2,8 @@
 
 - 参考架构：`F:\mygit\test\Caustica_n\shaders\itrp`（`DH_Terrain_VS.glsl`、`DH_Terrain_FS.glsl`、`DiffuseTracing_FS.glsl`、`SpecularTracer.glsl`、`GbufferScale.glsl`）
 - 基线与前序实验：[2026-12-06 DH-0 基准报告](2026-12-06-dh0-benchmark.md)、[2026-12-06 DH MRT 优化记录](2026-12-06-dh-mrt-opt.md)
-- 代码提交：`codex/mc26.3-dh-perf-opt` (`59eda30`)
-- 部署测试包：`build/libs/caustica-0.5-mc26.3-dh-itrp-opt-test-20261206-173223.jar`（已安装至 `E:\Minecraft\.minecraft\versions\26.3-Fabric 0.19.5\mods`，SHA-256 `1dedbc279740dc6c5dac4b45566a778f0c3caf71d0948dd6cc54fca933ca2b28`）
+- 代码提交：`codex/mc26.3-dh-perf-opt`（原 `59eda30`，`2026-12-07` 补充修复 `DhSurfaceCapture.resolveShaders()` 递归缺陷）
+- 部署测试包：`build/libs/caustica-0.5-mc26.3-dh-itrp-opt-test-20261207-214736.jar`（已安装至 `E:\Minecraft\.minecraft\versions\26.3-Fabric 0.19.5\mods`，SHA-256 `0363afa5b9838c82805341a3c574b9d9d4ebad44f8089d48f49a810f08915da3`；原 `20261206-173223` 包因 `StackOverflowError` 已禁用保留）
 
 ---
 
@@ -110,12 +110,12 @@
 
 ## 6. 回归与 RTX 离屏验证汇总
 
-1. **Gradle 测试与构建**：`gradle test build`（传入 `CAUSTICA_DH_JAR` 与 `DLSS_SDK`）全部通过 —— JUnit **`315/315`**（`failures=0`, `errors=0`, `skipped=0`），含 RenderPearl `GlslCompiler` 实编验证与 `RtWorldShaderVariantTest`；`65/65` `.spv` 通过 `spirv-val --target-env vulkan1.2`；打包包含全部 `65` 份 SPIR-V 与 `windows-x64` 3 份原生库。
-2. **RTX 4060 Laptop 无头 Vulkan 离屏 96 组实渲染对照**：覆盖 `vTextureTileId ∈ {0, 1, 257}` × `causticaSurfaceTag ∈ {0, 256, 12, 268}` × `uDitherDhRendering ∈ {0, 1}` × `uNoiseEnabled ∈ {0, 1}` × `uNoiseDropoff ∈ {0, 200}`，共 `393,216` 像素（含 `328,896` 写入像素 + `64,320` discard 像素，使用非零清屏哨兵 `(33,69,105,135)` 验证 discard 掩码）：
+1. **Gradle 测试与构建（2026-12-07 修复后复测）**：`gradle cleanTest test build --no-daemon`（传入 `CAUSTICA_DH_JAR` 与 `DLSS_SDK`）全部通过 —— JUnit **`316/316`**（`67` 个测试类、`failures=0`, `errors=0`, `skipped=0`），新增 `DhSurfaceShadersTest.resolveShadersHandlesAllFlagCombinationsWithoutRecursion` 覆盖全部 16 组 `(mrt, packed, useRtOnly, fastMat)`；打包包含 `65` 份 `.spv`（含 `16` 份 `_ph` 变体）与 `windows-x64` 3 份原生库（`ngxshim.dll`、`nvngx_dlssd.dll`、`nvngx_dlssg.dll`）。
+2. **RTX 4060 Laptop 无头 Vulkan 离屏 96 组实渲染对照（2026-12-06 `59eda30`，Shader 未再变更）**：覆盖 `vTextureTileId ∈ {0, 1, 257}` × `causticaSurfaceTag ∈ {0, 256, 12, 268}` × `uDitherDhRendering ∈ {0, 1}` × `uNoiseEnabled ∈ {0, 1}` × `uNoiseDropoff ∈ {0, 200}`，共 `393,216` 像素（含 `328,896` 写入像素 + `64,320` discard 像素，使用非零清屏哨兵 `(33,69,105,135)` 验证 discard 掩码）：
    - `adapt()`（附件 1/2）对比 `adaptRtOnly()`（附件 0/1）：**`max_albedo_diff = 0`**、**`max_meta_diff = 0`**；
    - `fastMaterial(adaptRtOnly, true)`：水体反照率差异 **`max_water_albedo_diff = 0`**、元数据差异 **`max_meta_diff = 0`**，非水体纹理方块触发程序化噪点差值（`164,034` 差异字节）。
-3. **Python / Slang 回归**：[test_dh_column_reflection.py](../../scripts/test_dh_column_reflection.py) **`30/30` controls `0` 失败**；18 项独立无参回归脚本 **`18/18` 通过**。
-   - **已知既有测试局限（非本轮引入）**：[test_lod_rt_shader.py](../../scripts/test_lod_rt_shader.py#L71)（及其调用方 [test_dh_interface_plane.py](../../scripts/test_dh_interface_plane.py)、[test_dh_lod_ownership.py](../../scripts/test_dh_lod_ownership.py)）因历史 `WorldPush` 尾字段断言过时存在既有失败；[test_dh_late_surface.py](../../scripts/test_dh_late_surface.py) 需传参指定运行期 JAR 路径。
+3. **Python / Slang 回归（2026-12-07 复测）**：[test_dh_column_reflection.py](../../scripts/test_dh_column_reflection.py) **`30/30` controls `0` 失败**；17 项无参/独立 Python/Slang 回归脚本 **`17/17` 通过**（`test_dh_protection.py`、`test_distant_terrain.py`、`test_distant_terrain_runtime.py`、`test_primary_hit.py`、`test_psr_actual.py`、`test_dh_interface_runtime.py`、`test_dh_lighting_packet.py`、`test_dh_lighting_probe.py`、`test_dh_lod_emission.py`、`test_dh_native_lighting.py`、`test_dh_native_near.py`、`test_dh_native_optical.py`、`test_dh_native_surface.py`、`test_dh_native_water_exit.py`、`test_dh_water_color.py`、`test_lod_coverage.py`、`test_lod_coverage_cache.py`）。
+   - **已知既有测试局限（非本轮引入）**：[test_dh_capture_retry.py](../../scripts/test_dh_capture_retry.py) 因独立 `javac` 参数清单未同步纳入 `LodShadowVolume.java` 而编译失败（同名逻辑已由 JUnit `DhCaptureRetryPolicyTest` 覆盖）；[test_lod_rt_shader.py](../../scripts/test_lod_rt_shader.py#L71)（及其调用方 [test_dh_interface_plane.py](../../scripts/test_dh_interface_plane.py)、[test_dh_lod_ownership.py](../../scripts/test_dh_lod_ownership.py)）因历史 `WorldPush` 尾字段断言过时存在既有失败；[test_dh_late_surface.py](../../scripts/test_dh_late_surface.py) 需传参指定采集 JSON 文件。
 
 ---
 
