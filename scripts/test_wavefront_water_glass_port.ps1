@@ -312,8 +312,8 @@ Require-Match -Text $guideWalkerCode -Pattern 'float3 previousInterfacePos = pre
 Require-Match -Text $guideWalkerCode -Pattern '(?s)float3 previousNextDirection = refract\(\s*previousDirection, previousRefractionNormal,.*?previousOpticalValid = false;.*?previousDirection = normalize\(nextDirection\);' -Message 'Transmission guide does not invalidate previous-only TIR while continuing the sole current walk.'
 Require-Match -Text $guideWalkerCode -Pattern '(?s)if \(previousOpticalValid\).*?previousDirection = normalize\(previousNextDirection\);.*?previousRo = offsetSurfaceOrigin\(previousInterfacePos,' -Message 'Transmission guide does not advance a valid previous optical ray across each shared interface.'
 Require-Match -Text $guideWalkerCode -Pattern '(?s)if \(!previousOpticalValid\) previousInterfacePos = interfacePos;.*?setTransmissionGuide\(' -Message 'Transmission guide does not neutralize invalid wave optical motion at the final endpoint.'
-Require-Match -Text $guides -Pattern 'public static float3 gv_previousHitCamRel' -Message 'Transmission guide has no storage for the previous optical endpoint.'
-Require-Match -Text $guides -Pattern '(?s)float3 previousMotionCamRel = gv_motionUseRefracted\s*\? gv_previousHitCamRel : gv_hitCamRel;.*?previousMotionCamRel \+ worldPush\.camDelta - gv_motionObjDisp' -Message 'Transmission motion does not project the previous optical endpoint with independent object motion.'
+Require-Match -Text $guides -Pattern 'gv_physicalProjection\.previousPosition = previousHitCamRel' -Message 'Transmission guide has no storage for the previous optical endpoint.'
+Require-Match -Text $guides -Pattern '(?s)float3 previousMotionCamRel = projection\.reprojectEndpoint\s*\? projection\.previousPosition : projection\.position;.*?previousMotionCamRel \+ opticalW\*\(worldPush\.camDelta - projection\.objectMotion\)' -Message 'Transmission motion does not project the previous optical endpoint with independent object motion.'
 
 # Surface detail must use one non-harmonic spectrum. Reintroducing the old macro/micro direction
 # families restores the moving lattice that the physical Jacobian amplifies into a caustic grid.

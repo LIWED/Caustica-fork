@@ -25,6 +25,9 @@ public final class Replay implements ClientModInitializer {
     private static final boolean MAP_HISTORY_MOTION = Boolean.getBoolean("wedge.mapHistoryMotion");
     private static final boolean ACCEPT = Boolean.getBoolean("wedge.accept");
     private static final boolean ACCEPT_MOTION = Boolean.getBoolean("wedge.acceptMotion");
+    private static final boolean PROJECTION_COMPARE = Boolean.getBoolean("wedge.projectionCompare");
+    private static final boolean PROJECTION_IMAGES = Boolean.getBoolean("wedge.projectionImages");
+    private static final boolean PROJECTION_RESET = Boolean.getBoolean("wedge.projectionReset");
     private static final boolean TWO_PANE = Boolean.getBoolean("wedge.twoPane");
     private static final boolean TWO_PANE_FACETS = Boolean.getBoolean("wedge.twoPaneFacets");
     private static final boolean TWO_PANE_GUIDE = Boolean.getBoolean("wedge.twoPaneGuide");
@@ -32,7 +35,8 @@ public final class Replay implements ClientModInitializer {
     private static final double X = -27743.5;
     private static final double Y = MIXED || TWO_PANE ? 279.93 : 278.83; // Player feet, with the camera higher by 1.62 blocks.
     private static final double Z = MIXED || TWO_PANE ? 36562.4 : 36568.2;
-    private static final String[] ARMS = TWO_PANE_GUIDE ? new String[]{"pane-a","pane-b","pane-c"}
+    private static final String[] ARMS = PROJECTION_COMPARE ? new String[]{"guarded-map","guarded-flat"}
+            : TWO_PANE_GUIDE ? new String[]{"pane-a","pane-b","pane-c"}
             : TWO_PANE_FACETS ? new String[]{"two-pane-gap"}
             : TWO_PANE ? new String[]{"two-pane-base","two-pane-packed","two-pane-gap"}
             : ACCEPT_MOTION ? new String[]{"slow-legacy","slow-entry","fast-legacy","fast-entry","occlusion-legacy","occlusion-entry"}
@@ -106,7 +110,7 @@ public final class Replay implements ClientModInitializer {
         Rt.DlssRr.GLASS_WEDGE_PSR.set(PREFLIGHT || INTERACTIVE);
         Rt.DlssRr.GLASS_EDGE_FALLBACK.set(false);
         Rt.DlssRr.GLASS_DISOCCLUSION_MASK.set(INTERACTIVE);
-        Rt.DlssRr.RESET_HISTORY_EVERY_FRAME.set(false);
+        Rt.DlssRr.RESET_HISTORY_EVERY_FRAME.set(PROJECTION_RESET);
         Rt.Exposure.MODE.set("manual");
         Rt.Exposure.MANUAL_EV.set(0.3f);
         ClientTickEvents.END_CLIENT_TICK.register(Replay::tick);
@@ -215,7 +219,7 @@ public final class Replay implements ClientModInitializer {
         } else if (!PREFLIGHT && n >= WARMUP && n < AFTER_ARMS) {
             int group = (n - WARMUP) / ARM;
             int local = (n - WARMUP) % ARM;
-            int mode = TWO_PANE_GUIDE ? group << 3 : TWO_PANE_FACETS ? 3 : TWO_PANE ? (1 << group) - 1 : ACCEPT_MOTION ? (1 | (group & 1) << 1) : ACCEPT ? (group & 1) : MAP_EXIT_REFLECT ? reflectionMode(group)
+            int mode = PROJECTION_COMPARE ? 1 : TWO_PANE_GUIDE ? group << 3 : TWO_PANE_FACETS ? 3 : TWO_PANE ? (1 << group) - 1 : ACCEPT_MOTION ? (1 | (group & 1) << 1) : ACCEPT ? (group & 1) : MAP_EXIT_REFLECT ? reflectionMode(group)
                     : MAP_EXIT_HEMI ? (3 | group << 4) : MAP_EXIT_BOUNDS ? (group == 0 ? 3 : 11)
                     : MAP_EXIT ? (group == 2 ? 3 : group) : COMPARE ? (group == 4 ? 3 : group == 1 || group == 3 ? 1 : 0) : 0;
             RtTirAudit.setOwnerMode(local | mode << 16);
@@ -230,7 +234,7 @@ public final class Replay implements ClientModInitializer {
                     Rt.DlssRr.GLASS_DISOCCLUSION_MASK.set(group >= 2);
                 }
                 if (ACCEPT) {
-                    boolean flat = !ACCEPT_MOTION && group >= 2;
+                    boolean flat = !ACCEPT_MOTION && group >= (PROJECTION_COMPARE ? 1 : 2);
                     Rt.DlssRr.FLAT_GLASS_OPTICS.set(flat);
                     Rt.DlssRr.GLASS_TIR_PSR.set(flat);
                     Rt.DlssRr.GLASS_DISOCCLUSION_MASK.set(flat);
@@ -258,6 +262,7 @@ public final class Replay implements ClientModInitializer {
                 arm = prefix + "rotate";
             }
             if (local >= 80 && local < 88) arm = prefix + "settle";
+            if (PROJECTION_IMAGES) arm = prefix + "images";
         } else if (!PREFLIGHT && n >= AFTER_ARMS) {
             if (n == AFTER_ARMS) {
                 Rt.DlssRr.ENABLED.set(false);

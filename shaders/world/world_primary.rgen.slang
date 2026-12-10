@@ -97,10 +97,8 @@ public PathSegment tracePrimary(PathSegment seg,
                 gv_normal = float3(0.0, 0.0, 0.0);
                 gv_albedo = SKY_DIFF_ALBEDO;
                 gv_rough = 1.0;
-                gv_hitCamRel = rd * 1.0e6;
-                gv_motionUseRefracted = false;
-                gv_motionObjDisp = float3(0.0, 0.0, 0.0);
-                gv_spec = makeSpecSurface(gv_hitCamRel, gv_normal, 1.0, SKY_SPEC_ALBEDO);
+                setPrimaryGuideProjection(rd * 1.0e6,float3(0.0, 0.0, 0.0));
+                gv_spec = makeSpecSurface(gv_physicalProjection.position, gv_normal, 1.0, SKY_SPEC_ALBEDO);
             }
             return makePathSegment(ro, rd, throughput, medium, rayConeWidth, rayConeSpread,
                     seed, bounce, showCelestial, firstPerson);
@@ -120,13 +118,11 @@ public PathSegment tracePrimary(PathSegment seg,
                     ? float3(payload.albedo) : float3(payload.albedo) * (1.0 - metal);
             if (bounce == 0) {
                 gv_normal = n;
-                gv_hitCamRel = hitPos - worldPush.camOffset;
-                gv_motionUseRefracted = false;
-                gv_motionObjDisp = payload.motionPrev;
+                setPrimaryGuideProjection(hitPos - worldPush.camOffset,payload.motionPrev);
                 if (material == MATERIAL_PARTICLE) {
                     gv_albedo = payload.albedo;
                     gv_rough = 1.0;
-                    gv_spec = makeSpecSurface(gv_hitCamRel, n, 1.0,
+                    gv_spec = makeSpecSurface(gv_physicalProjection.position, n, 1.0,
                                               float3(0.0, 0.0, 0.0));
                 } else {
                     float3 v = -rd;
@@ -148,7 +144,7 @@ public PathSegment tracePrimary(PathSegment seg,
                                 rain, puddle, footprint);
                         previousNormal = rainPreviousNormal(n, currentOffset, previousOffset);
                     }
-                    gv_spec = makeSpecSurface(gv_hitCamRel, n, previousNormal, n,
+                    gv_spec = makeSpecSurface(gv_physicalProjection.position, n, previousNormal, n,
                                               float3(payload.motionPrev), rough,
                                               rrSpecularAlbedo(payload.f0, rough, dot(n, v)));
 #ifdef CAUSTICA_PSR
@@ -264,10 +260,8 @@ public PathSegment tracePrimary(PathSegment seg,
             gv_normal = n;
             gv_rough = 0.0;
             gv_albedo = float3(0.0, 0.0, 0.0);
-            gv_hitCamRel = hitPos - worldPush.camOffset;
-            gv_motionUseRefracted = false;
-            gv_motionObjDisp = isWater ? float3(0.0, 0.0, 0.0) : payload.motionPrev;
-            gv_spec = makeSpecSurface(gv_hitCamRel, n, previousNormal, geometricNormal,
+            setPrimaryGuideProjection(hitPos - worldPush.camOffset,isWater ? float3(0.0, 0.0, 0.0) : payload.motionPrev);
+            gv_spec = makeSpecSurface(gv_physicalProjection.position, n, previousNormal, geometricNormal,
                                       isWater ? float3(0.0, 0.0, 0.0) : float3(payload.motionPrev),
                                       gv_rough, float3(F, F, F));
 #ifdef CAUSTICA_PSR

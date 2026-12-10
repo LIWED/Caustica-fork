@@ -22,7 +22,19 @@ variants.add_argument("--accept", action="store_true")
 variants.add_argument("--two-pane", action="store_true")
 variants.add_argument("--two-pane-facets", action="store_true")
 variants.add_argument("--two-pane-guide", action="store_true")
+parser.add_argument("--projection", choices=("baseline","split"))
+parser.add_argument("--projection-images", action="store_true")
+parser.add_argument("--projection-fixed-time", action="store_true")
+parser.add_argument("--projection-before-rr", action="store_true")
 options = parser.parse_args()
+if options.projection and not options.accept:
+    parser.error("--projection requires --accept")
+if options.projection_images and not options.projection:
+    parser.error("--projection-images requires --projection")
+if options.projection_fixed_time and not options.projection_images:
+    parser.error("--projection-fixed-time requires --projection-images")
+if options.projection_before_rr and not options.projection_fixed_time:
+    parser.error("--projection-before-rr requires --projection-fixed-time")
 two_pane = options.two_pane or options.two_pane_facets or options.two_pane_guide
 mapped_history = options.mapped_history or options.mapped_motion
 mapped_reflect = options.mapped_reflect or mapped_history
@@ -30,8 +42,14 @@ mapped_hemi = options.mapped_hemi or mapped_reflect
 mapped_exit = options.mapped_exit or mapped_hemi or options.accept
 mapped = options.mapped or mapped_exit
 extended = options.mixed or mapped or two_pane
-lanes = 344 if options.two_pane_facets else 248 if options.two_pane_guide else 244 if two_pane else 200 if options.accept else 184 if mapped_hemi else 160 if mapped_exit else 112
+lanes = 256 if options.projection else 344 if options.two_pane_facets else 248 if options.two_pane_guide else 244 if two_pane else 200 if options.accept else 184 if mapped_hemi else 160 if mapped_exit else 112
 runroot = repo / ("build/psr-p25b" if options.two_pane_guide else "build/psr-p25-facets" if options.two_pane_facets else "build/psr-p25" if two_pane else "build/psr-p24f" if options.accept else "build/psr-p24e" if mapped_history else "build/psr-p24d" if mapped_reflect else "build/psr-p24c" if mapped_hemi else "build/psr-p24b" if mapped_exit else "build/psr-p24" if mapped else "build/psr-p23c" if options.mixed else "build/psr-p23a")
+if options.projection:
+    runroot = repo / "build/psr-p30" / (options.projection + ("-images" if options.projection_images else ""))
+if options.projection_fixed_time:
+    runroot = runroot.with_name(runroot.name+"-fixed")
+if options.projection_before_rr:
+    runroot = runroot.with_name(runroot.name+"-before")
 runroot.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(source / "dh-first-appearance"))
 from run_matrix import JAVA, NEW, arg_file, fabric_api, version_files
@@ -42,6 +60,10 @@ base = repo / "build/p2.2-verify/run/mods/guide-status-smoke-runtime.jar"
 shaders = runroot / "shaders"
 shutil.copytree(repo / "shaders", shaders, dirs_exist_ok=True)
 world = shaders / "world"
+if options.projection=="baseline":
+    for name in ("guides.slang","world_primary.rgen.slang"):
+        (world/name).write_bytes(subprocess.check_output(
+            ["git","show",f"178be68:shaders/world/{name}"],cwd=repo))
 if not (options.accept or two_pane):
     for name in ("world_common.slang","segment.slang","trace.slang","guides.slang",
                  "world_primary.rgen.slang","world.rgen.slang","world.rchit.slang"):
@@ -51,6 +73,7 @@ if not extended:
     # Keep the earlier prism and alignment replays on their original guide.
     legacy = subprocess.check_output(["git", "show", "9c7d2c1:shaders/world/guides.slang"], cwd=repo)
     (world/"guides.slang").write_bytes(legacy)
+split_projection = "struct PhysicalGuideProjection" in (world/"guides.slang").read_text("utf-8")
 
 
 def replace(text, old, new):
@@ -244,7 +267,9 @@ if extended:
         auditVec(data, 92u, gAlbedo[pix].xyz);
         data[95] = experimentalWedgeDepth;
         auditVec(data, 101u, gv_hitCamRel);
-    }"""),
+    }""".replace("gv_hitCamRel",
+        "(gv_virtualProjection.valid ? gv_virtualProjection.position : gv_physicalProjection.position)"
+        if split_projection else "gv_hitCamRel")),
     ])
     edit(world/"world.rgen.slang", [
         ("        if (inspect && bounce == 2) {", """        if (inspect && bounce == 3) {
@@ -389,13 +414,16 @@ if options.accept:
 
 if two_pane:
     from two_pane_probe import instrument
-    instrument(world, edit)
+    instrument(world, edit, split_projection)
     if options.two_pane_facets:
         from two_pane_facets_probe import instrument_facets
         instrument_facets(world, edit)
     if options.two_pane_guide:
         from two_pane_guide_probe import instrument_guide
         instrument_guide(world, edit)
+if options.projection:
+    from projection_probe import instrument_projection
+    instrument_projection(world,edit,split_projection)
 
 shader_files = {}
 for name, stage, ser in (
@@ -494,6 +522,18 @@ edit(runroot / "RtTirAudit.java", [
      '+camY+","+camZ+"],\\"phase\\":"+phase+",\\"cur\\":"+java.util.Arrays.toString(cur.get(new float[16]))\n'
      '                +",\\"prev\\":"+java.util.Arrays.toString(prev.get(new float[16]))+"}";'),
 ], template/"RtTirAudit.java")
+if options.projection_images:
+    from projection_probe import instrument_images
+    instrument_images(runroot,edit,options.projection_before_rr)
+extra_java_sources = []
+if options.projection_fixed_time:
+    fixed_clock = runroot/"RtDlssRr.java"
+    edit(fixed_clock, [
+        ("            float frameMs = lastFrameNanos == 0 ? 16.6f\n"
+         "                    : Math.clamp((now - lastFrameNanos) / 1_000_000.0f, 0.1f, 200.0f);",
+         "            float frameMs = 16.6f;"),
+    ], repo/"src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtDlssRr.java")
+    extra_java_sources.append(fixed_clock)
 _, libs = version_files(NEW)
 with zipfile.ZipFile(fabric_api(NEW)) as api:
     renderer = next(name for name in api.namelist() if "/fabric-renderer-api-v1-" in name and name.endswith(".jar"))
@@ -504,7 +544,7 @@ classes.mkdir(exist_ok=True)
 jargs = runroot/"javac.args"
 arg_file(jargs, ["-proc:none", "-encoding", "UTF-8", "-classpath",
                 ";".join(p.as_posix() for p in [*libs, base]), "-d", classes,
-                runroot/"RtComposite.java", runroot/"RtTirAudit.java"])
+                runroot/"RtComposite.java", runroot/"RtTirAudit.java", *extra_java_sources])
 subprocess.run([str(JAVA/"javac.exe"), "@"+str(jargs)], check=True)
 patch = {p.relative_to(classes).as_posix(): p.read_bytes() for p in classes.rglob("*.class")}
 patch.update(shader_files)

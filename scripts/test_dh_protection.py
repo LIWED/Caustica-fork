@@ -23,6 +23,7 @@ SDK = Path(os.environ.get("VULKAN_SDK", r"F:/mygit/test/Caustica_n/Caustica-fork
 SOURCE = ROOT / "shaders/world/guides.slang"
 production = SOURCE.read_text(encoding="utf-8")
 core = (ROOT / "shaders/world/world_core.slang").read_text(encoding="utf-8")
+guide_math = (ROOT / "shaders/world/rr_guide_math.slang").read_text(encoding="utf-8")
 
 
 def extract_function(text, signature):
@@ -58,9 +59,10 @@ sky_constant = re.search(r"public static const float3 SKY_SPEC_ALBEDO\s*=\s*[^;]
 assert sky_constant, "Real sky specular default was not found"
 
 harness = """
+#define CAUSTICA_PSR 1
 RWStructuredBuffer<float4> results;
 StructuredBuffer<float4> cases;
-struct SpecSurface { float3 normal; float3 camRel; float3 biasNormal; };
+struct SpecSurface { float3 normal; float3 camRel; float3 biasNormal; float3 motionPrev; };
 struct TestWorldPush {
     float4x4 curViewProj;
     float4x4 prevViewProj;
@@ -73,10 +75,8 @@ static SpecSurface gv_spec;
 static bool gv_primaryOpaqueLod=false;
 static bool gv_primaryWaterLod=false;
 static bool gv_primaryNativeSurface=false;
-static float3 gv_hitCamRel, gv_previousHitCamRel, gv_normal, gv_albedo, gv_motionObjDisp;
+static float3 gv_normal, gv_albedo;
 static float gv_rough;
-static bool gv_motionUseRefracted;
-static bool gv_directGlassSky;
 static bool gv_transmittedMirrorApplied;
 static bool gv_tirApplied;
 static float3 gv_transmittedSpecAlbedo;
@@ -87,13 +87,19 @@ static float4 capturedProtection;
 static float capturedDisocclusion;
 static uint gv_psrReason;
 static const uint PSR_TIR_PREVIOUS_PATH=28u;
+""" + "\n".join(extract_function(production, "public struct "+name)+";" for name in
+                ("PhysicalGuideProjection","RrVirtualProjection")) + """
+static PhysicalGuideProjection gv_physicalProjection;
+static RrVirtualProjection gv_virtualProjection;
 """ + sky_constant.group() + """
 float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
         float2 size, float spread, out float3 albedo) {
     albedo = SKY_SPEC_ALBEDO;
     return float2(0.0, 0.0);
 }
-""" + extract_function(production, "public float glassDisocclusionMask(") + "\n" + function + """
+""" + extract_function(production, "public float glassDisocclusionMask(") + "\n" + (
+    extract_function(guide_math, "public float2 reflectionGuideMotion(") + "\n" + function
+) + """
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void dhProtectionTests(uint3 tid : SV_DispatchThreadID) {
@@ -105,6 +111,7 @@ void dhProtectionTests(uint3 tid : SV_DispatchThreadID) {
     gv_spec.normal = first.xyz;
     gv_spec.biasNormal = first.xyz;
     gv_spec.camRel = ordinaryHit.xyz;
+    gv_spec.motionPrev = float3(0);
     worldPush.flags = uint(first.w);
     worldPush.curViewProj = float4x4(
             1, 0, 0, 0,
@@ -113,27 +120,40 @@ void dhProtectionTests(uint3 tid : SV_DispatchThreadID) {
             0, 0, -1, 0);
     worldPush.prevViewProj = worldPush.curViewProj;
     worldPush.camDelta = float3(0.0, 0.0, 0.0);
-    gv_hitCamRel = ordinaryHit.xyz;
-    gv_previousHitCamRel = previousHit.xyz;
-    gv_motionUseRefracted = ordinaryHit.w > 0.5;
-    gv_directGlassSky = previousHit.w > 0.5 && previousHit.w < 1.5;
+    gv_physicalProjection.position = ordinaryHit.xyz;
+    gv_physicalProjection.previousPosition = previousHit.xyz;
+    gv_physicalProjection.reprojectEndpoint = ordinaryHit.w > 0.5;
+    gv_physicalProjection.objectMotion = float3(0);
+    gv_virtualProjection.sky = previousHit.w > 0.5 && previousHit.w < 1.5;
     gv_transmittedMirrorApplied = previousHit.w > 1.5 && previousHit.w < 2.5;
     gv_tirApplied = previousHit.w > 2.5;
     gv_transmittedSpecAlbedo = float3(0.25);
-    if (gv_transmittedMirrorApplied || gv_tirApplied) gv_previousHitCamRel.x += 0.5;
-    if (gv_directGlassSky) {
+    gv_virtualProjection.valid = gv_virtualProjection.sky || gv_transmittedMirrorApplied || gv_tirApplied;
+    gv_virtualProjection.position = ordinaryHit.xyz;
+    gv_virtualProjection.previousPosition = previousHit.xyz;
+    if (gv_transmittedMirrorApplied || gv_tirApplied) gv_virtualProjection.previousPosition.x += 0.5;
+    if (gv_virtualProjection.valid) {
+        // The physical hit, previous position and displacement must not
+        // leak into the selected virtual tuple or the e-15 entry motion.
+        gv_physicalProjection.position += float3(10,-3,1);
+        gv_physicalProjection.previousPosition += float3(-9,2,4);
+        gv_physicalProjection.objectMotion = float3(7,8,9);
+    } else {
+        gv_virtualProjection.position = float3(8,9,1);
+        gv_virtualProjection.previousPosition = float3(1,2,3);
+    }
+    if (gv_virtualProjection.sky) {
         worldPush.camDelta=float3(25,-10,5);
         worldPush.prevViewProj[0][3]=100;
     }
     gv_normal = ordinaryNormal.xyz;
     gv_rough = ordinaryNormal.w;
     gv_albedo = float3(0.5, 0.5, 0.5);
-    gv_motionObjDisp = float3(0.0, 0.0, 0.0);
     capturedNormal = capturedAlbedo = capturedSpecAlbedo = float4(-7.0);
     capturedMotion = capturedSpecMotion = float2(-7.0);
     capturedDepth = -7.0; capturedProtection = float4(-7.0);
     capturedDisocclusion = -7.0;
-    worldPush.fogFeatures.w=0.0; gv_psrReason=28u;
+    worldPush.fogFeatures.w=0.0; gv_psrReason=0u;
     writeGuides(int2(i, 0), float3(0, 0, -1), float2(0, 0), float2(1920, 1080), 0.001);
     // Existing regression cases must still write zero with the experiment off.
     if (capturedDisocclusion!=0.0) capturedDepth=-999.0;
@@ -142,16 +162,18 @@ void dhProtectionTests(uint3 tid : SV_DispatchThreadID) {
     results[i * 5 + 2] = capturedAlbedo;
     results[i * 5 + 3] = capturedSpecAlbedo;
     results[i * 5 + 4] = float4(capturedMotion, capturedSpecMotion);
-    // Real writer must emit 1 on the measured reason, preserve all six
-    // guides, and clear the same destination when the path changes.
+    // On the e-15 reason the current depth and surface attributes remain,
+    // while the TIR path writes the foreground entry motion.
     worldPush.fogFeatures.w=4096.0;
+    gv_psrReason=28u;
     writeGuides(int2(i, 0), float3(0, 0, -1), float2(0, 0), float2(1920, 1080), 0.001);
+    float4 expectedMotion=gv_tirApplied ? float4(0.0) : results[i*5+4];
     bool maskOk=capturedDisocclusion==1.0
             && capturedDepth==results[i*5].y
             && all(capturedNormal==results[i*5+1])
             && all(capturedAlbedo==results[i*5+2])
             && all(capturedSpecAlbedo==results[i*5+3])
-            && all(float4(capturedMotion,capturedSpecMotion)==results[i*5+4]);
+            && all(float4(capturedMotion,capturedSpecMotion)==expectedMotion);
     gv_psrReason=27u;
     writeGuides(int2(i, 0), float3(0, 0, -1), float2(0, 0), float2(1920, 1080), 0.001);
     if (!maskOk || capturedDisocclusion!=0.0) results[i*5].y=-999.0;

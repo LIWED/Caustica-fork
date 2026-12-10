@@ -26,13 +26,11 @@ def instrument_guide(world, edit):
          """            if (directGlass && crossing==3u)
                 preparePaneGuide(surfacePos-worldPush.camOffset,incidentDir,direction,true,rayConeSpread);
             float3 endpoint = ro + direction * 1.0e6;"""),
-        ("            if (!previousOpticalValid) previousInterfacePos = interfacePos;\n"
-         "            setTransmissionGuide(interfacePos - worldPush.camOffset,\n"
+        ("            setTransmissionGuide(interfacePos - worldPush.camOffset,\n"
          "                    previousInterfacePos - worldPush.camOffset, payload.motionPrev,",
          """            if (directGlass && crossing==3u && material==MATERIAL_OPAQUE)
                 preparePaneGuide(surfacePos-worldPush.camOffset,incidentDir,
                         interfacePos-worldPush.camOffset,false,rayConeSpread);
-            if (!previousOpticalValid) previousInterfacePos = interfacePos;
             setTransmissionGuide(interfacePos - worldPush.camOffset,
                     previousInterfacePos - worldPush.camOffset, payload.motionPrev,"""),
     ])

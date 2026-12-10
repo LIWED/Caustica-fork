@@ -21,27 +21,33 @@ import segment;
 public static float3 gv_normal = float3(0.0, 0.0, 0.0);
 public static float3 gv_albedo = float3(0.0, 0.0, 0.0);
 public static float gv_rough = 0.0;
-public static float3 gv_hitCamRel = float3(0.0, 0.0, 0.0);       // primary-surface hit position relative to the current camera
-public static float3 gv_previousHitCamRel = float3(0.0, 0.0, 0.0); // previous optical endpoint, before endpoint object motion
-public static bool gv_motionUseRefracted = false; // true when the MV tracks the refracted hit (its own reprojection delta)
+public struct PhysicalGuideProjection {
+    public float3 position;
+    public float3 previousPosition;
+    public float3 objectMotion;
+    public bool reprojectEndpoint;
+};
+public static PhysicalGuideProjection gv_physicalProjection = {};
 #ifdef CAUSTICA_PSR
+public struct RrVirtualProjection {
+    public float3 position;
+    public float3 previousPosition;
+    public bool valid;
+    public bool sky;
+};
+public static RrVirtualProjection gv_virtualProjection = {};
 public static bool gv_directGlassApplied = false;
-public static bool gv_directGlassSky = false;
 public static bool gv_transmittedMirrorApplied = false;
 public static bool gv_transmittedMirrorAttempted = false;
 public static bool gv_tirApplied = false;
 public static bool gv_wedgeApplied = false;
 public static float3 gv_transmittedSpecAlbedo = float3(0);
 #else
-public static const bool gv_directGlassSky = false;
 public static const bool gv_transmittedMirrorApplied = false;
 public static const bool gv_tirApplied = false;
 public static const float3 gv_transmittedSpecAlbedo = float3(0);
 public static const uint gv_psrReason = 0u;
 #endif
-// World-space displacement of the motion-guide surface since the previous frame (0 for static
-// terrain/sky, an entity's per-vertex/object motion for a dynamic hit).
-public static float3 gv_motionObjDisp = float3(0.0, 0.0, 0.0);
 // Transmission replaces the ordinary guide tuple with the visible destination, so RR's specular inputs
 // (specular albedo + reflection MV) need the foreground glass/water interface kept separately. This is
 // the surface the reflection physically lives on; for an opaque primary hit it is that hit itself.
@@ -178,17 +184,39 @@ public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
             specDir, n, previousN, size);
 }
 
-public void setTransmissionGuide(float3 hitCamRel, float3 previousHitCamRel,
-                          float3 motionPrev, float3 normal,
-                          float roughness, float3 diffuseAlbedo) {
-    gv_hitCamRel = hitCamRel;
-    gv_previousHitCamRel = previousHitCamRel;
-    gv_motionObjDisp = motionPrev;
-    gv_motionUseRefracted = true;
+public void setPrimaryGuideProjection(float3 hitCamRel, float3 motionPrev) {
+    gv_physicalProjection.position = hitCamRel;
+    gv_physicalProjection.objectMotion = motionPrev;
+    gv_physicalProjection.reprojectEndpoint = false;
+}
+
+public void captureTransmissionProjection(float3 hitCamRel, float3 previousHitCamRel, float3 motionPrev) {
+    gv_physicalProjection.position = hitCamRel;
+    gv_physicalProjection.previousPosition = previousHitCamRel;
+    gv_physicalProjection.objectMotion = motionPrev;
+    gv_physicalProjection.reprojectEndpoint = true;
+}
+
+public void setTransmissionGuide(float3 hitCamRel, float3 previousHitCamRel, float3 motionPrev,
+        float3 normal, float roughness, float3 diffuseAlbedo) {
+    captureTransmissionProjection(hitCamRel,previousHitCamRel,motionPrev);
     gv_normal = normal;
     gv_rough = roughness;
     gv_albedo = diffuseAlbedo;
 }
+
+#ifdef CAUSTICA_PSR
+public void setVirtualTransmissionGuide(float3 position, float3 previousPosition, bool sky,
+        float3 normal, float roughness, float3 diffuseAlbedo) {
+    gv_virtualProjection.position = position;
+    gv_virtualProjection.previousPosition = previousPosition;
+    gv_virtualProjection.sky = sky;
+    gv_virtualProjection.valid = true;
+    gv_normal = normal;
+    gv_rough = roughness;
+    gv_albedo = diffuseAlbedo;
+}
+#endif
 
 // Solve x_clip=y_clip=w_clip=0 for the perspective eye. Unlike assuming the
 // eye is (0,0,0), this also accounts for a view-bobbing translation in VP.
@@ -232,6 +260,8 @@ public bool directGlassExitValid(bool dielectric, bool entering, float3 normal,
 }
 
 public struct TransmittedMirrorGuide {
+    public float3 physicalPosition;
+    public float3 physicalMotion;
     public PsrVirtualGeometry geometry;
     public float roughness;
     public float3 diffuse;
@@ -568,6 +598,7 @@ public uint resolveSingleTirGuide(float3 entry, float3 entryNormal,
     float3 curIncoming,prevIncoming;
     float3 terminalPoint=float3(0);
     if (payload.hitT<0.0) {
+        result.physicalPosition=origin-worldPush.camOffset+outgoing*1.0e6;
         result.geometry.position=unfoldedDir;
         result.geometry.previousPosition=unfoldedDir;
         result.geometry.normal=float3(0);
@@ -587,6 +618,8 @@ public uint resolveSingleTirGuide(float3 entry, float3 entryNormal,
                 isDeltaAlpha(payloadRoughness()),payloadEmission(),payloadSss(),float3(payload.normal));
         if (!actualPsrApplied(reason)) return reason;
         float3 hit=origin-worldPush.camOffset+outgoing*payload.hitT;
+        result.physicalPosition=hit;
+        result.physicalMotion=payload.motionPrev;
         // Previous dynamic endpoints cannot be verified using a current TLAS.
         if (!all(isfinite(float3(payload.motionPrev))) || any(abs(float3(payload.motionPrev))>0.0001))
             return PSR_TIR_PREVIOUS_VISIBILITY;
@@ -662,6 +695,7 @@ public uint resolveTransmittedMirrorGuide(float3 entry, float3 axis, float thick
         }
         if (chain.count==0u) return PSR_PRIMARY_UNSUPPORTED;
         if (payload.hitT<0.0) {
+            result.physicalPosition=ro-worldPush.camOffset+direction*1.0e6;
             float3 sky=mul(chain.linear,normalize(direction));
             float4 cur=mul(worldPush.curViewProj,float4(sky,0.0));
             float4 prev=mul(worldPush.prevViewProj,float4(sky,0.0));
@@ -680,6 +714,8 @@ public uint resolveTransmittedMirrorGuide(float3 entry, float3 axis, float thick
                 isDeltaAlpha(payloadRoughness()),payloadEmission(),payloadSss(),float3(payload.normal));
         if (!actualPsrApplied(reason)) return reason;
         float3 hit=ro-worldPush.camOffset+direction*payload.hitT;
+        result.physicalPosition=hit;
+        result.physicalMotion=payload.motionPrev;
         PsrVirtualGeometry unfolded=unfoldPsrChain(chain,hit,float3(payload.motionPrev),float3(payload.normal));
         if (!all(isfinite(unfolded.normal)) || !directGlassGeometry(
                 worldPush.curViewProj,worldPush.prevViewProj,worldPush.camDelta,entry,
@@ -820,6 +856,9 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             guideFilter *= exp(-effectiveExtinction * segmentDistance);
         }
         if (payload.hitT <= 0.0) {
+            float3 endpoint = ro + direction * 1.0e6;
+            float3 previousEndpoint = previousRo + previousDirection * 1.0e6;
+            if (!previousOpticalValid) previousEndpoint = endpoint;
 #ifdef CAUSTICA_PSR
             if (wedgeClosed && crossing==1u) {
                 Payload savedWedgePayload=payload;
@@ -831,9 +870,11 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                 gv_psrReason=reason;
                 if (glassEdgePhysicalFallback(uint(worldPush.fogFeatures.w),reason)) return;
                 if (actualPsrApplied(reason)) {
-                    setTransmissionGuide(geometry.position,geometry.previousPosition,float3(0),
+                    captureTransmissionProjection(endpoint-worldPush.camOffset,
+                            previousEndpoint-worldPush.camOffset,float3(0));
+                    setVirtualTransmissionGuide(geometry.position,geometry.previousPosition,true,
                             float3(0),1.0,guideFilter*SKY_DIFF_ALBEDO);
-                    gv_directGlassApplied=true; gv_directGlassSky=true; gv_wedgeApplied=true;
+                    gv_directGlassApplied=true; gv_wedgeApplied=true;
                     return;
                 }
             }
@@ -844,18 +885,16 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                 if (all(isfinite(cur)) && all(isfinite(prev)) && cur.w>0.0 && prev.w>0.0) {
                     float2 mv=(prev.xy/prev.w-cur.xy/cur.w)*0.5*float2(DispatchRaysDimensions().xy);
                     if (all(isfinite(mv)) && all(abs(mv)<=65504.0)) {
-                        setTransmissionGuide(direction,direction,float3(0),float3(0),1.0,
+                        captureTransmissionProjection(endpoint-worldPush.camOffset,
+                                previousEndpoint-worldPush.camOffset,float3(0));
+                        setVirtualTransmissionGuide(direction,direction,true,float3(0),1.0,
                                 guideFilter*SKY_DIFF_ALBEDO);
                         gv_directGlassApplied=true;
-                        gv_directGlassSky=true;
                         return;
                     }
                 }
             }
 #endif
-            float3 endpoint = ro + direction * 1.0e6;
-            float3 previousEndpoint = previousRo + previousDirection * 1.0e6;
-            if (!previousOpticalValid) previousEndpoint = endpoint;
             setTransmissionGuide(endpoint - worldPush.camOffset,
                     previousEndpoint - worldPush.camOffset,
                     float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), 1.0,
@@ -874,6 +913,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
             float3 endpointAlbedo = material == MATERIAL_PARTICLE
                     ? payload.albedo
                     : payload.albedo * (1.0 - clamp(payloadMetalness(), 0.0, 1.0));
+            if (!previousOpticalValid) previousInterfacePos = interfacePos;
 #ifdef CAUSTICA_PSR
             if (wedgeClosed && crossing==1u && material==MATERIAL_OPAQUE
                     && (payload.flags&PAYLOAD_FIRST_PERSON)==0u && !isDeltaAlpha(payloadRoughness())
@@ -889,7 +929,9 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                 gv_psrReason=reason;
                 if (glassEdgePhysicalFallback(uint(worldPush.fogFeatures.w),reason)) return;
                 if (actualPsrApplied(reason)) {
-                    setTransmissionGuide(geometry.position,geometry.previousPosition,float3(0),
+                    captureTransmissionProjection(interfacePos-worldPush.camOffset,
+                            previousInterfacePos-worldPush.camOffset,payload.motionPrev);
+                    setVirtualTransmissionGuide(geometry.position,geometry.previousPosition,false,
                             geometry.normal,endpointRoughness,guideFilter*endpointAlbedo);
                     gv_directGlassApplied=true; gv_wedgeApplied=true;
                     return;
@@ -911,10 +953,11 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                                 worldPush.maxBounces-(crossing+1u),float2(DispatchRaysDimensions().xy),terminal);
                         payload=original;
                         if (actualPsrApplied(reason)) {
-                            setTransmissionGuide(terminal.geometry.position,terminal.geometry.previousPosition,
-                                    float3(0),terminal.geometry.normal,terminal.roughness,terminal.diffuse);
+                            captureTransmissionProjection(terminal.physicalPosition,terminal.physicalPosition,
+                                    terminal.physicalMotion);
+                            setVirtualTransmissionGuide(terminal.geometry.position,terminal.geometry.previousPosition,
+                                    terminal.sky,terminal.geometry.normal,terminal.roughness,terminal.diffuse);
                             gv_directGlassApplied=true;
-                            gv_directGlassSky=terminal.sky;
                             gv_transmittedMirrorApplied=true;
                             gv_transmittedSpecAlbedo=terminal.specular;
                             return;
@@ -929,14 +972,15 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                         float3(payload.motionPrev),slabAxis,slabThickness,slabIor,float3(payload.normal),
                         float2(DispatchRaysDimensions().xy),geometry)) {
                     // previousPosition already contains endpoint motion, but not cameraDelta.
-                    setTransmissionGuide(geometry.position,geometry.previousPosition,float3(0),
+                    captureTransmissionProjection(interfacePos-worldPush.camOffset,
+                            previousInterfacePos-worldPush.camOffset,payload.motionPrev);
+                    setVirtualTransmissionGuide(geometry.position,geometry.previousPosition,false,
                             geometry.normal,endpointRoughness,guideFilter*endpointAlbedo);
                     gv_directGlassApplied=true;
                     return;
                 }
             }
 #endif
-            if (!previousOpticalValid) previousInterfacePos = interfacePos;
             setTransmissionGuide(interfacePos - worldPush.camOffset,
                     previousInterfacePos - worldPush.camOffset, payload.motionPrev,
                     payload.normal, endpointRoughness, guideFilter * endpointAlbedo);
@@ -1050,10 +1094,11 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                 payload=savedTirPayload;
                 bool keepCurrent=keepCurrentTirGuide(uint(worldPush.fogFeatures.w),reason,terminal.sky);
                 if (actualPsrApplied(reason) || keepCurrent) {
-                    setTransmissionGuide(terminal.geometry.position,terminal.geometry.previousPosition,float3(0),
+                    captureTransmissionProjection(terminal.physicalPosition,terminal.physicalPosition,
+                            terminal.physicalMotion);
+                    setVirtualTransmissionGuide(terminal.geometry.position,terminal.geometry.previousPosition,terminal.sky,
                             terminal.geometry.normal,terminal.roughness,terminal.diffuse);
                     gv_directGlassApplied=true;
-                    gv_directGlassSky=terminal.sky;
                     gv_tirApplied=true;
                     if (keepCurrent) gv_psrReason=reason;
                     gv_transmittedSpecAlbedo=terminal.specular;
@@ -1125,24 +1170,35 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
     // primary hit through the forward view-projection and take ndc z/w — exactly the value a rasterizer
     // would write. Reversed-Z (near=1, far=0), so DLSS gets the DepthInverted flag; sky's far hit -> ~0.
     // Clear transmission uses destination depth so the entire ordinary tuple describes one layer.
-    float opticalW=gv_directGlassSky ? 0.0 : 1.0;
-    float4 curClip = mul(worldPush.curViewProj, float4(gv_hitCamRel, opticalW));
-    float depth = !gv_directGlassSky && curClip.w > 0.0 ? curClip.z / curClip.w : 0.0;
+    PhysicalGuideProjection projection = gv_physicalProjection;
+    bool sky = false;
+#ifdef CAUSTICA_PSR
+    if (gv_virtualProjection.valid) {
+        projection.position = gv_virtualProjection.position;
+        projection.previousPosition = gv_virtualProjection.previousPosition;
+        projection.objectMotion = float3(0);
+        projection.reprojectEndpoint = true;
+        sky = gv_virtualProjection.sky;
+    }
+#endif
+    float opticalW=sky ? 0.0 : 1.0;
+    float4 curClip = mul(worldPush.curViewProj, float4(projection.position, opticalW));
+    float depth = !sky && curClip.w > 0.0 ? curClip.z / curClip.w : 0.0;
 
     // Motion vector: reproject this guide point through the previous frame's view-projection.
     // The primary ray was cast through the JITTERED ndc (jndc), so this hit's current screen position is
     // jndc, NOT the pixel centre. Subtract jndc so the MV is jitter-free (= 0 when static), which is
     // what DLSS expects with MVJittered unset. Scaled from NDC into render-pixel space.
     // For a dynamic surface, previous-frame position is the current point minus its world-space
-    // displacement; subtracting gv_motionObjDisp de-cameras the MV.
-    float3 previousMotionCamRel = gv_motionUseRefracted
-            ? gv_previousHitCamRel : gv_hitCamRel;
+    // displacement, expressed independently of camera motion.
+    float3 previousMotionCamRel = projection.reprojectEndpoint
+            ? projection.previousPosition : projection.position;
     float4 prevClip = mul(worldPush.prevViewProj,
-            float4(previousMotionCamRel + opticalW*(worldPush.camDelta - gv_motionObjDisp), opticalW));
+            float4(previousMotionCamRel + opticalW*(worldPush.camDelta - projection.objectMotion), opticalW));
     float2 curNdc = jndc; // primary hit's current screen position is exactly the jittered ray ndc
     // Transmitted content is its own feature: compare its previous and current projections rather than
     // subtracting the primary interface's jittered NDC.
-    float4 curClipMotion = gv_motionUseRefracted
+    float4 curClipMotion = projection.reprojectEndpoint
             ? curClip
             : float4(0.0, 0.0, 0.0, 1.0); // unused; keeps the guard below uniform
     // Guard both perspective divides the way the depth above does. A guide point can land behind either
@@ -1157,8 +1213,8 @@ public void writeGuides(int2 pix, float3 primaryDir, float2 jndc, float2 size, f
         motion=reflectionGuideMotion(worldPush.curViewProj,worldPush.prevViewProj,
                 float4(gv_spec.camRel,1.0),
                 float4(gv_spec.camRel+worldPush.camDelta-gv_spec.motionPrev,1.0),size);
-    } else if (prevClip.w > 0.0 && (!gv_motionUseRefracted || curClipMotion.w > 0.0)) {
-        if (gv_motionUseRefracted) curNdc = curClipMotion.xy / curClipMotion.w;
+    } else if (prevClip.w > 0.0 && (!projection.reprojectEndpoint || curClipMotion.w > 0.0)) {
+        if (projection.reprojectEndpoint) curNdc = curClipMotion.xy / curClipMotion.w;
         motion = (prevClip.xy / prevClip.w - curNdc) * 0.5 * size;
     } else {
         motion = float2(0.0, 0.0);

@@ -105,8 +105,8 @@ assert "&& payloadMaterial() == MATERIAL_DIELECTRIC && mediumIsAir(medium.curren
 assert indirect.index("Payload original = payload;") < indirect.index("reason = resolvePsrGlass(") < indirect.index("payload = original;")
 assert "(uint(worldPush.fogFeatures.w) & 64u)!=0u" in primary
 assert "directGlassGeometry(worldPush.curViewProj,worldPush.prevViewProj,worldPush.camDelta," in guides
-assert "setTransmissionGuide(geometry.position,geometry.previousPosition,float3(0)," in guides
-assert "float opticalW=gv_directGlassSky ? 0.0 : 1.0;" in guides
+assert "setVirtualTransmissionGuide(geometry.position,geometry.previousPosition," in guides
+assert "float opticalW=sky ? 0.0 : 1.0;" in guides
 closest = (root / "shaders/world/world.rchit.slang").read_text(encoding="utf-8")
 glass_hit = closest[closest.index("if (materialHeader.model == MATERIAL_DIELECTRIC) {"):]
 assert glass_hit.index("float3 glassGeometricNormal = n;") < glass_hit.index("n = glassSurface.normal;")

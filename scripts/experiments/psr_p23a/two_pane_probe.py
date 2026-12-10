@@ -1,7 +1,7 @@
 """Record the deterministic Guide walk and the transmitted Pass B leaf."""
 
 
-def instrument(world, edit):
+def instrument(world, edit, split_projection=False):
     with (world/"world_core.slang").open("a", encoding="utf-8") as file:
         file.write("""
 public void auditPaneHit(DevicePtr<float> data, uint lane, float3 origin,
@@ -40,7 +40,10 @@ public void auditPaneHit(DevicePtr<float> data, uint lane, float3 origin,
          """        data[1] = float(gv_psrReason); data[2] = gv_wedgeApplied ? 1.0 : 0.0;
         data[240] = gv_directGlassApplied ? 1.0 : 0.0;
         data[241] = gv_directGlassSky ? 1.0 : 0.0;
-        data[242] = gv_motionUseRefracted ? 1.0 : 0.0;"""),
+        data[242] = gv_motionUseRefracted ? 1.0 : 0.0;"""
+            .replace("gv_directGlassSky","gv_virtualProjection.sky" if split_projection else "gv_directGlassSky")
+            .replace("gv_motionUseRefracted","(gv_virtualProjection.valid || gv_physicalProjection.reprojectEndpoint)"
+                     if split_projection else "gv_motionUseRefracted")),
     ])
     edit(world/"world.rgen.slang", [
         ("        if (bounce == 0) firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;",

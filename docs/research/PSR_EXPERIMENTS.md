@@ -38,6 +38,19 @@ SER EXT 与 RR 平衡档下，三组各 44 帧逐帧匹配镜头、jitter 和随
 - `setTransmissionGuide()` 目前用同一组 `gv_hitCamRel`、`gv_previousHitCamRel` 和标志承载普通 Guide 的物理终点以及 PSR 的虚拟位置。`writeGuides()` 又在这些字段上派生普通 MV、深度及 TIR 高光覆盖。先从这个提交边界拆分两个显式输入。保留物理记录，以已验证的虚拟投影可选覆盖普通深度和 MV。高光与历史遮罩继续按自己的光路和有效性决定。
 - 首步以零画质变化为验收条件。用同一场景逐位核对原始辐射、物理记录、普通和高光 Guide、深度、遮罩，再单独验证普通虚拟投影的覆盖范围。P2.5b 三组产物可用于复核隔离输出的定义。
 
+### P3.0 第一阶段提交拆分（2026-12-10）
+
+物理端点投影写入 `PhysicalGuideProjection`。已接受的平板、斜面、TIR 和玻璃后镜面结果写入独立的 `RrVirtualProjection`，由 `writeGuides()` 在提交深度和普通 MV 时选择。虚拟历史位置已包含光学求解处理的物体位移。TIR 的 e-15 入口面速度和遮罩按原来的有效性条件写入。Pass B 续段和材质使用原接口。
+
+- 首轮隔离对照各 88 帧。2,880,768 个像素帧的 Guide、完整续段队列、首界面与普通透射求交记录逐位一致。264,173 个虚拟位置提交样本同时保留独立的物理位置。覆盖 793 个 e-15 遮罩样本、46,499 个斜面样本、16,155 个 TIR 样本和 12,755 个玻璃后镜面样本。单个原始辐射像素的差异也出现在相同原版包的跨进程复测，采样相位和通道最大差值一致。
+- 对照扩展到两条 96 帧完整序列，包括每组前 44 帧历史积累。33,794,304 个渲染像素帧的原始辐射和七张 RR Guide 输入逐位相同。按实际帧间隔提交给 NGX 时，输出存在跨进程差异。由此可以将差异定位到 RR 提交和求值层。
+- 固定 RR 帧间隔为 16.6 ms 后仍有输出差异。再逐帧重置 RR 历史并核对提交给 NGX 的两张矩阵，原版与拆分版在 137 个所有输入纹理相同的帧上仍产生不同输出。相同原版包重复运行有 133 个输入纹理相同的帧，其 RR 输出全部逐位一致。两包的 RR Java 桥接和原生 DLL 内容相同。两项控制分别记录在 `reset-images-results.json` 和 `reset-repeat-images-results.json`。
+- 将原始辐射及 Guide 的读回移到 NGX 调用之前，RR 输出仍在帧末读回。固定间隔并逐帧重置的条件下，输入逐位相同的 141 帧全部得到逐位相同的 RR 输出。剩余 51 帧存在输入差异。额外读回会插入内存屏障和传输命令，也会改变 GPU 提交时序，结果支持继续验证同步依赖。常规提交路径的 RR 逐位验收仍开放，拆分候选留在研究分支。
+- 六对生产 Pass A SPIR-V 通过 Vulkan 1.2 校验，TraceRay 指令点与 Function 级变量计数相同。关闭 PSR 的近景及通用变体体积减少 24 字节，PSR 变体增加 1,496 字节。SER 和常规 Pass B 以及 closest-hit 去掉调试记录后的 SPIR-V 指令一致。实际 GPU 性能由 Gemini 用 Nsight 验证。
+- 808 项 Guide 写入和 DH 归属检查、22 项 Guide 数学检查、186 项实际 PSR 检查通过。复测时 Windows 阻止启动 MinGW。重新生成并核对 C++ 逐字节相同后，重新执行了已有 CPU 测试 DLL。历史水体静态检查报告基线 34 处、当前 33 处失败，结果保存在 `water-baseline.txt` 和 `water-split.txt`。
+
+报告位于 `build/psr-p30`，包括 `results.json`、`images-results.json`、`before-rr-images-results.json` 和 `static-comparison.json`。复现入口为 `build_probe.py --accept --projection`、`prepare.py projection-*` 和两个 `analyze_projection*.py` 脚本。
+
 ## P2.5a 合法近面与边角额外命中（2026-12-07）
 
 复用双平板空气段对齐组的 44 帧镜头及采样相位。诊断版记录入口和之后四段 Pass B 命中的实例、GeometryIndex、PrimitiveIndex、实际 BVH 三角形顶点、外法线以及射线起点。剔除较早已分岔的光路。独立计算每个命中在三角形上的位置，再从上一面去掉射线偏移，沿实际出射方向重走由内收平面闭合而成的双平板，核对最近面。三角面残差最大约 1.44 × 10⁻⁶ 格。
