@@ -64,19 +64,19 @@ public final class RtOpticalGuideStatus {
         }
     }
 
-    record Inputs(int debugView, boolean rr, boolean fg, boolean dh, boolean dof, boolean blur,
+    record Inputs(int debugView, boolean rr, boolean incompatibleFg, boolean dh, boolean dof, boolean blur,
                   int requested, int maxBounces, int mirrorLimit) {
         boolean rrPath() {
             return rr && debugView == 0;
         }
 
         boolean psrVariant() {
-            return psrVariantRequested(debugView, rr, fg, dh, dof, blur,
+            return psrVariantRequested(debugView, rr, incompatibleFg, dh, dof, blur,
                     Guide.MIRROR.in(requested), Guide.DIRECT_GLASS.in(requested));
         }
 
         State compatibility(boolean distantFrame) {
-            return blocker(rr, fg, dh || distantFrame, dof, blur);
+            return blocker(rr, incompatibleFg, dh || distantFrame, dof, blur);
         }
 
         int mirrorDepth() {
@@ -138,22 +138,26 @@ public final class RtOpticalGuideStatus {
 
     private RtOpticalGuideStatus() {}
 
-    private static State blocker(boolean rr, boolean fg, boolean dh, boolean dof, boolean blur) {
+    static boolean incompatibleFrameGeneration(boolean fg, boolean hdr, int generatedFrames) {
+        return fg && (hdr || generatedFrames != 1);
+    }
+
+    private static State blocker(boolean rr, boolean incompatibleFg, boolean dh, boolean dof, boolean blur) {
         if (!rr) return State.RR_OFF;
-        if (fg) return State.FRAME_GENERATION;
+        if (incompatibleFg) return State.FRAME_GENERATION;
         if (dh) return State.DISTANT_HORIZONS;
         if (dof) return State.DEPTH_OF_FIELD;
         if (blur) return State.MOTION_BLUR;
         return null;
     }
 
-    public static boolean psrVariantRequested(int debugView, boolean rr, boolean fg, boolean dh,
+    public static boolean psrVariantRequested(int debugView, boolean rr, boolean incompatibleFg, boolean dh,
             boolean dof, boolean blur, boolean mirror, boolean direct) {
         if (debugView == 8 || debugView == 9 || debugView == 10) return true;
-        return blocker(rr, fg, dh, dof, blur) == null && (mirror || direct);
+        return blocker(rr, incompatibleFg, dh, dof, blur) == null && (mirror || direct);
     }
 
-    static Inputs readInputs(int debugView, boolean fg, boolean dh, boolean dof, boolean blur, int maxBounces) {
+    static Inputs readInputs(int debugView, boolean incompatibleFg, boolean dh, boolean dof, boolean blur, int maxBounces) {
         int requests = Guide.MIRROR.requested(DlssRr.MIRROR_PSR.value())
                 | Guide.MULTI_MIRROR.requested(DlssRr.MULTI_MIRROR_PSR.value())
                 | Guide.EMISSIVE.requested(DlssRr.EMISSIVE_PSR.value())
@@ -165,7 +169,7 @@ public final class RtOpticalGuideStatus {
                 | Guide.WEDGE.requested(DlssRr.GLASS_WEDGE_PSR.value())
                 | Guide.EDGE_FALLBACK.requested(DlssRr.GLASS_EDGE_FALLBACK.value())
                 | Guide.HISTORY_MASK.requested(DlssRr.GLASS_DISOCCLUSION_MASK.value());
-        return new Inputs(debugView, RtDlssRr.enabled(), fg, dh, dof, blur, requests, maxBounces,
+        return new Inputs(debugView, RtDlssRr.enabled(), incompatibleFg, dh, dof, blur, requests, maxBounces,
                 DlssRr.PSR_MIRROR_LIMIT.value());
     }
 

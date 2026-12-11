@@ -136,6 +136,10 @@ set 0 新增绑定 13 和 14。只在 FG 呈现器活跃时分配一对渲染尺
 
 依赖 P3.1a 隔离 JAR。在空的回放目录使用 `prepare_fg_midpoint_probe.py reference control candidate repeat` 生成四组，运行对应 `client.args` 后用 `analyze_fg_midpoint_probe.py` 得到 `build/psr-p31b/results.json` 和两张中间位姿对照图。已回收 401 MiB 原始截图和读回图像，保留报告、对照图和逐帧元数据。重算需重采。
 
+### P3.1 常规 Fabric 实机候选（2026-12-11）
+
+独立分支 `codex/mc26.3-p31-gameplay` 将许可范围限定在 SDR 且每张真实帧生成一张插值帧。其它兼容条件复用统一状态判定。使用 `build -Pmod_version=0.5+mc26.3.p31-fg-rr` 生成常规 Fabric JAR。310 项 Java 测试、48 个生产 SPIR-V 及三份 Windows NGX 库通过核验。带 DH 的独立实例以 1600×900 启动，关闭 DH 远景后，日志确认真实 FG 求值成功且 RR 遮罩提交成功。发布验收仍由实际街景体验和 Gemini 的 Nsight 对照完成。
+
 ## P2.5a 合法近面与边角额外命中（2026-12-07）
 
 复用双平板空气段对齐组的 44 帧镜头及采样相位。诊断版记录入口和之后四段 Pass B 命中的实例、GeometryIndex、PrimitiveIndex、实际 BVH 三角形顶点、外法线以及射线起点。剔除较早已分岔的光路。独立计算每个命中在三角形上的位置，再从上一面去掉射线偏移，沿实际出射方向重走由内收平面闭合而成的双平板，核对最近面。三角面残差最大约 1.44 × 10⁻⁶ 格。

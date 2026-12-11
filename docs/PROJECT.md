@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-12-11 P3.1 实机候选分支 `codex/mc26.3-p31-gameplay` 提供常规 26.3 Fabric JAR。限 SDR 2× 帧生成与 RR 光学 Guide 同开。在原世界复验玻璃、遮挡及镜面，性能由 Gemini 使用 Nsight 核验。
+
 - 2026-12-11 P3.1b 完成 FG 中间位姿高样本对照。平滑玻璃加 FG 时仍有 20 帧非零 e-15 遮罩。候选玻璃区中位误差略低，部分法线贴图遮挡边缘略偏大。生产启用待大场景和 Nsight 验收。[P3.1b 数据](research/PSR_EXPERIMENTS.md#p31b-生成帧中间位姿参考2026-12-11)
 
 - 2026-12-11 P3.1a 完成隔离的 FG 与光学 Guide 对照。平滑玻璃候选在真实 FG 回放中提交了 19 帧非零 e-15 遮罩。已采集真实帧与生成帧。画质验收待补中间位姿参考及遮挡对照。[P3.1a 记录](research/PSR_EXPERIMENTS.md#p31a-帧生成与光学-guide-同时运行2026-12-11)

@@ -17,6 +17,23 @@ class RtOpticalGuideStatusTest {
     private static final int GLASS = 64 | 128 | 512 | 4096;
 
     @Test
+    void onlyAllowsOpticalGuidesWithSdrTwoTimesFrameGeneration() {
+        assertFalse(RtOpticalGuideStatus.incompatibleFrameGeneration(false, true, 3));
+        assertFalse(RtOpticalGuideStatus.incompatibleFrameGeneration(true, false, 1));
+        assertTrue(RtOpticalGuideStatus.incompatibleFrameGeneration(true, true, 1));
+        assertTrue(RtOpticalGuideStatus.incompatibleFrameGeneration(true, false, 2));
+        var supported = new Inputs(0, true,
+                RtOpticalGuideStatus.incompatibleFrameGeneration(true, false, 1),
+                false, false, false, GLASS | MIRROR_FLAG, 8, 4);
+        assertTrue(supported.psrVariant());
+        var plan = supported.resolve(false, MaskSupport.PRESENT);
+        assertTrue(plan.allows(DIRECT_GLASS));
+        assertTrue(plan.allows(MIRROR));
+        assertTrue(plan.mask());
+        assertFalse(supported.resolve(false, MaskSupport.MISSING).mask());
+    }
+
+    @Test
     void preservesLegacyFlagAndVariantRules() {
         for (int requestedBits = 0; requestedBits < 2048; requestedBits++) {
             int requested = (requestedBits & 511) << 4;
@@ -24,7 +41,7 @@ class RtOpticalGuideStatusTest {
             if ((requestedBits & 1024) != 0) requested |= MULTI_REQUEST;
             for (int runtime = 0; runtime < 128; runtime++) {
                 boolean rr = (runtime & 1) != 0;
-                boolean fg = (runtime & 2) != 0;
+                boolean incompatibleFg = (runtime & 2) != 0;
                 boolean dh = (runtime & 4) != 0;
                 boolean dof = (runtime & 8) != 0;
                 boolean blur = (runtime & 16) != 0;
@@ -32,8 +49,8 @@ class RtOpticalGuideStatusTest {
                 boolean shim = (runtime & 64) != 0;
                 for (int debug : new int[]{0, 4, 8, 9, 10}) {
                     for (int bounces : new int[]{1, 8}) {
-                        var inputs = new Inputs(debug, rr, fg, dh, dof, blur, requested, bounces, 4);
-                        boolean compatible = rr && !fg && !dh && !captured && !dof && !blur;
+                        var inputs = new Inputs(debug, rr, incompatibleFg, dh, dof, blur, requested, bounces, 4);
+                        boolean compatible = rr && !incompatibleFg && !dh && !captured && !dof && !blur;
                         boolean mirror = compatible && debug != 10 && (requested & MIRROR_FLAG) != 0;
                         int options = mirror ? ((requested & MULTI_REQUEST) != 0 ? Math.min(bounces, 4) : 1)
                                 | (requested & 48) : 0;
@@ -45,7 +62,7 @@ class RtOpticalGuideStatusTest {
                         if ((options & 512) != 0 && (debug == 10
                                 || (rr && debug == 0 && shim && (requested & 4096) != 0))) options |= 4096;
                         boolean variant = debug == 8 || debug == 9 || debug == 10
-                                || (rr && !fg && !dh && !dof && !blur && (requested & (MIRROR_FLAG | 64)) != 0);
+                                || (rr && !incompatibleFg && !dh && !dof && !blur && (requested & (MIRROR_FLAG | 64)) != 0);
                         var actual = inputs.resolve(captured, shim ? MaskSupport.PRESENT : MaskSupport.MISSING);
                         if (options != actual.options() || (mirror ? MIRROR_FLAG : 0) != actual.flags()
                                 || variant != inputs.psrVariant()) {

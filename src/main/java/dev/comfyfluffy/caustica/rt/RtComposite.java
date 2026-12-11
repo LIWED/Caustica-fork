@@ -714,8 +714,10 @@ public final class RtComposite {
     }
 
     static RtOpticalGuideStatus.Inputs opticalGuideInputs() {
-        return RtOpticalGuideStatus.readInputs(debugView(),
-                CausticaConfig.Rt.Fg.ENABLED.value() || RtFramePresenter.INSTANCE.isActive(),
+        boolean fg = CausticaConfig.Rt.Fg.ENABLED.value() || RtFramePresenter.INSTANCE.isActive();
+        boolean incompatibleFg = RtOpticalGuideStatus.incompatibleFrameGeneration(fg, CausticaConfig.Rt.Hdr.enabled(),
+                RtDlssFg.INSTANCE.effectiveMultiFrameCount());
+        return RtOpticalGuideStatus.readInputs(debugView(), incompatibleFg,
                 distantHorizonsEnabled(), CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value(),
                 CausticaConfig.Rt.Composite.MOTION_BLUR.value(), maxBounces());
     }
