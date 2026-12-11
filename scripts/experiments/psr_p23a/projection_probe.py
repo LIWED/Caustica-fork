@@ -1,7 +1,7 @@
 """Read committed Guide and packed physical records for the P3.0 comparison."""
 
 
-def instrument_images(root, edit, before_rr=False, sync=False):
+def instrument_images(root, edit, before_rr=False, sync=False, feature=False):
     edit(root/"RtComposite.java", [
         ("int diagnostics = auditArm == null ? 0 : 1 << 18;", "int diagnostics = 0;"),
         ("continuationBytes += RtTirAudit.storageBytes(renderW, renderH);\n        ", ""),
@@ -84,6 +84,23 @@ def instrument_images(root, edit, before_rr=False, sync=False):
         ])
     if sync:
         instrument_sync_summary(root/"RtTirAudit.java",edit)
+    if feature:
+        edit(root/"RtComposite.java", [
+            ("            if (rrPath && RtDlssRr.INSTANCE.ensureFeature(",
+             """            RtDlssRr.INSTANCE.auditRecreateOnReset =
+                    auditArm != null && auditArm.endsWith("-fresh-images");
+            RtDlssRr.INSTANCE.auditWaitOnReset = auditArm != null && auditArm.endsWith("-idle-images");
+            if (rrPath && RtDlssRr.INSTANCE.ensureFeature("""),
+        ])
+        edit(root/"RtTirAudit.java", [
+            ("        long evaluation=rr.auditEvaluationCount;",
+             """        long evaluation=rr.auditEvaluationCount;
+        boolean fresh=rr.auditLastEvaluationFresh;
+        boolean waited=rr.auditWaited;"""),
+            ('+",\\"rrReset\\":"+reset+",\\"rrEvaluation\\":"+evaluation+"}";',
+             '+",\\"rrReset\\":"+reset+",\\"rrEvaluation\\":"+evaluation'
+             '+",\\"rrFresh\\":"+fresh+",\\"rrWaited\\":"+waited+"}";'),
+        ])
 
 
 def instrument_sync_summary(audit, edit):

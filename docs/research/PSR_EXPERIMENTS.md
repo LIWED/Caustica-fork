@@ -61,6 +61,16 @@ SER EXT 与 RR 平衡档下，三组各 44 帧逐帧匹配镜头、jitter 和随
 - 以逐帧重置回放的存档作同渲染版本对照。原版中，单次重置与逐帧重置的 13 对同输入帧都得到相同输出。拆分版的 13 对均有差异。两个回放的重置频率、启动进程及审计元数据不同。现有对照支持进一步检查 RR 求值状态，尚未发现增加屏障可消除差异的证据。
 - 复现入口为 `build_probe.py --accept --projection {baseline|split} --projection-images --projection-fixed-time --projection-sync`。用 `prepare.py` 准备对应的 `projection-*-images-fixed-sync-reset`、`projection-*-images-fixed-sync`、`projection-*-images-fixed-sync-anchored-audit`，再分别执行 `analyze_projection_sync.py`、`analyze_projection_sync.py --history` 和 `analyze_projection_sync.py --reset-audit`。摘要保存在 `build/psr-p30/sync-results.json`、`sync-history-results.json`、`sync-anchored-results.json` 和 `sync-reset-audit-results.json`。
 
+### P3.0 RR 特性重建对照（2026-12-11）
+
+延续固定 16.6 ms、同镜头、同采样相位的普通 RR 历史回放。相位 0、39、48、56、63、70、77 和 88 提交单次重置。原版和拆分版各测试三种处理。常规组直接提交重置，等待组额外等设备空闲，重建组经原有空闲等待和释放路径重新创建 RR 特性。复查实际重置位、成功求值计数、等待点和创建代次。RR 重建仍使用同一 NGX 运行时和共享能力参数块。
+
+- 每组 96 帧，每个客户端覆盖法线贴图和平滑材质两组。每组审计确认 8 个实际重置位。等待组在 8 个锚点执行设备等待，重建组在 8 个锚点均成功使用新创建的 RR 特性。每个相位有一次成功求值。
+- 本轮原版与拆分版在三种处理中都逐位一致，比较范围为各模式 68 帧连续同输入历史，其中 14 帧为重置帧。单独等待设备空闲时，同一渲染版本的 192 帧输出与常规处理完全一致。重建特性时，两版本各有 8 个同输入重置帧、合计 96 个同输入历史帧的输出发生变化。
+- 与上轮存档交叉比较。在连续同输入历史上，本轮法线贴图输出与旧原版匹配，平滑输出与旧拆分版匹配。旧原版平滑输出对本轮拆分版的 96 帧连续同输入全部有差异，旧拆分版平滑输出对本轮拆分版的 32 帧连续同输入全部匹配。两轮诊断包的审计字段和前序求值安排有差别，跨版本差异也可以在同一渲染版本的不同回放中出现。暂不能把较早观察到的分歧归因到着色器拆分、重置位或等待本身。
+
+用 `build_probe.py --accept --projection {baseline|split} --projection-images --projection-fixed-time --projection-sync --projection-feature` 生成诊断包。通过 `prepare.py projection-*-images-fixed-sync-feature-anchored` 准备回放，运行 `analyze_projection_sync.py --feature`。逐条件统计在 `build/psr-p30/sync-feature-results.json`。
+
 ## P2.5a 合法近面与边角额外命中（2026-12-07）
 
 复用双平板空气段对齐组的 44 帧镜头及采样相位。诊断版记录入口和之后四段 Pass B 命中的实例、GeometryIndex、PrimitiveIndex、实际 BVH 三角形顶点、外法线以及射线起点。剔除较早已分岔的光路。独立计算每个命中在三角形上的位置，再从上一面去掉射线偏移，沿实际出射方向重走由内收平面闭合而成的双平板，核对最近面。三角面残差最大约 1.44 × 10⁻⁶ 格。

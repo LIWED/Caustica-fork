@@ -9,8 +9,8 @@ POSE = ("camera","cur","prev","jitter","delta","rrView","rrProjection","render",
 ANCHORS = {39,48,56,63,70,77,88}
 
 
-def load(side, cohort, mode, history=False, anchored=False, audit=False):
-    name = f"{side}-images-fixed-sync"
+def load(side, cohort, mode, history=False, anchored=False, audit=False, feature=False):
+    name = f"{side}-images-fixed-sync" + ("-feature" if feature else "")
     profile = f"run-wedge-projection-{name}" + ("-anchored" if anchored else "" if history else "-reset")
     if audit:
         profile += "-audit"
@@ -106,10 +106,61 @@ def main(history, anchored, audit):
         json.dumps(report,indent=2)+"\n",encoding="utf-8")
 
 
+def compare_feature_lifecycle():
+    report = {}
+    anchors = ANCHORS | {0}
+    modes = ("plain","idle","fresh")
+    for cohort in ("map","flat"):
+        runs = {side:{mode:load(side,cohort,mode,True,True,feature=True)
+                      for mode in modes} for side in ("baseline","split")}
+        schedules = {}
+        for side, variants in runs.items():
+            for mode, frames in variants.items():
+                counts = [frames[phase]["rrEvaluation"] for phase in sorted(frames)]
+                assert all(b==a+1 for a,b in zip(counts,counts[1:])),(side,cohort,mode,counts)
+                resets = {phase for phase,row in frames.items() if row["rrReset"]}
+                rebuilt = {phase for phase,row in frames.items() if row["rrFresh"]}
+                waited = {phase for phase,row in frames.items() if row["rrWaited"]}
+                assert resets==anchors,(side,cohort,mode,resets)
+                assert rebuilt==(anchors if mode=="fresh" else set()),(side,cohort,mode,rebuilt)
+                assert waited==(anchors if mode=="idle" else set()),(side,cohort,mode,waited)
+                schedules[f"{side}/{mode}"] = {"created":sorted(rebuilt),"wait_only":sorted(waited)}
+        pairs = {f"baseline/{mode} -> split/{mode}":(runs["baseline"][mode],runs["split"][mode])
+                 for mode in modes}
+        for side in ("baseline","split"):
+            pairs.update({f"{side}/plain -> {side}/{mode}":(runs[side]["plain"],runs[side][mode])
+                          for mode in modes[1:]})
+            pairs[f"{side}/idle -> {side}/fresh"] = runs[side]["idle"],runs[side]["fresh"]
+        # The archived and current bundles differ in diagnostic fields.
+        for side in ("baseline","split"):
+            archived = load(side,cohort,"plain",True,True,True)
+            observed = {phase for phase,row in archived.items() if row["rrReset"]}
+            assert observed==anchors,(side,cohort,observed)
+            for current in ("baseline","split"):
+                pairs[f"{side}/archived plain -> {current}/plain"] = archived,runs[current]["plain"]
+        checks = {}
+        for label,(a,b) in pairs.items():
+            row = compare(a,b,anchors)
+            matching = anchors - set(row["pose_mismatches"]) - set(row["input_mismatches"])
+            different = matching & set(row["rr_mismatch_on_equal_input"])
+            row["matching_input_reset_frames"] = sorted(matching)
+            row["divergent_reset_frames"] = sorted(different)
+            checks[label] = row
+            print(f"{cohort:4} {label:34} reset RR mismatch {len(different):2}/{len(matching):2}, "
+                  f"history RR mismatch {row['matched_history_prefix_rr_mismatches']:2}/"
+                  f"{row['matched_history_prefix_frames']:2}")
+        report[cohort] = {"checks":checks,"observed_lifecycle_phases":schedules}
+    (ROOT/"sync-feature-results.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
+
+
 if __name__=="__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--history",action="store_true")
     parser.add_argument("--anchored",action="store_true")
     parser.add_argument("--reset-audit",action="store_true")
+    parser.add_argument("--feature",action="store_true")
     args = parser.parse_args()
-    main(args.history or args.anchored or args.reset_audit,args.anchored or args.reset_audit,args.reset_audit)
+    if args.feature:
+        compare_feature_lifecycle()
+    else:
+        main(args.history or args.anchored or args.reset_audit,args.anchored or args.reset_audit,args.reset_audit)

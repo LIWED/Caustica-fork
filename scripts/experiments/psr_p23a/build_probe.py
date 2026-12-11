@@ -27,6 +27,7 @@ parser.add_argument("--projection-images", action="store_true")
 parser.add_argument("--projection-fixed-time", action="store_true")
 parser.add_argument("--projection-before-rr", action="store_true")
 parser.add_argument("--projection-sync", action="store_true")
+parser.add_argument("--projection-feature", action="store_true")
 options = parser.parse_args()
 if options.projection and not options.accept:
     parser.error("--projection requires --accept")
@@ -38,6 +39,8 @@ if options.projection_before_rr and not options.projection_fixed_time:
     parser.error("--projection-before-rr requires --projection-fixed-time")
 if options.projection_sync and (not options.projection_fixed_time or options.projection_before_rr):
     parser.error("--projection-sync requires --projection-fixed-time and selects readback timing per arm")
+if options.projection_feature and not options.projection_sync:
+    parser.error("--projection-feature requires --projection-sync")
 two_pane = options.two_pane or options.two_pane_facets or options.two_pane_guide
 mapped_history = options.mapped_history or options.mapped_motion
 mapped_reflect = options.mapped_reflect or mapped_history
@@ -55,6 +58,8 @@ if options.projection_before_rr:
     runroot = runroot.with_name(runroot.name+"-before")
 if options.projection_sync:
     runroot = runroot.with_name(runroot.name+"-sync")
+if options.projection_feature:
+    runroot = runroot.with_name(runroot.name+"-feature")
 runroot.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(source / "dh-first-appearance"))
 from run_matrix import JAVA, NEW, arg_file, fabric_api, version_files
@@ -529,7 +534,7 @@ edit(runroot / "RtTirAudit.java", [
 ], template/"RtTirAudit.java")
 if options.projection_images:
     from projection_probe import instrument_images
-    instrument_images(runroot,edit,options.projection_before_rr,options.projection_sync)
+    instrument_images(runroot,edit,options.projection_before_rr,options.projection_sync,options.projection_feature)
 extra_java_sources = []
 if options.projection_fixed_time:
     fixed_clock = runroot/"RtDlssRr.java"
@@ -547,6 +552,51 @@ if options.projection_fixed_time:
              """            auditLastReset=resetThisFrame;
             auditEvaluationCount++;
             return Evaluation.completed(maskSubmitted);"""),
+        ])
+    if options.projection_feature:
+        clock_edits.extend([
+            ("    public long auditEvaluationCount;", """    public long auditEvaluationCount;
+    public boolean auditRecreateOnReset;
+    public boolean auditWaitOnReset;
+    public boolean auditWaited;
+    public boolean auditLastEvaluationFresh;
+    private long auditGeneration;
+    private long auditEvaluatedGeneration;"""),
+            ("                    || isNull(feature)) {",
+             "                    || isNull(feature) || (auditRecreateOnReset && resetHistory)) {"),
+            ("            ensureInitialized(device);\n            int quality = quality();",
+             """            ensureInitialized(device);
+            auditWaited = auditWaitOnReset && resetHistory && !isNull(feature);
+            if (auditWaited) waitForFeatureIdle(device);
+            int quality = quality();"""),
+            ("""            RtContext ctx = RtContext.currentOrNull();
+            if (ctx != null && ctx.device() == device) {
+                ctx.waitIdle();
+            } else {
+                VK10.vkDeviceWaitIdle(device.vkDevice());
+            }
+        }
+        releaseFeatureAfterIdle();
+    }""", """            waitForFeatureIdle(device);
+        }
+        releaseFeatureAfterIdle();
+    }
+
+    private static void waitForFeatureIdle(VulkanDevice device) {
+        RtContext ctx = RtContext.currentOrNull();
+        if (ctx != null && ctx.device() == device) {
+            ctx.waitIdle();
+        } else {
+            VK10.vkDeviceWaitIdle(device.vkDevice());
+        }
+    }"""),
+            ("                resetHistory = true; // a fresh feature has no temporal history",
+             """                auditGeneration++;
+                resetHistory = true; // a fresh feature has no temporal history"""),
+            ("            auditEvaluationCount++;",
+             """            auditLastEvaluationFresh = auditGeneration != auditEvaluatedGeneration;
+            auditEvaluatedGeneration = auditGeneration;
+            auditEvaluationCount++;"""),
         ])
     edit(fixed_clock,clock_edits,repo/"src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtDlssRr.java")
     extra_java_sources.append(fixed_clock)
