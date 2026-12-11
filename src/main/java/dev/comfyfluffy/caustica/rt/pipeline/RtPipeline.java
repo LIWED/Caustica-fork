@@ -63,6 +63,8 @@ public final class RtPipeline {
     static final int SKY_ATLAS_BINDING = 10; // existing miss shader ABI
     private static final int DISOCCLUSION_BINDING = 11;
     static final int WORLD_PUSH_BINDING = 12;
+    private static final int FIRST_INTERFACE_DEPTH_BINDING = 13;
+    private static final int FIRST_INTERFACE_MOTION_BINDING = 14;
     /** Set 1: entity albedo plus three independently indexed canonical material-page arrays. */
     private static final int BINDLESS_BINDINGS = 4;
     private static final int ENTITY_ALBEDO_BINDING = 0;
@@ -203,7 +205,7 @@ public final class RtPipeline {
             }
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(WORLD_PUSH_BINDING + 1, stack);
+            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(FIRST_INTERFACE_MOTION_BINDING + 1, stack);
             binds.get(0).binding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
             binds.get(1).binding(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
@@ -219,6 +221,10 @@ public final class RtPipeline {
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_MISS_BIT_KHR);
             binds.get(DISOCCLUSION_BINDING).binding(DISOCCLUSION_BINDING).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
+            for (int binding = FIRST_INTERFACE_DEPTH_BINDING; binding <= FIRST_INTERFACE_MOTION_BINDING; binding++) {
+                binds.get(binding).binding(binding).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+                        .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
+            }
             int worldPushStages = VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR
                     | VK_SHADER_STAGE_MISS_BIT_KHR
                     | (hasAhit ? VK_SHADER_STAGE_ANY_HIT_BIT_KHR : 0);
@@ -233,7 +239,7 @@ public final class RtPipeline {
             VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(4, stack);
             poolSizes.get(0).type(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(RING);
             // output image (binding 1) + the extra guide images share the storage-image type.
-            poolSizes.get(1).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(RING * (1 + GUIDE_COUNT));
+            poolSizes.get(1).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(RING * (1 + GUIDE_COUNT + 2));
             poolSizes.get(2).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(RING * 2);
             poolSizes.get(3).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(RING);
             VkDescriptorPoolCreateInfo dpci = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default().maxSets(RING).pPoolSizes(poolSizes);
@@ -471,7 +477,8 @@ public final class RtPipeline {
     }
 
     /** Bind a new TLAS and WorldPush UBO slot after the descriptor ring slot's prior use completes. */
-    public void setTlas(long tlas, long worldPushBuffer, long worldPushSize, RtGpuExecutor.GraphicsUse graphicsUse,
+    public void setTlas(long tlas, long worldPushBuffer, long worldPushSize, long firstDepthView, long firstMotionView,
+                        RtGpuExecutor.GraphicsUse graphicsUse,
                         RtGpuExecutor.GraphicsUseWaiter graphicsUseWaiter) {
         currentSet = (currentSet + 1) % RING;
         RtGpuExecutor.TrackedGraphicsUse slotUse = descriptorSetUses[currentSet];
@@ -481,11 +488,19 @@ public final class RtPipeline {
                     .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR).pAccelerationStructures(stack.longs(tlas));
             VkDescriptorBufferInfo.Buffer uboInfo = VkDescriptorBufferInfo.calloc(1, stack);
             uboInfo.get(0).buffer(worldPushBuffer).offset(0L).range(worldPushSize);
-            VkWriteDescriptorSet.Buffer write = VkWriteDescriptorSet.calloc(2, stack);
+            VkDescriptorImageInfo.Buffer firstDepth = VkDescriptorImageInfo.calloc(1, stack);
+            firstDepth.get(0).imageView(firstDepthView).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
+            VkDescriptorImageInfo.Buffer firstMotion = VkDescriptorImageInfo.calloc(1, stack);
+            firstMotion.get(0).imageView(firstMotionView).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
+            VkWriteDescriptorSet.Buffer write = VkWriteDescriptorSet.calloc(4, stack);
             write.get(0).sType$Default().pNext(asWrite.address()).dstSet(descriptorSets[currentSet]).dstBinding(0)
                     .descriptorCount(1).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR);
             write.get(1).sType$Default().dstSet(descriptorSets[currentSet]).dstBinding(WORLD_PUSH_BINDING)
                     .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo(uboInfo);
+            write.get(2).sType$Default().dstSet(descriptorSets[currentSet]).dstBinding(FIRST_INTERFACE_DEPTH_BINDING)
+                    .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(firstDepth);
+            write.get(3).sType$Default().dstSet(descriptorSets[currentSet]).dstBinding(FIRST_INTERFACE_MOTION_BINDING)
+                    .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(firstMotion);
             VK10.vkUpdateDescriptorSets(ctx.vk(), write, null);
         }
         slotUse.mark(graphicsUse);

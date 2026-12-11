@@ -166,6 +166,90 @@ def instrument_sync_summary(audit, edit):
     ])
 
 
+def instrument_physical_summary(root, edit):
+    composite = root/"RtComposite.java"
+    edit(composite, [
+        ("        FirstInterfaceImages firstInterface = RtFramePresenter.INSTANCE.isActive()\n"
+         "                ? ensureFirstInterfaceImages(ctx) : null;",
+         """        String firstInterfaceArm = RtTirAudit.arm();
+        boolean captureFirstInterface = Boolean.getBoolean("wedge.projectionPhysicalFg")
+                ? RtFramePresenter.INSTANCE.isActive()
+                : firstInterfaceArm != null && firstInterfaceArm.endsWith("-guides-images");
+        FirstInterfaceImages firstInterface = captureFirstInterface
+                ? ensureFirstInterfaceImages(ctx) : null;"""),
+    ])
+    text = composite.read_text("utf-8")
+    anchor = "gSpecMotion,gDisocclusionMask}, "
+    if text.count(anchor)!=2:
+        raise ValueError("Expected first-interface images in the two capture sites")
+    composite.write_text(text.replace(anchor, """gSpecMotion,gDisocclusionMask,
+                            firstInterface!=null ? firstInterface.depth() : gDepth,
+                            firstInterface!=null ? firstInterface.motion() : gMotion},
+                        firstInterface!=null, """),"utf-8")
+    edit(root/"RtTirAudit.java", [
+        ("int pixels, int outputPixels)", "int pixels, int outputPixels, boolean physical)"),
+        ("RtImage[] inputs, boolean beforeRr)", "RtImage[] inputs, boolean physical, boolean beforeRr)"),
+        ("long bytes=colorBytes+rrBytes+pixels*37;", """long queueOffset=(colorBytes+rrBytes+pixels*45+3)&~3L;
+        long bytes=queueOffset+pixels*96;"""),
+        ("int[] bytesPerPixel={8,8,4,4,8,4,1};", "int[] bytesPerPixel={8,8,4,4,8,4,1,4,4};"),
+        ("        for (int i=0; i<inputs.length; i++) {",
+         """        for (int i=0; i<inputs.length; i++) {
+            if (i==7) inputOffset=(inputOffset+3)&~3L;"""),
+        ("        hostBarrier(cmd,stack);\n        var mc=", """        var queueCopy=VkBufferCopy.calloc(1,stack);
+        queueCopy.get(0).srcOffset(0).dstOffset(queueOffset).size(pixels*96);
+        vkCmdCopyBuffer(cmd,queue.handle,buffer.handle,queueCopy);
+        hostBarrier(cmd,stack);
+        var mc="""),
+        ("Math.multiplyExact(rw,rh));", "Math.multiplyExact(rw,rh),physical);"),
+        ("pixels*4,pixels*8,pixels*4,pixels};", "pixels*4,pixels*8,pixels*4,pixels,pixels*4,pixels*4};"),
+        ("            for (int length : lengths) {", """            for (int i=0; i<lengths.length; i++) {
+                if (i==9) offset=(offset+3)&~3;
+                int length=lengths[i];"""),
+        ("                offset+=length;\n            }", """                offset+=length;
+            }
+            int queueOffset=(offset+3)&~3;
+            digest.update(imageBytes.slice(queueOffset,pixels*48));
+            imageBytes.order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            for (int i=0; i<pixels; i++) {
+                int next=imageBytes.getInt(queueOffset+i*48+44);
+                if (next==-1) continue;
+                if (next!=pixels+i) throw new IllegalStateException("Unexpected continuation index "+next);
+                digest.update(imageBytes.slice(queueOffset+next*48,48));
+            }
+            hashes.add("\\\"" + java.util.HexFormat.of().formatHex(digest.digest()) + "\\\"");"""),
+        ("    static void submitted(", """    private static String physicalStats(Frame frame) {
+        if (!frame.physical()) return "[0,0,0,0,0,0]";
+        var bytes=MemoryUtil.memByteBuffer(frame.buffer().mapped,Math.toIntExact(frame.buffer().size))
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        int base=frame.pixels()*8+frame.outputPixels()*8;
+        int depthOffset=(base+frame.pixels()*37+3)&~3;
+        int motionOffset=depthOffset+frame.pixels()*4;
+        int zero=0,moving=0,different=0,invalid=0,aboveSubpixel=0,maxMagnitude=0;
+        for (int i=0; i<frame.pixels(); i++) {
+            float depth=bytes.getFloat(depthOffset+4*i);
+            if (depth==0f) zero++;
+            if (depth!=bytes.getFloat(base+16*frame.pixels()+4*i)) different++;
+            int motion=bytes.getInt(motionOffset+4*i);
+            if ((motion&0x7fff7fff)!=0) moving++;
+            int magnitude=Math.max(motion&0x7fff,(motion>>>16)&0x7fff);
+            maxMagnitude=Math.max(maxMagnitude,magnitude);
+            if (magnitude>0x1c00) aboveSubpixel++; // binary16 positive magnitude above 1/256 px
+            if (!Float.isFinite(depth) || depth<0 || depth>1
+                    || (motion&0x7c00)==0x7c00 || (motion&0x7c000000)==0x7c000000) invalid++;
+        }
+        return "["+zero+","+moving+","+different+","+invalid+","+aboveSubpixel+","+maxMagnitude+"]";
+    }
+
+    static void submitted("""),
+        ("        boolean reset=rr.auditLastReset;",
+         "        boolean reset=rr.auditLastReset;\n        boolean mask=rr.auditLastMaskSubmitted;"),
+        ('+",\\"rrReset\\":"+reset+",\\"rrEvaluation\\":"+evaluation+"}";',
+         """+",\\"rrReset\\":"+reset+",\\"rrEvaluation\\":"+evaluation
+                        +",\\"rrMask\\":"+mask+",\\"physical\\":"+frame.physical()
+                        +",\\"physicalStats\\":"+physicalStats(frame)+"}";"""),
+    ])
+
+
 def instrument_projection(world, edit, split):
     edit(world/"world_primary.rgen.slang", [
         ("public PathSegment tracePrimary(",

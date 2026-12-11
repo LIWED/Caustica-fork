@@ -28,6 +28,7 @@ parser.add_argument("--projection-fixed-time", action="store_true")
 parser.add_argument("--projection-before-rr", action="store_true")
 parser.add_argument("--projection-sync", action="store_true")
 parser.add_argument("--projection-feature", action="store_true")
+parser.add_argument("--projection-physical", action="store_true")
 options = parser.parse_args()
 if options.projection and not options.accept:
     parser.error("--projection requires --accept")
@@ -41,6 +42,8 @@ if options.projection_sync and (not options.projection_fixed_time or options.pro
     parser.error("--projection-sync requires --projection-fixed-time and selects readback timing per arm")
 if options.projection_feature and not options.projection_sync:
     parser.error("--projection-feature requires --projection-sync")
+if options.projection_physical and (not options.projection_sync or options.projection!="split"):
+    parser.error("--projection-physical requires --projection split and --projection-sync")
 two_pane = options.two_pane or options.two_pane_facets or options.two_pane_guide
 mapped_history = options.mapped_history or options.mapped_motion
 mapped_reflect = options.mapped_reflect or mapped_history
@@ -60,6 +63,8 @@ if options.projection_sync:
     runroot = runroot.with_name(runroot.name+"-sync")
 if options.projection_feature:
     runroot = runroot.with_name(runroot.name+"-feature")
+if options.projection_physical:
+    runroot = runroot.with_name(runroot.name+"-physical")
 runroot.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(source / "dh-first-appearance"))
 from run_matrix import JAVA, NEW, arg_file, fabric_api, version_files
@@ -535,7 +540,11 @@ edit(runroot / "RtTirAudit.java", [
 if options.projection_images:
     from projection_probe import instrument_images
     instrument_images(runroot,edit,options.projection_before_rr,options.projection_sync,options.projection_feature)
-extra_java_sources = []
+if options.projection_physical:
+    from projection_probe import instrument_physical_summary
+    instrument_physical_summary(runroot,edit)
+extra_java_sources = [repo/"src/main/java/dev/comfyfluffy/caustica/rt"/name
+                      for name in ("RtContext.java","pipeline/RtPipeline.java")]
 if options.projection_fixed_time:
     fixed_clock = runroot/"RtDlssRr.java"
     clock_edits = [
@@ -547,9 +556,11 @@ if options.projection_fixed_time:
         clock_edits.extend([
             ("    private boolean resetHistory;", """    private boolean resetHistory;
     public boolean auditLastReset;
+    public boolean auditLastMaskSubmitted;
     public long auditEvaluationCount;"""),
             ("            return Evaluation.completed(maskSubmitted);",
              """            auditLastReset=resetThisFrame;
+            auditLastMaskSubmitted=maskSubmitted;
             auditEvaluationCount++;
             return Evaluation.completed(maskSubmitted);"""),
         ])

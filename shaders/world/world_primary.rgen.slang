@@ -34,6 +34,7 @@ import psr_actual;
 import rr_guide_math;
 #endif
 import rain_surface;
+import first_interface_guide;
 
 public PathSegment tracePrimary(PathSegment seg,
                                 DevicePtr<PackedPathSegment> queue,
@@ -56,7 +57,19 @@ public PathSegment tracePrimary(PathSegment seg,
         int bounce = seg.bounce;
         // The first miss supplies fixed sky guides. Pass B evaluates its radiance.
         traceCameraGuide(ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
-        if (bounce == 0) capturePrimaryLodSource(payload.flags);
+        if (bounce == 0) {
+            capturePrimaryLodSource(payload.flags);
+            if ((worldPush.flags & FIRST_INTERFACE_GUIDES_FLAG) != 0u) {
+                bool hit = payload.hitT >= 0.0;
+                float3 location = hit ? ro + rd * payload.hitT - worldPush.camOffset : rd;
+                float3 displacement = hit ? float3(payload.motionPrev) : float3(0);
+                FirstInterfaceGuide first = firstInterfaceGuide(worldPush.curViewProj,worldPush.prevViewProj,
+                        location,hit,worldPush.camDelta,displacement,float2(DispatchRaysDimensions().xy));
+                int2 pixel = int2(DispatchRaysIndex().xy);
+                gFirstInterfaceDepth[pixel] = first.depth;
+                gFirstInterfaceMotion[pixel] = first.motion;
+            }
+        }
         bool firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
 
         float segmentDistance = payload.hitT < 0.0 ? 10000.0 : max(payload.hitT, 0.0);

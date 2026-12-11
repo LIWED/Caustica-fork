@@ -71,6 +71,35 @@ SER EXT 与 RR 平衡档下，三组各 44 帧逐帧匹配镜头、jitter 和随
 
 用 `build_probe.py --accept --projection {baseline|split} --projection-images --projection-fixed-time --projection-sync --projection-feature` 生成诊断包。通过 `prepare.py projection-*-images-fixed-sync-feature-anchored` 准备回放，运行 `analyze_projection_sync.py --feature`。逐条件统计在 `build/psr-p30/sync-feature-results.json`。
 
+### P3.0b 物理首界面 GPU 资源（2026-12-11）
+
+RR 跨进程输出逐位研究到此收档。上轮普通历史同版本重复回放覆盖两种材质各 96 帧，匹配输入历史的输出逐位一致。更早的重复原版回放显示两种材质的跨进程输出可以分别出现差异或完全重复。后续保留输入纹理、续段队列、矩阵和提交参数的一致性检查，输出对照使用同版本重复回放的波动作为基线。
+
+| 数据 | 含义与消费方 |
+| --- | --- |
+| `gFirstInterfaceDepth`、`gFirstInterfaceMotion` | 第一次相机射线求交的几何深度与运动。FG 在呈现阶段消费当帧写入的 R32F 和 RG16F 图像。 |
+| `PhysicalGuideProjection` | RR 原有普通投影。透明路径可记录透射终点，普通缺省值可来自首界面。 |
+| `RrVirtualProjection` | 有效 PSR 光学路径的表观位置与历史位置。由 RR Guide 提交选择。 |
+| `gv_spec` | 首反射面的法线、光学权重和位移。反射查询与 e-15 的入口面回退读取。 |
+| `gPrimaryProtection` | DH 近景、手持物或水面平面的归属描述符。 |
+| `gDepth`、`gMotion` | 原 RR 深度与普通运动。RR Evaluate、DH 合成、景深与动态模糊读取。 |
+
+首界面写入发生在第一次求交完成后和光学查询前。深度用无 jitter 当前 VP 按 reversed-Z 投影并限制在深度范围内。运动向量使用前后两张无 jitter VP 计算，以渲染像素表达。有限点把相机平移与物体当前减前帧位移合入前帧位置。天空深度为零，运动按齐次坐标 w=0 只应用旋转。FG 仍使用原 jitter 提交位置和现有兼容性判定。
+
+set 0 新增绑定 13 和 14。只在 FG 呈现器活跃时分配一对渲染尺寸图像。新图像第一次写入前在同一命令缓冲转到 GENERAL。关闭输出时，所选描述符槽绑定有效的同格式图像，统一 flag 关闭写入。旧独立图像在后续世界帧的图形完成点退休，覆盖前一帧晚于主渲染完成点的 FG 读取。窗口大小和 RR 档位改变复用现有输出尺寸重建流程。
+
+- 隔离回放各用 96 帧对照关闭、开启、再关闭首界面写入，覆盖贴图和普通两类玻璃。实测三种渲染尺寸 520×292、557×316、640×363 和两种显示尺寸 896×504、960×544。续段有效记录、原始辐射、七张 RR Guide、两张提交矩阵、jitter、重置位及遮罩提交一致。19 帧平滑场景有非零 e-15 遮罩。
+- 贴图场景首次关闭回放的 RR 输出在前 30 帧与其余两组有差异。开启组与第二次关闭组全程逐位一致。平滑场景三组全程逐位一致。同版本重复回放量到了首轮输出波动。
+- 实际 Slang 投影数学执行通过 29 项测试，包括 7 项首界面新增用例。PSR 实际生产函数的 186 项检查和 DH Guide 的 808 项检查通过。Gradle 的 309 项测试和 48 份生产 SPIR-V 构建校验通过。C++ CPU 测试使用本机 MSVC 编译同一份生成代码，运行验证复用已通过实机回放的 NGX shim。
+- 130 个静止回放帧的首界面运动峰值为 0.00000954 输入像素。所有静止样本均低于 1/256 像素。移动和旋转阶段读到了非零运动，所有首界面深度和运动样本均通过有限范围检查。
+- 真 FG 回放在可用后消费本帧的首界面纹理。日志窗口内记录 181 次成功求值，三种渲染尺寸均创建了 FG 特性。测试覆盖停用、再次开启、RR 档位切换、窗口缩放及退出。每次帧入口清空 FG 的 Guide 引用，跳过世界渲染的帧走呈现器原有回退。峰值显存和 GPU 耗时交由 Gemini 使用 Nsight 核验。
+
+复现命令为 `build_probe.py --accept --projection split --projection-images --projection-fixed-time --projection-sync --projection-physical`，使用 `prepare.py projection-split-images-fixed-sync-physical-verified` 和对应的 `-fg-verified` 配置。运行 `analyze_first_interface.py --verified` 或加 `--fg`。摘要保存在 `build/psr-p30b`。
+
+### P3.1 帧生成兼容基线（2026-12-11）
+
+本轮真 FG 回放已经建立现有兼容判定的基线。FG 使用首界面深度和运动。平滑玻璃 RR 对照有 19 帧使用非零 e-15 遮罩，启用 FG 的对应回放中 RR 遮罩提交计数为零。`RtOpticalGuideStatus.blocker()` 仍是 FG 与光学 Guide 的兼容开关入口。P3.1 的首个对照只允许 FG 活跃时继续验证 RR 光学 Guide，检查生成帧在玻璃边缘、遮挡和快速转向中的画质。DH 归属和合成仍在 P3.2 范围内。
+
 ## P2.5a 合法近面与边角额外命中（2026-12-07）
 
 复用双平板空气段对齐组的 44 帧镜头及采样相位。诊断版记录入口和之后四段 Pass B 命中的实例、GeometryIndex、PrimitiveIndex、实际 BVH 三角形顶点、外法线以及射线起点。剔除较早已分岔的光路。独立计算每个命中在三角形上的位置，再从上一面去掉射线偏移，沿实际出射方向重走由内收平面闭合而成的双平板，核对最近面。三角面残差最大约 1.44 × 10⁻⁶ 格。

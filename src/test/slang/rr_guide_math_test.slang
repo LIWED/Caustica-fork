@@ -1,4 +1,5 @@
 import rr_guide_math;
+import first_interface_guide;
 
 RWStructuredBuffer<float2> data;
 
@@ -107,6 +108,43 @@ void rrGuideTests(uint3 id : SV_DispatchThreadID) {
     case 21:
         result = psrReasonColor(PSR_INVALID_GEOMETRY).xy;
         break;
+    case 22: {
+        float4x4 hw = float4x4(1,0,0,0, 0,1,0,0, 0,0,0,0.1, 0,0,1,0);
+        var g = firstInterfaceGuide(hw,hw,float3(0.013,-0.029,5),true,zero,zero,size);
+        result = float2(g.depth,length(g.motion));
+        break;
+    }
+    case 23: {
+        var g = firstInterfaceGuide(vp,vp,float3(0,0,5),true,float3(0.5,0,0),float3(0.1,0.25,0),size);
+        result = g.motion;
+        break;
+    }
+    case 24: {
+        var g = firstInterfaceGuide(vp,vp,float3(0,0,5),false,float3(5,3,1),float3(2,3,-8),size);
+        result = float2(g.depth,length(g.motion));
+        break;
+    }
+    case 25: {
+        float4x4 prev = float4x4(1,0,0.2,9, 0,1,0,4, 0,0,1,0, 0,0,1,0);
+        var g = firstInterfaceGuide(vp,prev,float3(0,0,1),false,float3(5,3,1),zero,size);
+        result = g.motion;
+        break;
+    }
+    case 26: {
+        var g = firstInterfaceGuide(vp,vp,float3(0,0,5),true,float3(0,0,-6),zero,size);
+        result = float2(g.depth,length(g.motion));
+        break;
+    }
+    case 27: {
+        var g = firstInterfaceGuide(vp,vp,float3(0,0,-5),true,zero,zero,size);
+        result = float2(g.depth,length(g.motion));
+        break;
+    }
+    case 28: {
+        var g = firstInterfaceGuide(vp,vp,float3(0,0,1),true,float3(500,0,0),zero,size);
+        result = float2(g.depth,length(g.motion));
+        break;
+    }
     }
     data[id.x] = result;
 }

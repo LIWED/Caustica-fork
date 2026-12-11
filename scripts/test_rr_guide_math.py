@@ -55,6 +55,13 @@ cases = [
     ("PSR SSS and invalid normal reasons", (7, 8)),
     ("PSR applied color green", (0, 1)),
     ("PSR invalid projection color red", (1, 0)),
+    ("first interface reversed-Z with subpixel jitter", (0.02, 0)),
+    ("first interface camera and object displacement", (40, -20)),
+    ("first interface sky translation and zero depth", (0, 0)),
+    ("first interface sky rotation", (100, 0)),
+    ("first interface preserves depth with invalid history", (1, 0)),
+    ("first interface rejects invalid current projection", (0, 0)),
+    ("first interface rejects unrepresentable FG motion", (1, 0)),
 ]
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

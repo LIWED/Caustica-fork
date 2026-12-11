@@ -389,19 +389,24 @@ public final class RtContext {
         }
         submitSync(cmd -> {
             try (MemoryStack stack = MemoryStack.stackPush(); RtDebugLabels.Scope ignored = RtDebugLabels.scope(this, cmd, "init " + images.length + " storage images")) {
-                VkImageMemoryBarrier.Buffer b = VkImageMemoryBarrier.calloc(images.length, stack);
-                for (int i = 0; i < images.length; i++) {
-                    b.get(i).sType$Default().oldLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED).newLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
-                            .srcAccessMask(0).dstAccessMask(VK10.VK_ACCESS_SHADER_READ_BIT | VK10.VK_ACCESS_SHADER_WRITE_BIT
-                                    | VK10.VK_ACCESS_TRANSFER_READ_BIT | VK10.VK_ACCESS_TRANSFER_WRITE_BIT)
-                            .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
-                            .image(images[i].image);
-                    b.get(i).subresourceRange().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
-                }
-                VK10.vkCmdPipelineBarrier(cmd, VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                        0, null, null, b);
+                recordStorageImageInitialization(cmd,stack,images);
             }
         });
+    }
+
+    /** Transition newly allocated images on their first submitting command buffer. */
+    public void recordStorageImageInitialization(VkCommandBuffer cmd, MemoryStack stack, RtImage... images) {
+        VkImageMemoryBarrier.Buffer b = VkImageMemoryBarrier.calloc(images.length, stack);
+        for (int i = 0; i < images.length; i++) {
+            b.get(i).sType$Default().oldLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED).newLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
+                    .srcAccessMask(0).dstAccessMask(VK10.VK_ACCESS_SHADER_READ_BIT | VK10.VK_ACCESS_SHADER_WRITE_BIT
+                            | VK10.VK_ACCESS_TRANSFER_READ_BIT | VK10.VK_ACCESS_TRANSFER_WRITE_BIT)
+                    .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .image(images[i].image);
+            b.get(i).subresourceRange().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
+        }
+        VK10.vkCmdPipelineBarrier(cmd, VK10.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                0, null, null, b);
     }
 
     private void requireStorageImageSupport(int width, int height, int format, int usage, String label) {

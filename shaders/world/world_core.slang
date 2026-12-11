@@ -22,6 +22,10 @@ import native_lighting_math;
 [[vk::binding(9, 0)]] [format("rgba32f")] public RWTexture2D<float4> gPrimaryProtection; // xyz=LOD water plane normal,w=plane offset; zero xyz/w=0 none,w=1 protected near/hand
 // Binding 10 remains the sky atlas. Do not shift the existing shader ABI.
 [[vk::binding(11, 0)]] [format("r8")] public RWTexture2D<float> gDisocclusionMask;
+[[vk::binding(13, 0)]] [format("r32f")]  public RWTexture2D<float>  gFirstInterfaceDepth;
+[[vk::binding(14, 0)]] [format("rg16f")] public RWTexture2D<float2> gFirstInterfaceMotion;
+
+public static const uint FIRST_INTERFACE_GUIDES_FLAG = 1u << 3u;
 
 // The radiance payload remains module-level so tracePath and its guide helpers can share it across
 // HitObject trace/invoke calls, mirroring the GLSL rayPayloadEXT global.

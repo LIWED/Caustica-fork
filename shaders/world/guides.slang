@@ -22,6 +22,8 @@ public static float3 gv_normal = float3(0.0, 0.0, 0.0);
 public static float3 gv_albedo = float3(0.0, 0.0, 0.0);
 public static float gv_rough = 0.0;
 public struct PhysicalGuideProjection {
+    // Ordinary RR projection before virtual replacement. Transmission can
+    // store a real destination beyond the primary intersection.
     public float3 position;
     public float3 previousPosition;
     public float3 objectMotion;
@@ -30,6 +32,7 @@ public struct PhysicalGuideProjection {
 public static PhysicalGuideProjection gv_physicalProjection = {};
 #ifdef CAUSTICA_PSR
 public struct RrVirtualProjection {
+    // Projection of the optical feature reconstructed by RR.
     public float3 position;
     public float3 previousPosition;
     public bool valid;

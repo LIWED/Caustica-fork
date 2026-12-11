@@ -102,6 +102,7 @@ public final class RtComposite {
     // WorldPushData and its serializer are generated from Slang's reflected Std430DataLayout. Java never
     // owns or calculates a shader byte offset, struct size, array stride, or fixed-array capacity.
     private static final int WORLD_PUSH_SIZE = WorldPushData.BYTE_SIZE;
+    private static final int FIRST_INTERFACE_GUIDES_FLAG = 1 << 3;
     // Real inline push constants (fast constant-bank reads), separate from the WorldPush BDA ring above.
     // Hot addresses/frameIndex and raygen's debugView avoid unnecessary global-memory dereferences;
     // WorldPushConstantsData is generated from the same Slang module and owns this second ABI as well.
@@ -305,7 +306,7 @@ public final class RtComposite {
     private boolean mirrorPsrLastFrame;
     private int psrOptionsLastFrame;
     private boolean cutoutCoverageLastFrame;
-    // Guide buffers (first-hit attributes for DLSS-RR): normal+roughness, albedo, depth, motion,
+    // Guide buffers for DLSS-RR: normal+roughness, albedo, depth, motion,
     // specular albedo, and reflection motion.
     private RtImage gNormal;
     private RtImage gAlbedo;
@@ -315,6 +316,15 @@ public final class RtComposite {
     private RtImage gSpecMotion;
     private RtImage gPrimaryProtection;
     private RtImage gDisocclusionMask;
+    private record FirstInterfaceImages(RtImage depth, RtImage motion) {
+        void destroy() {
+            motion.destroy();
+            depth.destroy();
+        }
+    }
+    private FirstInterfaceImages firstInterfaceImages;
+    private FirstInterfaceImages fgFirstInterfaceFrame;
+    private boolean firstInterfaceInitialized;
     // Display-res RT image the display mapper reads: DLSS-RR writes it (render -> display denoise+upscale), or a
     // linear blit of `output` fills it when RR is off/unavailable (the no-RR reference / fallback).
     private RtImage rrOutput;
@@ -489,6 +499,7 @@ public final class RtComposite {
      * runs instead.
      */
     public void beginFrame() {
+        fgFirstInterfaceFrame = null;
         DistantHorizonsCompat.beginFrame();
         distantFrame = null;
         lodMeshes=LodMeshSource.Frame.empty(0);
@@ -880,6 +891,12 @@ public final class RtComposite {
     }
 
     private void destroyGuideImages() {
+        fgFirstInterfaceFrame = null;
+        if (firstInterfaceImages != null) {
+            firstInterfaceImages.destroy();
+            firstInterfaceImages = null;
+            firstInterfaceInitialized = false;
+        }
         if (gPrimaryProtection != null) {
             gPrimaryProtection.destroy();
             gPrimaryProtection = null;
@@ -915,6 +932,23 @@ public final class RtComposite {
         if (rrOutput != null) {
             rrOutput.destroy();
             rrOutput = null;
+        }
+    }
+
+    private FirstInterfaceImages ensureFirstInterfaceImages(RtContext ctx) {
+        if (firstInterfaceImages != null) return firstInterfaceImages;
+        RtImage depth = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R32_SFLOAT,
+                "physical first interface depth");
+        RtImage motion = null;
+        try {
+            motion = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT,
+                    "physical first interface motion");
+            firstInterfaceImages = new FirstInterfaceImages(depth, motion);
+            return firstInterfaceImages;
+        } catch (RuntimeException | Error failure) {
+            if (motion != null) motion.destroy();
+            depth.destroy();
+            throw failure;
         }
     }
 
@@ -1069,6 +1103,8 @@ public final class RtComposite {
 
     private void recordFrame(RtContext ctx, RtPipeline active, RtPipeline.Variant variant,
                              RtOpticalGuideStatus.Inputs guideInputs, GpuTexture nativeColor) {
+        FirstInterfaceImages firstInterface = RtFramePresenter.INSTANCE.isActive()
+                ? ensureFirstInterfaceImages(ctx) : null;
         var gpuTimings=RtGpuFrameTimings.INSTANCE;
         gpuTimings.ensureResources(ctx);gpuTimings.poll();
         gpuTimings.frameSize(renderW,renderH,displayW,displayH,CausticaConfig.Rt.Hdr.enabled());
@@ -1094,6 +1130,9 @@ public final class RtComposite {
         RtDlssRr.Evaluation rrResult = guideInputs.rrPath()
                 ? RtDlssRr.Evaluation.UNAVAILABLE : RtDlssRr.Evaluation.NOT_ATTEMPTED;
         try (MemoryStack stack = MemoryStack.stackPush(); RtDebugLabels.Scope frameLabel = RtDebugLabels.scope(ctx, cmd, "composite frame")) {
+            if (firstInterface != null && !firstInterfaceInitialized) {
+                ctx.recordStorageImageInitialization(cmd,stack,firstInterface.depth(),firstInterface.motion());
+            }
             // RR drives the upscale: trace + jitter at render res, DLSS-RR denoises+upscales to display.
             // Jitter is suppressed for the no-RR reference and for the debug guide views (raw inspection).
             boolean rrPath = guideInputs.rrPath();
@@ -1124,7 +1163,7 @@ public final class RtComposite {
             // now, so that bit is unused rather than reassigned, to avoid a stale reader elsewhere.
             int flags = 0;
             if (distantFrame != null) flags |= 1 << 13;
-            // Physical depth/motion consumers still share the RR images.
+            if (firstInterface != null) flags |= FIRST_INTERFACE_GUIDES_FLAG;
             flags |= guidePlan.flags();
             boolean mirrorPsr = guidePlan.flags() != 0;
             int psrOptions = guidePlan.options();
@@ -1389,7 +1428,11 @@ public final class RtComposite {
                 frameTlas = RtAccel.prepareTlas(ctx, fe.baseInstances(), fe.dynamicInstances(), tlasRing,
                         graphicsUse);
             }
-            active.setTlas(frameTlas.accel.handle, pushBuf.handle, WORLD_PUSH_SIZE, graphicsUse, graphicsUseWaiter);
+            // Alias the typed descriptors to live images while the optional writer is disabled.
+            active.setTlas(frameTlas.accel.handle, pushBuf.handle, WORLD_PUSH_SIZE,
+                    firstInterface != null ? firstInterface.depth().view : gDepth.view,
+                    firstInterface != null ? firstInterface.motion().view : gMotion.view,
+                    graphicsUse, graphicsUseWaiter);
             currentTlasHandle = frameTlas.accel.handle;
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("frame.recordTlas")) {
                 gpuTimings.beginStage(cmd,gpuStageTokens,2);
@@ -1546,6 +1589,15 @@ public final class RtComposite {
             throw new IllegalStateException("vkEndCommandBuffer(rt composite) failed");
         }
         encoder.execute(cmd); // deferred into the frame's submission — correct for per-frame work
+        fgFirstInterfaceFrame = firstInterface;
+        firstInterfaceInitialized = firstInterface != null;
+        if (firstInterface == null && firstInterfaceImages != null) {
+            // FG reads through the present encoder after the previous world token.
+            // This submitted frame is later than those reads on the graphics queue.
+            FirstInterfaceImages retired = firstInterfaceImages;
+            gpuExecutor.retireAfterGraphics(graphicsUse, retired::destroy);
+            firstInterfaceImages = null;
+        }
         RtOpticalGuideStatus.observe(new RtOpticalGuideStatus.Frame(guideInputs, guidePlan, maskSupport, rrResult));
         gpuTimings.submitStages(gpuStageTokens,encoder::createFence);timingEnqueued=true;
         if(distantTerrain!=null)distantTerrain.submittedProbe(graphicsUse);
@@ -2300,7 +2352,7 @@ public final class RtComposite {
 
     /**
      * DLSS Frame Generation: record the DLSSG evaluate for generated frame {@code index} of {@code count}
-     * (backbuffer = the final frame; HW depth = {@code gDepth}; motion = {@code gMotion}) into Minecraft's
+     * (backbuffer = the final frame; depth and motion = the physical first interface) into Minecraft's
      * command encoder, returning the interpolated output image (backbuffer size) for {@link RtFramePresenter}
      * to blit into a generated swapchain image. On {@code index == 1} it ensures the feature (created in its
      * own synchronous submit), the per-index output images, and the jitter-free reprojection matrices.
@@ -2330,7 +2382,8 @@ public final class RtComposite {
      */
     public RtImage fgInterpolate(VulkanCommandEncoder enc, long backbufferView, long backbufferImage,
             int swapW, int swapH, int index, int count, boolean hdrBackbuffer) {
-        if (failed || gDepth == null || gMotion == null || !frameCaptured) {
+        FirstInterfaceImages firstInterface = fgFirstInterfaceFrame;
+        if (failed || firstInterface == null || !frameCaptured) {
             return null;
         }
         RtContext ctx = RtContext.currentOrNull();
@@ -2369,8 +2422,8 @@ public final class RtComposite {
         VkCommandBuffer cmd = enc.allocateAndBeginTransientCommandBuffer();
         boolean ok = RtDlssFg.INSTANCE.evaluate(cmd.address(),
                 backbufferView, backbufferImage, fmt,
-                gDepth.view, gDepth.image, VK10.VK_FORMAT_R32_SFLOAT,
-                gMotion.view, gMotion.image, VK10.VK_FORMAT_R16G16_SFLOAT,
+                firstInterface.depth().view, firstInterface.depth().image, VK10.VK_FORMAT_R32_SFLOAT,
+                firstInterface.motion().view, firstInterface.motion().image, VK10.VK_FORMAT_R16G16_SFLOAT,
                 hudlessView, hudlessImg, hudlessReady ? hudlessFmt : 0,
                 uiView, uiImg, uiReady ? VK10.VK_FORMAT_R8G8B8A8_UNORM : 0,
                 out.view, out.image, fmt,
