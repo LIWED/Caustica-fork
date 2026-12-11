@@ -1,7 +1,7 @@
 """Read committed Guide and packed physical records for the P3.0 comparison."""
 
 
-def instrument_images(root, edit, before_rr=False):
+def instrument_images(root, edit, before_rr=False, sync=False):
     edit(root/"RtComposite.java", [
         ("int diagnostics = auditArm == null ? 0 : 1 << 18;", "int diagnostics = 0;"),
         ("continuationBytes += RtTirAudit.storageBytes(renderW, renderH);\n        ", ""),
@@ -35,21 +35,38 @@ def instrument_images(root, edit, before_rr=False):
             inputOffset+=pixels*bytesPerPixel[i];
         }"""),
     ])
-    if before_rr:
+    if before_rr or sync:
         composite = root/"RtComposite.java"
         start = "            if (auditArm != null) {\n                wedgeAuditFrame = RtTirAudit.record("
         text = composite.read_text("utf-8")
         begin = text.index(start)
         end = text.index("\n            }",begin)+len("\n            }")
         record = text[begin:end]
-        edit(composite, [
-            (record, """            if (wedgeAuditFrame != null) {
+        finish = """            if (wedgeAuditFrame != null) {
                 RtTirAudit.recordOutput(cmd,stack,output,rrOutput,wedgeAuditFrame);
-            }"""),
-            ("            // DLSS-RR denoise + upscale.", record+"\n            // DLSS-RR denoise + upscale."),
+            }"""
+        prepare = record
+        if sync:
+            prepare = ("""            boolean beforeRr = auditArm != null && auditArm.endsWith("-before-images");
+            if (auditArm != null && auditArm.endsWith("-barrier-images")) {
+                RtTirAudit.inputBarrier(cmd,stack);
+                RtTirAudit.hostBarrier(cmd,stack);
+            }
+""" + record.replace("auditArm != null","beforeRr"))
+            finish += " else {\n"+record+"\n            }"
+            prepare = prepare.replace("gDisocclusionMask});","gDisocclusionMask}, true);")
+            finish = finish.replace("gDisocclusionMask});","gDisocclusionMask}, false);")
+            edit(root/"RtTirAudit.java", [
+                ("org.joml.Matrix4fc projection, RtImage[] inputs)",
+                 "org.joml.Matrix4fc projection, RtImage[] inputs, boolean beforeRr)"),
+            ])
+        edit(composite, [
+            (record, finish),
+            ("            // DLSS-RR denoise + upscale.", prepare+"\n            // DLSS-RR denoise + upscale."),
         ])
         edit(root/"RtTirAudit.java", [
-            ("        captureImage(cmd,stack,rr.image,buffer.handle,guideBytes+colorBytes,rx,ry,rw,rh);",""),
+            ("        captureImage(cmd,stack,rr.image,buffer.handle,guideBytes+colorBytes,rx,ry,rw,rh);",
+             "        if (!beforeRr) captureImage(cmd,stack,rr.image,buffer.handle,colorBytes,rx,ry,rw,rh);" if sync else ""),
             ("    private static void captureImage(", """    static void recordOutput(VkCommandBuffer cmd,MemoryStack stack,
             RtImage noisy,RtImage rr,Frame frame) {
         var before=VkMemoryBarrier.calloc(1,stack);
@@ -65,6 +82,71 @@ def instrument_images(root, edit, before_rr=False):
 
     private static void captureImage("""),
         ])
+    if sync:
+        instrument_sync_summary(root/"RtTirAudit.java",edit)
+
+
+def instrument_sync_summary(audit, edit):
+    source = audit.read_text("utf-8")
+    start = source.index("        var before=VkMemoryBarrier.calloc")
+    input_ready = source.index("\n        captureImage(",start)
+    before = source[start:input_ready]
+    start = source.index("        var after=VkMemoryBarrier.calloc",input_ready)
+    after = source[start:source.index("\n        var mc=",start)]
+    edit(audit, [
+        ("record Frame(RtBuffer buffer, Path directory, long id, String metadata)",
+         "record Frame(RtBuffer buffer, Path directory, long id, String metadata, int pixels, int outputPixels)"),
+        ("id,metadata);", "id,metadata,Math.toIntExact(pixels),Math.multiplyExact(rw,rh));"),
+        (before+"\n        captureImage(cmd,stack,noisy.image",
+         "        inputBarrier(cmd,stack);\n        captureImage(cmd,stack,noisy.image"),
+        (after+"\n        var mc=", "        hostBarrier(cmd,stack);\n        var mc="),
+        ("    static void submitted(", """    static void inputBarrier(VkCommandBuffer cmd, MemoryStack stack) {
+"""+before+"""
+    }
+
+    static void hostBarrier(VkCommandBuffer cmd, MemoryStack stack) {
+"""+after+"""
+    }
+
+    private static String imageDigests(Frame frame) {
+        var imageBytes = MemoryUtil.memByteBuffer(frame.buffer().mapped,Math.toIntExact(frame.buffer().size));
+        int pixels=frame.pixels();
+        int[] lengths={pixels*8,frame.outputPixels()*8,pixels*8,pixels*8,pixels*4,
+                pixels*4,pixels*8,pixels*4,pixels};
+        var hashes=new java.util.StringJoiner(",", "[", "]");
+        try {
+            var digest=java.security.MessageDigest.getInstance("SHA-256");
+            int offset=0;
+            for (int length : lengths) {
+                digest.update(imageBytes.slice(offset,length));
+                hashes.add("\\\"" + java.util.HexFormat.of().formatHex(digest.digest()) + "\\\"");
+                offset+=length;
+            }
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+        return hashes.toString();
+    }
+
+    static void submitted("""),
+        ("""                byte[] bytes=new byte[Math.toIntExact(buffer.size)];
+                MemoryUtil.memByteBuffer(buffer.mapped,bytes.length).get(bytes);""",
+         """                String metadata=frame.metadata();
+                String digests=imageDigests(frame);
+                String summary=metadata.substring(0,metadata.length()-1)+",\\"sha256\\":"+digests+"}";"""),
+        ("""                        Files.write(frame.directory().resolve(name+".bin"),bytes,StandardOpenOption.CREATE_NEW);
+                        Files.writeString(frame.directory().resolve(name+".json"),frame.metadata(),StandardOpenOption.CREATE_NEW);""",
+         """                        Files.writeString(frame.directory().resolve(name+".json"),summary,StandardOpenOption.CREATE_NEW);"""),
+    ])
+    edit(audit, [
+        ("    static void submitted(RtContext ctx,RtGpuExecutor.GraphicsUse use,Frame frame) {",
+         """    static void submitted(RtContext ctx,RtGpuExecutor.GraphicsUse use,Frame frame) {
+        var rr=dev.comfyfluffy.caustica.rt.pipeline.RtDlssRr.INSTANCE;
+        boolean reset=rr.auditLastReset;
+        long evaluation=rr.auditEvaluationCount;"""),
+        ('+",\\"sha256\\":"+digests+"}";', """+",\\"sha256\\":"+digests
+                        +",\\"rrReset\\":"+reset+",\\"rrEvaluation\\":"+evaluation+"}";"""),
+    ])
 
 
 def instrument_projection(world, edit, split):

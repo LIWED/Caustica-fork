@@ -26,6 +26,7 @@ parser.add_argument("--projection", choices=("baseline","split"))
 parser.add_argument("--projection-images", action="store_true")
 parser.add_argument("--projection-fixed-time", action="store_true")
 parser.add_argument("--projection-before-rr", action="store_true")
+parser.add_argument("--projection-sync", action="store_true")
 options = parser.parse_args()
 if options.projection and not options.accept:
     parser.error("--projection requires --accept")
@@ -35,6 +36,8 @@ if options.projection_fixed_time and not options.projection_images:
     parser.error("--projection-fixed-time requires --projection-images")
 if options.projection_before_rr and not options.projection_fixed_time:
     parser.error("--projection-before-rr requires --projection-fixed-time")
+if options.projection_sync and (not options.projection_fixed_time or options.projection_before_rr):
+    parser.error("--projection-sync requires --projection-fixed-time and selects readback timing per arm")
 two_pane = options.two_pane or options.two_pane_facets or options.two_pane_guide
 mapped_history = options.mapped_history or options.mapped_motion
 mapped_reflect = options.mapped_reflect or mapped_history
@@ -50,6 +53,8 @@ if options.projection_fixed_time:
     runroot = runroot.with_name(runroot.name+"-fixed")
 if options.projection_before_rr:
     runroot = runroot.with_name(runroot.name+"-before")
+if options.projection_sync:
+    runroot = runroot.with_name(runroot.name+"-sync")
 runroot.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(source / "dh-first-appearance"))
 from run_matrix import JAVA, NEW, arg_file, fabric_api, version_files
@@ -524,15 +529,26 @@ edit(runroot / "RtTirAudit.java", [
 ], template/"RtTirAudit.java")
 if options.projection_images:
     from projection_probe import instrument_images
-    instrument_images(runroot,edit,options.projection_before_rr)
+    instrument_images(runroot,edit,options.projection_before_rr,options.projection_sync)
 extra_java_sources = []
 if options.projection_fixed_time:
     fixed_clock = runroot/"RtDlssRr.java"
-    edit(fixed_clock, [
+    clock_edits = [
         ("            float frameMs = lastFrameNanos == 0 ? 16.6f\n"
          "                    : Math.clamp((now - lastFrameNanos) / 1_000_000.0f, 0.1f, 200.0f);",
          "            float frameMs = 16.6f;"),
-    ], repo/"src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtDlssRr.java")
+    ]
+    if options.projection_sync:
+        clock_edits.extend([
+            ("    private boolean resetHistory;", """    private boolean resetHistory;
+    public boolean auditLastReset;
+    public long auditEvaluationCount;"""),
+            ("            return Evaluation.completed(maskSubmitted);",
+             """            auditLastReset=resetThisFrame;
+            auditEvaluationCount++;
+            return Evaluation.completed(maskSubmitted);"""),
+        ])
+    edit(fixed_clock,clock_edits,repo/"src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtDlssRr.java")
     extra_java_sources.append(fixed_clock)
 _, libs = version_files(NEW)
 with zipfile.ZipFile(fabric_api(NEW)) as api:

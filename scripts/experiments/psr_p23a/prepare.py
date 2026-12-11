@@ -18,7 +18,7 @@ sys.path.insert(0, str(old / "dh-first-appearance"))
 from run_matrix import GAME, JAVA, NEW, arg_file, fabric_api, version_files
 
 parser = argparse.ArgumentParser()
-parser.add_argument("mode", choices=("preflight", "prism", "aligned", "observed", "integer", "direction", "mixed", "mixed-retry", "mixed-control", "mapped", "mapped-exit", "mapped-exit-round", "mapped-exit-bounds", "mapped-exit-hemi", "mapped-exit-reflect", "mapped-exit-reflect-origin", "mapped-exit-reflect-history", "mapped-exit-reflect-motion", "accept", "accept-retry", "accept-final", "accept-motion", "accept-motion-final", "two-pane-final", "two-pane-facets", "two-pane-guide", "projection-baseline", "projection-split", "projection-repeat", "projection-baseline-images", "projection-split-images", "projection-baseline-images-fixed", "projection-split-images-fixed", "projection-baseline-images-fixed-reset", "projection-split-images-fixed-reset", "projection-baseline-images-fixed-repeat-reset", "projection-baseline-images-fixed-before-reset", "projection-split-images-fixed-before-reset", "play"))
+parser.add_argument("mode", choices=("preflight", "prism", "aligned", "observed", "integer", "direction", "mixed", "mixed-retry", "mixed-control", "mapped", "mapped-exit", "mapped-exit-round", "mapped-exit-bounds", "mapped-exit-hemi", "mapped-exit-reflect", "mapped-exit-reflect-origin", "mapped-exit-reflect-history", "mapped-exit-reflect-motion", "accept", "accept-retry", "accept-final", "accept-motion", "accept-motion-final", "two-pane-final", "two-pane-facets", "two-pane-guide", "projection-baseline", "projection-split", "projection-repeat", "projection-baseline-images", "projection-split-images", "projection-baseline-images-fixed", "projection-split-images-fixed", "projection-baseline-images-fixed-reset", "projection-split-images-fixed-reset", "projection-baseline-images-fixed-repeat-reset", "projection-baseline-images-fixed-before-reset", "projection-split-images-fixed-before-reset", "projection-baseline-images-fixed-sync-reset", "projection-split-images-fixed-sync-reset", "projection-baseline-images-fixed-sync", "projection-split-images-fixed-sync", "projection-baseline-images-fixed-sync-anchored", "projection-split-images-fixed-sync-anchored", "projection-baseline-images-fixed-sync-anchored-audit", "projection-split-images-fixed-sync-anchored-audit", "play"))
 config = parser.parse_args()
 mixed = config.mode.startswith("mixed")
 mapped = config.mode.startswith("mapped")
@@ -32,7 +32,7 @@ accept = config.mode.startswith("accept") or projection
 pane_facets = config.mode == "two-pane-facets"
 pane_guide = config.mode == "two-pane-guide"
 two_pane = config.mode.startswith("two-pane-")
-game = (repo/"build/psr-p30"/("baseline" if config.mode=="projection-repeat" else config.mode[len("projection-"):].replace("-reset", "").replace("-repeat", "")) if projection else repo/"build/psr-p25b" if pane_guide else repo/"build/psr-p25-facets" if pane_facets else repo/"build/psr-p25" if two_pane else repo/"build/psr-p24f" if accept else repo/"build/psr-p24e" if mapped_history else repo/"build/psr-p24d" if mapped_reflect else repo/"build/psr-p24c" if mapped_hemi else repo/"build/psr-p24b" if mapped_exit else repo/"build/psr-p24" if mapped else repo/"build/psr-p23c" if mixed else root) / ("run-wedge-" + config.mode)
+game = (repo/"build/psr-p30"/("baseline" if config.mode=="projection-repeat" else config.mode[len("projection-"):].replace("-reset", "").replace("-repeat", "").replace("-anchored", "").replace("-audit", "")) if projection else repo/"build/psr-p25b" if pane_guide else repo/"build/psr-p25-facets" if pane_facets else repo/"build/psr-p25" if two_pane else repo/"build/psr-p24f" if accept else repo/"build/psr-p24e" if mapped_history else repo/"build/psr-p24d" if mapped_reflect else repo/"build/psr-p24c" if mapped_hemi else repo/"build/psr-p24b" if mapped_exit else repo/"build/psr-p24" if mapped else repo/"build/psr-p23c" if mixed else root) / ("run-wedge-" + config.mode)
 for name in ("mods", "config", "classes", "temp", "resourcepacks"):
     (game/name).mkdir(parents=True, exist_ok=True)
 mods = game/"mods"
@@ -172,6 +172,10 @@ if accept:
             flags.append("-Dwedge.projectionImages=true")
         if config.mode.endswith("-reset"):
             flags.append("-Dwedge.projectionReset=true")
+        if "-sync" in config.mode:
+            flags.append("-Dwedge.projectionSync=true")
+        if "-anchored" in config.mode:
+            flags.append("-Dwedge.projectionAnchored=true")
     if config.mode.startswith("accept-motion"):
         flags.append("-Dwedge.acceptMotion=true")
 arg_file(game/"client.args",["-Xmx8G","-XX:+UseG1GC","-Xss16m","--enable-native-access=ALL-UNNAMED",

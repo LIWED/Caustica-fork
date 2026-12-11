@@ -51,6 +51,16 @@ SER EXT 与 RR 平衡档下，三组各 44 帧逐帧匹配镜头、jitter 和随
 
 报告位于 `build/psr-p30`，包括 `results.json`、`images-results.json`、`before-rr-images-results.json` 和 `static-comparison.json`。复现入口为 `build_probe.py --accept --projection`、`prepare.py projection-*` 和两个 `analyze_projection*.py` 脚本。
 
+### P3.0 RR 屏障与提前读回对照（2026-12-10）
+
+- 使用原版与拆分版两个隔离客户端。每个客户端对平滑和法线贴图两种场景分别回放三组 96 帧镜头。三组依次使用常规提交、在 RR 前插入与上轮读回等同的两道屏障、在相同位置插入屏障及真实输入读回。RR 帧间隔固定为 16.6 ms。九张纹理在 GPU 提交退休后按原始字节分别求 SHA-256，磁盘只写入哈希和复核所需的矩阵、镜头、采样相位元数据。
+- 从 Minecraft 字节码核对到现有 `VulkanCommandEncoder.memoryBarrier` 已使用全命令阶段及通用内存读写访问。新增的两道诊断屏障依次使用传输读取、传输写入到主机读取的范围。屏障可以改变实际执行顺序，也可能改变有效访问的可见性。是否存在缺失的依赖需由复现确认。[Vulkan 同步规范](https://docs.vulkan.org/spec/latest/chapters/synchronization.html)
+- 逐帧重置 RR 历史时，每种提交模式都有 142 对跨版本同输入帧，三种模式的 RR 输出全部逐位相同。同一客户端内部，额外屏障、前置读回相对常规提交各有 192 对同输入帧逐位一致。本轮逐帧重置对照未复现先前的 NGX 输出差异。
+- 保留正常 RR 历史时，两版本在每组第 0 帧已出现输入差异。各提交模式均有 152 对当前帧输入相同的样本，RR 输出均有差异，这些样本的输入历史已分岔。每个客户端内三种提交方式仍逐位一致，覆盖每种材质连续 96 帧。因此分别记录当前输入相等、从重置起连续输入相等两种条件。
+- 增加分段重置对照。在相位 39、48、56、63、70、77、88 各请求一次历史重置，与每组相位 0 的初始重置一起记录。`RtDlssRr.evaluate()` 审计确认两版对 NGX 提交成功的重置相位均为 0、39、48、56、63、70、77、88，每组 96 次求值连续。按实际重置位置起算，法线贴图组 30 帧、平滑组 32 帧保持连续同输入，62 帧的 RR 输出均有差异。其中 13 帧为当次提交重置的同输入帧，13 帧均有差异。
+- 以逐帧重置回放的存档作同渲染版本对照。原版中，单次重置与逐帧重置的 13 对同输入帧都得到相同输出。拆分版的 13 对均有差异。两个回放的重置频率、启动进程及审计元数据不同。现有对照支持进一步检查 RR 求值状态，尚未发现增加屏障可消除差异的证据。
+- 复现入口为 `build_probe.py --accept --projection {baseline|split} --projection-images --projection-fixed-time --projection-sync`。用 `prepare.py` 准备对应的 `projection-*-images-fixed-sync-reset`、`projection-*-images-fixed-sync`、`projection-*-images-fixed-sync-anchored-audit`，再分别执行 `analyze_projection_sync.py`、`analyze_projection_sync.py --history` 和 `analyze_projection_sync.py --reset-audit`。摘要保存在 `build/psr-p30/sync-results.json`、`sync-history-results.json`、`sync-anchored-results.json` 和 `sync-reset-audit-results.json`。
+
 ## P2.5a 合法近面与边角额外命中（2026-12-07）
 
 复用双平板空气段对齐组的 44 帧镜头及采样相位。诊断版记录入口和之后四段 Pass B 命中的实例、GeometryIndex、PrimitiveIndex、实际 BVH 三角形顶点、外法线以及射线起点。剔除较早已分岔的光路。独立计算每个命中在三角形上的位置，再从上一面去掉射线偏移，沿实际出射方向重走由内收平面闭合而成的双平板，核对最近面。三角面残差最大约 1.44 × 10⁻⁶ 格。

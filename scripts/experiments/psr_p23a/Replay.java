@@ -28,6 +28,8 @@ public final class Replay implements ClientModInitializer {
     private static final boolean PROJECTION_COMPARE = Boolean.getBoolean("wedge.projectionCompare");
     private static final boolean PROJECTION_IMAGES = Boolean.getBoolean("wedge.projectionImages");
     private static final boolean PROJECTION_RESET = Boolean.getBoolean("wedge.projectionReset");
+    private static final boolean PROJECTION_SYNC = Boolean.getBoolean("wedge.projectionSync");
+    private static final boolean PROJECTION_ANCHORED = Boolean.getBoolean("wedge.projectionAnchored");
     private static final boolean TWO_PANE = Boolean.getBoolean("wedge.twoPane");
     private static final boolean TWO_PANE_FACETS = Boolean.getBoolean("wedge.twoPaneFacets");
     private static final boolean TWO_PANE_GUIDE = Boolean.getBoolean("wedge.twoPaneGuide");
@@ -35,7 +37,11 @@ public final class Replay implements ClientModInitializer {
     private static final double X = -27743.5;
     private static final double Y = MIXED || TWO_PANE ? 279.93 : 278.83; // Player feet, with the camera higher by 1.62 blocks.
     private static final double Z = MIXED || TWO_PANE ? 36562.4 : 36568.2;
-    private static final String[] ARMS = PROJECTION_COMPARE ? new String[]{"guarded-map","guarded-flat"}
+    private static final String[] ARMS = PROJECTION_ANCHORED ? new String[]{"guarded-map-plain","guarded-flat-plain"}
+            : PROJECTION_SYNC
+            ? new String[]{"guarded-map-plain","guarded-map-barrier","guarded-map-before",
+                           "guarded-flat-plain","guarded-flat-barrier","guarded-flat-before"}
+            : PROJECTION_COMPARE ? new String[]{"guarded-map","guarded-flat"}
             : TWO_PANE_GUIDE ? new String[]{"pane-a","pane-b","pane-c"}
             : TWO_PANE_FACETS ? new String[]{"two-pane-gap"}
             : TWO_PANE ? new String[]{"two-pane-base","two-pane-packed","two-pane-gap"}
@@ -234,12 +240,16 @@ public final class Replay implements ClientModInitializer {
                     Rt.DlssRr.GLASS_DISOCCLUSION_MASK.set(group >= 2);
                 }
                 if (ACCEPT) {
-                    boolean flat = !ACCEPT_MOTION && group >= (PROJECTION_COMPARE ? 1 : 2);
+                    boolean flat = !ACCEPT_MOTION && group >= (PROJECTION_SYNC && !PROJECTION_ANCHORED ? 3 : PROJECTION_COMPARE ? 1 : 2);
                     Rt.DlssRr.FLAT_GLASS_OPTICS.set(flat);
                     Rt.DlssRr.GLASS_TIR_PSR.set(flat);
                     Rt.DlssRr.GLASS_DISOCCLUSION_MASK.set(flat);
                     Rt.DlssRr.GLASS_WEDGE_PSR.set(flat);
                 }
+                RtDlssRr.INSTANCE.requestHistoryReset();
+            }
+            if (PROJECTION_ANCHORED && (local == 39 || local == 48 || local == 56
+                    || local == 63 || local == 70 || local == 77 || local == 88)) {
                 RtDlssRr.INSTANCE.requestHistoryReset();
             }
             String prefix = ARMS[group] + "-";
