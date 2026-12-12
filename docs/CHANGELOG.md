@@ -1,5 +1,13 @@
 # 更新日志
 
+## 26.3 DH 第三阶段 G1-B：保守多区间背面剔除与 `multiDrawIndexed` 提交 - 2026-12-12
+
+- **DH 微偏移与 Vulkan Multi-Draw 契约确认**：验证 `terrain/blaze/vert.vsh` 与 `LodQuadBuilder.putQuad` 对三轴朝向面的法向微偏移均为 `0`（仅面内切向扩 `±0.01f`），四顶点保持严格共面；确认 RenderPearl `VulkanFeatureSets.MULTI_DRAW_FEATURESET` / `VulkanRenderPass.multiDrawIndexed` 通过 `EXTMultiDraw.nvkCmdDrawMultiIndexedEXT` 提交交错 `VkMultiDrawIndexedInfoEXT`（`SIZEOF=12`），`pushDescriptors()` 在绑定未脏时跳过描述符重写。
+- **G1-B 保守背面剔除实现**：
+  - 新增 [DhRenderPassWrapperAccessor.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/mixin/DhRenderPassWrapperAccessor.java) 并注册至 [caustica-dh.mixins.json](../src/main/resources/caustica-dh.mixins.json)。
+  - 扩展 [DhLodOpaqueBounds.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/DhLodOpaqueBounds.java) 与 [DhSurfaceTerrainMixin.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/mixin/DhSurfaceTerrainMixin.java)：默认启用 `-Dcaustica.dh.g1bMode=multi`（支持 `multi`/`trim1`/`multi_split`/`off`）；每帧先复制容器映射以无哈希/无锁查找 VBO 边界，将不透明 VBO 相邻可见段归并为 `0..3` 段——全背面跳过提交、单段裁剪单次 `RenderPass.drawIndexed`、`2..3` 段通过单次 `RenderPass.multiDrawIndexed` 提交（硬件不支持时退化为 `trim1`）；透明/水体 pass、曲面地形、未跟踪、安全校验未过或索引数不一致均回退原始完整绘制；同步向 `RtGpuFrameTimings` 上报裁剪后实际提交索引数与绘制次数，可通过 `-Dcaustica.dh.g1bStats=true` 输出 `[DH G1-B]` 日志。
+- **测试与部署**：新增 [DhLodOpaqueBoundsRunTest.java](../src/test/java/dev/comfyfluffy/caustica/compat/dh/DhLodOpaqueBoundsRunTest.java)；`gradle cleanTest test build --no-daemon` 通过（JUnit **`321/321`**，`69` 类、`0` 失败/错误/跳过）、`spirv-val` **`49/49`**、[test_dh_column_reflection.py](../scripts/test_dh_column_reflection.py) `30/30` 及 `34/43` Py/Slang 回归通过（`1` 需外部抓帧文件未测、`8` 既有失败同 `4adafaa`）。原子部署 **`caustica-0.5-mc26.3-dh-g1b-cull-20261212-131158.jar`**（SHA-256 `b508c91b7af5957acb0d4bef04471d4d87ff2f9e9d5d4b0727a1ba9d89183576`），生成同包 A/B 启动脚本 [LatestLaunch_DH_G1B_Off.bat](file:///E:/Minecraft/PCL/LatestLaunch_DH_G1B_Off.bat)、[LatestLaunch_DH_G1B_Multi.bat](file:///E:/Minecraft/PCL/LatestLaunch_DH_G1B_Multi.bat) 与 [LatestLaunch_DH_G1B_Trim1.bat](file:///E:/Minecraft/PCL/LatestLaunch_DH_G1B_Trim1.bat)，报告见 [2026-12-12 DH-G1-B 实现报告](performance/2026-12-12-dh-g1b-backface-cull.md)。
+
 ## 26.3 DH 第三阶段 G1-A：远景不透明几何朝向区间与裁剪统计 - 2026-12-12
 
 - **DH 3.3.2 / Vulkan 几何契约确认**：`BlazeDhTerrainRenderer` + `LodQuadBuilder` 按 `EDhDirection` 单调序 `0..5`（`D/U/N/S/W/E`）发出 `64 B/quad` 并沿同序切分 `vboOpaqueWrappers[]`（上限 `2,097,152 B`），Windows 端全局共享单 IBO（`[4q+0..4q+3]`）；同步捕获 `BufferQuad.hasError` 会强制覆写 `irisNormal=0` 的潜在异常，详见 [2026-12-12 DH-G1-A 研究报告](performance/2026-12-12-dh-g1a-geometry-study.md)。

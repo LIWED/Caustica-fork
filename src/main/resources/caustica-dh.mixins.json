@@ -10,6 +10,7 @@
     "DhLodBuildScopeMixin",
     "DhLodShadeCaptureMixin",
     "DhSurfacePassMixin",
+    "DhRenderPassWrapperAccessor",
     "DhSurfaceTerrainMixin",
     "DhSsaoTimingMixin",
     "DhLodTaaMixin",

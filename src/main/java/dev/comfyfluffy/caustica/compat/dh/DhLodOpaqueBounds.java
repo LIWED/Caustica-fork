@@ -1,5 +1,9 @@
 package dev.comfyfluffy.caustica.compat.dh;
 
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.device.DeviceInfo;
+import com.mojang.renderpearl.api.device.GpuDevice;
 import com.seibel.distanthorizons.common.render.blaze.wrappers.buffer.BlazeVertexBufferWrapper;
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.render.RenderParams;
@@ -9,8 +13,10 @@ import com.seibel.distanthorizons.core.util.math.DhVec3d;
 import com.seibel.distanthorizons.core.util.objects.SortedArraySet;
 import com.seibel.distanthorizons.core.wrapperInterfaces.render.objects.IVertexBufferWrapper;
 import dev.comfyfluffy.caustica.CausticaMod;
+import dev.comfyfluffy.caustica.rt.RtGpuFrameTimings;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -19,10 +25,12 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
+import org.lwjgl.vulkan.VkMultiDrawIndexedInfoEXT;
 
 /**
  * Records contiguous per-direction quad intervals and axis plane bounds for uploaded DH opaque
- * buffers, and gathers non-intrusive G1-A visibility/trim statistics without modifying draw calls.
+ * buffers, gathers G1-A interval statistics, and performs conservative G1-B backface culling
+ * at draw submission without mutating vertex/index buffers or RT BLAS geometry.
  */
 public final class DhLodOpaqueBounds {
     static final int BYTES_PER_VERTEX = 16;
@@ -30,23 +38,86 @@ public final class DhLodOpaqueBounds {
     static final int BYTES_PER_QUAD = BYTES_PER_VERTEX * VERTICES_PER_QUAD;
     static final int INDICES_PER_QUAD = 6;
     static final int DIR_COUNT = 6;
+    static final int MAX_VISIBLE_RUNS = 3;
     // Direction order matches EDhDirection.faceIndex: 0=DOWN, 1=UP, 2=NORTH, 3=SOUTH, 4=WEST, 5=EAST.
     private static final Segment[] EMPTY_SEGMENTS = new Segment[0];
     private static final BufferBounds EMPTY_BUFFER = new BufferBounds(0, true, EMPTY_SEGMENTS);
     private static final long STATS_LOG_INTERVAL_NS = 5_000_000_000L;
     private static final boolean STATS_ENABLED =
             Boolean.parseBoolean(System.getProperty("caustica.dh.g1aStats", "false"));
+    private static final boolean G1B_STATS_ENABLED =
+            Boolean.parseBoolean(System.getProperty("caustica.dh.g1bStats", "false")) || STATS_ENABLED;
+    private static final CullMode CULL_MODE = parseCullMode(System.getProperty("caustica.dh.g1bMode", "multi"));
+    private static final boolean SHOULD_TRACK = STATS_ENABLED || CULL_MODE != CullMode.OFF;
 
     private static final Object LOCK = new Object();
     private static final IdentityHashMap<LodBufferContainer, ContainerBounds> CONTAINER_BOUNDS = new IdentityHashMap<>();
     private static final Set<LodBufferContainer> CLOSED_CONTAINERS = Collections.newSetFromMap(new WeakHashMap<>());
     private static final StatsWindow STATS = new StatsWindow();
+    private static final G1bStatsWindow G1B_STATS = new G1bStatsWindow();
+    private static final IntBuffer MULTI_DRAW_INFO = ByteBuffer
+            .allocateDirect(DIR_COUNT * 12)
+            .order(ByteOrder.nativeOrder())
+            .asIntBuffer();
+    private static final int[] RUN_FIRST_QUADS = new int[DIR_COUNT];
+    private static final int[] RUN_QUAD_COUNTS = new int[DIR_COUNT];
+    private static final int[] RUN_FIRST_INDICES = new int[DIR_COUNT];
+    private static final int[] RUN_INDEX_COUNTS = new int[DIR_COUNT];
+
     private static ContainerBounds[] scratchBounds = new ContainerBounds[256];
+    private static Object[] activeContainers = new Object[256];
+    private static ContainerBounds[] activeContainerBounds = new ContainerBounds[256];
+    private static int activeContainerCount;
+    private static int activeScanIndex;
+    private static Object cachedContainer;
+    private static ContainerBounds cachedBounds;
+    private static boolean activeOpaquePass;
+    private static boolean activeCurved;
+    private static double activeCamX;
+    private static double activeCamY;
+    private static double activeCamZ;
+    private static long activeBeginNs;
+    private static int frameOrigDraws;
+    private static int frameSubDraws;
+    private static int frameSkippedDraws;
+    private static int frameMultiCmds;
+    private static int frameUntracked;
+    private static int frameUnsafe;
+    private static long frameOrigIndices;
+    private static long frameSubIndices;
+    private static long frameDrawEvalNs;
+    private static GpuDevice cachedDevice;
+    private static int cachedMaxMultiDrawCount;
+
+    enum CullMode {
+        OFF,
+        TRIM1,
+        MULTI,
+        MULTI_SPLIT
+    }
 
     private DhLodOpaqueBounds() {}
 
     static boolean statsEnabled() {
         return STATS_ENABLED;
+    }
+
+    static CullMode cullMode() {
+        return CULL_MODE;
+    }
+
+    static CullMode parseCullMode(String raw) {
+        if (raw == null) return CullMode.MULTI;
+        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+            case "off", "false", "disabled", "0" -> CullMode.OFF;
+            case "trim1", "single" -> CullMode.TRIM1;
+            case "multi_split", "multisplit", "split" -> CullMode.MULTI_SPLIT;
+            case "auto", "multi", "" -> CullMode.MULTI;
+            default -> {
+                CausticaMod.LOGGER.warn("[DH G1-B] Unknown -Dcaustica.dh.g1bMode='{}', using 'multi'", raw);
+                yield CullMode.MULTI;
+            }
+        };
     }
 
     /** Contiguous quad slice [startQuad, endQuad) sharing one EDhDirection face index and plane slab. */
@@ -286,9 +357,90 @@ public final class DhLodOpaqueBounds {
         return new EvalResult(bounds.quadCount, keepStart, keepEnd, trimQuads, allBackQuads, visibleRuns, false, false);
     }
 
+    /**
+     * Computes exact contiguous visible index runs [outFirstIndices[i], outIndexCounts[i]) for a
+     * single validated VBO buffer against the camera position. Returns:
+     * <ul>
+     *   <li>{@code 0}: every segment is conservatively back-facing (skip draw)</li>
+     *   <li>{@code 1..DIR_COUNT}: trimmed visible index ranges</li>
+     *   <li>{@code -1}: unsafe/null bounds or invalid state (fallback to full unculled draw)</li>
+     * </ul>
+     */
+    static int computeVisibleRuns(BufferBounds bounds, int expectedIndexCount, int minX, int minY, int minZ,
+                                  double camX, double camY, double camZ, CullMode mode,
+                                  int maxMultiDrawCount, int[] outFirstIndices, int[] outIndexCounts) {
+        if (mode == CullMode.OFF || bounds == null || !bounds.safe
+                || bounds.quadCount * INDICES_PER_QUAD != expectedIndexCount) {
+            return -1;
+        }
+        Segment[] segs = bounds.segments;
+        int n = segs.length;
+        if (n == 0 || bounds.quadCount == 0) {
+            return 0;
+        }
+
+        int runCount = 0;
+        boolean inRun = false;
+        int runStartQ = 0;
+        int runEndQ = 0;
+        for (int i = 0; i < n; i++) {
+            Segment s = segs[i];
+            boolean back = isSegmentBackFacing(s, minX, minY, minZ, camX, camY, camZ);
+            if (!back) {
+                if (!inRun) {
+                    runStartQ = s.startQuad;
+                    runEndQ = s.endQuad;
+                    inRun = true;
+                } else if (s.startQuad == runEndQ) {
+                    runEndQ = s.endQuad;
+                } else {
+                    RUN_FIRST_QUADS[runCount] = runStartQ;
+                    RUN_QUAD_COUNTS[runCount] = runEndQ - runStartQ;
+                    runCount++;
+                    runStartQ = s.startQuad;
+                    runEndQ = s.endQuad;
+                }
+            } else if (inRun) {
+                RUN_FIRST_QUADS[runCount] = runStartQ;
+                RUN_QUAD_COUNTS[runCount] = runEndQ - runStartQ;
+                runCount++;
+                inRun = false;
+            }
+        }
+        if (inRun) {
+            RUN_FIRST_QUADS[runCount] = runStartQ;
+            RUN_QUAD_COUNTS[runCount] = runEndQ - runStartQ;
+            runCount++;
+        }
+        if (runCount == 0) {
+            return 0;
+        }
+
+        boolean collapseToTrim1 = mode == CullMode.TRIM1
+                || (mode == CullMode.MULTI && runCount > 1 && runCount > maxMultiDrawCount);
+        if (collapseToTrim1 && runCount > 1) {
+            int firstQ = RUN_FIRST_QUADS[0];
+            int endQ = RUN_FIRST_QUADS[runCount - 1] + RUN_QUAD_COUNTS[runCount - 1];
+            RUN_FIRST_QUADS[0] = firstQ;
+            RUN_QUAD_COUNTS[0] = endQ - firstQ;
+            runCount = 1;
+        }
+
+        for (int r = 0; r < runCount; r++) {
+            int firstIdx = RUN_FIRST_QUADS[r] * INDICES_PER_QUAD;
+            int idxCnt = RUN_QUAD_COUNTS[r] * INDICES_PER_QUAD;
+            if (firstIdx < 0 || idxCnt <= 0 || firstIdx + idxCnt > expectedIndexCount) {
+                return -1;
+            }
+            outFirstIndices[r] = firstIdx;
+            outIndexCounts[r] = idxCnt;
+        }
+        return runCount;
+    }
+
     /** Analyses opaque vertex ByteBuffers on the async build worker before GPU upload. */
     public static BufferBounds[] analyzeBeforeUpload(ArrayList<ByteBuffer> opaque) {
-        if (!STATS_ENABLED || opaque == null || opaque.isEmpty()) return null;
+        if (!SHOULD_TRACK || opaque == null || opaque.isEmpty()) return null;
         BufferBounds[] analyzed = new BufferBounds[opaque.size()];
         for (int i = 0; i < analyzed.length; i++) {
             analyzed[i] = analyzeOpaqueBuffer(opaque.get(i));
@@ -298,7 +450,7 @@ public final class DhLodOpaqueBounds {
 
     /** Associates pre-analyzed opaque bounds with the container once upload finishes. */
     public static void attach(BufferBounds[] analyzed, CompletableFuture<LodBufferContainer> future) {
-        if (!STATS_ENABLED || analyzed == null || future == null) return;
+        if (!SHOULD_TRACK || analyzed == null || future == null) return;
         future.whenComplete((container, error) -> {
             if (error != null || container == null || container.minCornerBlockPos == null) return;
             var corner = container.minCornerBlockPos;
@@ -313,11 +465,264 @@ public final class DhLodOpaqueBounds {
 
     /** Releases container bounds on LodBufferContainer.close(). */
     public static void closed(LodBufferContainer container) {
-        if (container == null) return;
-        if (!STATS_ENABLED) return;
+        if (container == null || !SHOULD_TRACK) return;
         synchronized (LOCK) {
             CONTAINER_BOUNDS.remove(container);
             CLOSED_CONTAINERS.add(container);
+        }
+    }
+
+    /** Prepares per-frame G1-B container bounds and fallback checks before the opaque DH draw loop. */
+    public static void beginOpaqueRender(RenderParams params, SortedArraySet<LodBufferContainer> buffers) {
+        resetActivePass();
+        if (CULL_MODE == CullMode.OFF) {
+            if (STATS_ENABLED) recordRenderStats(params, buffers);
+            return;
+        }
+        if (params == null || params.exactCameraPosition == null || buffers == null || buffers.size() == 0) {
+            return;
+        }
+        long startNs = G1B_STATS_ENABLED ? System.nanoTime() : 0L;
+        float earthCurve = Config.Client.Advanced.Graphics.Experimental.earthCurveRatio.get();
+        boolean curved = Math.abs(earthCurve) > 1.0f;
+        activeCurved = curved;
+        activeCamX = params.exactCameraPosition.x;
+        activeCamY = params.exactCameraPosition.y;
+        activeCamZ = params.exactCameraPosition.z;
+        if (curved) {
+            activeBeginNs = startNs;
+            return;
+        }
+
+        int count = buffers.size();
+        synchronized (LOCK) {
+            if (activeContainers.length < count) {
+                int nextCap = Math.max(count, activeContainers.length * 2);
+                activeContainers = new Object[nextCap];
+                activeContainerBounds = new ContainerBounds[nextCap];
+            }
+            for (int i = 0; i < count; i++) {
+                LodBufferContainer c = buffers.get(i);
+                activeContainers[i] = c;
+                activeContainerBounds[i] = c == null ? null : CONTAINER_BOUNDS.get(c);
+            }
+            activeContainerCount = count;
+        }
+        activeOpaquePass = true;
+        activeBeginNs = startNs;
+    }
+
+    /** Attempts conservative G1-B culled draw submission; returns false to execute unculled original. */
+    public static boolean tryDrawOpaqueCulled(RenderPass renderPass, int indexCount,
+                                              LodBufferContainer container, BlazeVertexBufferWrapper vbo) {
+        if (!activeOpaquePass || CULL_MODE == CullMode.OFF) {
+            return false;
+        }
+        if (renderPass == null || indexCount <= 0 || container == null || vbo == null) {
+            if (G1B_STATS_ENABLED) recordFallbackStats(indexCount, true);
+            return false;
+        }
+
+        long evalStart = G1B_STATS_ENABLED ? System.nanoTime() : 0L;
+        ContainerBounds cb = resolveActiveContainerBounds(container);
+        int w = findVboIndex(container.vboOpaqueWrappers, vbo);
+        if (cb == null || w < 0 || w >= cb.buffers.length) {
+            if (G1B_STATS_ENABLED) {
+                frameDrawEvalNs += System.nanoTime() - evalStart;
+                recordFallbackStats(indexCount, true);
+            }
+            return false;
+        }
+
+        BufferBounds bb = cb.buffers[w];
+        int maxMulti = CULL_MODE == CullMode.MULTI
+                ? maxMultiDrawCount()
+                : (CULL_MODE == CullMode.MULTI_SPLIT ? DIR_COUNT : 1);
+        int runCount = computeVisibleRuns(bb, indexCount, cb.minX, cb.minY, cb.minZ,
+                activeCamX, activeCamY, activeCamZ, CULL_MODE, maxMulti,
+                RUN_FIRST_INDICES, RUN_INDEX_COUNTS);
+        if (G1B_STATS_ENABLED) frameDrawEvalNs += System.nanoTime() - evalStart;
+
+        if (runCount < 0) {
+            if (G1B_STATS_ENABLED) recordFallbackStats(indexCount, false);
+            return false;
+        }
+        if (runCount == 0) {
+            if (G1B_STATS_ENABLED) {
+                frameOrigDraws++;
+                frameSkippedDraws++;
+                frameOrigIndices += indexCount;
+            }
+            return true;
+        }
+        if (runCount == 1 && RUN_FIRST_INDICES[0] == 0 && RUN_INDEX_COUNTS[0] == indexCount) {
+            if (G1B_STATS_ENABLED) {
+                frameOrigDraws++;
+                frameSubDraws++;
+                frameOrigIndices += indexCount;
+                frameSubIndices += indexCount;
+            }
+            return false;
+        }
+
+        if (runCount == 1) {
+            int first = RUN_FIRST_INDICES[0];
+            int count = RUN_INDEX_COUNTS[0];
+            renderPass.drawIndexed(count, 1, first, 0, 0);
+            DhSurfaceCapture.recordDraw();
+            RtGpuFrameTimings.INSTANCE.recordDistantDraw(count, true);
+            if (G1B_STATS_ENABLED) {
+                frameOrigDraws++;
+                frameSubDraws++;
+                frameOrigIndices += indexCount;
+                frameSubIndices += count;
+            }
+            return true;
+        }
+
+        if (CULL_MODE == CullMode.MULTI) {
+            int totalSubmitted = 0;
+            for (int r = 0; r < runCount; r++) {
+                int base = r * 3;
+                int first = RUN_FIRST_INDICES[r];
+                int count = RUN_INDEX_COUNTS[r];
+                MULTI_DRAW_INFO.put(base, first);
+                MULTI_DRAW_INFO.put(base + 1, count);
+                MULTI_DRAW_INFO.put(base + 2, 0);
+                totalSubmitted += count;
+            }
+            renderPass.multiDrawIndexed(MULTI_DRAW_INFO, 1, 0, runCount);
+            DhSurfaceCapture.recordDraw();
+            RtGpuFrameTimings.INSTANCE.recordDistantDraw(totalSubmitted, true);
+            if (G1B_STATS_ENABLED) {
+                frameOrigDraws++;
+                frameSubDraws++;
+                frameMultiCmds++;
+                frameOrigIndices += indexCount;
+                frameSubIndices += totalSubmitted;
+            }
+            return true;
+        }
+
+        // Mode.MULTI_SPLIT: sequential drawIndexed calls within the already-bound VBO/IBO state.
+        int totalSubmitted = 0;
+        for (int r = 0; r < runCount; r++) {
+            int count = RUN_INDEX_COUNTS[r];
+            renderPass.drawIndexed(count, 1, RUN_FIRST_INDICES[r], 0, 0);
+            RtGpuFrameTimings.INSTANCE.recordDistantDraw(count, true);
+            totalSubmitted += count;
+        }
+        DhSurfaceCapture.recordDraw();
+        if (G1B_STATS_ENABLED) {
+            frameOrigDraws++;
+            frameSubDraws += runCount;
+            frameOrigIndices += indexCount;
+            frameSubIndices += totalSubmitted;
+        }
+        return true;
+    }
+
+    /** Releases per-frame container references and aggregates G1-B telemetry at pass end. */
+    public static void endOpaqueRender() {
+        if (CULL_MODE != CullMode.OFF && G1B_STATS_ENABLED && (activeOpaquePass || activeCurved)) {
+            long totalCpuNs = activeBeginNs > 0L ? (System.nanoTime() - activeBeginNs) : frameDrawEvalNs;
+            G1B_STATS.addFrame(CULL_MODE, maxMultiDrawCount() >= MAX_VISIBLE_RUNS, activeCurved,
+                    frameOrigDraws, frameSubDraws, frameSkippedDraws, frameMultiCmds,
+                    frameUntracked, frameUnsafe, frameOrigIndices, frameSubIndices,
+                    frameDrawEvalNs, totalCpuNs, System.nanoTime());
+        }
+        resetActivePass();
+    }
+
+    private static void resetActivePass() {
+        if (activeContainerCount > 0) {
+            Arrays.fill(activeContainers, 0, activeContainerCount, null);
+            Arrays.fill(activeContainerBounds, 0, activeContainerCount, null);
+        }
+        activeContainerCount = 0;
+        activeScanIndex = 0;
+        cachedContainer = null;
+        cachedBounds = null;
+        activeOpaquePass = false;
+        activeCurved = false;
+        activeBeginNs = 0L;
+        frameOrigDraws = 0;
+        frameSubDraws = 0;
+        frameSkippedDraws = 0;
+        frameMultiCmds = 0;
+        frameUntracked = 0;
+        frameUnsafe = 0;
+        frameOrigIndices = 0L;
+        frameSubIndices = 0L;
+        frameDrawEvalNs = 0L;
+    }
+
+    private static ContainerBounds resolveActiveContainerBounds(LodBufferContainer container) {
+        if (container == cachedContainer) {
+            return cachedBounds;
+        }
+        ContainerBounds found = null;
+        boolean matched = false;
+        int n = activeContainerCount;
+        for (int i = activeScanIndex; i < n; i++) {
+            if (activeContainers[i] == container) {
+                found = activeContainerBounds[i];
+                activeScanIndex = i + 1;
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) {
+            for (int i = 0; i < Math.min(activeScanIndex, n); i++) {
+                if (activeContainers[i] == container) {
+                    found = activeContainerBounds[i];
+                    break;
+                }
+            }
+        }
+        cachedContainer = container;
+        cachedBounds = found;
+        return found;
+    }
+
+    private static int findVboIndex(IVertexBufferWrapper[] wrappers, BlazeVertexBufferWrapper target) {
+        if (wrappers == null) return -1;
+        for (int i = 0; i < wrappers.length; i++) {
+            if (wrappers[i] == target) return i;
+        }
+        return -1;
+    }
+
+    private static void recordFallbackStats(int indexCount, boolean untracked) {
+        frameOrigDraws++;
+        frameSubDraws++;
+        if (untracked) frameUntracked++;
+        else frameUnsafe++;
+        frameOrigIndices += indexCount;
+        frameSubIndices += indexCount;
+    }
+
+    private static int maxMultiDrawCount() {
+        try {
+            GpuDevice device = RenderSystem.getDevice();
+            if (device == null) return 1;
+            if (device == cachedDevice) return cachedMaxMultiDrawCount;
+            DeviceInfo info = device.getDeviceInfo();
+            int supportedMax = 1;
+            if (info != null && info.features().multiDrawDirectInterleaved()
+                    && VkMultiDrawIndexedInfoEXT.SIZEOF == 12
+                    && VkMultiDrawIndexedInfoEXT.FIRSTINDEX == 0
+                    && VkMultiDrawIndexedInfoEXT.INDEXCOUNT == 4
+                    && VkMultiDrawIndexedInfoEXT.VERTEXOFFSET == 8) {
+                supportedMax = Math.max(1, info.limits().maxMultiDrawDirectInterleavedDrawCount());
+            }
+            cachedDevice = device;
+            cachedMaxMultiDrawCount = supportedMax;
+            CausticaMod.LOGGER.info("[DH G1-B] mode={} multiDrawSupported={} maxMultiDrawCount={}",
+                    CULL_MODE.name().toLowerCase(Locale.ROOT), supportedMax >= MAX_VISIBLE_RUNS, supportedMax);
+            return supportedMax;
+        } catch (RuntimeException | LinkageError ignored) {
+            return 1;
         }
     }
 
@@ -509,6 +914,67 @@ public final class DhLodOpaqueBounds {
             maxLod = Integer.MIN_VALUE;
             Arrays.fill(dirTotalQuads, 0L);
             Arrays.fill(dirBackQuads, 0L);
+        }
+    }
+
+    private static final class G1bStatsWindow {
+        long windowStartNs;
+        long frames;
+        long curvedFrames;
+        long origDraws;
+        long subDraws;
+        long skippedDraws;
+        long multiCmds;
+        long untracked;
+        long unsafe;
+        long origIndices;
+        long subIndices;
+        long evalNs;
+        long totalNs;
+
+        void addFrame(CullMode mode, boolean multiDrawHardware, boolean curved,
+                      int fOrigDraws, int fSubDraws, int fSkippedDraws, int fMultiCmds,
+                      int fUntracked, int fUnsafe, long fOrigIndices, long fSubIndices,
+                      long fEvalNs, long fTotalNs, long nowNs) {
+            if (windowStartNs == 0L) windowStartNs = nowNs;
+            frames++;
+            if (curved) curvedFrames++;
+            origDraws += fOrigDraws;
+            subDraws += fSubDraws;
+            skippedDraws += fSkippedDraws;
+            multiCmds += fMultiCmds;
+            untracked += fUntracked;
+            unsafe += fUnsafe;
+            origIndices += fOrigIndices;
+            subIndices += fSubIndices;
+            evalNs += fEvalNs;
+            totalNs += fTotalNs;
+
+            if (nowNs - windowStartNs >= STATS_LOG_INTERVAL_NS && frames > 0) {
+                double f = frames;
+                long savedIndices = Math.max(0L, origIndices - subIndices);
+                double savedPct = origIndices > 0 ? (100.0 * savedIndices / origIndices) : 0.0;
+                CausticaMod.LOGGER.info(String.format(Locale.ROOT,
+                        "[DH G1-B] mode=%s multiDrawHw=%s frames=%d curved=%d origDrawsMean=%.1f subDrawsMean=%.1f "
+                                + "skippedMean=%.1f multiCmdsMean=%.1f untracked=%d unsafe=%d "
+                                + "origIdxMean=%.0f subIdxMean=%.0f saved=%.2f%% evalUs=%.1f totalPassSetupUs=%.1f",
+                        mode.name().toLowerCase(Locale.ROOT), multiDrawHardware, frames, curvedFrames,
+                        origDraws / f, subDraws / f, skippedDraws / f, multiCmds / f, untracked, unsafe,
+                        origIndices / f, subIndices / f, savedPct, (evalNs / f) / 1_000.0, (totalNs / f) / 1_000.0));
+                windowStartNs = nowNs;
+                frames = 0;
+                curvedFrames = 0;
+                origDraws = 0;
+                subDraws = 0;
+                skippedDraws = 0;
+                multiCmds = 0;
+                untracked = 0;
+                unsafe = 0;
+                origIndices = 0;
+                subIndices = 0;
+                evalNs = 0;
+                totalNs = 0;
+            }
         }
     }
 }
