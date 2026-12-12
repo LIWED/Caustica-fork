@@ -1,0 +1,163 @@
+"""Compare real and interpolated street crops without treating color differences as position error."""
+import argparse
+import json
+import re
+
+import numpy as np
+from PIL import Image, ImageDraw
+from scipy.ndimage import map_coordinates
+
+from prepare_fg_mirror_street import ARMS, ROOT
+
+WIDTH, HEIGHT = 1024, 640
+PHASES = [*range(6, 21), *range(36, 51)]
+
+
+def load(arm):
+    profile = ROOT / f"run-wedge-mirror-street-{arm}"
+    log = (profile / "stdout.log").read_text("utf-8", errors="replace")
+    assert "[mirror-street] fixture present=true" in log, arm
+    if arm == "no-fg":
+        assert "DLSS-FG feature created" not in log, arm
+    else:
+        assert "DLSS-FG feature created: 2560x1440" in log, arm
+    assert "maskSubmitted=true" in log, arm
+    assert not re.search(r"DLSS-FG .+failed|RT composite failed|VK_ERROR_DEVICE_LOST|P3.1 FG capture failed", log), arm
+    files = {int(p.name.split("-", 1)[0]): p for p in (profile / "capture").glob("*.fg.rgba")}
+    assert sorted(files) == PHASES, (arm, sorted(files))
+    return files
+
+
+def pixels(path):
+    return np.fromfile(path, dtype=np.uint8).reshape(2, HEIGHT, WIDTH, 4)[:, ::-1, :, :3]
+
+
+def matching_shift(previous, current, x, y):
+    radius, sx, sy = 6, 20, 5
+    target = previous[y-radius:y+radius+1, x-radius:x+radius+1]
+    target = target - target.mean()
+    norm = np.linalg.norm(target)
+    if norm < 45:
+        return None
+    area = current[y-radius-sy:y+radius+sy+1, x-radius-sx:x+radius+sx+1]
+    windows = np.lib.stride_tricks.sliding_window_view(area, target.shape)
+    windows = windows - windows.mean(axis=(-1, -2), keepdims=True)
+    scores = (windows * target).sum(axis=(-1, -2)) / np.maximum(norm * np.linalg.norm(windows, axis=(-1, -2)), 1e-6)
+    i, j = np.unravel_index(scores.argmax(), scores.shape)
+    peak = scores[i, j]
+    if peak < 0.88 or not (0 < i < 2 * sy and 0 < j < 2 * sx):
+        return None
+    other = scores.copy()
+    other[i-1:i+2, j-1:j+2] = -1
+    if peak - other.max() < 0.025:
+        return None
+
+    def refine(before, after):
+        curve = before + after - 2 * peak
+        return 0 if curve >= 0 else float(np.clip(0.5 * (before - after) / curve, -0.5, 0.5))
+
+    return i - sy + refine(scores[i-1, j], scores[i+1, j]), j - sx + refine(scores[i, j-1], scores[i, j+1])
+
+
+def midpoint_errors(previous, current, generated, region):
+    """Use only rigid local patches where both real endpoints agree after matching."""
+    x0, y0, x1, y1 = region
+    lo, hi = np.mgrid[-5:6, -5:6]
+    offsets = np.stack((lo, hi))
+    errors = {arm: [] for arm in ARMS}
+    count = 0
+    for y in range(max(30, y0 + 14), min(HEIGHT - 30, y1 - 14), 20):
+        for x in range(max(30, x0 + 14), min(WIDTH - 30, x1 - 14), 20):
+            shift = matching_shift(previous["physical"], current["physical"], x, y)
+            if shift is None or np.linalg.norm(shift) < 1:
+                continue
+            start = offsets + np.array([y, x])[:, None, None]
+            delta = np.asarray(shift)[:, None, None]
+            endpoints = {arm: (map_coordinates(previous[arm], start, order=1),
+                               map_coordinates(current[arm], start + delta, order=1)) for arm in ARMS}
+            if any(np.abs(a - b).mean() > 4.0 for a, b in endpoints.values()):
+                continue
+            count += 1
+            middle = start + delta * 0.5
+            for arm, source in generated.items():
+                a, b = endpoints[arm]
+                value = map_coordinates(source, middle, order=1)
+                errors[arm].append(float(np.abs(value - (a + b) * 0.5).mean()))
+    return count, errors
+
+
+def luminance(rgb):
+    return rgb @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--region", type=int, nargs=4, default=(0, 0, WIDTH, HEIGHT),
+                        metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"))
+    parser.add_argument("--no-fg", action="store_true")
+    args = parser.parse_args()
+    x0, y0, x1, y1 = args.region
+    assert 0 <= x0 < x1 <= WIDTH and 0 <= y0 < y1 <= HEIGHT
+    frames = {arm: load(arm) for arm in ARMS}
+    no_fg = load("no-fg") if args.no_fg else None
+    measures = {}
+    sample_phases = (8, 13, 18, 38, 43, 48)
+    tile_w, tile_h = 430, 260
+    sheet = Image.new("RGB", (tile_w * 4, tile_h * len(sample_phases)))
+    draw = ImageDraw.Draw(sheet)
+    draw_idx = 0
+    previous = None
+    midpoint = {}
+    no_fg_real_differences = {}
+    for phase in PHASES:
+        physical, optical, repeat = (pixels(frames[arm][phase]) for arm in ARMS)
+        differences = {}
+        for arm, comparison in (("optical", optical), ("repeat", repeat)):
+            diff = np.abs(physical[:, y0:y1, x0:x1].astype(np.int16) - comparison[:, y0:y1, x0:x1])
+            differences[arm] = {frame: {"mean_rgb": float(values.mean()),
+                                        "pixels_over_8_pct": float(100 * (values.max(axis=2) > 8).mean())}
+                                for frame, values in zip(("real", "generated"), diff)}
+        measures[phase] = differences
+        if no_fg:
+            reference_real = pixels(no_fg[phase])[0]
+            no_fg_real_differences[phase] = float(np.abs(physical[0, y0:y1, x0:x1].astype(np.int16)
+                                                        - reference_real[y0:y1, x0:x1]).mean())
+        current = {arm: luminance(frame[0]) for arm, frame in zip(ARMS, (physical, optical, repeat))}
+        if previous is not None and previous[0] == phase - 1:
+            count, errors = midpoint_errors(previous[1], current,
+                {arm: luminance(frame[1]) for arm, frame in zip(ARMS, (physical, optical, repeat))}, (x0, y0, x1, y1))
+            midpoint[phase] = {"matched_patches": count, "errors": errors}
+        previous = phase, current
+        if phase not in sample_phases:
+            continue
+        pictures = (("real", physical[0]), ("FG physical MV", physical[1]), ("FG optical MV", optical[1]),
+                    ("FG off, real", reference_real) if no_fg else ("FG physical repeat", repeat[1]))
+        for index, (label, frame) in enumerate(pictures):
+            image = Image.fromarray(frame[y0:y1, x0:x1])
+            image.thumbnail((tile_w, tile_h - 18), Image.Resampling.LANCZOS)
+            sheet.paste(image, (index * tile_w, draw_idx * tile_h + 18))
+            draw.text((index * tile_w + 4, draw_idx * tile_h + 3), f"{phase}   {label}", fill="white")
+        draw_idx += 1
+    summary = {arm: {frame: float(np.median([r[arm][frame]["mean_rgb"] for r in measures.values()]))
+                     for frame in ("real", "generated")} for arm in ("optical", "repeat")}
+    report = {"region": [x0, y0, x1, y1], "summary_median_rgb_difference": summary, "per_phase": measures}
+    report["midpoint_proxy"] = midpoint
+    proxy_stats = {}
+    for regime, phases in (("all", PHASES), ("strafe", range(6, 21)), ("turn", range(36, 51))):
+        proxy_stats[regime] = {}
+        for arm in ARMS:
+            values = [value for phase in phases if phase in midpoint for value in midpoint[phase]["errors"][arm]]
+            proxy_stats[regime][arm] = {"patches": len(values), "p50": float(np.median(values)) if values else None,
+                                       "p95": float(np.percentile(values, 95)) if values else None}
+    report["midpoint_proxy_summary"] = proxy_stats
+    if no_fg:
+        report["no_fg_real_median_rgb_difference"] = float(np.median(list(no_fg_real_differences.values())))
+        report["no_fg_real_per_phase"] = no_fg_real_differences
+    sheet.save(ROOT / "mirror-street-comparison.png")
+    (ROOT / "results.json").write_text(json.dumps(report, indent=2) + "\n", "utf-8")
+    print(json.dumps({"changes": summary, "midpoint_proxy": proxy_stats,
+                      "no_fg_real_change": report.get("no_fg_real_median_rgb_difference")}, indent=2))
+
+
+if __name__ == "__main__":
+    main()
