@@ -2383,7 +2383,7 @@ public final class RtComposite {
      * consumes it differs, done separately by {@code presentHdr}/{@code RtUiOverlay}, not here).
      */
     public RtImage fgInterpolate(VulkanCommandEncoder enc, long backbufferView, long backbufferImage,
-            int swapW, int swapH, int index, int count, boolean hdrBackbuffer) {
+            int backbufferWidth, int backbufferHeight, int index, int count, boolean hdrBackbuffer) {
         FirstInterfaceImages firstInterface = fgFirstInterfaceFrame;
         if (failed || firstInterface == null || !frameCaptured) {
             return null;
@@ -2394,11 +2394,11 @@ public final class RtComposite {
         }
         final int fmt = hdrBackbuffer ? VK10.VK_FORMAT_R16G16B16A16_SFLOAT : VK10.VK_FORMAT_R8G8B8A8_UNORM;
         if (index == 1) {
-            if (!ensureFgFeature(ctx, swapW, swapH, renderW, renderH, fmt)) {
+            if (!ensureFgFeature(ctx, backbufferWidth, backbufferHeight, renderW, renderH, fmt)) {
                 if (RtDlssFg.INSTANCE.setupBlockedByMemory()) return null;
                 throw new IllegalStateException("DLSSG feature not ready (ensureFgFeature failed)");
             }
-            ensureFgInterp(ctx, count, swapW, swapH, fmt);
+            ensureFgInterp(ctx, count, backbufferWidth, backbufferHeight, fmt);
             // updateMotion already advanced mvPrevProjView for the next frame. mvPushMatrix retains
             // this frame's actual previous VP; include the same camera delta as the motion guides.
             fgCamera.prepare(frameProjection, mvCurProjView, mvPushMatrix,
@@ -2412,11 +2412,12 @@ public final class RtComposite {
         // Only feed hudless/ui when they exist AND match this frame's backbuffer size — a stale or mismatched
         // size (e.g. mid-resize) is worse than skipping, so fall back to 0/0/0 (DLSSG just does without).
         RtImage hudlessSrc = hdrBackbuffer ? fgHdrHudlessImage : fgHudlessImage;
-        boolean hudlessReady = hudlessSrc != null && hudlessSrc.width == swapW && hudlessSrc.height == swapH;
+        boolean hudlessReady = hudlessSrc != null
+                && hudlessSrc.width == backbufferWidth && hudlessSrc.height == backbufferHeight;
         long hudlessView = hudlessReady ? hudlessSrc.view : 0L;
         long hudlessImg = hudlessReady ? hudlessSrc.image : 0L;
         int hudlessFmt = hdrBackbuffer ? VK10.VK_FORMAT_R16G16B16A16_SFLOAT : VK10.VK_FORMAT_R8G8B8A8_UNORM;
-        boolean uiReady = RtUiOverlay.overlayWidth() == swapW && RtUiOverlay.overlayHeight() == swapH
+        boolean uiReady = RtUiOverlay.overlayWidth() == backbufferWidth && RtUiOverlay.overlayHeight() == backbufferHeight
                 && RtUiOverlay.overlayColorView() != 0L && RtUiOverlay.overlayColorImage() != 0L;
         long uiView = uiReady ? RtUiOverlay.overlayColorView() : 0L;
         long uiImg = uiReady ? RtUiOverlay.overlayColorImage() : 0L;
@@ -2429,7 +2430,7 @@ public final class RtComposite {
                 hudlessView, hudlessImg, hudlessReady ? hudlessFmt : 0,
                 uiView, uiImg, uiReady ? VK10.VK_FORMAT_R8G8B8A8_UNORM : 0,
                 out.view, out.image, fmt,
-                swapW, swapH, renderW, renderH, count, index, 1.0f, 1.0f,
+                backbufferWidth, backbufferHeight, renderW, renderH, count, index, 1.0f, 1.0f,
                 true /* depthInverted (reversed-Z) */, hdrBackbuffer /* colorBuffersHDR */,
                 true /* cameraMotionIncluded (in mvecs) */, fgReset,
                 fgGuideJitterX, fgGuideJitterY,
