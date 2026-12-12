@@ -9,10 +9,10 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from prepare_fg_guide_probe import JAVA, PROFILE, REPO, SOURCE, replace_once
 
-ROOT = REPO / "build/psr-p31-single-existing-mirror"
+ROOT = REPO / "build/psr-p31-fg-mirror-candidate"
 GAME = Path("E:/Minecraft/.minecraft/versions/26.3-Fabric 0.19.5")
-RUNTIME = GAME / "mods/caustica-0.5+mc26.3.p31-fg-rr-sizefix.jar"
-ARMS = ("physical", "optical", "repeat")
+RUNTIME = REPO / "build/libs/caustica-0.5+mc26.3.p31-fg-mirror.jar"
+ARMS = ("physical", "candidate", "repeat")
 
 
 def build_probe():
@@ -27,13 +27,13 @@ def build_probe():
             // Snapshot the exact guides' sampling displacement,""")
     composite = replace_once(composite, "                    (int) frameCounter,\n                    mvPushMatrix,",
                              "                    replayPhase < 0 ? (int) frameCounter : replayPhase,\n                    mvPushMatrix,")
-    composite = replace_once(composite, "        boolean ok = RtDlssFg.INSTANCE.evaluate(cmd.address(),", """        RtImage motion = MirrorStreetCapture.USE_OPTICAL_MOTION ? gMotion : firstInterface.motion();
-        boolean ok = RtDlssFg.INSTANCE.evaluate(cmd.address(),""")
-    composite = replace_once(composite, "firstInterface.motion().view, firstInterface.motion().image, VK10.VK_FORMAT_R16G16_SFLOAT,",
-                             "motion.view, motion.image, VK10.VK_FORMAT_R16G16_SFLOAT,")
+    composite = replace_once(composite, "if (guideInputs.fgMirrorMotionAllowed() && RtFramePresenter.INSTANCE.isActive()) {",
+                             "if (!MirrorStreetCapture.PHYSICAL_CONTROL && guideInputs.fgMirrorMotionAllowed()\n"
+                             "                    && RtFramePresenter.INSTANCE.isActive()) {")
     composite = replace_once(composite, "        enc.execute(cmd);\n        return out;", """        enc.execute(cmd);
         if (index == 1 && !hdrBackbuffer) MirrorStreetCapture.record(ctx, enc, backbufferImage, out.image,
-                out.width, out.height, frameCounter, camX, camY, camZ, mvCurProjView);
+                out.width, out.height, frameCounter, camX, camY, camZ, mvCurProjView,
+                firstInterface.motion(), fgMirrorMotionFrame);
         return out;""")
     composite = replace_once(composite, "    public void captureFgHudless(RenderTarget main) {", """    public void captureFgHudless(RenderTarget main) {
         if (MirrorStreetCapture.NO_FG && frameCaptured && main != null && main.getColorTexture() != null
@@ -44,11 +44,11 @@ def build_probe():
                 var enc = (VulkanCommandEncoder) ((CommandEncoderAccessor) RenderSystem.getDevice()
                         .createCommandEncoder()).caustica$getBackend();
                 MirrorStreetCapture.record(ctx, enc, image, image, main.width, main.height,
-                        frameCounter, camX, camY, camZ, mvCurProjView);
+                        frameCounter, camX, camY, camZ, mvCurProjView, null, null);
             }
         }""")
     capture = (files / "FgGuideCapture.java").read_text("utf-8").replace("FgGuideCapture", "MirrorStreetCapture")
-    capture = replace_once(capture, "    private static final int WIDTH = 640;\n    private static final int HEIGHT = 360;", """    static final boolean USE_OPTICAL_MOTION = Boolean.getBoolean("wedge.mirrorStreetOpticalMotion");
+    capture = replace_once(capture, "    private static final int WIDTH = 640;\n    private static final int HEIGHT = 360;", """    static final boolean PHYSICAL_CONTROL = Boolean.getBoolean("wedge.mirrorStreetPhysical");
     static final boolean NO_FG = Boolean.getBoolean("wedge.mirrorStreetNoFg");
     private static final int WIDTH = 1024;
     private static final int HEIGHT = 640;""")
@@ -66,9 +66,45 @@ def build_probe():
 
     static void record(""")
     capture = capture.replace("long realImage, RtImage generated, long frame", """long realImage, long generatedImage,
-            int width, int height, long frame, double camX, double camY, double camZ, org.joml.Matrix4fc viewProjection""")
+            int width, int height, long frame, double camX, double camY, double camZ, org.joml.Matrix4fc viewProjection,
+            RtImage physicalMotion, RtImage mirrorMotion""")
     capture = capture.replace("generated.width", "width").replace("generated.height", "height").replace("generated.image", "generatedImage")
-    capture = capture.replace("import dev.comfyfluffy.caustica.rt.accel.RtImage;\n", "")
+    capture = replace_once(capture, "        var buffer = ctx.createBuffer(2L * COLOR_BYTES,", """        boolean showCoverage = mirrorMotion != null && (phase == 12 || phase == 17 || phase == 42);
+        if (showCoverage) CausticaMod.LOGGER.info("[mirror-street-matrix] {} {}", phase,
+                java.util.Arrays.toString(viewProjection.get(new float[16])));
+        int renderW = showCoverage ? mirrorMotion.width : 0;
+        int renderH = showCoverage ? mirrorMotion.height : 0;
+        long motionBytes = (long)renderW * renderH * 4;
+        var buffer = ctx.createBuffer(2L * COLOR_BYTES + 2L * motionBytes,""")
+    capture = replace_once(capture, "copy(cmd, stack, generatedImage, buffer.handle, COLOR_BYTES, x, y);", """copy(cmd, stack, generatedImage, buffer.handle, COLOR_BYTES, x, y);
+            if (showCoverage) {
+                copy(cmd, stack, physicalMotion.image, buffer.handle, 2L * COLOR_BYTES, 0, 0, renderW, renderH);
+                copy(cmd, stack, mirrorMotion.image, buffer.handle, 2L * COLOR_BYTES + motionBytes, 0, 0, renderW, renderH);
+            }""")
+    capture = replace_once(capture, "                byte[] bytes = new byte[2 * COLOR_BYTES];", """                if (showCoverage) {
+                    var data = MemoryUtil.memByteBuffer(buffer.mapped, Math.toIntExact(buffer.size));
+                    var mask = new java.awt.image.BufferedImage(renderW, renderH, java.awt.image.BufferedImage.TYPE_BYTE_GRAY);
+                    int second = Math.toIntExact(2L * COLOR_BYTES + motionBytes);
+                    for (int row = 0; row < renderH; row++) {
+                        for (int col = 0; col < renderW; col++) {
+                            int offset = 4 * (row * renderW + col);
+                            boolean changed = data.getInt(2 * COLOR_BYTES + offset) != data.getInt(second + offset);
+                            mask.getRaster().setSample(col, renderH - 1 - row, 0, changed ? 255 : 0);
+                        }
+                    }
+                    Files.createDirectories(directory);
+                    javax.imageio.ImageIO.write(mask, "PNG", directory.resolve(String.format("%02d-coverage.png", phase)).toFile());
+                }
+                byte[] bytes = new byte[2 * COLOR_BYTES];""")
+    capture = replace_once(capture, """    private static void copy(VkCommandBuffer cmd, MemoryStack stack, long image, long buffer, long offset, int x, int y) {
+        var region""", """    private static void copy(VkCommandBuffer cmd, MemoryStack stack, long image, long buffer, long offset, int x, int y) {
+        copy(cmd, stack, image, buffer, offset, x, y, WIDTH, HEIGHT);
+    }
+
+    private static void copy(VkCommandBuffer cmd, MemoryStack stack, long image, long buffer, long offset,
+            int x, int y, int width, int height) {
+        var region""")
+    capture = replace_once(capture, "imageExtent().set(WIDTH, HEIGHT, 1)", "imageExtent().set(width, height, 1)")
     capture = capture.replace('.resolve("capture").resolve(arm)', '.resolve("capture")')
     capture = capture.replace('String.format("%07d.fg.rgba", frame)', 'String.format("%02d-%07d.fg.rgba", phase, frame)')
     capture = capture.replace('RtTirAudit.hostBarrier(cmd, stack);', """var after = VkMemoryBarrier.calloc(1, stack);
@@ -107,7 +143,7 @@ def build_probe():
                 jar.write(path, name)
 
 
-def prepare(arm):
+def prepare(arm, settings_source):
     profile = ROOT / f"run-wedge-mirror-street-{arm}"
     profile.mkdir()
     for d in ("mods", "config", "temp", "resourcepacks", "saves/world"):
@@ -115,12 +151,12 @@ def prepare(arm):
     for name in ("caustica-mirror-street.jar", "street-driver.jar"):
         shutil.copy2(ROOT / name, profile / "mods")
     shutil.copy2(GAME / "mods/fabric-api-0.161.0+26.3.jar", profile / "mods")
-    shutil.copy2(GAME / "config/caustica.toml", profile / "config")
-    opts = (GAME / "options.txt").read_text("utf-8")
+    shutil.copy2(settings_source / "config/caustica.toml", profile / "config")
+    opts = (settings_source / "options.txt").read_text("utf-8")
     packs = json.loads(re.search(r"(?m)^resourcePacks:(.*)$", opts)[1])
     for pack in packs:
         if pack.startswith("file/"):
-            shutil.copy2(GAME / "resourcepacks" / pack[5:], profile / "resourcepacks")
+            shutil.copy2(settings_source / "resourcepacks" / pack[5:], profile / "resourcepacks")
     for option, value in {"fullscreen": "true", "hideGui": "true", "pauseOnLostFocus": "false"}.items():
         opts, count = re.subn(rf"(?m)^{option}:.*$", f"{option}:{value}", opts)
         if count == 0:
@@ -143,18 +179,22 @@ def prepare(arm):
     args = (PROFILE / "client.args").read_text("utf-8").replace(PROFILE.as_posix(), profile.as_posix())
     args = re.sub(r'(?m)^"-Dwedge[^\"]*"\n', "", args)
     args = replace_once(args, '"--width"\n"960"\n"--height"\n"544"', '"--width"\n"2560"\n"--height"\n"1440"')
-    if arm == "optical":
-        args = replace_once(args, '"-classpath"', '"-Dwedge.mirrorStreetOpticalMotion=true"\n"-classpath"')
+    if arm in ("physical", "repeat"):
+        args = replace_once(args, '"-classpath"', '"-Dwedge.mirrorStreetPhysical=true"\n"-classpath"')
     elif arm == "no-fg":
         args = replace_once(args, '"-classpath"', '"-Dwedge.mirrorStreetNoFg=true"\n"-classpath"')
+    elif arm == "occlusion":
+        args = replace_once(args, '"-classpath"', '"-Dwedge.mirrorStreetOcclusion=true"\n"-classpath"')
     (profile / "client.args").write_text(args, "utf-8")
     print(profile, flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("arms", choices=(*ARMS, "no-fg"), nargs="+")
-    selected = parser.parse_args().arms
+    parser.add_argument("arms", choices=(*ARMS, "no-fg", "occlusion"), nargs="+")
+    parser.add_argument("--settings-from", type=Path, default=GAME,
+                        help="Profile to copy settings and resource packs from")
+    args = parser.parse_args()
     build_probe()
-    for name in selected:
-        prepare(name)
+    for name in args.arms:
+        prepare(name, args.settings_from)

@@ -29,6 +29,10 @@ class RtOpticalGuideStatusTest {
         var plan = supported.resolve(false, MaskSupport.PRESENT);
         assertTrue(plan.allows(DIRECT_GLASS));
         assertTrue(plan.allows(MIRROR));
+        assertTrue(supported.fgMirrorMotionAllowed());
+        assertFalse(new Inputs(0, true, false, false, false, false, GLASS, 8, 4).fgMirrorMotionAllowed());
+        assertFalse(new Inputs(9, true, false, false, false, false, MIRROR_FLAG, 8, 4).fgMirrorMotionAllowed());
+        assertFalse(new Inputs(0, true, false, true, false, false, MIRROR_FLAG, 8, 4).fgMirrorMotionAllowed());
         assertTrue(plan.mask());
         assertFalse(supported.resolve(false, MaskSupport.MISSING).mask());
     }

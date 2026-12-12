@@ -30,6 +30,27 @@ class RtWorldShaderVariantTest {
     }
 
     @Test
+    void onlyFgMirrorNearPsrVariantsAccessTheAuxiliaryMotionImage() throws IOException {
+        for (boolean ser : new boolean[]{false, true}) {
+            for (var mode : RtPipeline.Variant.values()) {
+                for (String name : mode.raygenShaders(ser, true)) {
+                    ByteBuffer module = shader(name);
+                    if (mode.fgMirrorMotion()) {
+                        int motion = idNamed(module, "gFgMotion");
+                        assertEquals(0, decoration(module, motion, DESCRIPTOR_SET), name);
+                        assertEquals(15, decoration(module, motion, BINDING), name);
+                    } else {
+                        assertFalse(names(module).contains("gFgMotion"), name);
+                    }
+                }
+            }
+        }
+        assertEquals(NEAR_ONLY_FG_MIRROR, NEAR_ONLY.withFgMirrorMotion());
+        assertEquals(NEAR_ONLY_VOLUME_FG_MIRROR, NEAR_ONLY_VOLUME.withFgMirrorMotion());
+        assertEquals(GENERAL, GENERAL.withFgMirrorMotion());
+    }
+
+    @Test
     void nearRaygensOmitDistantSurfaceDescriptorsForBothSerModes() throws IOException {
         for (boolean ser : new boolean[]{false, true}) {
             for (var mode : new RtPipeline.Variant[]{NEAR_ONLY, NEAR_ONLY_VOLUME}) {

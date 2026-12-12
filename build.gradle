@@ -189,6 +189,15 @@ abstract class CompileShaders extends DefaultTask {
 							}
 						}
 					}
+					variantFlags.findAll { prefix, flags -> prefix.startsWith('world_near') }.each { prefix, flags ->
+						def stem = "${prefix}_psr_fg"
+						def emitFlags = flags + probe + ["-DCAUSTICA_PSR=1", "-DCAUSTICA_FG_MIRROR=1"]
+						compileOneSlang(src, new File(scratchDir, "${stem}${stage}.spv"), emitFlags)
+						if (base == "world.rgen") {
+							compileOneSlang(src, new File(scratchDir, "${stem}_ser.rgen.spv"),
+									emitFlags + ["-DCAUSTICA_ENABLE_EXT_SER", "-capability", "spvShaderInvocationReorderEXT"])
+						}
+					}
 				} else {
 					if (base == "world.rmiss") {
 						compileOneSlang(src, new File(scratchDir, "world_volume.rmiss.spv"), volume)

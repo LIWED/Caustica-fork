@@ -325,6 +325,10 @@ public final class RtComposite {
     private FirstInterfaceImages firstInterfaceImages;
     private FirstInterfaceImages fgFirstInterfaceFrame;
     private boolean firstInterfaceInitialized;
+    private RtImage fgMirrorMotion;
+    private RtImage fgMirrorMotionFrame;
+    private boolean fgMirrorMotionInitialized;
+    private boolean fgUsedMirrorMotion;
     // Display-res RT image the display mapper reads: DLSS-RR writes it (render -> display denoise+upscale), or a
     // linear blit of `output` fills it when RR is off/unavailable (the no-RR reference / fallback).
     private RtImage rrOutput;
@@ -500,6 +504,7 @@ public final class RtComposite {
      */
     public void beginFrame() {
         fgFirstInterfaceFrame = null;
+        fgMirrorMotionFrame = null;
         DistantHorizonsCompat.beginFrame();
         distantFrame = null;
         lodMeshes=LodMeshSource.Frame.empty(0);
@@ -595,6 +600,9 @@ public final class RtComposite {
             boolean distantEnabled = guideInputs.dh();
             boolean lodRequested = distantRaysRequested(distantEnabled);
             RtPipeline.Variant variant = worldVariant(lodRequested);
+            if (guideInputs.fgMirrorMotionAllowed() && RtFramePresenter.INSTANCE.isActive()) {
+                variant = variant.withFgMirrorMotion();
+            }
             boolean psrRequested = guideInputs.psrVariant();
             RtPipeline active = ensureWorld(ctx, variant, psrRequested);
             if (materialEpochTraceGate) {
@@ -894,6 +902,12 @@ public final class RtComposite {
 
     private void destroyGuideImages() {
         fgFirstInterfaceFrame = null;
+        fgMirrorMotionFrame = null;
+        if (fgMirrorMotion != null) {
+            fgMirrorMotion.destroy();
+            fgMirrorMotion = null;
+            fgMirrorMotionInitialized = false;
+        }
         if (firstInterfaceImages != null) {
             firstInterfaceImages.destroy();
             firstInterfaceImages = null;
@@ -1107,6 +1121,14 @@ public final class RtComposite {
                              RtOpticalGuideStatus.Inputs guideInputs, GpuTexture nativeColor) {
         FirstInterfaceImages firstInterface = RtFramePresenter.INSTANCE.isActive()
                 ? ensureFirstInterfaceImages(ctx) : null;
+        RtImage mirrorMotion = null;
+        if (variant.fgMirrorMotion()) {
+            if (fgMirrorMotion == null) {
+                fgMirrorMotion = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT,
+                        "FG mirror motion");
+            }
+            mirrorMotion = fgMirrorMotion;
+        }
         var gpuTimings=RtGpuFrameTimings.INSTANCE;
         gpuTimings.ensureResources(ctx);gpuTimings.poll();
         gpuTimings.frameSize(renderW,renderH,displayW,displayH,CausticaConfig.Rt.Hdr.enabled());
@@ -1134,6 +1156,9 @@ public final class RtComposite {
         try (MemoryStack stack = MemoryStack.stackPush(); RtDebugLabels.Scope frameLabel = RtDebugLabels.scope(ctx, cmd, "composite frame")) {
             if (firstInterface != null && !firstInterfaceInitialized) {
                 ctx.recordStorageImageInitialization(cmd,stack,firstInterface.depth(),firstInterface.motion());
+            }
+            if (mirrorMotion != null && !fgMirrorMotionInitialized) {
+                ctx.recordStorageImageInitialization(cmd, stack, mirrorMotion);
             }
             // RR drives the upscale: trace + jitter at render res, DLSS-RR denoises+upscales to display.
             // Jitter is suppressed for the no-RR reference and for the debug guide views (raw inspection).
@@ -1434,6 +1459,7 @@ public final class RtComposite {
             active.setTlas(frameTlas.accel.handle, pushBuf.handle, WORLD_PUSH_SIZE,
                     firstInterface != null ? firstInterface.depth().view : gDepth.view,
                     firstInterface != null ? firstInterface.motion().view : gMotion.view,
+                    mirrorMotion != null ? mirrorMotion.view : gMotion.view,
                     graphicsUse, graphicsUseWaiter);
             currentTlasHandle = frameTlas.accel.handle;
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("frame.recordTlas")) {
@@ -1599,6 +1625,12 @@ public final class RtComposite {
             FirstInterfaceImages retired = firstInterfaceImages;
             gpuExecutor.retireAfterGraphics(graphicsUse, retired::destroy);
             firstInterfaceImages = null;
+        }
+        fgMirrorMotionFrame = mirrorMotion;
+        fgMirrorMotionInitialized = mirrorMotion != null;
+        if (mirrorMotion == null && fgMirrorMotion != null) {
+            gpuExecutor.retireAfterGraphics(graphicsUse, fgMirrorMotion::destroy);
+            fgMirrorMotion = null;
         }
         RtOpticalGuideStatus.observe(new RtOpticalGuideStatus.Frame(guideInputs, guidePlan, maskSupport, rrResult));
         gpuTimings.submitStages(gpuStageTokens,encoder::createFence);timingEnqueued=true;
@@ -2393,7 +2425,11 @@ public final class RtComposite {
             return null;
         }
         final int fmt = hdrBackbuffer ? VK10.VK_FORMAT_R16G16B16A16_SFLOAT : VK10.VK_FORMAT_R8G8B8A8_UNORM;
+        boolean useMirrorMotion = fgMirrorMotionFrame != null;
+        RtImage motion = useMirrorMotion ? fgMirrorMotionFrame : firstInterface.motion();
         if (index == 1) {
+            if (fgUsedMirrorMotion != useMirrorMotion) fgReset = true;
+            fgUsedMirrorMotion = useMirrorMotion;
             if (!ensureFgFeature(ctx, backbufferWidth, backbufferHeight, renderW, renderH, fmt)) {
                 if (RtDlssFg.INSTANCE.setupBlockedByMemory()) return null;
                 throw new IllegalStateException("DLSSG feature not ready (ensureFgFeature failed)");
@@ -2426,7 +2462,7 @@ public final class RtComposite {
         boolean ok = RtDlssFg.INSTANCE.evaluate(cmd.address(),
                 backbufferView, backbufferImage, fmt,
                 firstInterface.depth().view, firstInterface.depth().image, VK10.VK_FORMAT_R32_SFLOAT,
-                firstInterface.motion().view, firstInterface.motion().image, VK10.VK_FORMAT_R16G16_SFLOAT,
+                motion.view, motion.image, VK10.VK_FORMAT_R16G16_SFLOAT,
                 hudlessView, hudlessImg, hudlessReady ? hudlessFmt : 0,
                 uiView, uiImg, uiReady ? VK10.VK_FORMAT_R8G8B8A8_UNORM : 0,
                 out.view, out.image, fmt,

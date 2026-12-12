@@ -44,6 +44,9 @@ import lod_shadow_math;
 import native_surface;
 #ifdef CAUSTICA_PSR
 import psr_actual;
+#ifdef CAUSTICA_FG_MIRROR
+import fg_mirror_motion;
+#endif
 import psr_glass;
 import rr_guide_math;
 #endif
@@ -195,6 +198,11 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                         payload = original;
                     } else {
                         reason = writeActualPsrGuides(int2(pix), psrSize, psrChain, ro, rd);
+#ifdef CAUSTICA_FG_MIRROR
+                        if (usePrimaryHit && psrChain.count == 1u && (reason == PSR_APPLIED || reason == PSR_APPLIED_THIN_SSS)) {
+                            writeFgMirrorMotion(int2(pix), int2(psrSize), fgReflectionMotion);
+                        }
+#endif
                     }
                 }
                 if (psrDebug) return actualPsrDebugColor(int2(pix), reason);

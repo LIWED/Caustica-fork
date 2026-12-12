@@ -59,6 +59,17 @@ direct += "\n" + function(guides, "public uint resolveSingleTirGuide(")
 direct += "\n" + function(guides, "public bool glassEdgePhysicalFallback(")
 direct += "\n" + function(guides, "public float glassDisocclusionMask(")
 direct += "\n" + function(guides, "public bool keepCurrentTirGuide(")
+fg_mirror = (WORLD / "fg_mirror_motion.slang").read_text(encoding="utf-8")
+direct += "\n" + function(fg_mirror, "public uint fgMirrorPlaneKey(")
+fg_coverage = "\n".join(function(fg_mirror, signature) for signature in
+                        ("public bool fgMirrorPlaneAt(", "public void writeFgMirrorMotion("))
+# Substitute only the GPU resource access. Keep the production bounds and footprint decisions.
+fg_coverage = fg_coverage.replace("ConstPtr<PackedPrimaryHit> hits, ", "")
+fg_coverage = fg_coverage.replace("    ConstPtr<PackedPrimaryHit> hits = ConstPtr<PackedPrimaryHit>(worldPush.primaryHitAddr);\n", "")
+fg_coverage = fg_coverage.replace("fgMirrorPlaneAt(hits, ", "fgMirrorPlaneAt(")
+fg_coverage = fg_coverage.replace("hits[pixel.y * size.x + pixel.x].surf1.z", "testMirrorPlaneKeys[pixel.y * size.x + pixel.x]")
+fg_coverage = fg_coverage.replace("gFirstInterfaceMotion[pixel]", "testPhysicalMotion").replace("gFgMotion[pixel]", "testFgMotion")
+direct += "\nstatic uint testMirrorPlaneKeys[256];\nstatic float2 testPhysicalMotion;\nstatic float2 testFgMotion;\n" + fg_coverage
 direct += "\n" + "\n".join(function(common, signature) for signature in (
     "public float2 octEncode(", "public float3 octDecode(",
     "public uint packUnorm16x2(", "public float2 unpackUnorm16x2("))
@@ -72,7 +83,7 @@ sky_constants = "\n".join(re.search(r"public static const float3 " + name + r"\s
                          for name in ("SKY_DIFF_ALBEDO", "SKY_SPEC_ALBEDO"))
 stub = """
 struct TestPayload { float hitT; float3 normal; float3 motionPrev; float3 albedo; float3 f0; uint flags; };
-struct TestPush { float3 camOffset; float3 camDelta; float4x4 curViewProj; float4x4 prevViewProj; float4 fogFeatures; };
+struct TestPush { float3 camOffset; float3 camDelta; float4x4 curViewProj; float4x4 prevViewProj; float4 fogFeatures; uint64_t primaryHitAddr; };
 struct TestPc { uint debugView; };
 static TestPayload payload;
 static TestPush worldPush;
@@ -285,6 +296,41 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x>=189) {
+        for (int i=0; i<256; i++) testMirrorPlaneKeys[i]=5u;
+        int2 pixel = int2(8,8);
+        float2 reflected = float2(7,1);
+        testPhysicalMotion = float2(3,1);
+        testFgMotion = testPhysicalMotion;
+        worldPush.primaryHitAddr = id.x==197 ? 0u : 1u;
+        if (id.x==190) testMirrorPlaneKeys[8*16+8]=0u; // non-mirror receiver
+        if (id.x==191) testMirrorPlaneKeys[8*16+9]=0u; // adjacent foreground
+        if (id.x==192) testMirrorPlaneKeys[8*16+12]=6u; // different mirror at parallax endpoint
+        if (id.x==193) testMirrorPlaneKeys[8*16+6]=0u; // near occluder within the guarded span
+        if (id.x==194) pixel = int2(0,8);
+        if (id.x==195) reflected = float2(30,1); // excessive offset
+        if (id.x==196) reflected = float2(3.05,1); // negligible offset
+        writeFgMirrorMotion(pixel,int2(16),reflected);
+        data[id.x]=testFgMotion;
+        return;
+    }
+    if(id.x>=186) {
+        float3 n = float3(0,0,1);
+        uint plane = fgMirrorPlaneKey(float3(1,2,-3), n, float3(0));
+        if(id.x==186) {
+            uint neighbor = fgMirrorPlaneKey(float3(4,7,-3.00001), n, float3(0));
+            data[id.x]=float2(float(plane!=0), float(plane==neighbor));
+        } else if(id.x==187) {
+            uint distant = fgMirrorPlaneKey(float3(1,2,-2), n, float3(0));
+            uint back = fgMirrorPlaneKey(float3(1,2,-3), -n, float3(0));
+            data[id.x]=float2(float(plane!=distant), float(plane!=back));
+        } else {
+            uint moving = fgMirrorPlaneKey(float3(1,2,-3), n, float3(0.001,0,0));
+            uint tilted = fgMirrorPlaneKey(float3(1,2,-3), normalize(float3(0.1,0,1)), float3(0));
+            data[id.x]=float2(float(moving==0), float(tilted==0));
+        }
+        return;
+    }
     if(id.x>=181) {
         uint options=id.x==182 ? 512u : id.x==183 ? 6656u : 4608u;
         uint reason=id.x==185 ? PSR_TIR_PREVIOUS_VISIBILITY : PSR_TIR_PREVIOUS_PATH;
@@ -880,6 +926,18 @@ cases.extend([
     ("explicit physical edge fallback retains priority", (0,1)),
     ("TIR sky keeps original fallback", (0,1)),
     ("TIR visibility failure keeps original fallback", (0,0)),
+    ("FG static planar mirror has a stable neighboring key", (1,1)),
+    ("FG plane key separates depth and facing", (1,1)),
+    ("FG rejects moving and tilted mirrors", (1,1)),
+    ("FG accepts a valid single-plane interior", (7,1)),
+    ("FG keeps physical motion on a non-mirror receiver", (3,1)),
+    ("FG keeps physical motion by adjacent foreground", (3,1)),
+    ("FG rejects parallax that reaches another plane", (3,1)),
+    ("FG rejects foreground within the guarded span", (3,1)),
+    ("FG retains physical motion on the viewport border", (3,1)),
+    ("FG retains physical motion for an excessive offset", (3,1)),
+    ("FG retains physical motion for negligible parallax", (3,1)),
+    ("FG retains physical motion with no primary cache", (3,1)),
 ])
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

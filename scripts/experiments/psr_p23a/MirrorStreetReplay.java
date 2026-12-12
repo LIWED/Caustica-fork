@@ -25,6 +25,7 @@ public final class MirrorStreetReplay implements ClientModInitializer {
     private static final int WARMUP = 80;
     private static final int TOTAL = 144;
     private static final boolean NO_FG = Boolean.getBoolean("wedge.mirrorStreetNoFg");
+    private static final boolean OCCLUSION = Boolean.getBoolean("wedge.mirrorStreetOcclusion");
     private static boolean ready;
     private static volatile boolean fixtureReady;
     private static int ticks;
@@ -37,9 +38,13 @@ public final class MirrorStreetReplay implements ClientModInitializer {
         }
         Rt.ENABLED.set(true);
         Rt.Fg.ENABLED.set(!NO_FG);
+        Rt.Fg.MULTI_FRAME_COUNT.set(1);
         Rt.Composite.DISTANT_HORIZONS.set(false);
         Rt.Composite.DEPTH_OF_FIELD.set(false);
         Rt.Composite.MOTION_BLUR.set(false);
+        Rt.DlssRr.ENABLED.set(true);
+        Rt.DlssRr.MIRROR_PSR.set(true);
+        Rt.DlssRr.GLASS_DISOCCLUSION_MASK.set(true);
         Rt.DlssRr.GLASS_EDGE_FALLBACK.set(false);
         ClientTickEvents.END_CLIENT_TICK.register(MirrorStreetReplay::tick);
     }
@@ -98,6 +103,13 @@ public final class MirrorStreetReplay implements ClientModInitializer {
                 System.out.println("[mirror-street] fixture present=" + fixtureReady);
                 System.out.println("[mirror-street] mirrorBlocks=" + mirrorBlocks + " removedGlass=" + removedGlass
                         + " remainingGlass=" + remainingGlass + " removedOtherMirror=" + removedOtherMirror);
+                if (OCCLUSION) {
+                    commands.performPrefixedCommand(sender, "fill -27731 65 36532 -27731 67 36532 minecraft:stone");
+                    commands.performPrefixedCommand(sender, "fill -27733 65 36532 -27733 67 36532 minecraft:lime_stained_glass");
+                    fixtureReady &= level.getBlockState(new BlockPos(-27731,66,36532)).is(Blocks.STONE)
+                            && level.getBlockState(new BlockPos(-27733,66,36532)).getBlock() instanceof StainedGlassBlock;
+                    System.out.println("[mirror-street] occlusion present=" + fixtureReady);
+                }
                 commands.performPrefixedCommand(sender, "time set 3500");
                 commands.performPrefixedCommand(sender, "time pause");
                 commands.performPrefixedCommand(sender, "tick freeze");

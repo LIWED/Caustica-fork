@@ -24,6 +24,9 @@ import native_lighting_math;
 [[vk::binding(11, 0)]] [format("r8")] public RWTexture2D<float> gDisocclusionMask;
 [[vk::binding(13, 0)]] [format("r32f")]  public RWTexture2D<float>  gFirstInterfaceDepth;
 [[vk::binding(14, 0)]] [format("rg16f")] public RWTexture2D<float2> gFirstInterfaceMotion;
+#ifdef CAUSTICA_FG_MIRROR
+[[vk::binding(15, 0)]] [format("rg16f")] public RWTexture2D<float2> gFgMotion;
+#endif
 
 public static const uint FIRST_INTERFACE_GUIDES_FLAG = 1u << 3u;
 

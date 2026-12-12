@@ -65,6 +65,7 @@ public final class RtPipeline {
     static final int WORLD_PUSH_BINDING = 12;
     private static final int FIRST_INTERFACE_DEPTH_BINDING = 13;
     private static final int FIRST_INTERFACE_MOTION_BINDING = 14;
+    private static final int FG_MOTION_BINDING = 15;
     /** Set 1: entity albedo plus three independently indexed canonical material-page arrays. */
     private static final int BINDLESS_BINDINGS = 4;
     private static final int ENTITY_ALBEDO_BINDING = 0;
@@ -104,14 +105,22 @@ public final class RtPipeline {
         GENERAL("world", false),
         GENERAL_VOLUME("world_volume", true),
         NEAR_ONLY("world_near", false),
-        NEAR_ONLY_VOLUME("world_near_volume", true);
+        NEAR_ONLY_VOLUME("world_near_volume", true),
+        NEAR_ONLY_FG_MIRROR("world_near", false, true),
+        NEAR_ONLY_VOLUME_FG_MIRROR("world_near_volume", true, true);
 
         private final String raygenStem;
         private final boolean volumeClouds;
+        private final boolean fgMirrorMotion;
 
         Variant(String raygenStem, boolean volumeClouds) {
+            this(raygenStem, volumeClouds, false);
+        }
+
+        Variant(String raygenStem, boolean volumeClouds, boolean fgMirrorMotion) {
             this.raygenStem = raygenStem;
             this.volumeClouds = volumeClouds;
+            this.fgMirrorMotion = fgMirrorMotion;
         }
 
         public static Variant select(boolean distantRaysRequested, boolean volumeClouds, boolean forceGeneral) {
@@ -129,12 +138,21 @@ public final class RtPipeline {
             return this == GENERAL || this == GENERAL_VOLUME;
         }
 
+        public Variant withFgMirrorMotion() {
+            if (usesDistantSurface()) return this;
+            return volumeClouds ? NEAR_ONLY_VOLUME_FG_MIRROR : NEAR_ONLY_FG_MIRROR;
+        }
+
+        public boolean fgMirrorMotion() {
+            return fgMirrorMotion;
+        }
+
         String[] raygenShaders(boolean ser) {
             return raygenShaders(ser, false);
         }
 
         String[] raygenShaders(boolean ser, boolean psr) {
-            String stem = psr ? raygenStem + "_psr" : raygenStem;
+            String stem = psr ? raygenStem + (fgMirrorMotion ? "_psr_fg" : "_psr") : raygenStem;
             return new String[]{stem + "_primary.rgen.spv", stem + (ser ? "_ser.rgen.spv" : ".rgen.spv")};
         }
 
@@ -205,7 +223,7 @@ public final class RtPipeline {
             }
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(FIRST_INTERFACE_MOTION_BINDING + 1, stack);
+            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(FG_MOTION_BINDING + 1, stack);
             binds.get(0).binding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
             binds.get(1).binding(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
@@ -221,7 +239,7 @@ public final class RtPipeline {
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_MISS_BIT_KHR);
             binds.get(DISOCCLUSION_BINDING).binding(DISOCCLUSION_BINDING).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
-            for (int binding = FIRST_INTERFACE_DEPTH_BINDING; binding <= FIRST_INTERFACE_MOTION_BINDING; binding++) {
+            for (int binding = FIRST_INTERFACE_DEPTH_BINDING; binding <= FG_MOTION_BINDING; binding++) {
                 binds.get(binding).binding(binding).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
                         .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
             }
@@ -239,7 +257,7 @@ public final class RtPipeline {
             VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(4, stack);
             poolSizes.get(0).type(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(RING);
             // output image (binding 1) + the extra guide images share the storage-image type.
-            poolSizes.get(1).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(RING * (1 + GUIDE_COUNT + 2));
+            poolSizes.get(1).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(RING * (1 + GUIDE_COUNT + 3));
             poolSizes.get(2).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(RING * 2);
             poolSizes.get(3).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(RING);
             VkDescriptorPoolCreateInfo dpci = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default().maxSets(RING).pPoolSizes(poolSizes);
@@ -478,6 +496,7 @@ public final class RtPipeline {
 
     /** Bind a new TLAS and WorldPush UBO slot after the descriptor ring slot's prior use completes. */
     public void setTlas(long tlas, long worldPushBuffer, long worldPushSize, long firstDepthView, long firstMotionView,
+                        long fgMotionView,
                         RtGpuExecutor.GraphicsUse graphicsUse,
                         RtGpuExecutor.GraphicsUseWaiter graphicsUseWaiter) {
         currentSet = (currentSet + 1) % RING;
@@ -492,7 +511,9 @@ public final class RtPipeline {
             firstDepth.get(0).imageView(firstDepthView).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
             VkDescriptorImageInfo.Buffer firstMotion = VkDescriptorImageInfo.calloc(1, stack);
             firstMotion.get(0).imageView(firstMotionView).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
-            VkWriteDescriptorSet.Buffer write = VkWriteDescriptorSet.calloc(4, stack);
+            VkDescriptorImageInfo.Buffer fgMotion = VkDescriptorImageInfo.calloc(1, stack);
+            fgMotion.get(0).imageView(fgMotionView).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
+            VkWriteDescriptorSet.Buffer write = VkWriteDescriptorSet.calloc(5, stack);
             write.get(0).sType$Default().pNext(asWrite.address()).dstSet(descriptorSets[currentSet]).dstBinding(0)
                     .descriptorCount(1).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR);
             write.get(1).sType$Default().dstSet(descriptorSets[currentSet]).dstBinding(WORLD_PUSH_BINDING)
@@ -501,6 +522,8 @@ public final class RtPipeline {
                     .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(firstDepth);
             write.get(3).sType$Default().dstSet(descriptorSets[currentSet]).dstBinding(FIRST_INTERFACE_MOTION_BINDING)
                     .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(firstMotion);
+            write.get(4).sType$Default().dstSet(descriptorSets[currentSet]).dstBinding(FG_MOTION_BINDING)
+                    .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(fgMotion);
             VK10.vkUpdateDescriptorSets(ctx.vk(), write, null);
         }
         slotUse.mark(graphicsUse);

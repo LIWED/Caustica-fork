@@ -79,6 +79,10 @@ public final class RtOpticalGuideStatus {
             return blocker(rr, incompatibleFg, dh || distantFrame, dof, blur);
         }
 
+        boolean fgMirrorMotionAllowed() {
+            return rrPath() && compatibility(false) == null && Guide.MIRROR.in(requested);
+        }
+
         int mirrorDepth() {
             return Guide.MULTI_MIRROR.in(requested) ? Math.min(maxBounces, Math.clamp(mirrorLimit, 1, 8)) : 1;
         }

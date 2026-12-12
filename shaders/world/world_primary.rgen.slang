@@ -35,6 +35,9 @@ import rr_guide_math;
 #endif
 import rain_surface;
 import first_interface_guide;
+#ifdef CAUSTICA_FG_MIRROR
+import fg_mirror_motion;
+#endif
 
 public PathSegment tracePrimary(PathSegment seg,
                                 DevicePtr<PackedPathSegment> queue,
@@ -68,6 +71,9 @@ public PathSegment tracePrimary(PathSegment seg,
                 int2 pixel = int2(DispatchRaysIndex().xy);
                 gFirstInterfaceDepth[pixel] = first.depth;
                 gFirstInterfaceMotion[pixel] = first.motion;
+#ifdef CAUSTICA_FG_MIRROR
+                gFgMotion[pixel] = first.motion;
+#endif
             }
         }
         bool firstPerson = (payload.flags & PAYLOAD_FIRST_PERSON) != 0u;
@@ -405,9 +411,22 @@ void main() {
     PackedPathSegment packedTerminal = packPathSegment(terminal, nextRecord);
     packedTerminal.pathFlags |= PATH_AIR_VOLUME_CONSUMED;
     if (terminal.bounce == 0 && payload.hitT >= 0.0 && worldPush.primaryHitAddr != 0) {
-        DevicePtr<PackedPrimaryHit>(worldPush.primaryHitAddr)[pixelIndex] = packPrimaryHit(payload);
+        PackedPrimaryHit primaryHit = packPrimaryHit(payload);
+#ifdef CAUSTICA_FG_MIRROR
+        if (psrActualPrimaryReason((payload.flags & PAYLOAD_FIRST_PERSON) != 0u, mediumIsAir(cameraMedium.current),
+                worldPush.maxBounces) == PSR_APPLIED) {
+            primaryHit.surf1.z = fgMirrorPlaneKey(origin + dir * payload.hitT,
+                    normalize(float3(payload.normal)), float3(payload.motionPrev));
+        }
+#endif
+        DevicePtr<PackedPrimaryHit>(worldPush.primaryHitAddr)[pixelIndex] = primaryHit;
         packedTerminal.pathFlags |= PATH_PRIMARY_HIT;
     }
+#ifdef CAUSTICA_FG_MIRROR
+    else if (worldPush.primaryHitAddr != 0) {
+        DevicePtr<PackedPrimaryHit>(worldPush.primaryHitAddr)[pixelIndex].surf1.z = 0u;
+    }
+#endif
     queue[pixelIndex] = packedTerminal;
 
     writeGuides(pix, dir, jndc, size, rayConeSpread);

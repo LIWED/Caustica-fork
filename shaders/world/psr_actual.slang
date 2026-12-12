@@ -193,6 +193,10 @@ public uint writeActualPsrSky(int2 pix, float2 size, PsrMirrorChain chain, float
     return PSR_APPLIED_SKY;
 }
 
+#ifdef CAUSTICA_FG_MIRROR
+public static float2 fgReflectionMotion = float2(0.0);
+#endif
+
 public uint writeActualPsrGuides(int2 pix, float2 size, PsrMirrorChain chain,
         float3 rayOrigin, float3 rayDirection) {
     if (chain.count == 0u || chain.count > psrMirrorLimit() || !all(isfinite(chain.weight)))
@@ -222,6 +226,9 @@ public uint writeActualPsrGuides(int2 pix, float2 size, PsrMirrorChain chain,
     gAlbedo[pix] = float4(diffuse, 1.0);
     gSpecAlbedo[pix] = float4(specular, 1.0);
     gSpecMotion[pix] = mv; // endpoint approximation for its own non-delta lobe
+#ifdef CAUSTICA_FG_MIRROR
+    fgReflectionMotion = mv;
+#endif
     return chain.count > 1u && reason == PSR_APPLIED ? PSR_APPLIED_CHAIN : reason;
 }
 
