@@ -27,43 +27,6 @@ public final class DhSurfaceShaders {
         return adaptSurface(nativeShaders, true);
     }
 
-    /** Optional ITRP-style fast material: uses DH vertex colors + procedural noise without sampling uBlockAtlas. */
-    static Sources fastMaterial(Sources adapted, boolean rtOnly) {
-        String vs = adapted.vertex().replace("\r\n", "\n");
-        vs = replaceOne(vs, "layout(location = 3) out vec3 vBlockPos;\n", "");
-        vs = replaceOne(vs, "layout(location = 5) flat out uint vTextureTileId;\n", "");
-        vs = replaceOne(vs, "    vBlockPos = vec3(vPosition.xyz);\n", "");
-        vs = replaceOne(vs, "    vTextureTileId = textureTile;\n", "");
-
-        String fs = adapted.fragment().replace("\r\n", "\n");
-        fs = replaceOne(fs, "layout(location = 3) in vec3 vBlockPos;\n", "");
-        fs = replaceOne(fs, "layout(location = 5) flat in uint vTextureTileId;\n", "");
-        fs = replaceOne(fs, "uniform sampler2D uBlockAtlas;\n", "");
-        int faceStart = fs.indexOf("vec2 blockFaceUv()");
-        int noiseStart = fs.indexOf("vec3 causticaShadeNoise(");
-        if (faceStart < 0 || noiseStart < 0 || noiseStart <= faceStart) {
-            throw new IllegalArgumentException("Unexpected adapted fragment layout for fast material");
-        }
-        fs = fs.substring(0, faceStart) + fs.substring(noiseStart);
-        String atlasAnchor = rtOnly
-                ? "    if (!causticaIsWater && vTextureTileId != 0u)"
-                : "    if (vTextureTileId != 0u)";
-        int atlasStart = fs.indexOf(atlasAnchor);
-        int viewDistStart = fs.indexOf("    float viewDist = length(vertexWorldPos);");
-        if (atlasStart < 0 || viewDistStart <= atlasStart || fs.indexOf(atlasAnchor, atlasStart + 1) >= 0) {
-            throw new IllegalArgumentException("Unexpected atlas block layout for fast material");
-        }
-        fs = fs.substring(0, atlasStart) + fs.substring(viewDistStart);
-        if (rtOnly) {
-            fs = replaceOne(fs, "if (!causticaIsWater && uNoiseEnabled && vTextureTileId == 0u)",
-                    "if (!causticaIsWater && uNoiseEnabled)");
-        } else {
-            fs = replaceOne(fs, "if (uNoiseEnabled && vTextureTileId == 0u)",
-                    "if (uNoiseEnabled)");
-        }
-        return new Sources(vs, fs);
-    }
-
     private static Sources adaptSurface(Sources nativeShaders, boolean rtOnly) {
         String vs = nativeShaders.vertex().replace("\r\n", "\n");
         String fs = nativeShaders.fragment().replace("\r\n", "\n");

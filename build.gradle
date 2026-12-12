@@ -183,14 +183,10 @@ abstract class CompileShaders extends DefaultTask {
 							def stem = psr ? "${prefix}_psr" : prefix
 							def emitFlags = psr ? baseFlags + ["-DCAUSTICA_PSR=1"] : baseFlags
 							compileOneSlang(src, new File(scratchDir, "${stem}${stage}.spv"), emitFlags)
-							// Only the indirect pass has reordered and primary-hit-specialized variants. Every mode keeps fallbacks.
+							// Only the indirect pass has reordered variants; every mode keeps non-SER fallbacks.
 							if (base == "world.rgen") {
-								def phFlags = emitFlags + ["-DCAUSTICA_SPECIALIZE_PRIMARY_HIT=1"]
-								compileOneSlang(src, new File(scratchDir, "${stem}_ph${stage}.spv"), phFlags)
 								compileOneSlang(src, new File(scratchDir, "${stem}_ser.rgen.spv"),
 										emitFlags + ["-DCAUSTICA_ENABLE_EXT_SER", "-capability", "spvShaderInvocationReorderEXT"])
-								compileOneSlang(src, new File(scratchDir, "${stem}_ph_ser.rgen.spv"),
-										phFlags + ["-DCAUSTICA_ENABLE_EXT_SER", "-capability", "spvShaderInvocationReorderEXT"])
 							}
 						}
 					}

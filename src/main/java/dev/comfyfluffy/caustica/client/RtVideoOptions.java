@@ -40,7 +40,7 @@ public final class RtVideoOptions {
                 multiMirrorPsr(), psrMirrorLimit(), emissivePsr(), glassPsr(), directGlassPsr(),
                 flatGlassOptics(), transmittedMirrorPsr(), glassTirPsr(), glassWedgePsr(),
                 glassEdgeFallback(), glassDisocclusionMask(), rrResetEveryFrame(), fgEnabled(),
-                distantHorizons(), distantRayTracing(), distantLowResolution(), distantFastMaterial(), distantFastLighting(),
+                distantHorizons(), distantRayTracing(), distantLowResolution(),
             }),
             new Section("caustica.options.rt.group.materials", new OptionInstance<?>[] {
                 parallax(), parallaxDepth(), sunSize(), cutoutCoverage(), opacityMicromap(),
@@ -103,14 +103,6 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Boolean> distantLowResolution() {
         return bool("caustica.options.rt.distantLowResolution", CausticaConfig.Rt.Composite.DISTANT_LOW_RESOLUTION);
-    }
-
-    private static OptionInstance<Boolean> distantFastMaterial() {
-        return bool("caustica.options.rt.distantFastMaterial", CausticaConfig.Rt.Composite.DISTANT_FAST_MATERIAL);
-    }
-
-    private static OptionInstance<Boolean> distantFastLighting() {
-        return bool("caustica.options.rt.distantFastLighting", CausticaConfig.Rt.Composite.DISTANT_FAST_LIGHTING);
     }
 
     private static OptionInstance<Integer> manualEv() {

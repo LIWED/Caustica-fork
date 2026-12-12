@@ -47,7 +47,7 @@ public struct WorldPush {
     public float3   camDelta;
     public uint     spp;
     public float2   jitter;
-    public uint     flags;            // bit0 submerged, bit2 DH fast lighting, bit4 waves, bit5 water fog, bit6 air fog, bit7 shafts;
+    public uint     flags;            // bit0 submerged, bit4 waves, bit5 water fog, bit6 air fog, bit7 shafts;
                                      // bit8 POM, bit9 clouds, bits10..11 cloud detail quality, bit12 volume mode;
                                      // bit13 DH, bit14 native lighting, bit15 experimental mirror PSR;
                                      // bits16..23 POM depth, bits24..31 cloud density percent

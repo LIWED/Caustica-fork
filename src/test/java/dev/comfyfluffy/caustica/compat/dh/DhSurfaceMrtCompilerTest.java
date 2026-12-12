@@ -73,25 +73,21 @@ class DhSurfaceMrtCompilerTest {
 
     @Test void packedOpaqueLinksInBothCaptureModes() throws Exception {
         var nativeSources = DhSurfaceShaders.nativeSources(resource("vert.vsh"), resource("frag.fsh"));
-        verify(DhSurfaceShaders.packOpaque(nativeSources), 4, Map.of("fragColor", 0), true, true);
+        verify(DhSurfaceShaders.packOpaque(nativeSources), 4, Map.of("fragColor", 0));
         verify(DhSurfaceShaders.packOpaque(DhSurfaceShaders.adapt(nativeSources)), 7,
-                Map.of("fragColor", 0, "causticaSurfaceAlbedo", 1, "causticaSurfaceMeta", 2), true, true);
+                Map.of("fragColor", 0, "causticaSurfaceAlbedo", 1, "causticaSurfaceMeta", 2));
         verify(DhSurfaceShaders.adaptRtOnly(nativeSources), 8,
-                Map.of("causticaSurfaceAlbedo", 0, "causticaSurfaceMeta", 1), false, true);
+                Map.of("causticaSurfaceAlbedo", 0, "causticaSurfaceMeta", 1), false);
         verify(DhSurfaceShaders.packOpaque(DhSurfaceShaders.adaptRtOnly(nativeSources)), 6,
-                Map.of("causticaSurfaceAlbedo", 0, "causticaSurfaceMeta", 1), false, true);
-        verify(DhSurfaceShaders.fastMaterial(DhSurfaceShaders.adaptRtOnly(nativeSources), true), 6,
-                Map.of("causticaSurfaceAlbedo", 0, "causticaSurfaceMeta", 1), false, false);
-        verify(DhSurfaceShaders.fastMaterial(DhSurfaceShaders.adapt(nativeSources), false), 7,
-                Map.of("fragColor", 0, "causticaSurfaceAlbedo", 1, "causticaSurfaceMeta", 2), true, false);
+                Map.of("causticaSurfaceAlbedo", 0, "causticaSurfaceMeta", 1), false);
     }
 
     private static void verify(DhSurfaceShaders.Sources adapted, int inputCount, Map<String, Integer> attachments) throws Exception {
-        verify(adapted, inputCount, attachments, true, true);
+        verify(adapted, inputCount, attachments, true);
     }
 
     private static void verify(DhSurfaceShaders.Sources adapted, int inputCount, Map<String, Integer> attachments,
-            boolean expectLightMap, boolean expectBlockAtlas) throws Exception {
+            boolean expectLightMap) throws Exception {
         ShaderSource source = new ShaderSource() {
             @Override public String getShader(Identifier id, ShaderType type) {
                 return type == ShaderType.VERTEX ? adapted.vertex() : adapted.fragment();
@@ -113,16 +109,10 @@ class DhSurfaceMrtCompilerTest {
             vertex.reflect().descriptors().forEach(descriptor -> uniforms.add(descriptor.name()));
             fragment.reflect().descriptors().forEach(descriptor -> uniforms.add(descriptor.name()));
             assertEquals(expectLightMap, uniforms.contains("uLightMap"), "uLightMap");
-            assertEquals(expectBlockAtlas, uniforms.contains("uBlockAtlas"), "uBlockAtlas");
-            if (expectBlockAtlas && attachments.size() >= 2) {
+            assertTrue(uniforms.contains("uBlockAtlas"), "uBlockAtlas");
+            if (attachments.size() >= 2) {
                 assertEquals(1, countOpcode(fragment.spv(), 87), "Expected single OpImageSampleImplicitLod");
                 assertEquals(1, countOpcode(fragment.spv(), 103), "Expected single OpImageQuerySizeLod");
-            }
-            if (!expectBlockAtlas) {
-                assertEquals(0, countOpcode(fragment.spv(), 87), "Expected zero OpImageSampleImplicitLod in fast material");
-                assertEquals(0, countOpcode(fragment.spv(), 103), "Expected zero OpImageQuerySizeLod in fast material");
-            }
-            if (attachments.size() >= 2) {
                 assertEquals(1, countOpcode(fragment.spv(), 207), "Expected single OpDPdx");
                 assertEquals(1, countOpcode(fragment.spv(), 208), "Expected single OpDPdy");
             }

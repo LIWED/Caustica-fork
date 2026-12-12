@@ -8,16 +8,16 @@ import java.util.Optional;
 /** Build the native terrain variations with the same raster state and vertex bindings. */
 final class DhSurfacePipeline {
     static RenderPipeline build(RenderPipeline original) {
-        return build(original, true, false, false, false);
+        return build(original, true, false, false);
     }
 
     static RenderPipeline buildPacked(RenderPipeline original, boolean mrt) {
-        return build(original, mrt, true, false, false);
+        return build(original, mrt, true, false);
     }
 
-    static RenderPipeline build(RenderPipeline original, boolean mrt, boolean packed, boolean rtOnly, boolean fastMaterial) {
+    static RenderPipeline build(RenderPipeline original, boolean mrt, boolean packed, boolean rtOnly) {
         String directory = rtOnly ? "dh_rt/" : (mrt ? "dh_surface/" : "dh_opaque/");
-        String suffix = (packed ? "_packed" : "") + (fastMaterial ? "_fast" : "");
+        String suffix = packed ? "_packed" : "";
         var shader = Identifier.parse("caustica:" + directory + "terrain" + suffix);
         var builder = RenderPipeline.builder()
                 .withLocation(Identifier.parse("caustica:" + directory + original.getLocation().getPath() + suffix))
@@ -32,9 +32,9 @@ final class DhSurfacePipeline {
         }
 
         if (rtOnly) {
-            var layout = BindGroupLayout.builder();
-            if (!fastMaterial) layout.withUniform("uBlockAtlas", UniformType.COMBINED_IMAGE_SAMPLER);
-            layout.withUniform("vertUniqueUniformBlock", UniformType.UNIFORM_BUFFER)
+            var layout = BindGroupLayout.builder()
+                    .withUniform("uBlockAtlas", UniformType.COMBINED_IMAGE_SAMPLER)
+                    .withUniform("vertUniqueUniformBlock", UniformType.UNIFORM_BUFFER)
                     .withUniform("vertSharedUniformBlock", UniformType.UNIFORM_BUFFER)
                     .withUniform("fragUniformBlock", UniformType.UNIFORM_BUFFER)
                     .withUniform("CausticaSurface", UniformType.UNIFORM_BUFFER);
@@ -44,9 +44,9 @@ final class DhSurfacePipeline {
                     .withColorTargetState(1, surfaceTarget);
         } else if (mrt) {
             var layout = BindGroupLayout.builder()
-                    .withUniform("uLightMap", UniformType.COMBINED_IMAGE_SAMPLER);
-            if (!fastMaterial) layout.withUniform("uBlockAtlas", UniformType.COMBINED_IMAGE_SAMPLER);
-            layout.withUniform("vertUniqueUniformBlock", UniformType.UNIFORM_BUFFER)
+                    .withUniform("uLightMap", UniformType.COMBINED_IMAGE_SAMPLER)
+                    .withUniform("uBlockAtlas", UniformType.COMBINED_IMAGE_SAMPLER)
+                    .withUniform("vertUniqueUniformBlock", UniformType.UNIFORM_BUFFER)
                     .withUniform("vertSharedUniformBlock", UniformType.UNIFORM_BUFFER)
                     .withUniform("fragUniformBlock", UniformType.UNIFORM_BUFFER)
                     .withUniform("CausticaSurface", UniformType.UNIFORM_BUFFER);

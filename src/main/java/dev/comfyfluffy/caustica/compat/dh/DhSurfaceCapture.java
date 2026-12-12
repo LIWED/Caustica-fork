@@ -33,9 +33,9 @@ import java.util.function.Supplier;
 public final class DhSurfaceCapture {
     private static final boolean DEDICATED_RT_CAPTURE =
             Boolean.parseBoolean(System.getProperty("caustica.rt.dhDedicatedRtCapture", "true"));
-    // Indexed by (mrt ? 1 : 0) | (packed ? 2 : 0) | (rtOnly ? 4 : 0) | (fastMaterial ? 8 : 0).
+    // Indexed by (mrt ? 1 : 0) | (packed ? 2 : 0) | (rtOnly ? 4 : 0).
     @SuppressWarnings("unchecked")
-    private static final Map<RenderPipeline, CompiledRenderPipeline>[] PIPELINE_CACHES = new Map[16];
+    private static final Map<RenderPipeline, CompiledRenderPipeline>[] PIPELINE_CACHES = new Map[8];
     static {
         for (int i = 0; i < PIPELINE_CACHES.length; i++) PIPELINE_CACHES[i] = new IdentityHashMap<>();
     }
@@ -45,12 +45,12 @@ public final class DhSurfaceCapture {
     private static final Vector4fc ZERO=new Vector4f();
     private static Resources resources;
     private static DhSurfaceShaders.Sources nativeShaders;
-    private static final DhSurfaceShaders.Sources[] SHADER_CACHE = new DhSurfaceShaders.Sources[16];
+    private static final DhSurfaceShaders.Sources[] SHADER_CACHE = new DhSurfaceShaders.Sources[8];
     private static boolean packingRejected, packedColorLogged, packedMrtLogged;
     private static Object owner;
     private static float[] shade;
     private static boolean scoped, terrain, opaque, opaqueSeen, failed;
-    private static boolean dedicatedAllowed, rtOnly, fastMaterialRequested;
+    private static boolean dedicatedAllowed, rtOnly;
     private static boolean opaqueHasTransparent, snapshotDeferred, snapshotTaken;
     private static boolean completeMetadata, currentShadeTrusted;
     private static long sequence;
@@ -130,10 +130,10 @@ public final class DhSurfaceCapture {
     private DhSurfaceCapture() {}
 
     public static void begin(long frame, boolean enabled) {
-        begin(frame, enabled, false, false);
+        begin(frame, enabled, false);
     }
 
-    public static void begin(long frame, boolean enabled, boolean dedicatedHint, boolean fastMaterial) {
+    public static void begin(long frame, boolean enabled, boolean dedicatedHint) {
         if (!enabled) {
             release();
             sequence = frame;
@@ -148,7 +148,6 @@ public final class DhSurfaceCapture {
         snapshotDeferred = false;
         snapshotTaken = false;
         rtOnly = false;
-        fastMaterialRequested = fastMaterial;
         sequence = frame;
         nativeDepth = null;
         lastAlbedoView = null;
@@ -292,8 +291,7 @@ public final class DhSurfaceCapture {
         if (!terrain) return RenderSystem.getCompiledPipeline(original);
         boolean mrt = scoped && resources != null;
         boolean useRtOnly = mrt && rtOnly;
-        boolean fastMat = mrt && fastMaterialRequested;
-        boolean packed = !fastMat && opaque && !packingRejected && DistantHorizonsCompat.packedOpaqueRequested();
+        boolean packed = opaque && !packingRejected && DistantHorizonsCompat.packedOpaqueRequested();
         if (packed) {
             var packedPipeline = packedPipeline(original, mrt, useRtOnly);
             if (packedPipeline != null) {
@@ -302,10 +300,10 @@ public final class DhSurfaceCapture {
             }
         }
         if (!mrt) return RenderSystem.getCompiledPipeline(original);
-        int key = (useRtOnly ? 4 : 0) | (fastMat ? 8 : 0) | 1;
+        int key = (useRtOnly ? 4 : 0) | 1;
         return PIPELINE_CACHES[key].computeIfAbsent(original,
-                pipeline -> compile(DhSurfacePipeline.build(pipeline, true, false, useRtOnly, fastMat),
-                        resolveShaders(true, false, useRtOnly, fastMat)));
+                pipeline -> compile(DhSurfacePipeline.build(pipeline, true, false, useRtOnly),
+                        resolveShaders(true, false, useRtOnly)));
     }
 
     private static CompiledRenderPipeline packedPipeline(RenderPipeline original, boolean mrt, boolean useRtOnly) {
@@ -317,8 +315,8 @@ public final class DhSurfaceCapture {
             }
             int key = (mrt ? 1 : 0) | 2 | (useRtOnly ? 4 : 0);
             var result = PIPELINE_CACHES[key].computeIfAbsent(original,
-                    pipeline -> compile(DhSurfacePipeline.build(pipeline, mrt, true, useRtOnly, false),
-                            resolveShaders(mrt, true, useRtOnly, false)));
+                    pipeline -> compile(DhSurfacePipeline.build(pipeline, mrt, true, useRtOnly),
+                            resolveShaders(mrt, true, useRtOnly)));
             if (mrt ? !packedMrtLogged : !packedColorLogged) {
                 CausticaMod.LOGGER.info("[DH opaque shader] Packed {} pipeline ready",
                         useRtOnly ? "RT-only" : (mrt ? "MRT" : "color"));
@@ -333,26 +331,24 @@ public final class DhSurfaceCapture {
         }
     }
 
-    private static DhSurfaceShaders.Sources resolveShaders(boolean mrt, boolean packed, boolean useRtOnly, boolean fastMat) {
-        return resolveShaders(null, mrt, packed, useRtOnly, fastMat, SHADER_CACHE);
+    private static DhSurfaceShaders.Sources resolveShaders(boolean mrt, boolean packed, boolean useRtOnly) {
+        return resolveShaders(null, mrt, packed, useRtOnly, SHADER_CACHE);
     }
 
     static DhSurfaceShaders.Sources resolveShaders(DhSurfaceShaders.Sources rawNative,
-                                                   boolean mrt, boolean packed, boolean useRtOnly, boolean fastMat,
+                                                   boolean mrt, boolean packed, boolean useRtOnly,
                                                    DhSurfaceShaders.Sources[] cache) {
-        int key = (mrt ? 1 : 0) | (packed ? 2 : 0) | (useRtOnly ? 4 : 0) | (fastMat ? 8 : 0);
+        int key = (mrt ? 1 : 0) | (packed ? 2 : 0) | (useRtOnly ? 4 : 0);
         if (cache[key] != null) return cache[key];
         DhSurfaceShaders.Sources baseNative = rawNative != null ? rawNative : nativeShaders();
         DhSurfaceShaders.Sources result;
         if (!mrt) {
             result = packed ? DhSurfaceShaders.packOpaque(baseNative) : baseNative;
-        } else if (!packed && !fastMat) {
+        } else if (!packed) {
             result = useRtOnly ? DhSurfaceShaders.adaptRtOnly(baseNative) : DhSurfaceShaders.adapt(baseNative);
         } else {
-            DhSurfaceShaders.Sources base = resolveShaders(baseNative, true, false, useRtOnly, false, cache);
-            result = fastMat
-                    ? DhSurfaceShaders.fastMaterial(base, useRtOnly)
-                    : DhSurfaceShaders.packOpaque(base);
+            DhSurfaceShaders.Sources base = resolveShaders(baseNative, true, false, useRtOnly, cache);
+            result = DhSurfaceShaders.packOpaque(base);
         }
         cache[key] = result;
         return result;

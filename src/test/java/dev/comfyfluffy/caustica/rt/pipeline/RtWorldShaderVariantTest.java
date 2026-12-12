@@ -122,8 +122,8 @@ class RtWorldShaderVariantTest {
             assertEquals("world_guide.rmiss.spv", misses[1]);
             assertEquals("shadow.rmiss.spv", misses[2]);
             for (boolean ser : new boolean[]{false, true}) {
-                for (boolean ph : new boolean[]{false, true}) {
-                    String indirect = mode.raygenShaders(ser, false, ph)[1];
+                for (boolean psr : new boolean[]{false, true}) {
+                    String indirect = mode.raygenShaders(ser, psr)[1];
                     ByteBuffer module = shader(indirect);
                     assertEquals(expectedRadianceAbi, structSignature(module, "Payload"), indirect);
                     assertEquals(expectedShadowAbi, structSignature(module, "ShadowPayload"), indirect);
@@ -205,33 +205,6 @@ class RtWorldShaderVariantTest {
         assertFalse(RtPipeline.psrVariantRequested(0, true, false, false, false, true, true, true));
         for (int view : new int[]{8, 9, 10}) {
             assertTrue(RtPipeline.psrVariantRequested(view, false, true, true, true, true, false, false));
-        }
-    }
-
-    @Test
-    void primaryHitSpecializedIndirectVariantsPruneCameraNativeQueryAndKeepSecondaryPaths() throws IOException {
-        for (boolean ser : new boolean[]{false, true}) {
-            for (var mode : RtPipeline.Variant.values()) {
-                for (boolean psr : new boolean[]{false, true}) {
-                    String compatName = mode.raygenShaders(ser, psr, false)[1];
-                    String specializedName = mode.raygenShaders(ser, psr, true)[1];
-                    assertNotEquals(compatName, specializedName);
-                    ByteBuffer compat = shader(compatName);
-                    ByteBuffer specialized = shader(specializedName);
-                    Set<String> compatNames = names(compat);
-                    Set<String> specNames = names(specialized);
-                    assertTrue(compatNames.contains("firstPersonPixel"), compatName);
-                    assertFalse(specNames.contains("firstPersonPixel"), specializedName);
-                    assertFalse(specNames.contains("traceCameraNativeOnly"), specializedName);
-                    assertEquals(mode.usesDistantSurface(), hasDescriptorSet(specialized, 3), specializedName);
-                    if (mode.usesDistantSurface()) {
-                        assertTrue(specNames.contains("nativeSurfaceCandidate"), specializedName);
-                    }
-                    int compatUbo = idNamed(compat, "worldPush");
-                    int specUbo = idNamed(specialized, "worldPush");
-                    assertEquals(decoration(compat, compatUbo, BINDING), decoration(specialized, specUbo, BINDING), specializedName);
-                }
-            }
         }
     }
 

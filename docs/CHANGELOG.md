@@ -1,5 +1,15 @@
 # 更新日志
 
+## 26.3 DH 架构收敛为无损 P0+P1 定稿（移除 P2/P3 实验改动） - 2026-12-12
+
+- **收敛策略**：按实验收益确认保留 **P0+P1 无损优化** 与 `9589f72` 稳定性修复，移除 **P2**（`CAUSTICA_SPECIALIZE_PRIMARY_HIT` / `_ph` 着色器变体与 `distantFastLighting`）及 **P3**（`distantFastMaterial`）。
+- **代码清理**：
+  - [build.gradle](../build.gradle)、[world.rgen.slang](../shaders/world/world.rgen.slang)、[world_common.slang](../shaders/world/world_common.slang)、[RtPipeline.java](../src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtPipeline.java) 与 [RtComposite.java](../src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java)：移除 `_ph`/`_ph_ser` 编译分支、`SPECIALIZE_PRIMARY_HIT`、`specializedPrimaryHit` 与 `worldPush.flags` bit 2 `dhFastLighting` 分支，SPIR-V 产物恢复为 **`49`** 个，日志与描述符路径恢复常规路径。
+  - [DhSurfaceShaders.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceShaders.java)、[DhSurfacePipeline.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/DhSurfacePipeline.java)、[DhSurfaceCapture.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceCapture.java)、[DistantHorizonsCompat.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/DistantHorizonsCompat.java) 与 [DhClientBridge.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/DhClientBridge.java)：移除 `fastMaterial`，将着色器与管线缓存阵列收敛回 3 位键（`8` 槽位）并保留 `resolveShaders()` 8 组合无递归逻辑。
+  - [CausticaConfig.java](../src/main/java/dev/comfyfluffy/caustica/CausticaConfig.java)、[RtVideoOptions.java](../src/main/java/dev/comfyfluffy/caustica/client/RtVideoOptions.java)、[en_us.json](../src/main/resources/assets/caustica/lang/en_us.json) 与 [zh_cn.json](../src/main/resources/assets/caustica/lang/zh_cn.json)：移除 `DISTANT_FAST_MATERIAL`、`DISTANT_FAST_LIGHTING` 及对应中英文设置项。
+  - [RtWorldShaderVariantTest.java](../src/test/java/dev/comfyfluffy/caustica/rt/pipeline/RtWorldShaderVariantTest.java)、[DhSurfaceMrtCompilerTest.java](../src/test/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceMrtCompilerTest.java)、[DhSurfaceShadersTest.java](../src/test/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceShadersTest.java) 与 [DhSurfacePipelineTest.java](../src/test/java/dev/comfyfluffy/caustica/compat/dh/DhSurfacePipelineTest.java)：清理 P2/P3 断言并保留 8 组合防递归测试。
+- **构建、回归与部署**：重编 MSVC Release `ngxshim.dll`，`gradle compileShaders cleanTest test build --no-daemon` 通过（JUnit **`314/314`**，`0` 失败/错误/跳过）、`spirv-val` **`49/49`**（`0` `_ph`）、[test_dh_column_reflection.py](../scripts/test_dh_column_reflection.py) `30/30` 及 **33** 项独立 Python/Slang 回归通过（已知历史/夹具失败 8 项：`test_dh_capture_retry.py`、`test_lod_rt_shader.py` L71 及调用方 `test_dh_interface_plane.py`/`test_dh_lod_ownership.py`、`test_first_person_material_scope.py`、`test_first_person_routing.py`、`test_rr_guide_math.py`、`test_ui_overlay_resize.py`）。清理 `caustica.toml` 废弃项并原子部署 **`caustica-0.5-mc26.3-dh-p0p1-lossless-20261212-114641.jar`**（SHA-256 `3929252b7a0db00b9948033ffb8be57300966e6d2dd267ac09f756a3a8f4b059`）。
+
 ## 26.3 ITRP DH 架构优化 4 组实机对照结果归档 - 2026-12-07
 
 - **实机性能结论**（基于 `caustica-0.5-mc26.3-dh-itrp-opt-test-20261207-214736.jar` / `9589f72`，完整数据见 [2026-12-06 参考 ITRP 的 DH 渲染架构优化报告 §8](performance/2026-12-06-itrp-dh-arch-opt.md#8-实机-4-组对照测试与-nsight-gpu-trace-硬件拆解2026-12-07)）：

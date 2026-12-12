@@ -193,3 +193,10 @@
 4. **P3 可选 `distantFastMaterial` —— 额外显著提速 **`-0.84 ~ -1.11 ms`****：
    - 开启后 `DH.OPAQUE` 再从 `6.27–6.30 ms` 降至 `5.16–5.30 ms`（`-16%~-18%`），`caustica:dh_rt/terrain_fast` 片段采样数降 `-12.6%`（`251,891 -> 220,032`），整帧压至 `26.14–27.19 ms`（对比 `Ctrl` 累计 `-3.48 ~ -4.07 ms`）。因省略远景方块图集纹理采样、仅保留顶点色+噪点（水体无损），维持默认关闭、作为“远景性能模式”独立选项提供给玩家非常合适。
 5. **注**：实机验证结束时测试目录 `E:\Minecraft\.minecraft\versions\26.3-Fabric 0.19.5\config\caustica.toml` 保存了 `distant-fast-material = true` 与 `distant-fast-lighting = true`，后续继续测无损默认档前需在设置中关闭这两项实验开关。
+
+### 2026-12-12 终选定稿：仅保留无损 P0+P1、移除 P2/P3
+
+- 根据实机 4 组结果，用户最终确定采用 **纯无损 P0+P1** 方案并移除 **P2**（`CAUSTICA_SPECIALIZE_PRIMARY_HIT` / `_ph` SPV 变体及 `distantFastLighting`）和 **P3**（`distantFastMaterial`）。
+- 已从源码、着色器、`build.gradle`、配置项、UI 与单测中彻底移除 P2/P3，保留全部 P0+P1 无损优化及 `9589f72` `resolveShaders()`/回退锁修复。
+- 复核验证：`gradle compileShaders cleanTest test build --no-daemon` 通过（JUnit **`314/314`**、`0` 失败/错误/跳过），`spirv-val --target-env vulkan1.2` **`49/49`** 通过（`0` 个 `_ph` 变体），[test_dh_column_reflection.py](../../scripts/test_dh_column_reflection.py) `30/30`（`0` 失败），**33** 项无参 Python/Slang 脚本 `exit=0`（已知既有/夹具失败 8 项：`test_dh_capture_retry.py`、`test_lod_rt_shader.py` L71、`test_dh_interface_plane.py`、`test_dh_lod_ownership.py`、`test_first_person_material_scope.py`、`test_first_person_routing.py`、`test_rr_guide_math.py`、`test_ui_overlay_resize.py`）。
+- 已清理 `E:\Minecraft\.minecraft\versions\26.3-Fabric 0.19.5\config\caustica.toml` 中的 `distant-fast-material` 与 `distant-fast-lighting`，并原子部署定稿 JAR：**`caustica-0.5-mc26.3-dh-p0p1-lossless-20261212-114641.jar`**（SHA-256 `3929252b7a0db00b9948033ffb8be57300966e6d2dd267ac09f756a3a8f4b059`）。

@@ -15,7 +15,6 @@ public final class DistantHorizonsCompat {
     private static boolean capturing;
     private static boolean packedOpaqueRequested;
     private static boolean dedicatedRtRequested;
-    private static boolean fastMaterialRequested;
     private static int captureWidth;
     private static int captureHeight;
     private static boolean ownsRenderFrame;
@@ -45,12 +44,11 @@ public final class DistantHorizonsCompat {
 
     public static FarTerrainSource.Frame capture(Matrix4fc viewRotation, int renderWidth, int renderHeight,
                                                 boolean internalResolution, long frameId) {
-        return capture(viewRotation, renderWidth, renderHeight, internalResolution, frameId, false, false);
+        return capture(viewRotation, renderWidth, renderHeight, internalResolution, frameId, false);
     }
 
     public static FarTerrainSource.Frame capture(Matrix4fc viewRotation, int renderWidth, int renderHeight,
-                                                boolean internalResolution, long frameId,
-                                                boolean dedicatedRtHint, boolean fastMaterial) {
+                                                boolean internalResolution, long frameId, boolean dedicatedRtHint) {
         if (failed) return null;
         ownsRenderFrame = true;
         try {
@@ -74,7 +72,6 @@ public final class DistantHorizonsCompat {
             captureHeight = internalResolution ? renderHeight : 0;
             packedOpaqueRequested = packedOpaqueForFrame(OPAQUE_SHADER, frameId);
             dedicatedRtRequested = dedicatedRtHint;
-            fastMaterialRequested = fastMaterial;
             capturing = true;
             FarTerrainSource.Frame frame = source.capture(viewRotation);
             if (frame != null && (loggedWidth != frame.width() || loggedHeight != frame.height())) {
@@ -104,8 +101,6 @@ public final class DistantHorizonsCompat {
     static boolean packedOpaqueRequested() { return capturing && packedOpaqueRequested; }
 
     static boolean dedicatedRtRequested() { return capturing && dedicatedRtRequested; }
-
-    static boolean fastMaterialRequested() { return capturing && fastMaterialRequested; }
 
     static boolean packedOpaqueForFrame(String variant, long frameId) {
         // Stage timings sample at multiples of 16. Switch eight frames before each sample.
