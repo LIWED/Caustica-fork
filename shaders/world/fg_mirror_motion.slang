@@ -14,7 +14,9 @@ public uint fgMirrorPlaneKey(float3 position, float3 normal, float3 displacement
 }
 
 public bool fgMirrorPlaneAt(ConstPtr<PackedPrimaryHit> hits, int2 pixel, int2 size, uint plane) {
-    if (any(pixel < 0) || any(pixel >= size)) return false;
+    // The viewport can cut through an otherwise continuous mirror. Check the
+    // last visible texel instead of introducing a physical-motion strip there.
+    pixel = clamp(pixel, int2(0), size - 1);
     return hits[pixel.y * size.x + pixel.x].surf1.z == plane;
 }
 
@@ -25,7 +27,11 @@ public void writeFgMirrorMotion(int2 pixel, int2 size, float2 reflectedMotion) {
     if (plane == 0u) return;
     float2 difference = reflectedMotion - gFirstInterfaceMotion[pixel];
     float magnitude = max(abs(difference.x), abs(difference.y));
-    if (!all(isfinite(difference)) || magnitude < 0.125 || magnitude > 24.0) return;
+    // Keep virtual depth even when both motions are zero. Switching to plane
+    // depth at rest makes the first moving frame look like a disocclusion.
+    // Allow the measured fast strafe and scale the guard for taller render targets.
+    float maxParallax = max(64.0, 0.08 * float(size.y));
+    if (!all(isfinite(difference)) || magnitude > maxParallax) return;
     int2 offset = int2(round(difference));
     // Keep a physical-motion border and reject footprints that approach discontinuities
     // along the current-frame parallax direction. This is a current-frame aperture guard.
@@ -37,6 +43,14 @@ public void writeFgMirrorMotion(int2 pixel, int2 size, float2 reflectedMotion) {
             || !fgMirrorPlaneAt(hits, pixel - offset, size, plane)
             || !fgMirrorPlaneAt(hits, pixel + offset / 2, size, plane)
             || !fgMirrorPlaneAt(hits, pixel - offset / 2, size, plane)) return;
+    // Sample the longer spans at quarter intervals as well as the midpoint.
+    if (magnitude > 24.0) {
+        int2 quarter = offset / 4;
+        if (!fgMirrorPlaneAt(hits, pixel + quarter, size, plane)
+                || !fgMirrorPlaneAt(hits, pixel - quarter, size, plane)
+                || !fgMirrorPlaneAt(hits, pixel + offset - quarter, size, plane)
+                || !fgMirrorPlaneAt(hits, pixel - offset + quarter, size, plane)) return;
+    }
     // Reject narrow reflective strips (e.g. metal slats) before replacing FG depth.
     // A single adjacent tap can still land on the same strip on both sides.
     for (int radius = 2; radius <= 3; ++radius) {

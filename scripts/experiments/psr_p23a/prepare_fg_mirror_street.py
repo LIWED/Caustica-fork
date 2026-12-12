@@ -33,7 +33,7 @@ def build_probe():
     composite = replace_once(composite, "        enc.execute(cmd);\n        return out;", """        enc.execute(cmd);
         if (index == 1 && !hdrBackbuffer) MirrorStreetCapture.record(ctx, enc, backbufferImage, out.image,
                 out.width, out.height, frameCounter, camX, camY, camZ, mvCurProjView,
-                firstInterface.motion(), fgMirrorMotionFrame);
+                firstInterface.motion(), fgMirrorMotionFrame, firstInterface.depth());
         return out;""")
     composite = replace_once(composite, "    public void captureFgHudless(RenderTarget main) {", """    public void captureFgHudless(RenderTarget main) {
         if (MirrorStreetCapture.NO_FG && frameCaptured && main != null && main.getColorTexture() != null
@@ -44,7 +44,7 @@ def build_probe():
                 var enc = (VulkanCommandEncoder) ((CommandEncoderAccessor) RenderSystem.getDevice()
                         .createCommandEncoder()).caustica$getBackend();
                 MirrorStreetCapture.record(ctx, enc, image, image, main.width, main.height,
-                        frameCounter, camX, camY, camZ, mvCurProjView, null, null);
+                        frameCounter, camX, camY, camZ, mvCurProjView, null, null, null);
             }
         }""")
     capture = (files / "FgGuideCapture.java").read_text("utf-8").replace("FgGuideCapture", "MirrorStreetCapture")
@@ -69,7 +69,7 @@ def build_probe():
     static void record(""")
     capture = capture.replace("long realImage, RtImage generated, long frame", """long realImage, long generatedImage,
             int width, int height, long frame, double camX, double camY, double camZ, org.joml.Matrix4fc viewProjection,
-            RtImage physicalMotion, RtImage mirrorMotion""")
+            RtImage physicalMotion, RtImage mirrorMotion, RtImage fgDepth""")
     capture = capture.replace("generated.width", "width").replace("generated.height", "height").replace("generated.image", "generatedImage")
     capture = replace_once(capture, "        var buffer = ctx.createBuffer(2L * COLOR_BYTES,", """        boolean showCoverage = mirrorMotion != null && (e8probe.MirrorStreetReplay.FAST || phase == 12 || phase == 17 || phase == 42);
         if (showCoverage || e8probe.MirrorStreetReplay.FAST) CausticaMod.LOGGER.info("[mirror-street-matrix] {} {}", phase,
@@ -77,11 +77,14 @@ def build_probe():
         int renderW = showCoverage ? mirrorMotion.width : 0;
         int renderH = showCoverage ? mirrorMotion.height : 0;
         long motionBytes = (long)renderW * renderH * 4;
-        var buffer = ctx.createBuffer(2L * COLOR_BYTES + 2L * motionBytes,""")
+        boolean saveInputs = showCoverage && e8probe.MirrorStreetReplay.FAST;
+        var buffer = ctx.createBuffer(2L * COLOR_BYTES + (saveInputs ? 3L : 2L) * motionBytes,""")
     capture = replace_once(capture, "copy(cmd, stack, generatedImage, buffer.handle, COLOR_BYTES, x, y);", """copy(cmd, stack, generatedImage, buffer.handle, COLOR_BYTES, x, y);
             if (showCoverage) {
                 copy(cmd, stack, physicalMotion.image, buffer.handle, 2L * COLOR_BYTES, 0, 0, renderW, renderH);
                 copy(cmd, stack, mirrorMotion.image, buffer.handle, 2L * COLOR_BYTES + motionBytes, 0, 0, renderW, renderH);
+                if (saveInputs) copy(cmd, stack, fgDepth.image, buffer.handle,
+                        2L * COLOR_BYTES + 2L * motionBytes, 0, 0, renderW, renderH);
             }""")
     capture = replace_once(capture, "                byte[] bytes = new byte[2 * COLOR_BYTES];", """                if (showCoverage) {
                     var data = MemoryUtil.memByteBuffer(buffer.mapped, Math.toIntExact(buffer.size));
@@ -95,6 +98,13 @@ def build_probe():
                         }
                     }
                     Files.createDirectories(directory);
+                    if (saveInputs) {
+                        // Two tightly packed planes in Vulkan row order: RG16F motion then R32F depth.
+                        byte[] inputs = new byte[Math.toIntExact(2L * motionBytes)];
+                        data.position(second).get(inputs);
+                        Files.write(directory.resolve(String.format("%02d-inputs.bin", phase)), inputs,
+                                StandardOpenOption.CREATE_NEW);
+                    }
                     javax.imageio.ImageIO.write(mask, "PNG", directory.resolve(String.format("%02d-coverage.png", phase)).toFile());
                 }
                 byte[] bytes = new byte[2 * COLOR_BYTES];""")
@@ -214,7 +224,7 @@ if __name__ == "__main__":
         if "occlusion" in args.arms:
             parser.error("Fast replay needs a clear mirror")
         ROOT = REPO / "build/fg-fast"
-        RUNTIME = REPO / "build/libs/caustica-0.5+mc26.3.p31-fg-pair.jar"
+        RUNTIME = REPO / "build/libs/caustica-0.5+mc26.3.p31-fg-stable.jar"
     ROOT, RUNTIME = (args.root or ROOT).resolve(), (args.runtime or RUNTIME).resolve()
     build_probe()
     for name in args.arms:

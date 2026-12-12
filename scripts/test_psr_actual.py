@@ -312,10 +312,21 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
         if (id.x==192) testMirrorPlaneKeys[8*16+12]=6u; // different mirror at parallax endpoint
         if (id.x==193) testMirrorPlaneKeys[8*16+6]=0u; // near occluder within the guarded span
         if (id.x==194) pixel = int2(0,8);
-        if (id.x==195) reflected = float2(30,1); // excessive offset
+        if (id.x==195) reflected = float2(80,1); // excessive offset
         if (id.x==196) reflected = float2(3.05,1); // negligible offset
+        if (id.x==201) reflected = float2(50,1); // fast strafe through a plane covering the viewport
+        if (id.x==202) reflected = testPhysicalMotion; // zero relative motion must keep virtual depth
+        if (id.x==203) {
+            pixel = int2(0,8);
+            testMirrorPlaneKeys[8*16+2] = 0u; // visible blocker at a clipped footprint
+        }
+        if (id.x==204) {
+            reflected = float2(31,1);
+            testMirrorPlaneKeys[8*16+1] = 0u; // quarter-span blocker
+        }
         writeFgMirrorMotion(pixel,int2(16),reflected);
-        float expectedDepth = id.x==189 ? 0.125 : id.x==199 ? 0.0 : 0.5;
+        bool virtualDepth = id.x==189 || id.x==194 || id.x==196 || id.x==201 || id.x==202;
+        float expectedDepth = virtualDepth ? 0.125 : id.x==199 ? 0.0 : 0.5;
         data[id.x]=testFgDepth == expectedDepth ? testFgMotion : float2(-7);
         return;
     }
@@ -939,13 +950,17 @@ cases.extend([
     ("FG keeps physical motion by adjacent foreground", (3,1)),
     ("FG rejects parallax that reaches another plane", (3,1)),
     ("FG rejects foreground within the guarded span", (3,1)),
-    ("FG retains physical motion on the viewport border", (3,1)),
+    ("FG keeps a continuous mirror at the viewport border", (7,1)),
     ("FG retains physical motion for an excessive offset", (3,1)),
-    ("FG retains physical motion for negligible parallax", (3,1)),
+    ("FG keeps paired guides for negligible parallax", (3.05,1)),
     ("FG retains physical motion with no primary cache", (3,1)),
     ("FG retains physical guides on a narrow strip", (3,1)),
     ("FG switches motion and reversed-Z sky depth together", (7,1)),
     ("FG rejects invalid virtual depth before either write", (3,1)),
+    ("FG accepts a fast strafe on a continuous plane", (50,1)),
+    ("FG retains virtual depth at rest", (3,1)),
+    ("FG rejects foreground beside a clipped viewport edge", (3,1)),
+    ("FG rejects foreground on a long parallax span", (3,1)),
 ])
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))
