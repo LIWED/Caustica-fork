@@ -37,5 +37,20 @@ public void writeFgMirrorMotion(int2 pixel, int2 size, float2 reflectedMotion) {
             || !fgMirrorPlaneAt(hits, pixel - offset, size, plane)
             || !fgMirrorPlaneAt(hits, pixel + offset / 2, size, plane)
             || !fgMirrorPlaneAt(hits, pixel - offset / 2, size, plane)) return;
+    // Reject narrow reflective strips (e.g. metal slats) before replacing FG depth.
+    // A single adjacent tap can still land on the same strip on both sides.
+    for (int radius = 2; radius <= 3; ++radius) {
+        int2 dx = int2(radius, 0);
+        int2 dy = int2(0, radius);
+        if (!fgMirrorPlaneAt(hits, pixel + dx, size, plane)
+                || !fgMirrorPlaneAt(hits, pixel - dx, size, plane)
+                || !fgMirrorPlaneAt(hits, pixel + dy, size, plane)
+                || !fgMirrorPlaneAt(hits, pixel - dy, size, plane)) return;
+    }
+    // The primary pass seeded this FG-only image with physical depth. Use the
+    // validated PSR depth for exactly the pixels that switch to virtual motion.
+    float depth = gDepth[pixel];
+    if (!isfinite(depth) || depth < 0.0 || depth > 1.0) return;
+    gFirstInterfaceDepth[pixel] = depth;
     gFgMotion[pixel] = reflectedMotion;
 }

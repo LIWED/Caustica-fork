@@ -50,8 +50,8 @@ def project_aperture(matrix, camera, width, height, corners):
     return aperture
 
 
-def verify_coverage(poses, arm="candidate"):
-    profile = ROOT / f"run-wedge-mirror-street-{arm}"
+def verify_coverage(poses, arm="candidate", root=ROOT):
+    profile = root / f"run-wedge-mirror-street-{arm}"
     log = (profile / "stdout.log").read_text("utf-8", errors="replace")
     matrices = {int(phase): np.asarray(json.loads(matrix)).reshape(4, 4, order="F") for phase, matrix in
                 re.findall(r"\[mirror-street-matrix\] (\d+) (\[[^\n]+\])", log)}

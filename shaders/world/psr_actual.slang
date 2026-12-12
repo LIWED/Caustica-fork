@@ -165,6 +165,10 @@ public PsrVirtualGeometry unfoldPsrChain(PsrMirrorChain chain, float3 hit,
     return geometry;
 }
 
+#ifdef CAUSTICA_FG_MIRROR
+public static float2 fgReflectionMotion = float2(0.0);
+#endif
+
 // A miss has no surface position. Unfold the actual outgoing sky direction
 // into the virtual camera hemisphere. Homogeneous w=0 excludes translations.
 // P0 assumes a static mirror orientation, just like the finite endpoint path.
@@ -190,12 +194,12 @@ public uint writeActualPsrSky(int2 pix, float2 size, PsrMirrorChain chain, float
     gAlbedo[pix] = float4(chain.weight * SKY_DIFF_ALBEDO, 1.0);
     gSpecAlbedo[pix] = float4(chain.weight * SKY_SPEC_ALBEDO, 1.0);
     gSpecMotion[pix] = mv;
+#ifdef CAUSTICA_FG_MIRROR
+    // A sky gap between leaves must not inherit the translating mirror plane.
+    fgReflectionMotion = mv;
+#endif
     return PSR_APPLIED_SKY;
 }
-
-#ifdef CAUSTICA_FG_MIRROR
-public static float2 fgReflectionMotion = float2(0.0);
-#endif
 
 public uint writeActualPsrGuides(int2 pix, float2 size, PsrMirrorChain chain,
         float3 rayOrigin, float3 rayDirection) {

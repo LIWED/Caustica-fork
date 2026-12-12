@@ -69,7 +69,8 @@ fg_coverage = fg_coverage.replace("    ConstPtr<PackedPrimaryHit> hits = ConstPt
 fg_coverage = fg_coverage.replace("fgMirrorPlaneAt(hits, ", "fgMirrorPlaneAt(")
 fg_coverage = fg_coverage.replace("hits[pixel.y * size.x + pixel.x].surf1.z", "testMirrorPlaneKeys[pixel.y * size.x + pixel.x]")
 fg_coverage = fg_coverage.replace("gFirstInterfaceMotion[pixel]", "testPhysicalMotion").replace("gFgMotion[pixel]", "testFgMotion")
-direct += "\nstatic uint testMirrorPlaneKeys[256];\nstatic float2 testPhysicalMotion;\nstatic float2 testFgMotion;\n" + fg_coverage
+fg_coverage = fg_coverage.replace("gFirstInterfaceDepth[pixel]", "testFgDepth").replace("gDepth[pixel]", "testDepth")
+direct += "\nstatic float testFgDepth, testDepth;\nstatic uint testMirrorPlaneKeys[256];\nstatic float2 testPhysicalMotion;\nstatic float2 testFgMotion;\n" + fg_coverage
 direct += "\n" + "\n".join(function(common, signature) for signature in (
     "public float2 octEncode(", "public float3 octDecode(",
     "public uint packUnorm16x2(", "public float2 unpackUnorm16x2("))
@@ -302,6 +303,9 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
         float2 reflected = float2(7,1);
         testPhysicalMotion = float2(3,1);
         testFgMotion = testPhysicalMotion;
+        testFgDepth = 0.5;
+        testDepth = id.x==199 ? 0.0 : id.x==200 ? -1.0 : 0.125;
+        if (id.x==198) testMirrorPlaneKeys[10*16+8]=0u;
         worldPush.primaryHitAddr = id.x==197 ? 0u : 1u;
         if (id.x==190) testMirrorPlaneKeys[8*16+8]=0u; // non-mirror receiver
         if (id.x==191) testMirrorPlaneKeys[8*16+9]=0u; // adjacent foreground
@@ -311,7 +315,8 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
         if (id.x==195) reflected = float2(30,1); // excessive offset
         if (id.x==196) reflected = float2(3.05,1); // negligible offset
         writeFgMirrorMotion(pixel,int2(16),reflected);
-        data[id.x]=testFgMotion;
+        float expectedDepth = id.x==189 ? 0.125 : id.x==199 ? 0.0 : 0.5;
+        data[id.x]=testFgDepth == expectedDepth ? testFgMotion : float2(-7);
         return;
     }
     if(id.x>=186) {
@@ -725,7 +730,7 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
             && all(gMotion==float2(0)) && all(gSpecMotion==gMotion);
         data[id.x]=float2(reason,float(ok)); return;
     }
-    if(id.x==21) { data[id.x]=float2(gMotion.x,gMotion.y); return; }
+    if(id.x==21) { data[id.x]=all(fgReflectionMotion == gMotion) ? gMotion : float2(-7); return; }
     if(id.x==0 || id.x==7) {
         bool ok=abs(gDepth-1.0/6.0)<1e-5 && abs(gNormal.z+1)<1e-5
             && gNormal.w==0.5 && abs(gAlbedo.x-0.4)<1e-5
@@ -751,7 +756,7 @@ slang = str(Path(sdk) / "Bin/slangc.exe") if sdk else shutil.which("slangc")
 cpp = OUT / "actual_cpu.cpp"
 lib = OUT / ("actual_cpu.dll" if os.name == "nt" else "actual_cpu.so")
 lib.unlink(missing_ok=True)
-subprocess.run([slang, str(source), "-I", str(WORLD), "-target", "cpp", "-o", str(cpp)], check=True)
+subprocess.run([slang, str(source), "-DCAUSTICA_FG_MIRROR=1", "-I", str(WORLD), "-target", "cpp", "-o", str(cpp)], check=True)
 flags = ["-static-libgcc", "-static-libstdc++"] if os.name == "nt" else ["-fPIC"]
 subprocess.run([shutil.which("g++"), "-std=c++17", "-O2", "-shared", *flags,
                 str(cpp), "-o", str(lib)], check=True)
@@ -938,6 +943,9 @@ cases.extend([
     ("FG retains physical motion for an excessive offset", (3,1)),
     ("FG retains physical motion for negligible parallax", (3,1)),
     ("FG retains physical motion with no primary cache", (3,1)),
+    ("FG retains physical guides on a narrow strip", (3,1)),
+    ("FG switches motion and reversed-Z sky depth together", (7,1)),
+    ("FG rejects invalid virtual depth before either write", (3,1)),
 ])
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

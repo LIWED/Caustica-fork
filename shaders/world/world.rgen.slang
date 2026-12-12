@@ -199,7 +199,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                     } else {
                         reason = writeActualPsrGuides(int2(pix), psrSize, psrChain, ro, rd);
 #ifdef CAUSTICA_FG_MIRROR
-                        if (usePrimaryHit && psrChain.count == 1u && (reason == PSR_APPLIED || reason == PSR_APPLIED_THIN_SSS)) {
+                        if (usePrimaryHit && psrChain.count == 1u && (reason == PSR_APPLIED
+                                || reason == PSR_APPLIED_THIN_SSS || reason == PSR_APPLIED_SKY)) {
                             writeFgMirrorMotion(int2(pix), int2(psrSize), fgReflectionMotion);
                         }
 #endif

@@ -61,6 +61,7 @@ def build_probe():
 """ + capture[b:]
     capture = capture.replace("    static void record(", """    static boolean capturePhase() {
         int phase = e8probe.MirrorStreetReplay.phase();
+        if (Boolean.getBoolean("wedge.mirrorStreetReference")) return phase >= 0 && phase % 16 == 15;
         return (phase >= 6 && phase <= 20) || (phase >= 36 && phase <= 50);
     }
 
@@ -143,7 +144,7 @@ def build_probe():
                 jar.write(path, name)
 
 
-def prepare(arm, settings_source):
+def prepare(arm, settings_source, windowed=False):
     profile = ROOT / f"run-wedge-mirror-street-{arm}"
     profile.mkdir()
     for d in ("mods", "config", "temp", "resourcepacks", "saves/world"):
@@ -157,7 +158,7 @@ def prepare(arm, settings_source):
     for pack in packs:
         if pack.startswith("file/"):
             shutil.copy2(settings_source / "resourcepacks" / pack[5:], profile / "resourcepacks")
-    for option, value in {"fullscreen": "true", "hideGui": "true", "pauseOnLostFocus": "false"}.items():
+    for option, value in {"fullscreen": "false" if windowed else "true", "hideGui": "true", "pauseOnLostFocus": "false"}.items():
         opts, count = re.subn(rf"(?m)^{option}:.*$", f"{option}:{value}", opts)
         if count == 0:
             opts += f"\n{option}:{value}\n"
@@ -179,10 +180,14 @@ def prepare(arm, settings_source):
     args = (PROFILE / "client.args").read_text("utf-8").replace(PROFILE.as_posix(), profile.as_posix())
     args = re.sub(r'(?m)^"-Dwedge[^\"]*"\n', "", args)
     args = replace_once(args, '"--width"\n"960"\n"--height"\n"544"', '"--width"\n"2560"\n"--height"\n"1440"')
+    if windowed:
+        args = replace_once(args, '"--height"\n"1440"', '"--height"\n"1411"')
     if arm in ("physical", "repeat"):
         args = replace_once(args, '"-classpath"', '"-Dwedge.mirrorStreetPhysical=true"\n"-classpath"')
-    elif arm == "no-fg":
+    elif arm in ("no-fg", "reference"):
         args = replace_once(args, '"-classpath"', '"-Dwedge.mirrorStreetNoFg=true"\n"-classpath"')
+        if arm == "reference":
+            args = replace_once(args, '"-classpath"', '"-Dwedge.mirrorStreetReference=true"\n"-classpath"')
     elif arm == "occlusion":
         args = replace_once(args, '"-classpath"', '"-Dwedge.mirrorStreetOcclusion=true"\n"-classpath"')
     (profile / "client.args").write_text(args, "utf-8")
@@ -191,10 +196,14 @@ def prepare(arm, settings_source):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("arms", choices=(*ARMS, "no-fg", "occlusion"), nargs="+")
+    parser.add_argument("arms", choices=(*ARMS, "no-fg", "reference", "occlusion"), nargs="+")
     parser.add_argument("--settings-from", type=Path, default=GAME,
                         help="Profile to copy settings and resource packs from")
+    parser.add_argument("--windowed", action="store_true", help="Use the 2560x1411 street window")
+    parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--runtime", type=Path, default=RUNTIME)
     args = parser.parse_args()
+    ROOT, RUNTIME = args.root.resolve(), args.runtime.resolve()
     build_probe()
     for name in args.arms:
-        prepare(name, args.settings_from)
+        prepare(name, args.settings_from, args.windowed)

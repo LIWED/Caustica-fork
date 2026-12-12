@@ -23,7 +23,8 @@ public final class MirrorStreetReplay implements ClientModInitializer {
     private static final float YAW = 174.896454f;
     private static final float PITCH = 3.358081f;
     private static final int WARMUP = 80;
-    private static final int TOTAL = 144;
+    private static final boolean REFERENCE = Boolean.getBoolean("wedge.mirrorStreetReference");
+    private static final int TOTAL = REFERENCE ? WARMUP + 12 * 16 : 144;
     private static final boolean NO_FG = Boolean.getBoolean("wedge.mirrorStreetNoFg");
     private static final boolean OCCLUSION = Boolean.getBoolean("wedge.mirrorStreetOcclusion");
     private static boolean ready;
@@ -138,7 +139,9 @@ public final class MirrorStreetReplay implements ClientModInitializer {
         int phase = frame - WARMUP;
         int step = phase >= 0 && phase < 32 ? 16 - Math.abs(16 - phase) : 0;
         int turn = phase >= 32 && phase < 56 ? 12 - Math.abs(12 - (phase - 32)) : 0;
-        double x = X + 0.055 * step;
+        // Each midpoint between steps 5..16 settles for 16 rendered frames.
+        double x = X + 0.055 * (REFERENCE ? 5.5 + Math.max(0, phase) / 16 : step);
+        if (REFERENCE) turn = 0;
         float yaw = YAW + 0.65f * turn;
         player.setPos(x, Y, Z);
         player.xo = x;
