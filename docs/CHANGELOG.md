@@ -1,5 +1,12 @@
 # 更新日志
 
+## 26.3 DH 第三阶段 G1-A：远景不透明几何朝向区间与裁剪统计 - 2026-12-12
+
+- **DH 3.3.2 / Vulkan 几何契约确认**：`BlazeDhTerrainRenderer` + `LodQuadBuilder` 按 `EDhDirection` 单调序 `0..5`（`D/U/N/S/W/E`）发出 `64 B/quad` 并沿同序切分 `vboOpaqueWrappers[]`（上限 `2,097,152 B`），Windows 端全局共享单 IBO（`[4q+0..4q+3]`）；同步捕获 `BufferQuad.hasError` 会强制覆写 `irisNormal=0` 的潜在异常，详见 [2026-12-12 DH-G1-A 研究报告](performance/2026-12-12-dh-g1a-geometry-study.md)。
+- **无侵入 G1-A 区间统计接入**：新增 [DhLodOpaqueBounds.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/DhLodOpaqueBounds.java) 及 [DhLodOpaqueBoundsTest.java](../src/test/java/dev/comfyfluffy/caustica/compat/dh/DhLodOpaqueBoundsTest.java)（含 6 朝向投影/微偏移、`hasError` 拦截与 `visibleRunCount` 测试），并通过 [DhLodMeshCaptureMixin.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/mixin/DhLodMeshCaptureMixin.java) 与 [DhSurfaceTerrainMixin.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/mixin/DhSurfaceTerrainMixin.java) 采集帧级区间可剔除索引与连续段数（默认关闭，`-Dcaustica.dh.g1aStats=true` 开启；不改任何绘制提交、BLAS 或透明地形/水体）。
+- **多生态/多高度离线回放结论**：基于 `Greenfield v0.5.4` 与 `OSHACRA ISLAND` 真实 SQLite `FullData` 重放 5 大场景（城市/山地/森林/平原/海岸 × `Y=66..420`）共计 `3,915` 个真实 VBO（`~3.78 亿` 索引），`unsafeVbos = 0`（`0.000%`）；95° 视锥下 `trim1` 仅可省 `8.3%–19.0%`（地面）/`18.0%–24.7%`（高空），而合并区间剔除 `multiCull` 仅需 `avgRuns = 1.77–2.06`（`max 3`）即可省 **`28.7%–37.1%`（地面）/`40.0%–43.0%`（高空）**。
+- **验证与部署**：`gradle cleanTest test build --no-daemon` 通过（JUnit **`317/317`**，`68` 类、`0` 失败/错误/跳过）、`spirv-val` **`49/49`**、Py/Slang 回归 `34/43` 通过（`test_dh_late_surface.py` 跳过，已知既有/夹具失败 `8` 项同 `4adafaa`）；原子部署 `caustica-0.5-mc26.3-dh-g1a-stats-20261212-122508.jar`（SHA-256 `9d7118c53b1fb9d5cb6babe047301de149c011433dbed930db003b9beef049bb`）并生成 [LatestLaunch_DH_G1A.bat](file:///E:/Minecraft/PCL/LatestLaunch_DH_G1A.bat)。
+
 ## 26.3 DH 架构收敛为无损 P0+P1 定稿（移除 P2/P3 实验改动） - 2026-12-12
 
 - **收敛策略**：按实验收益确认保留 **P0+P1 无损优化** 与 `9589f72` 稳定性修复，移除 **P2**（`CAUSTICA_SPECIALIZE_PRIMARY_HIT` / `_ph` 着色器变体与 `distantFastLighting`）及 **P3**（`distantFastMaterial`）。
