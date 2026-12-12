@@ -50,8 +50,8 @@ def build_probe():
     capture = (files / "FgGuideCapture.java").read_text("utf-8").replace("FgGuideCapture", "MirrorStreetCapture")
     capture = replace_once(capture, "    private static final int WIDTH = 640;\n    private static final int HEIGHT = 360;", """    static final boolean PHYSICAL_CONTROL = Boolean.getBoolean("wedge.mirrorStreetPhysical");
     static final boolean NO_FG = Boolean.getBoolean("wedge.mirrorStreetNoFg");
-    private static final int WIDTH = 1024;
-    private static final int HEIGHT = 640;""")
+    private static final int WIDTH = e8probe.MirrorStreetReplay.FAST ? 2560 : 1024;
+    private static final int HEIGHT = e8probe.MirrorStreetReplay.FAST ? 1411 : 640;""")
     a = capture.index("        String arm = RtTirAudit.arm();")
     b = capture.index("        if (generated.width < WIDTH", a)
     capture = capture[:a] + """        int phase = e8probe.MirrorStreetReplay.phase();
@@ -62,6 +62,7 @@ def build_probe():
     capture = capture.replace("    static void record(", """    static boolean capturePhase() {
         int phase = e8probe.MirrorStreetReplay.phase();
         if (Boolean.getBoolean("wedge.mirrorStreetReference")) return phase >= 0 && phase % 16 == 15;
+        if (e8probe.MirrorStreetReplay.FAST) return phase >= 1 && phase <= 50;
         return (phase >= 6 && phase <= 20) || (phase >= 36 && phase <= 50);
     }
 
@@ -70,8 +71,8 @@ def build_probe():
             int width, int height, long frame, double camX, double camY, double camZ, org.joml.Matrix4fc viewProjection,
             RtImage physicalMotion, RtImage mirrorMotion""")
     capture = capture.replace("generated.width", "width").replace("generated.height", "height").replace("generated.image", "generatedImage")
-    capture = replace_once(capture, "        var buffer = ctx.createBuffer(2L * COLOR_BYTES,", """        boolean showCoverage = mirrorMotion != null && (phase == 12 || phase == 17 || phase == 42);
-        if (showCoverage) CausticaMod.LOGGER.info("[mirror-street-matrix] {} {}", phase,
+    capture = replace_once(capture, "        var buffer = ctx.createBuffer(2L * COLOR_BYTES,", """        boolean showCoverage = mirrorMotion != null && (e8probe.MirrorStreetReplay.FAST || phase == 12 || phase == 17 || phase == 42);
+        if (showCoverage || e8probe.MirrorStreetReplay.FAST) CausticaMod.LOGGER.info("[mirror-street-matrix] {} {}", phase,
                 java.util.Arrays.toString(viewProjection.get(new float[16])));
         int renderW = showCoverage ? mirrorMotion.width : 0;
         int renderH = showCoverage ? mirrorMotion.height : 0;
@@ -144,7 +145,7 @@ def build_probe():
                 jar.write(path, name)
 
 
-def prepare(arm, settings_source, windowed=False):
+def prepare(arm, settings_source, windowed=False, fast=False):
     profile = ROOT / f"run-wedge-mirror-street-{arm}"
     profile.mkdir()
     for d in ("mods", "config", "temp", "resourcepacks", "saves/world"):
@@ -158,7 +159,10 @@ def prepare(arm, settings_source, windowed=False):
     for pack in packs:
         if pack.startswith("file/"):
             shutil.copy2(settings_source / "resourcepacks" / pack[5:], profile / "resourcepacks")
-    for option, value in {"fullscreen": "false" if windowed else "true", "hideGui": "true", "pauseOnLostFocus": "false"}.items():
+    options = {"fullscreen": "false" if windowed else "true", "hideGui": "true", "pauseOnLostFocus": "false"}
+    if fast:
+        options["chatVisibility"] = "2"
+    for option, value in options.items():
         opts, count = re.subn(rf"(?m)^{option}:.*$", f"{option}:{value}", opts)
         if count == 0:
             opts += f"\n{option}:{value}\n"
@@ -182,6 +186,8 @@ def prepare(arm, settings_source, windowed=False):
     args = replace_once(args, '"--width"\n"960"\n"--height"\n"544"', '"--width"\n"2560"\n"--height"\n"1440"')
     if windowed:
         args = replace_once(args, '"--height"\n"1440"', '"--height"\n"1411"')
+    if fast:
+        args = replace_once(args, '"-classpath"', '"-Dwedge.mirrorStreetFast=true"\n"-classpath"')
     if arm in ("physical", "repeat"):
         args = replace_once(args, '"-classpath"', '"-Dwedge.mirrorStreetPhysical=true"\n"-classpath"')
     elif arm in ("no-fg", "reference"):
@@ -199,11 +205,17 @@ if __name__ == "__main__":
     parser.add_argument("arms", choices=(*ARMS, "no-fg", "reference", "occlusion"), nargs="+")
     parser.add_argument("--settings-from", type=Path, default=GAME,
                         help="Profile to copy settings and resource packs from")
+    parser.add_argument("--fast", action="store_true", help="15x7 mirror, 4x and 6x strafes, full 2560x1411 readback")
     parser.add_argument("--windowed", action="store_true", help="Use the 2560x1411 street window")
-    parser.add_argument("--root", type=Path, default=ROOT)
-    parser.add_argument("--runtime", type=Path, default=RUNTIME)
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--runtime", type=Path)
     args = parser.parse_args()
-    ROOT, RUNTIME = args.root.resolve(), args.runtime.resolve()
+    if args.fast:
+        if "occlusion" in args.arms:
+            parser.error("Fast replay needs a clear mirror")
+        ROOT = REPO / "build/fg-fast"
+        RUNTIME = REPO / "build/libs/caustica-0.5+mc26.3.p31-fg-pair.jar"
+    ROOT, RUNTIME = (args.root or ROOT).resolve(), (args.runtime or RUNTIME).resolve()
     build_probe()
     for name in args.arms:
-        prepare(name, args.settings_from, args.windowed)
+        prepare(name, args.settings_from, args.windowed or args.fast, args.fast)

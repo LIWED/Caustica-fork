@@ -17,14 +17,15 @@ import net.minecraft.world.level.block.state.BlockState;
 
 /** Bounded camera replay in the copied OSHACRA street, with the user's resource packs. */
 public final class MirrorStreetReplay implements ClientModInitializer {
+    public static final boolean FAST = Boolean.getBoolean("wedge.mirrorStreetFast");
     private static final double X = -27731.409661570317;
     private static final double Y = 64.0;
     private static final double Z = 36534.4;
-    private static final float YAW = 174.896454f;
-    private static final float PITCH = 3.358081f;
-    private static final int WARMUP = 80;
+    private static final float YAW = FAST ? 180f : 174.896454f;
+    private static final float PITCH = FAST ? -3f : 3.358081f;
+    private static final int WARMUP = FAST ? 144 : 80;
     private static final boolean REFERENCE = Boolean.getBoolean("wedge.mirrorStreetReference");
-    private static final int TOTAL = REFERENCE ? WARMUP + 12 * 16 : 144;
+    private static final int TOTAL = REFERENCE ? WARMUP + (FAST ? 22 : 12) * 16 : WARMUP + 64;
     private static final boolean NO_FG = Boolean.getBoolean("wedge.mirrorStreetNoFg");
     private static final boolean OCCLUSION = Boolean.getBoolean("wedge.mirrorStreetOcclusion");
     private static boolean ready;
@@ -92,15 +93,28 @@ public final class MirrorStreetReplay implements ClientModInitializer {
                         removedOtherMirror++;
                     }
                 }
+                if (FAST) {
+                    // Keep the street behind the camera, clear the entire viewing corridor in the copy.
+                    for (BlockPos pos : BlockPos.betweenClosed(-27739, 63, 36529, -27725, 69, 36534)) {
+                        var block = pos.getZ() == 36529 ? Blocks.RED_NETHER_BRICKS : Blocks.AIR;
+                        level.setBlockAndUpdate(pos, block.defaultBlockState());
+                    }
+                }
                 int remainingGlass = 0;
+                int blocked = 0;
                 int mirrorBlocks = 0;
                 for (BlockPos pos : BlockPos.betweenClosed(lower, upper)) {
                     BlockState state = level.getBlockState(pos);
                     if (isGlass(state)) remainingGlass++;
+                    if (FAST && pos.getX() >= -27739 && pos.getX() <= -27725
+                            && pos.getY() >= 63 && pos.getY() <= 69
+                            && pos.getZ() >= 36529 && pos.getZ() <= 36534
+                            && !(pos.getZ() == 36529 ? state.is(Blocks.RED_NETHER_BRICKS) : state.isAir())) blocked++;
                     if (state.is(Blocks.RED_NETHER_BRICKS)) mirrorBlocks++;
                 }
-                fixtureReady = mirrorBlocks == 15 && remainingGlass == 0
+                fixtureReady = mirrorBlocks == (FAST ? 105 : 15) && remainingGlass == 0 && blocked == 0
                         && level.getBlockState(new BlockPos(-27732, 66, 36529)).is(Blocks.RED_NETHER_BRICKS);
+                if (FAST) System.out.println("[mirror-street] fast 15x7 blocked=" + blocked);
                 System.out.println("[mirror-street] fixture present=" + fixtureReady);
                 System.out.println("[mirror-street] mirrorBlocks=" + mirrorBlocks + " removedGlass=" + removedGlass
                         + " remainingGlass=" + remainingGlass + " removedOtherMirror=" + removedOtherMirror);
@@ -133,6 +147,21 @@ public final class MirrorStreetReplay implements ClientModInitializer {
                 || state.getBlock() instanceof StainedGlassBlock || state.getBlock() instanceof StainedGlassPaneBlock;
     }
 
+    // Two round trips across the same 2.64 blocks with abrupt reversals and stationary holds.
+    private static double fastOffset(int phase) {
+        if (REFERENCE) {
+            int i = Math.max(0, phase) / 16;
+            if (i < 12) return (i - 5.5) * 0.22;
+            if (i < 20) return (i - 15.5) * 0.33;
+            return i == 20 ? -1.32 : 1.32;
+        }
+        if (phase < 0) return -1.32;
+        if (phase <= 24) return (6 - Math.abs(12 - phase)) * 0.22;
+        if (phase < 29) return -1.32;
+        if (phase <= 45) return (4 - Math.abs(37 - phase)) * 0.33;
+        return -1.32;
+    }
+
     public static void beforeExtract() {
         LocalPlayer player = Minecraft.getInstance().player;
         if (!ready || player == null || ++frame >= TOTAL) return;
@@ -141,12 +170,20 @@ public final class MirrorStreetReplay implements ClientModInitializer {
         int turn = phase >= 32 && phase < 56 ? 12 - Math.abs(12 - (phase - 32)) : 0;
         // Each midpoint between steps 5..16 settles for 16 rendered frames.
         double x = X + 0.055 * (REFERENCE ? 5.5 + Math.max(0, phase) / 16 : step);
-        if (REFERENCE) turn = 0;
+        if (FAST) x = X + fastOffset(phase);
+        if (REFERENCE || FAST) turn = 0;
         float yaw = YAW + 0.65f * turn;
-        player.setPos(x, Y, Z);
+        // Establish the mirror edges before the full-screen run, then allow 80 frames to settle.
+        boolean overview = FAST && phase < -80;
+        double z = overview ? 36538.8 : Z;
+        if (overview) {
+            x = -27728.5;
+            yaw = 161f;
+        }
+        player.setPos(x, Y, z);
         player.xo = x;
         player.yo = Y;
-        player.zo = Z;
+        player.zo = z;
         player.setYRot(yaw);
         player.yRotO = yaw;
         player.setXRot(PITCH);
@@ -158,9 +195,10 @@ public final class MirrorStreetReplay implements ClientModInitializer {
     }
 
     public static void afterRender() {
-        if (phase() != 1) return;
+        boolean overview = FAST && phase() == -84;
+        if (!overview && phase() != 1) return;
         var client = Minecraft.getInstance();
-        Screenshot.grab(client.gameDirectory, "street-anchor.png", client.gameRenderer.mainRenderTarget(), 1,
+        Screenshot.grab(client.gameDirectory, overview ? "mirror-overview.png" : "street-anchor.png", client.gameRenderer.mainRenderTarget(), 1,
                 status -> System.out.println("[mirror-street] " + status.getString()));
     }
 }
