@@ -11,13 +11,16 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.StainedGlassBlock;
+import net.minecraft.world.level.block.StainedGlassPaneBlock;
+import net.minecraft.world.level.block.state.BlockState;
 
 /** Bounded camera replay in the copied OSHACRA street, with the user's resource packs. */
 public final class MirrorStreetReplay implements ClientModInitializer {
     private static final double X = -27731.409661570317;
     private static final double Y = 64.0;
-    private static final double Z = 36531.75418295483;
-    private static final float YAW = -5.103546f;
+    private static final double Z = 36534.4;
+    private static final float YAW = 174.896454f;
     private static final float PITCH = 3.358081f;
     private static final int WARMUP = 80;
     private static final int TOTAL = 144;
@@ -61,7 +64,7 @@ public final class MirrorStreetReplay implements ClientModInitializer {
                 var sender = server.createCommandSourceStack();
                 commands.performPrefixedCommand(sender, "gamemode spectator @a");
                 commands.performPrefixedCommand(sender, "tp @a " + X + " " + Y + " " + Z + " " + YAW + " " + PITCH);
-                commands.performPrefixedCommand(sender, "forceload add -27734 36534 -27728 36537");
+                commands.performPrefixedCommand(sender, "forceload add -27741 36520 -27724 36538");
             });
         }
         if (ticks == 110) {
@@ -69,11 +72,32 @@ public final class MirrorStreetReplay implements ClientModInitializer {
             server.execute(() -> {
                 var commands = server.getCommands();
                 var sender = server.createCommandSourceStack();
-                commands.performPrefixedCommand(sender, "fill -27734 64 36537 -27730 67 36537 minecraft:red_nether_bricks");
-                commands.performPrefixedCommand(sender, "fill -27730 65 36534 -27729 67 36534 minecraft:oak_leaves[persistent=true]");
-                fixtureReady = server.overworld().getBlockState(new BlockPos(-27732,65,36537)).is(Blocks.RED_NETHER_BRICKS)
-                        && server.overworld().getBlockState(new BlockPos(-27729,66,36534)).is(Blocks.OAK_LEAVES);
+                var level = server.overworld();
+                var lower = new BlockPos(-27741, 62, 36520);
+                var upper = new BlockPos(-27724, 72, 36538);
+                int removedGlass = 0;
+                int removedOtherMirror = 0;
+                for (BlockPos pos : BlockPos.betweenClosed(lower, upper)) {
+                    BlockState state = level.getBlockState(pos);
+                    if (isGlass(state) && level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState())) {
+                        removedGlass++;
+                    } else if (state.is(Blocks.RED_NETHER_BRICKS) && pos.getZ() != 36529
+                            && level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState())) {
+                        removedOtherMirror++;
+                    }
+                }
+                int remainingGlass = 0;
+                int mirrorBlocks = 0;
+                for (BlockPos pos : BlockPos.betweenClosed(lower, upper)) {
+                    BlockState state = level.getBlockState(pos);
+                    if (isGlass(state)) remainingGlass++;
+                    if (state.is(Blocks.RED_NETHER_BRICKS)) mirrorBlocks++;
+                }
+                fixtureReady = mirrorBlocks == 15 && remainingGlass == 0
+                        && level.getBlockState(new BlockPos(-27732, 66, 36529)).is(Blocks.RED_NETHER_BRICKS);
                 System.out.println("[mirror-street] fixture present=" + fixtureReady);
+                System.out.println("[mirror-street] mirrorBlocks=" + mirrorBlocks + " removedGlass=" + removedGlass
+                        + " remainingGlass=" + remainingGlass + " removedOtherMirror=" + removedOtherMirror);
                 commands.performPrefixedCommand(sender, "time set 3500");
                 commands.performPrefixedCommand(sender, "time pause");
                 commands.performPrefixedCommand(sender, "tick freeze");
@@ -89,6 +113,11 @@ public final class MirrorStreetReplay implements ClientModInitializer {
             endAt = System.nanoTime() + 3_000_000_000L;
             client.disconnect(new TitleScreen(), false);
         }
+    }
+
+    private static boolean isGlass(BlockState state) {
+        return state.is(Blocks.GLASS) || state.is(Blocks.GLASS_PANE) || state.is(Blocks.TINTED_GLASS)
+                || state.getBlock() instanceof StainedGlassBlock || state.getBlock() instanceof StainedGlassPaneBlock;
     }
 
     public static void beforeExtract() {

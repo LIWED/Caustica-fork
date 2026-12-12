@@ -17,6 +17,7 @@ def load(arm):
     profile = ROOT / f"run-wedge-mirror-street-{arm}"
     log = (profile / "stdout.log").read_text("utf-8", errors="replace")
     assert "[mirror-street] fixture present=true" in log, arm
+    assert re.search(r"mirrorBlocks=15 removedGlass=[1-9]\d* remainingGlass=0 removedOtherMirror=9", log), arm
     if arm == "no-fg":
         assert "DLSS-FG feature created" not in log, arm
     else:
@@ -25,21 +26,21 @@ def load(arm):
     assert not re.search(r"DLSS-FG .+failed|RT composite failed|VK_ERROR_DEVICE_LOST|P3.1 FG capture failed", log), arm
     files = {int(p.name.split("-", 1)[0]): p for p in (profile / "capture").glob("*.fg.rgba")}
     assert sorted(files) == PHASES, (arm, sorted(files))
-    return files
+    poses = {int(phase): tuple(float(value) for value in pose.split()) for phase, pose in
+             re.findall(r"\[mirror-street-pose\] (\d+) ([-+0-9.eE ]+)", log)}
+    assert sorted(poses) == PHASES, (arm, sorted(poses))
+    return files, poses
 
 
 def pixels(path):
     return np.fromfile(path, dtype=np.uint8).reshape(2, HEIGHT, WIDTH, 4)[:, ::-1, :, :3]
 
 
-def matching_shift(previous, current, x, y):
-    radius, sx, sy = 6, 20, 5
-    target = previous[y-radius:y+radius+1, x-radius:x+radius+1]
+def correlation_shift(target, area, sx, sy):
     target = target - target.mean()
     norm = np.linalg.norm(target)
     if norm < 45:
         return None
-    area = current[y-radius-sy:y+radius+sy+1, x-radius-sx:x+radius+sx+1]
     windows = np.lib.stride_tricks.sliding_window_view(area, target.shape)
     windows = windows - windows.mean(axis=(-1, -2), keepdims=True)
     scores = (windows * target).sum(axis=(-1, -2)) / np.maximum(norm * np.linalg.norm(windows, axis=(-1, -2)), 1e-6)
@@ -59,12 +60,21 @@ def matching_shift(previous, current, x, y):
     return i - sy + refine(scores[i-1, j], scores[i+1, j]), j - sx + refine(scores[i, j-1], scores[i, j+1])
 
 
+def matching_shift(previous, current, x, y):
+    radius, sx, sy = 6, 20, 5
+    target = previous[y-radius:y+radius+1, x-radius:x+radius+1]
+    area = current[y-radius-sy:y+radius+sy+1, x-radius-sx:x+radius+sx+1]
+    return correlation_shift(target, area, sx, sy)
+
+
 def midpoint_errors(previous, current, generated, region):
     """Use only rigid local patches where both real endpoints agree after matching."""
     x0, y0, x1, y1 = region
     lo, hi = np.mgrid[-5:6, -5:6]
     offsets = np.stack((lo, hi))
     errors = {arm: [] for arm in ARMS}
+    lags = {arm: [] for arm in ARMS}
+    search = np.stack(np.mgrid[-11:12, -11:12])
     count = 0
     for y in range(max(30, y0 + 14), min(HEIGHT - 30, y1 - 14), 20):
         for x in range(max(30, x0 + 14), min(WIDTH - 30, x1 - 14), 20):
@@ -79,11 +89,20 @@ def midpoint_errors(previous, current, generated, region):
                 continue
             count += 1
             middle = start + delta * 0.5
+            search_center = delta * 0.5 + np.array([y, x])[:, None, None]
+            matches = {}
             for arm, source in generated.items():
                 a, b = endpoints[arm]
+                expected = (a + b) * 0.5
                 value = map_coordinates(source, middle, order=1)
-                errors[arm].append(float(np.abs(value - (a + b) * 0.5).mean()))
-    return count, errors
+                errors[arm].append(float(np.abs(value - expected).mean()))
+                area = map_coordinates(source, search + search_center, order=1)
+                matches[arm] = correlation_shift(expected, area, 6, 6)
+            if all(value is not None for value in matches.values()):
+                direction = np.asarray(shift) / np.linalg.norm(shift)
+                for arm, offset in matches.items():
+                    lags[arm].append(-float(np.dot(offset, direction)))
+    return count, errors, lags
 
 
 def luminance(rgb):
@@ -95,11 +114,17 @@ def main():
     parser.add_argument("--region", type=int, nargs=4, default=(0, 0, WIDTH, HEIGHT),
                         metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"))
     parser.add_argument("--no-fg", action="store_true")
+    parser.add_argument("--label", default="mirror-street", help="Prefix for the summary and image")
     args = parser.parse_args()
     x0, y0, x1, y1 = args.region
     assert 0 <= x0 < x1 <= WIDTH and 0 <= y0 < y1 <= HEIGHT
-    frames = {arm: load(arm) for arm in ARMS}
-    no_fg = load("no-fg") if args.no_fg else None
+    assert re.fullmatch(r"[a-z0-9-]+", args.label)
+    captured = {arm: load(arm) for arm in ((*ARMS, "no-fg") if args.no_fg else ARMS)}
+    for arm, (_, poses) in captured.items():
+        for phase, pose in poses.items():
+            assert np.allclose(pose, captured["physical"][1][phase], rtol=0, atol=1e-4), (arm, phase, pose)
+    frames = {arm: captured[arm][0] for arm in ARMS}
+    no_fg = captured["no-fg"][0] if args.no_fg else None
     measures = {}
     sample_phases = (8, 13, 18, 38, 43, 48)
     tile_w, tile_h = 430, 260
@@ -124,9 +149,9 @@ def main():
                                                         - reference_real[y0:y1, x0:x1]).mean())
         current = {arm: luminance(frame[0]) for arm, frame in zip(ARMS, (physical, optical, repeat))}
         if previous is not None and previous[0] == phase - 1:
-            count, errors = midpoint_errors(previous[1], current,
+            count, errors, lags = midpoint_errors(previous[1], current,
                 {arm: luminance(frame[1]) for arm, frame in zip(ARMS, (physical, optical, repeat))}, (x0, y0, x1, y1))
-            midpoint[phase] = {"matched_patches": count, "errors": errors}
+            midpoint[phase] = {"matched_patches": count, "errors": errors, "signed_lag_px": lags}
         previous = phase, current
         if phase not in sample_phases:
             continue
@@ -147,14 +172,18 @@ def main():
         proxy_stats[regime] = {}
         for arm in ARMS:
             values = [value for phase in phases if phase in midpoint for value in midpoint[phase]["errors"][arm]]
+            lags = [value for phase in phases if phase in midpoint for value in midpoint[phase]["signed_lag_px"][arm]]
             proxy_stats[regime][arm] = {"patches": len(values), "p50": float(np.median(values)) if values else None,
-                                       "p95": float(np.percentile(values, 95)) if values else None}
+                                       "p95": float(np.percentile(values, 95)) if values else None,
+                                       "lag_patches": len(lags),
+                                       "lag_median_px": float(np.median(lags)) if lags else None,
+                                       "lag_abs_p95_px": float(np.percentile(np.abs(lags), 95)) if lags else None}
     report["midpoint_proxy_summary"] = proxy_stats
     if no_fg:
         report["no_fg_real_median_rgb_difference"] = float(np.median(list(no_fg_real_differences.values())))
         report["no_fg_real_per_phase"] = no_fg_real_differences
-    sheet.save(ROOT / "mirror-street-comparison.png")
-    (ROOT / "results.json").write_text(json.dumps(report, indent=2) + "\n", "utf-8")
+    sheet.save(ROOT / f"{args.label}-comparison.png")
+    (ROOT / f"{args.label}-results.json").write_text(json.dumps(report, indent=2) + "\n", "utf-8")
     print(json.dumps({"changes": summary, "midpoint_proxy": proxy_stats,
                       "no_fg_real_change": report.get("no_fg_real_median_rgb_difference")}, indent=2))
 

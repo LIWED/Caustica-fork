@@ -9,7 +9,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from prepare_fg_guide_probe import JAVA, PROFILE, REPO, SOURCE, replace_once
 
-ROOT = REPO / "build/psr-p31-mirror-street-fixture"
+ROOT = REPO / "build/psr-p31-single-existing-mirror"
 GAME = Path("E:/Minecraft/.minecraft/versions/26.3-Fabric 0.19.5")
 RUNTIME = GAME / "mods/caustica-0.5+mc26.3.p31-fg-rr-sizefix.jar"
 ARMS = ("physical", "optical", "repeat")
@@ -33,7 +33,7 @@ def build_probe():
                              "motion.view, motion.image, VK10.VK_FORMAT_R16G16_SFLOAT,")
     composite = replace_once(composite, "        enc.execute(cmd);\n        return out;", """        enc.execute(cmd);
         if (index == 1 && !hdrBackbuffer) MirrorStreetCapture.record(ctx, enc, backbufferImage, out.image,
-                out.width, out.height, frameCounter);
+                out.width, out.height, frameCounter, camX, camY, camZ, mvCurProjView);
         return out;""")
     composite = replace_once(composite, "    public void captureFgHudless(RenderTarget main) {", """    public void captureFgHudless(RenderTarget main) {
         if (MirrorStreetCapture.NO_FG && frameCaptured && main != null && main.getColorTexture() != null
@@ -43,7 +43,8 @@ def build_probe():
                 long image = vkImage(main.getColorTexture());
                 var enc = (VulkanCommandEncoder) ((CommandEncoderAccessor) RenderSystem.getDevice()
                         .createCommandEncoder()).caustica$getBackend();
-                MirrorStreetCapture.record(ctx, enc, image, image, main.width, main.height, frameCounter);
+                MirrorStreetCapture.record(ctx, enc, image, image, main.width, main.height,
+                        frameCounter, camX, camY, camZ, mvCurProjView);
             }
         }""")
     capture = (files / "FgGuideCapture.java").read_text("utf-8").replace("FgGuideCapture", "MirrorStreetCapture")
@@ -55,6 +56,8 @@ def build_probe():
     b = capture.index("        if (generated.width < WIDTH", a)
     capture = capture[:a] + """        int phase = e8probe.MirrorStreetReplay.phase();
         if (!capturePhase()) return;
+        double yaw = -Math.toDegrees(Math.atan2(viewProjection.m03(), viewProjection.m23()));
+        CausticaMod.LOGGER.info("[mirror-street-pose] {} {} {} {} {}", phase, camX, camY, camZ, yaw);
 """ + capture[b:]
     capture = capture.replace("    static void record(", """    static boolean capturePhase() {
         int phase = e8probe.MirrorStreetReplay.phase();
@@ -62,7 +65,8 @@ def build_probe():
     }
 
     static void record(""")
-    capture = capture.replace("long realImage, RtImage generated, long frame", "long realImage, long generatedImage, int width, int height, long frame")
+    capture = capture.replace("long realImage, RtImage generated, long frame", """long realImage, long generatedImage,
+            int width, int height, long frame, double camX, double camY, double camZ, org.joml.Matrix4fc viewProjection""")
     capture = capture.replace("generated.width", "width").replace("generated.height", "height").replace("generated.image", "generatedImage")
     capture = capture.replace("import dev.comfyfluffy.caustica.rt.accel.RtImage;\n", "")
     capture = capture.replace('.resolve("capture").resolve(arm)', '.resolve("capture")')
