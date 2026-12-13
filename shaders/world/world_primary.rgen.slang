@@ -44,6 +44,7 @@ public PathSegment tracePrimary(PathSegment seg,
                                 uint splitRecord,
                                 uint pixelIndex,
                                 out uint nextRecord,
+                                out float cameraDistance,
                                 out float3 prefixRadiance) {
     float3 ro = seg.ro;
     float3 rd = seg.rd;
@@ -60,6 +61,7 @@ public PathSegment tracePrimary(PathSegment seg,
         int bounce = seg.bounce;
         // The first miss supplies fixed sky guides. Pass B evaluates its radiance.
         traceCameraGuide(ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
+        cameraDistance = payload.hitT < 0.0 ? 10000.0 : payload.hitT;
         if (bounce == 0) {
             capturePrimaryLodSource(payload.flags);
             if ((worldPush.flags & FIRST_INTERFACE_GUIDES_FLAG) != 0u) {
@@ -200,20 +202,10 @@ public PathSegment tracePrimary(PathSegment seg,
         // the record for the next trace. The terminal hit above is deliberately not consumed here.
         bool waterWaves = (worldPush.flags & 16u) != 0u;
         float waterWaveStrength = waterWaves ? clamp(worldPush.waterTuning.x, 0.0, 2.0) : 0.0;
-        bool waterFog = (worldPush.flags & 32u) != 0u;
-        float waterFogStrength = clamp(worldPush.waterAnchor.w, 0.0, 2.0);
         if (any(medium.current.extinction > 0.0)) {
             float3 effectiveExtinction = waterEffectiveExtinction(
                     medium.current.extinction, medium.current.water, worldPush.waterTuning.y);
             float3 segmentTransmittance = exp(-effectiveExtinction * payload.hitT);
-            if (medium.current.water && waterFog && waterFogStrength > 0.0) {
-                float3 rawLightDirForWater = worldPush.lightDir.xyz;
-                float lightDirLengthSq = dot(rawLightDirForWater, rawLightDirForWater);
-                float3 lightDirForWater = rawLightDirForWater * rsqrt(max(lightDirLengthSq, 1.0e-8));
-                prefixRadiance += throughput * integrateWaterSingleScatter(
-                        ro, rd, payload.hitT, medium.current.extinction, effectiveExtinction, segmentTransmittance,
-                        worldPush.lightRadiance.xyz, lightDirForWater, waterFogStrength, seed);
-            }
             throughput *= segmentTransmittance;
         }
         rayConeWidth = max(rayConeWidth + rayConeSpread * max(payload.hitT, 0.0),
@@ -405,9 +397,9 @@ void main() {
             cameraMedium, 0.0, rayConeSpread, seed, 0, true);
     uint nextRecord;
     float3 prefixRadiance;
+    float cameraDistance;
     PathSegment terminal = tracePrimary(
-            current, queue, splitRecord, pixelIndex, nextRecord, prefixRadiance);
-    outImage[pix] = float4(prefixRadiance, 1.0);
+            current, queue, splitRecord, pixelIndex, nextRecord, cameraDistance, prefixRadiance);
     PackedPathSegment packedTerminal = packPathSegment(terminal, nextRecord);
     packedTerminal.pathFlags |= PATH_AIR_VOLUME_CONSUMED;
     if (terminal.bounce == 0 && payload.hitT >= 0.0 && worldPush.primaryHitAddr != 0) {
@@ -430,6 +422,17 @@ void main() {
     queue[pixelIndex] = packedTerminal;
 
     writeGuides(pix, dir, jndc, size, rayConeSpread);
+    // All primary hit attributes and guides have been committed. Shadow
+    // payloads cannot affect the cached floor material or its continuation.
+    if (cameraMedium.current.water && (worldPush.flags & 32u) != 0u && worldPush.waterAnchor.w > 0.0) {
+        float3 base = cameraMedium.current.extinction;
+        float3 ext = waterEffectiveExtinction(base, true, worldPush.waterTuning.y);
+        float3 light = worldPush.lightDir.xyz;
+        prefixRadiance += integrateWaterSingleScatter(origin, dir, cameraDistance, base, ext,
+                exp(-ext * cameraDistance), worldPush.lightRadiance.xyz,
+                light * rsqrt(max(dot(light, light), 1.0e-8)), worldPush.waterAnchor.w, seed);
+    }
+    outImage[pix] = float4(prefixRadiance, 1.0);
     if (pc.debugView != 0u) {
         writeDebugView(pix);
     }

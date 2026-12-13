@@ -36,7 +36,11 @@ AirFogMedium testMedium(uint i) {
 void fogPointSamples(uint3 tid : SV_DispatchThreadID) {
     uint j=tid.x, i=uint(pointQueries[j].x);
     float3 p=cases[i*7u].xyz+cases[i*7u+1u].xyz*pointQueries[j].y;
-    pointResults[j]=float4(airMediumDensity(p,testMedium(i)),0,0,0);
+    TestFieldReader reader;
+    fieldOutOfBounds = 0;
+    fieldReads = 0;
+    float exposure = airExposureAt(reader,float3(-32,-16,-32),int3(64,48,64),p);
+    pointResults[j]=float4(airMediumDensity(p,testMedium(i)),exposure,float(fieldOutOfBounds),float(fieldReads));
 }
 
 [shader("compute")]

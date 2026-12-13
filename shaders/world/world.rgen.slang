@@ -235,14 +235,11 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             float3 effectiveExtinction = waterEffectiveExtinction(
                     medium.current.extinction, medium.current.water, worldPush.waterTuning.y);
             float3 segmentTransmittance = exp(-effectiveExtinction * segmentDistance);
-            if (medium.current.water && worldWaterFogEnabled() && worldWaterFogStrength() > 0.0) {
-                float3 rawLightDirForWater = worldPush.lightDir.xyz;
-                float lightDirLengthSq = dot(rawLightDirForWater, rawLightDirForWater);
-                float3 lightDirForWater = rawLightDirForWater * rsqrt(max(lightDirLengthSq, 1.0e-8));
-                float3 contribution = throughput * integrateWaterSingleScatter(
-                        ro, rd, segmentDistance, medium.current.extinction, effectiveExtinction, segmentTransmittance,
-                        worldPush.lightRadiance.xyz, lightDirForWater, worldWaterFogStrength(), seed);
-                L+=contribution;lightingProbeAdd(7u,contribution);
+            if (bounce > 0 && medium.current.water && worldWaterFogEnabled() && worldWaterFogStrength() > 0.0) {
+                float3 contribution = throughput * waterSecondaryScatter(segmentTransmittance,
+                        worldPush.lightRadiance.xyz, worldWaterFogStrength());
+                L += contribution;
+                lightingProbeAdd(7u, contribution);
             }
             throughput *= segmentTransmittance;
         }
@@ -473,6 +470,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             float3 vis = shadow.transmittance * parallaxShadow;
             float cloudTransmittance = cloudSunTransmittance(worldPush, shadowOrigin, lightDir);
             vis *= cloudTransmittance;
+            if (medium.current.water && worldWaterFogEnabled())
+                vis *= waterSunTransmission(medium.current.extinction, shadow.waterHitT, worldWaterFogStrength());
             if (recordPrimarySun) lightingProbeRecordPrimarySun(shadow, cloudTransmittance);
             // Underwater receiver whose shadow ray crossed a water surface: scale the direct light by
             // the wave-refraction caustic at the exit point. Focusing scales the incident irradiance,
@@ -524,6 +523,8 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 VisibilityResult shadowBack = visibility(hitPos - n * SURF_BIAS, lightDir, 10000.0,medium.current.water);
                 float3 visB = shadowBack.transmittance;
                 visB *= cloudSunTransmittance(worldPush, hitPos - n * SURF_BIAS, lightDir);
+                if (medium.current.water && worldWaterFogEnabled())
+                    visB *= waterSunTransmission(medium.current.extinction, shadowBack.waterHitT, worldWaterFogStrength());
                 // Same caustic as the front-face NEE — underwater kelp/seagrass transmission should
                 // flicker with the same light bands as the floor around it.
                 if (medium.current.water && worldWaterWavesEnabled() && shadowBack.waterHitT > 0.0) {

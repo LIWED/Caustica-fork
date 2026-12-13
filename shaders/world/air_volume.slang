@@ -1,7 +1,6 @@
-// Analytic exponential-height air attenuation plus a tightly bounded camera-ray shaft estimate.
-// Smooth ambient fog is analytic; drifting puffs use bounded deterministic quadrature.
-// Expensive celestial visibility is reserved
-// for the single Pass A camera segment, so neither SPP nor later bounces multiply its four rays.
+// Layered air extinction and terrain/cloud-filtered single scattering.
+// Only camera segments request celestial shadow rays. Secondary rays use
+// a bounded quadrature independent of path length and exposure brick count.
 
 import world_common;
 import world_core;
@@ -13,6 +12,8 @@ import cloud_nubis;
 import cloud_volume;
 #endif
 import air_density;
+import air_layers;
+import twilight;
 import air_field;
 
 struct FogDeviceReader : IAirFieldReader {
@@ -20,31 +21,15 @@ struct FogDeviceReader : IAirFieldReader {
     uint load(uint index) { return ConstPtr<uint>(address)[index]; }
 };
 
-AirFogMedium airSceneMedium(bool twoPointPuffs = false) {
-    AirFogMedium medium;
-    medium.haze = worldPush.airVolume;
-    medium.layer = worldPush.airLayer;
-    // Reserved airLayer.w now carries an independent patch peak. Sharing the
-    // centre setting keeps placement predictable; the flowing layer is thinner.
-    medium.patchLayer = float4(worldPush.airLayer.w, worldPush.airLayer.y * 4.0,
-                                worldPush.airLayer.z, 0.0);
-    medium.wave0 = worldPush.fogWave0;
-    medium.wave1 = worldPush.fogWave1;
-    medium.wave2 = worldPush.fogWave2;
-    medium.patchAmount = worldPush.fogFeatures.x;
-    medium.twoPointPuffs = twoPointPuffs;
-    return medium;
-}
-
-float airSceneOpticalDepthBreakpoints(float3 ro, float3 rd, float distance,
-        float4 breakpoints, uint breakpointCount, out float4 breakpointDepths, bool twoPointPuffs = false) {
-    AirFogMedium medium = airSceneMedium(twoPointPuffs);
-    FogDeviceReader reader;
-    reader.address = worldPush.fogExposureAddr;
-    int3 dims = worldPush.fogExposureAddr == 0 ? int3(0) : worldPush.fogExposureDims.xyz;
-    return airFieldOpticalDepthBreakpoints(reader, worldPush.fogExposureOrigin.xyz,
-            dims, ro, rd, distance, medium,
-            breakpoints, breakpointDepths, breakpointCount);
+AirLayers airSceneLayers() {
+    AirLayers layers;
+    layers.haze = worldPush.airVolume;
+    layers.ground = worldPush.airLayer;
+    layers.wave0 = worldPush.fogWave0;
+    layers.wave1 = worldPush.fogWave1;
+    layers.wave2 = worldPush.fogWave2;
+    layers.bankStrength = worldPush.airLayer.w * worldPush.fogFeatures.x;
+    return layers;
 }
 
 public struct AirVolumeResult {
@@ -52,113 +37,146 @@ public struct AirVolumeResult {
     public float3 radiance;
 };
 
-public static const uint AIR_VOLUME_SLICE_COUNT = 4u;
-public static const float AIR_VOLUME_MIE_G = 0.68;
-public static const float AIR_VOLUME_AMBIENT = 0.55;
-public static const float AIR_VOLUME_DIRECTIONAL = 0.80;
-public static const float AIR_VOLUME_SHAFT_DISTANCE = 96.0;
+// Only the low sun gains an extra warm bias. The light already includes
+// atmospheric absorption, so preserve its luminance and never tint moonlight.
+float3 airBeamLight(float3 radiance, float elevation, float day, float warmth, float rain) {
+    float lowSun = (1.0 - smoothstep(0.08, 0.38, elevation)) * saturate(day) * (1.0 - saturate(rain));
+    float3 luma = float3(0.2126, 0.7152, 0.0722);
+    float energy = dot(radiance, luma);
+    float3 neutral = lerp(radiance, float3(energy), saturate(day) * smoothstep(0.30, 0.62, elevation) * 0.85);
+    float3 warm = neutral * float3(1.25, 0.96, 0.56);
+    warm *= energy / max(dot(warm, luma), 1e-7);
+    return lerp(neutral, warm, saturate(warmth) * lowSun);
+}
 
 public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, bool sampleShafts, uint seed,
                                            bool twoPointPuffs = false) {
     AirVolumeResult result;
-    result.transmittance = float3(1.0, 1.0, 1.0);
-    result.radiance = float3(0.0, 0.0, 0.0);
+    result.transmittance = float3(1.0);
+    result.radiance = float3(0.0);
     bool fogEnabled = (worldPush.flags & (1u << 6u)) != 0u;
-    bool shaftsEnabled = sampleShafts && (worldPush.flags & (1u << 7u)) != 0u;
-    if (!fogEnabled && !shaftsEnabled) {
-        return result;
-    }
-    if (!(distance > 0.0)) {
-        return result;
-    }
-
-    float maxDistance = worldPush.airVolume.w;
-    if (!(maxDistance > 0.0)) {
-        return result;
-    }
+    bool shaftsEnabled = sampleShafts && (worldPush.flags & (1u << 7u)) != 0u && worldPush.shaftTuning.x > 0.0;
+    if ((!fogEnabled && !shaftsEnabled) || !(distance > 0.0) || !(worldPush.airVolume.w > 0.0)) return result;
     float safeDistance = min(distance, worldPush.airVolume.w);
-    // Both effects integrate exactly the same CPU-assembled medium, including the low layer.
-    float densityScale = max(worldPush.cloudTuning.z, 0.0);
-    float baseDensity = max(worldPush.airVolume.x, 0.0);
-    float layerDensity = max(worldPush.airLayer.x, 0.0);
-    float patchDensity = max(worldPush.airLayer.w, 0.0) * max(worldPush.fogFeatures.x, 0.0);
-    if (baseDensity + layerDensity + patchDensity <= 0.0) return result;
-    float3 fogColor = max(worldPush.weatherColor.xyz, 0.0);
+    if (worldPush.airVolume.x + worldPush.airLayer.x + worldPush.airLayer.w * worldPush.fogFeatures.x <= 0.0)
+        return result;
 
     float3 rawLightDir = worldPush.lightDir.xyz;
     float lightLengthSq = dot(rawLightDir, rawLightDir);
     float3 rawLightRadiance = max(worldPush.lightRadiance.xyz, 0.0);
     float lightEnergy = dot(rawLightRadiance, float3(0.2126, 0.7152, 0.0722));
-    bool activeCelestial = lightLengthSq > 1.0e-8 && lightEnergy > 1.0e-6;
-    bool runShafts = shaftsEnabled && activeCelestial && safeDistance > 0.05;
-    float3 lightDir = float3(0.0);
-    float cloudShade = 0.0;
-    if (runShafts) {
-        lightDir = rawLightDir * rsqrt(lightLengthSq);
-        // Cloud has to shade the shafts exactly as it shades the sun. Without this an overcast sky still
-        // scatters the full celestial radiance: the direct light under cloud drops to a few percent while
-        // the shafts do not, so they stand out *more* under a cloud shadow than in clear weather. That is
-        // the glowing haze that survives turning ambient fog off, because that switch only gates the
-        // analytic fog term above and leaves these shafts running.
-        cloudShade = cloudSunTransmittance(worldPush, ro, lightDir);
-        if (cloudShade <= 0.001) {
-            runShafts = false;
+    bool runShafts = shaftsEnabled && lightLengthSq > 1.0e-8 && lightEnergy > 1.0e-6 && safeDistance > 0.05;
+    if (!fogEnabled && !runShafts) return result;
+
+    uint quality = uint(clamp(worldPush.airTuning.x, 0.0, 2.0));
+    uint slices = 1u << quality;
+    float shaftDistance = min(safeDistance, worldPush.shaftTuning.w);
+    // Near-biased strata resolve tree and window shadows before the far haze.
+    float4 ends = float4(0.0625, 0.25, 0.5625, 1.0) * shaftDistance;
+    float4 depths = float4(0.0);
+    float4 droplets = float4(0.0);
+    AirLayers layers = airSceneLayers();
+    FogDeviceReader reader;
+    reader.address = worldPush.fogExposureAddr;
+    int3 dims = reader.address == 0 ? int3(0) : worldPush.fogExposureDims.xyz;
+    float2 twilight = twilightWeights(worldPush.sunDir.xyz, worldPush.weather.x, worldPush.fogFeatures.y);
+    float3 sky = duskAmbient(max(worldPush.weatherColor.xyz, 0.0), twilight.y);
+    float skyScale = 0.55 * worldPush.airTuning.z * (1.0 + 0.35 * saturate(worldPush.weather.z));
+    float opticalDepth = 0.0;
+    // Integrate sky light front to back. Secondary rays take a single bounded
+    // interval and never launch shadow rays, regardless of the path length.
+    float previous = 0.0;
+    uint intervals = sampleShafts ? 5u : 1u;
+    uint taps = sampleShafts ? slices : (twoPointPuffs ? 2u : 4u);
+    [loop] for (uint j = 0u; j < intervals; ++j) {
+        float end = (sampleShafts && j < 4u) ? ends[min(j, 3u)] : safeDistance;
+        float2 depth = airLayerSpan(reader, worldPush.fogExposureOrigin.xyz, dims, layers,
+                ro + rd * previous, rd, end - previous, taps);
+        if (fogEnabled)
+            result.radiance += exp(-opticalDepth) * skyScale * airSkyScatter(sky, depth);
+        opticalDepth += depth.x + depth.y;
+        if (j < 4u) {
+            depths[j] = min(opticalDepth, 32.0);
+            droplets[j] = depth.y / max(depth.x + depth.y, 1e-7);
         }
+        previous = end;
     }
-    if (!fogEnabled && !runShafts) {
-        return result;
+    if (fogEnabled) result.transmittance = float3(exp(-opticalDepth));
+    // A low western horizon is still a secondary light source after the
+    // direct solar disc has set. Weight by the air actually on this path.
+    if (fogEnabled && twilight.y > 0.0) {
+        float width = worldPush.airTuning.w;
+        float west = exp2((-9.0 * max(0.0, 1.0 - dot(rd, worldPush.sunDir.xyz)) - 24.0 * rd.y * rd.y)
+                / max(width * width, 0.04));
+        result.radiance += float3(0.022, 0.0025, 0.00008) * west * twilight.y
+                * (1.0 - exp(-opticalDepth)) * worldPush.airTuning.z;
     }
+    if (!runShafts) return result;
 
-    float shaftDistance = min(safeDistance, AIR_VOLUME_SHAFT_DISTANCE);
-    float4 sliceEnds = float4(0.0625, 0.25, 0.5625, 1.0) * shaftDistance;
-    float4 sliceDepths = float4(0.0);
-    // Walk the sparse air exposure field at most once per ray via a single inlined call site.
-    float queryDistance = (!fogEnabled && runShafts) ? shaftDistance : safeDistance;
-    float opticalDepth = airSceneOpticalDepthBreakpoints(ro, rd, queryDistance, sliceEnds,
-            runShafts ? 4u : 0u, sliceDepths, twoPointPuffs && !runShafts);
-
-    if (fogEnabled) {
-        float transmittance = exp(-opticalDepth);
-        result.transmittance = float3(transmittance, transmittance, transmittance);
-        float ambientLightningLift = 1.0 + 0.35 * clamp(worldPush.weather.z, 0.0, 1.0);
-        result.radiance = fogColor * (1.0 - transmittance)
-                * (AIR_VOLUME_AMBIENT * ambientLightningLift);
-    }
-    if (!runShafts) {
-        return result;
-    }
-
-    float3 normalizedLight = clamp(rawLightRadiance / 21.0, 0.0, 4.0) * cloudShade;
-    float phase = clamp(4.0 * PI * hg(dot(rd, lightDir), AIR_VOLUME_MIE_G), 0.05, 5.0);
+    float3 lightDir = rawLightDir * rsqrt(lightLengthSq);
+    float3 sunlight = airBeamLight(rawLightRadiance / 21.0, worldPush.sunDir.y, worldPush.sunDir.w,
+            worldPush.shaftTuning.y, worldPush.weather.x);
+    float g = clamp(worldPush.shaftTuning.z, 0.0, 0.9);
+    float mu = clamp(dot(rd, lightDir), -1.0, 1.0);
+    // A broad lobe lights side-on dust, while the forward lobe catches the sun.
+    float mistPhase = 0.24 + 0.76 * min(4.0 * PI * hg(mu, g), 5.0);
+    float airPhase = 0.23 * (1.0 + mu * mu);
     float absorption = clamp(worldPush.waterTuning.w, 0.0, 2.0);
-    // One medium, two effects: the shafts share the fog's density rather than carrying their own, so
-    // wherever the air is thick enough to see haze it also catches a beam. Denser air scatters more of
-    // the intercepted light toward the eye, so thicker fog makes a shaft *brighter* rather than
-    // dimmer — that is what puts visible columns in morning and rain while noon has almost none.
-    float fogGain = clamp(densityScale, 0.0, 3.0);
-    float scatterShare = 2.0 / (1.0 + absorption) * (0.35 + 0.65 * fogGain);
-    float3 shaftScale = fogColor * normalizedLight * (AIR_VOLUME_DIRECTIONAL * phase * scatterShare);
-    float opticalBefore = 0.0;
-    float sliceBegin = 0.0;
-    for (uint slice = 0u; slice < AIR_VOLUME_SLICE_COUNT; ++slice) {
-        // Quadratic strata spend the same four visibility rays near the camera, where trees
-        // and windows create the visible contrast; analytic fog still covers the full ray.
-        float sliceEnd = slice == 0u ? sliceEnds.x : (slice == 1u ? sliceEnds.y : (slice == 2u ? sliceEnds.z : sliceEnds.w));
-        float opticalAfter = slice == 0u ? sliceDepths.x : (slice == 1u ? sliceDepths.y : (slice == 2u ? sliceDepths.z : sliceDepths.w));
-        float sliceOpticalDepth = max(opticalAfter - opticalBefore, 0.0);
-        float cameraTransmittance = slice == 0u ? 1.0 : exp(-opticalBefore * absorption);
-        opticalBefore = opticalAfter;
-        float prevBegin = sliceBegin;
-        sliceBegin = sliceEnd;
-        if (sliceOpticalDepth <= 0.0) continue;
-        float sliceScattered = 1.0 - exp(-sliceOpticalDepth);
-        float3 sliceWeight = cameraTransmittance * sliceScattered * shaftScale;
-        if (max(sliceWeight.x, max(sliceWeight.y, sliceWeight.z)) < 1.0e-4) continue;
-        uint jitterSeed = seed ^ worldPush.frameIndex * 747796405u ^ slice * 2891336453u;
-        float sampleDistance = lerp(prevBegin, sliceEnd, rndf(jitterSeed));
+    float3 shaftScale = sunlight * (0.62 * worldPush.shaftTuning.x * 2.0 / (1.0 + absorption));
+    float contrast = worldPush.airTuning.y;
+    // Finish sampling the medium before tracing any visibility rays. Keep
+    // only the distances and scalar weights live across the trace boundary.
+    float4 positions = float4(0.0);
+    float4 weights = float4(0.0);
+    float begin = 0.0;
+    float before = 0.0;
+    [loop] for (uint i = 0u; i < slices; ++i) {
+        uint index = (i + 1u) * (4u / slices) - 1u;
+        float end = ends[index];
+        float after = depths[index];
+        float segmentMass = 1.0 - exp(-max(after - before, 0.0));
+        float scattered = exp(-before * absorption) * segmentMass;
+        float depthStart = before;
+        float start = begin;
+        begin = end;
+        before = after;
+        if (scattered * max(shaftScale.x, max(shaftScale.y, shaftScale.z)) < 1.0e-4) continue;
+        uint jitterSeed = seed ^ worldPush.frameIndex * 747796405u ^ i * 2891336453u;
+        // Invert the cumulative scattered energy inside a group of intervals.
+        // A long empty tail must not draw the illumination sample away from a
+        // thin low-lying bank or from an opening in the shelter field.
+        float target = depthStart - log(max(1.0 - rndf(jitterSeed) * segmentMass, 1e-7));
+        uint cell = min(index, uint(target >= depths.x) + uint(target >= depths.y) + uint(target >= depths.z));
+        float low = cell == 0u ? 0.0 : depths[max(cell, 1u) - 1u];
+        float t0 = cell == 0u ? 0.0 : ends[max(cell, 1u) - 1u];
+        float fraction = saturate((target - low) / max(depths[cell] - low, 1e-7));
+        float sampleDistance = clamp(lerp(t0, ends[cell], fraction), start, end);
         float3 samplePosition = ro + rd * sampleDistance;
-        VisibilityResult shadow = visibility(samplePosition, lightDir, 10000.0);
-        result.radiance += sliceWeight * clamp(shadow.transmittance, 0.0, 1.0);
+        // The ground and every lit volume slice see the same moving cloud field.
+        float cloud = contrast > 0.0 ? pow(saturate(cloudSunTransmittance(worldPush, samplePosition, lightDir)), contrast) : 1.0;
+        if (cloud < 0.001) continue;
+        // A short optical path toward the light darkens the interior of a
+        // dense bank while its exposed upper rim still catches the sun.
+        float2 sunDepth = layerDepth(layers, samplePosition, lightDir, 18.0);
+        float lightTransmission = exp(-absorption * (sunDepth.x + sunDepth.y));
+        float phase = lerp(airPhase, mistPhase, droplets[cell]);
+        positions[i] = sampleDistance;
+        weights[i] = phase * scattered * cloud * lightTransmission;
     }
+
+    float3 lit = float3(0.0);
+    [loop] for (uint i = 0u; i < slices; ++i) {
+        if (!(weights[i] > 0.0)) continue;
+        VisibilityResult shadow = visibility(ro + rd * positions[i], lightDir, 10000.0);
+        lit += weights[i] * saturate(shadow.transmittance);
+    }
+    // Strong forward scattering is confined to the low eastern sun. Retain
+    // actual shadow visibility to resolve shafts between trees and buildings.
+    if (twilight.x > 0.0) {
+        float alignment = exp2(-9.0 * (1.0 - mu));
+        float boost = twilight.x * alignment * worldPush.shaftTuning.y;
+        shaftScale *= 1.0 + float3(7.0, 10.5, 1.75) * boost;
+    }
+    result.radiance += shaftScale * lit;
     return result;
 }

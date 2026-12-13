@@ -1,5 +1,7 @@
 // Only the external scene queries are substituted. integrateAirVolume is inserted verbatim below.
 import air_density;
+import air_layers;
+import twilight;
 import air_field;
 
 struct AirTestWorld {
@@ -10,9 +12,13 @@ struct AirTestWorld {
     float4 airLayer;
     float4 weatherColor;
     float4 weather;
+    float4 sunDir;
+    float4 shaftTuning;
+    float4 airTuning;
     float4 lightDir;
     float4 lightRadiance;
     float4 waterTuning;
+    float4 waterScatter;
     float4 fogWave0;
     float4 fogWave1;
     float4 fogWave2;
@@ -26,18 +32,29 @@ static uint airTestVisibilityCalls;
 static float airTestCloudShade;
 static const float PI = 3.14159265358979323846;
 
-struct VisibilityResult { float3 transmittance; };
+struct VisibilityResult { float3 transmittance; float waterHitT; };
 VisibilityResult visibility(float3 origin, float3 direction, float distance) {
     airTestVisibilityCalls++;
     VisibilityResult result;
     result.transmittance = float3(1.0);
+    result.waterHitT = -1.0;
     return result;
 }
 float cloudSunTransmittance(AirTestWorld world, float3 origin, float3 direction) {
-    return airTestCloudShade;
+    // Synthetic gap begins 24 blocks from the camera. Sampling only at the camera gives zero.
+    return airTestCloudShade < 0.0 ? (origin.x >= 24.0 ? 1.0 : 0.0) : airTestCloudShade;
+}
+
+static const float WATER_IOR = 1.333;
+static float waterTestDistance;
+VisibilityResult visibility(float3 origin, float3 dir, float distance, bool waterReceiver) {
+    VisibilityResult v = visibility(origin, dir, distance);
+    v.waterHitT = waterTestDistance;
+    return v;
 }
 
 // PRODUCTION_MATH
+// PRODUCTION_WATER_VOLUME
 // PRODUCTION_AIR_VOLUME
 
 RWStructuredBuffer<float4> results;
@@ -50,6 +67,9 @@ void airVolumeGates(uint3 tid : SV_DispatchThreadID) {
     worldPush.fogFeatures = float4(0.0);
     worldPush.fogExposureAddr = 0;
     worldPush.frameIndex = 100u;
+    worldPush.sunDir = float4(0,1,0,1);
+    worldPush.shaftTuning = float4(1.65,0.86,0.62,96);
+    worldPush.airTuning = float4(2,1.6,0.72,0);
     worldPush.cloudTuning = float4(2, 24, 1, 0);
     worldPush.airVolume = float4(0.004, 0.004, 64, 512);
     worldPush.airLayer = float4(0.004, 0.0625, 64, 0);
@@ -75,7 +95,31 @@ void airVolumeGates(uint3 tid : SV_DispatchThreadID) {
     if (i == 11u) airTestCloudShade = 0.0;
     if (i == 12u) distance = 10000.0;
     if (i == 13u) distance = 512.0;
-    if (i >= 14u) {
+    if (i >= 16u) {
+        worldPush.airTuning.x = float((i - 16u) % 3u);
+        worldPush.flags = 128u;
+        if (i >= 19u && i < 22u) airTestCloudShade = -1.0;
+        if (i == 27u || i == 28u) {
+            worldPush.sunDir = float4(1,0.10,0,1);
+            if (i == 28u) worldPush.shaftTuning.y = 0.0;
+        }
+        if (i == 29u || i == 30u) {
+            worldPush.flags = 64u;
+            worldPush.sunDir = float4(1,0.10,0,1);
+            worldPush.shaftTuning.y = i == 29u ? 0.0 : 1.0;
+        }
+        if (i == 22u) worldPush.shaftTuning.x = 0.0;
+        if (i == 23u) worldPush.sunDir.w = 0.0;
+        if (i == 24u) { worldPush.airTuning.y = 0.0; airTestCloudShade = 0.0; }
+        if (i == 25u || i == 26u) {
+            worldPush.flags = 192u;
+            worldPush.fogExposureAddr = 1;
+            worldPush.fogExposureOrigin = float4(-32, 0, -32, 0);
+            worldPush.fogExposureDims = int4(64, 128, 64, 0);
+            distance = 20.0;
+        }
+    }
+    if (i == 14u || i == 15u) {
         worldPush.fogExposureAddr = 1; // CPU scene stub returns a uniform clear local field.
         worldPush.fogExposureOrigin = float4(-32, 0, -32, 0);
         worldPush.fogExposureDims = int4(64, 128, 64, 0);
@@ -98,6 +142,9 @@ void airVolumeSinglePassVariants(uint3 tid : SV_DispatchThreadID) {
     worldPush.fogFeatures = float4(0.85, 0, 0, 0);
     worldPush.fogExposureAddr = 0;
     worldPush.frameIndex = 100u;
+    worldPush.sunDir = float4(0,1,0,1);
+    worldPush.shaftTuning = float4(1.65,0.86,0.62,96);
+    worldPush.airTuning = float4(2,1.6,0.72,0);
     worldPush.cloudTuning = float4(2, 24, 1, 0);
     worldPush.airVolume = float4(0.004, 0.004, 64, 512);
     worldPush.airLayer = float4(0.004, 0.0625, 64, 0.006);
@@ -116,4 +163,63 @@ void airVolumeSinglePassVariants(uint3 tid : SV_DispatchThreadID) {
             250.0, true, 13u, false);
     results[2u * i] = float4(value.radiance, value.transmittance.x);
     results[2u * i + 1u] = float4(float(airTestVisibilityCalls), value.transmittance);
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void airLayerProfiles(uint3 tid : SV_DispatchThreadID) {
+    AirLayers layers;
+    layers.haze = float4(0.001, 0.012, 64, 512);
+    layers.ground = float4(0, 0.0625, 64, 0);
+    layers.wave0 = float4(0.02, 0.0, 0.01, 0.4);
+    layers.wave1 = float4(-0.002, 0.02, 0.002, 2.1);
+    layers.wave2 = float4(-0.01, 0, 0.02, 4.7);
+    layers.bankStrength = 0.062;
+    float3 pos = float3(float(tid.x % 16) * 16.0, 64, float(tid.x / 16) * 16.0);
+    float3 bank = bankProfile(layers, pos);
+    float3 up = float3(0,1,0);
+    float2 low = layerDepth(layers,pos,up,5.0);
+    float2 high = layerDepth(layers,pos + 96.0 * up,up,5.0);
+    layers.wave0.w += 512.0;
+    layers.wave1.w -= 512.0;
+    float3 wrapped = bankProfile(layers, pos);
+    results[2*tid.x] = float4(bank, low.y);
+    results[2*tid.x+1] = float4(wrapped, high.y);
+}
+
+[shader("compute")]
+[numthreads(1,1,1)]
+void twilightProfiles(uint3 tid : SV_DispatchThreadID) {
+    uint i = tid.x;
+    // Measured 26.3 angles at 23500 / 13000 with the standard 30 degree tilt.
+    float3 dawn = normalize(float3(0.997, 0.068, 0.039));
+    float3 dusk = normalize(float3(-0.998, -0.053, -0.031));
+    float3 sun = i < 3 ? dawn : i < 6 ? dusk : i == 6 ? float3(0,1,0) : float3(0,-1,0);
+    float3 view = i == 1 || i == 4 ? -sun : sun;
+    float2 w = twilightWeights(sun, 0.0, i == 5 ? 0.0 : 1.0);
+    float3 glow = twilightInscatter(view, sun, w, i == 2 ? 0.0 : 1.0, 0.68);
+    results[i] = float4(glow, twilightSkyScale(w.y).z);
+    float3 side = normalize(float3(-1.0, 0.04, 0.48));
+    float3 offAxis = twilightInscatter(side, sun, w, 0.6, 0.68);
+    float3 wider = twilightInscatter(side, sun, w, 0.6, 1.0);
+    results[8+i] = float4(offAxis, wider.x);
+}
+
+[shader("compute")]
+[numthreads(1,1,1)]
+void waterVolumeGates(uint3 tid : SV_DispatchThreadID) {
+    uint i = tid.x;
+    worldPush.frameIndex = 123u;
+    worldPush.waterScatter = float4(float(i % 3u), i == 4u ? 0.0 : 1.0, 0.42, 0);
+    worldPush.waterTuning = float4(0,0,0,1);
+    waterTestDistance = i == 6u ? 24.0 : 2.0;
+    airTestVisibilityCalls = 0u;
+    airTestCloudShade = i == 5u ? 0.0 : 1.0;
+    float3 base = float3(0.25,0.06,0.02);
+    float3 ext = waterEffectiveExtinction(base, true, 1.0);
+    float3 light = i == 7u ? float3(0) : float3(21);
+    float3 color = integrateWaterSingleScatter(float3(0), float3(0,1,0), 12, base, ext,
+            exp(-ext * 12.0), light, float3(0,1,0), i == 3u ? 0.0 : 1.0, 7u);
+    results[2*i] = float4(color, float(airTestVisibilityCalls));
+    results[2*i+1] = float4(waterSunTransmission(base, float(i)-1.0, 1.0), 0.0);
 }

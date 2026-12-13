@@ -164,6 +164,17 @@ point_results=(Float4*len(queries))()
 state.point_queries=point_queries;state.point_query_count=len(queries)
 state.point_results=point_results;state.point_result_count=len(queries)
 run('fogPointSamples',len(queries))
+for j in range(0, len(queries), 73):
+    query = point_queries[j]
+    result = point_results[j]
+    # Match shader float32 cell selection exactly on disconnected brick faces.
+    case = case_at(int(query.x))
+    position = np.asarray(case[0][:3], dtype=np.float32) + np.asarray(case[1][:3], dtype=np.float32) * np.float32(query.y)
+    origin = np.array([-32,-16,-32], dtype=np.float32)
+    point = (position - origin).astype(np.float64) + origin
+    near(result.y, exposure([point, (0,0,0)], 0), 'packed point exposure', j)
+    assert result.z == 0 and result.w <= 3, ('point lookup budget', j)
+print('Bounded point exposure matches Java-packed field')
 point_values=np.ctypeslib.as_array(point_results)['x'].astype(np.float64)
 references=[min(float(np.dot(ws,point_values[a:b])),32) for a,b,ws in reference_plans]
 

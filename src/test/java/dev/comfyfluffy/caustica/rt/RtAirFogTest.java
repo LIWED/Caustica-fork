@@ -14,6 +14,35 @@ final class RtAirFogTest {
     private static final RtAirFog.Settings DEFAULT = settings(1, 1, 768, true);
 
     @Test
+    void qualityClampsAndPersistsWithoutChangingAtmosphere() {
+        var quality = CausticaConfig.Rt.Composite.AIR_FOG_QUALITY;
+        var warmth = CausticaConfig.Rt.Composite.SHAFT_WARMTH;
+        var reach = CausticaConfig.Rt.Composite.SHAFT_DISTANCE;
+        int previous = quality.value();
+        float originalWarmth = warmth.value();
+        int originalReach = reach.value();
+        try {
+            assertEquals(1, quality.defaultValue());
+            warmth.set(0.8f);
+            reach.set(224);
+            for (int requested : new int[]{-1, 0, 1, 2, 3}) {
+                quality.set(requested);
+                var config = CommentedConfig.inMemory();
+                quality.writeToFile(config);
+                warmth.writeToFile(config);
+                reach.writeToFile(config);
+                assertEquals(Integer.valueOf(Math.clamp(requested, 0, 2)), config.get("composite.air-fog-quality"));
+                assertEquals(Integer.valueOf(224), config.get("composite.shaft-distance"));
+                assertEquals(0.8f, config.<Number>get("composite.shaft-warmth").floatValue(), 1e-6);
+            }
+        } finally {
+            quality.set(previous);
+            warmth.set(originalWarmth);
+            reach.set(originalReach);
+        }
+    }
+
+    @Test
     void indirectPuffQualityDefaultsToHighAndPersistsIndependentlyOfFogVisibility() {
         var quality = CausticaConfig.Rt.Composite.AIR_FOG_INDIRECT_QUALITY;
         var patches = CausticaConfig.Rt.Composite.AIR_FOG_PATCHES;

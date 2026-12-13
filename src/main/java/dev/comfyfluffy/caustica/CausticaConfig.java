@@ -573,6 +573,12 @@ public final class CausticaConfig {
                     bool("caustica.rt.waterFog", "composite.water-fog", true);
             public static final FloatSetting WATER_FOG_STRENGTH =
                     clampedFloat("caustica.rt.waterFogStrength", "composite.water-fog-strength", 1.0f, 0.0f, 2.0f);
+            public static final IntSetting WATER_FOG_QUALITY =
+                    clampedInt("caustica.rt.waterFogQuality", "composite.water-fog-quality", 1, 0, 2);
+            public static final FloatSetting WATER_SHAFT_STRENGTH =
+                    clampedFloat("caustica.rt.waterShaftStrength", "composite.water-shaft-strength", 1.0f, 0.0f, 3.0f);
+            public static final FloatSetting WATER_FOG_TURQUOISE =
+                    clampedFloat("caustica.rt.waterFogTurquoise", "composite.water-fog-turquoise", 0.42f, 0.0f, 1.0f);
             public static final FloatSetting WATER_TRANSPARENCY =
                     clampedFloat("caustica.rt.waterTransparency", "composite.water-transparency", 1.0f, 0.0f, 2.0f);
             public static final BooleanSetting AIR_FOG =
@@ -619,6 +625,24 @@ public final class CausticaConfig {
                     bool("caustica.rt.airFogShelter", "composite.air-fog-shelter", true);
             public static final FloatSetting SUNSET_HALO =
                     clampedFloat("caustica.rt.sunsetHalo", "composite.sunset-halo", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting SUNSET_WIDTH =
+                    clampedFloat("caustica.rt.sunsetWidth", "composite.sunset-width", 0.68f, 0.20f, 1.3f);
+            public static final IntSetting AIR_FOG_QUALITY =
+                    clampedInt("caustica.rt.airFogQuality", "composite.air-fog-quality", 1, 0, 2);
+            public static final FloatSetting SHAFT_STRENGTH =
+                    clampedFloat("caustica.rt.shaftStrength", "composite.shaft-strength", 1.65f, 0.0f, 4.0f);
+            public static final FloatSetting SHAFT_WARMTH =
+                    clampedFloat("caustica.rt.shaftWarmth", "composite.shaft-warmth", 0.60f, 0.0f, 1.0f);
+            public static final IntSetting SHAFT_DISTANCE =
+                    clampedInt("caustica.rt.shaftDistance", "composite.shaft-distance", 256, 32, 512);
+            public static final FloatSetting SHAFT_FOCUS =
+                    clampedFloat("caustica.rt.shaftFocus", "composite.shaft-focus", 0.62f, 0.0f, 0.9f);
+            public static final FloatSetting SHAFT_CLOUD_CONTRAST =
+                    clampedFloat("caustica.rt.shaftCloudContrast", "composite.shaft-cloud-contrast", 1.6f, 0.0f, 3.0f);
+            public static final FloatSetting AIR_FOG_AMBIENT =
+                    clampedFloat("caustica.rt.airFogAmbient", "composite.air-fog-ambient", 0.9f, 0.0f, 2.0f);
+            public static final FloatSetting AIR_FOG_DEPTH =
+                    clampedFloat("caustica.rt.airFogDepth", "composite.air-fog-depth", 1.0f, 0.0f, 3.0f);
             public static final BooleanSetting VOLUMETRIC_LIGHT =
                     bool("caustica.rt.volumetricLight", "composite.volumetric-light", true);
             public static final FloatSetting VOLUMETRIC_ABSORPTION =

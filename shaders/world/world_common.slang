@@ -96,6 +96,9 @@ public struct WorldPush {
     public uint64_t lightGlobalPoolAddr; // per-frame L2-cached presampled global light pool (0 = direct alias)
     public uint64_t primaryHitAddr;      // per-pixel Pass A -> Pass B non-dielectric hit cache (0 = retrace)
     public uint64_t lightCellPoolAddr;   // per-frame L2-resident presampled uint32 cell local light indices (0 = alias walk)
+    public float4 shaftTuning; // intensity, daylight warmth, forward anisotropy, reach
+    public float4 airTuning;   // quality, cloud contrast, ambient light, sunset width
+    public float4 waterScatter; // water fog quality, shaft strength, turquoise fraction, reserved
 };
 
 // 32-byte hot area-light record. Radiance uses packed R11G11B10 and the grid-relative owner section

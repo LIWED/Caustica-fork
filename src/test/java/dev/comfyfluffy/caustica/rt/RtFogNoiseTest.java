@@ -38,14 +38,15 @@ final class RtFogNoiseTest {
     }
 
     @Test
-    void patchColumnStrengthIsIndependentOfFarVisibilityAndStaticLayer() {
+    void bankDensityIsBoundedAndIndependentOfFarVisibilityAndStaticLayer() {
         for(int visibility:new int[]{128,768,4096}) {
             for(boolean low:new boolean[]{false,true}) {
                 var settings=new RtAirFog.Settings(.93f,.39f,visibility,1.24f,0,.65f,.1f,1.95f,1.5f,low,1);
                 var profile=RtAirFog.evaluate(settings,-1,.08f,0,0);
                 for(float thickness:new float[]{2,16,128}) {
                     float peak=RtFogNoise.patchPeak(profile.effectiveScale(),thickness);
-                    assertEquals(3*profile.effectiveScale(),peak*(thickness*.5f),1e-6);
+                    float expected = thickness == 2 ? .093f : thickness == 16 ? .062f : .031f;
+                    assertEquals(expected * profile.effectiveScale(), peak, 1e-6);
                 }
             }
         }

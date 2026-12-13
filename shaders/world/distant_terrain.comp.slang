@@ -1,5 +1,5 @@
 import distant_terrain_math;
-import air_density;
+import air_layers;
 import air_field;
 
 struct DistantParams {
@@ -16,7 +16,7 @@ struct DistantParams {
     float4 fogWave0;
     float4 fogWave1;
     float4 fogWave2;
-    float4 fogColor;
+    float4 fogColor; // weather RGB, fog quality
     float4 fogOptions; // patch amplitude, ambient light scale, enabled, native unlit surface active
     float4 fogCameraOrigin;
     float4 fogExposureOrigin;
@@ -53,24 +53,20 @@ float3 applyDistantFog(float3 radiance, float3 point) {
     float3 ro = parameters.fogCameraOrigin.xyz + nearPoint;
     float3 rd = delta / distance;
     distance = min(distance, parameters.fogHaze.w);
-    AirFogMedium medium;
-    medium.haze = parameters.fogHaze;
-    medium.layer = parameters.fogLayer;
-    medium.patchLayer = float4(parameters.fogLayer.w, parameters.fogLayer.y * 4.0, parameters.fogLayer.z, 0.0);
-    medium.wave0 = parameters.fogWave0; medium.wave1 = parameters.fogWave1; medium.wave2 = parameters.fogWave2;
-    medium.patchAmount = parameters.fogOptions.x;
-    medium.twoPointPuffs = false;
-    float opticalDepth;
-    if (parameters.fogExposureAddress == 0u) {
-        opticalDepth = airMediumOpticalDepth(ro, rd, distance, medium);
-    } else {
-        DistantExposureReader reader; reader.address = parameters.fogExposureAddress;
-        opticalDepth = airFieldOpticalDepth(reader, parameters.fogExposureOrigin.xyz, parameters.fogExposureDims.xyz,
-                ro, rd, distance, medium);
-    }
-    float transmittance = exp(-opticalDepth);
-    return radiance * transmittance + max(parameters.fogColor.rgb, 0.0)
-            * ((1.0 - transmittance) * parameters.fogOptions.y);
+    AirLayers layers;
+    layers.haze = parameters.fogHaze;
+    layers.ground = parameters.fogLayer;
+    layers.wave0 = parameters.fogWave0;
+    layers.wave1 = parameters.fogWave1;
+    layers.wave2 = parameters.fogWave2;
+    layers.bankStrength = parameters.fogLayer.w * parameters.fogOptions.x;
+    DistantExposureReader reader;
+    reader.address = parameters.fogExposureAddress;
+    int3 dims = reader.address == 0 ? int3(0) : parameters.fogExposureDims.xyz;
+    uint taps = 4u << uint(clamp(parameters.fogColor.w, 0.0, 2.0));
+    float2 depth = airLayerSpan(reader, parameters.fogExposureOrigin.xyz, dims, layers, ro, rd, distance, taps);
+    return radiance * exp(-depth.x - depth.y)
+            + airSkyScatter(max(parameters.fogColor.rgb, 0.0), depth) * parameters.fogOptions.y;
 }
 
 bool resolveDistant(float2 targetUv, int2 guidePixel, out float4 color,

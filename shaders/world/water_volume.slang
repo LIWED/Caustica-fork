@@ -1,17 +1,17 @@
-// Bounded single-scattering integration for water. The view ray is divided into stable equal slices;
-// each slice samples celestial visibility independently, so an occluder forms a continuous shaft instead
-// of three displaced silhouettes. Only the directional term is distance-capped; full-path Beer absorption
-// and the inexpensive ambient haze still cover the complete segment.
-
+// Water absorption applies to every segment. Direct shafts are evaluated once
+// per camera ray after its guides are committed, never per bounce or per SPP.
 import world_common;
 import world_core;
 import math;
 import medium;
 import trace;
+#ifdef CAUSTICA_VOLUME_CLOUDS
+import cloud_nubis;
+#else
+import cloud_volume;
+#endif
 
-public static const uint WATER_VOLUME_SLICE_COUNT = 8u;
 public static const float WATER_VOLUME_MAX_DISTANCE = 48.0;
-public static const float3 WATER_SCATTERING_COEFFICIENT = float3(0.018, 0.018, 0.018);
 public static const float3 WATER_TRANSPARENCY_EXTINCTION_MAX = float3(0.14, 0.14, 0.14);
 
 public float3 waterEffectiveExtinction(float3 baseExtinction, bool water,
@@ -22,13 +22,17 @@ public float3 waterEffectiveExtinction(float3 baseExtinction, bool water,
     return baseExtinction + extraExtinction;
 }
 
-public float3 waterScatterPalette(float3 transmittance) {
-    float3 lostEnergy = clamp(1.0 - transmittance, 0.0, 1.0);
-    float opticalAmount = dot(lostEnergy, float3(0.2126, 0.7152, 0.0722));
-    float depthMix = smoothstep(0.05, 0.62, opticalAmount);
-    float3 shallowEmerald = float3(0.045, 0.60, 0.46);
-    float3 deepCyan = float3(0.02, 0.42, 0.36);
-    return lerp(shallowEmerald, deepCyan, depthMix);
+// The shadow any-hit shader supplies interface transmission and the nearest
+// water exit. Account for the submerged part of the incident path separately.
+public float3 waterSunTransmission(float3 extinction, float exitDistance, float strength) {
+    if (!(exitDistance > 0.0)) return float3(1.0);
+    return lerp(float3(1.0), exp(-max(extinction, 0.0) * exitDistance), saturate(strength));
+}
+
+public float3 waterSecondaryScatter(float3 transmittance, float3 radiance, float strength) {
+    float daylight = saturate(dot(max(radiance, 0.0), float3(0.2126, 0.7152, 0.0722)) / 21.0);
+    float3 deep = lerp(float3(0.010, 0.21, 0.51), float3(0.010, 0.49, 0.43), worldPush.waterScatter.z);
+    return saturate(1.0 - transmittance) * deep * (0.016 * strength * daylight);
 }
 
 public float3 integrateWaterSingleScatter(float3 rayOrigin, float3 rayDir, float segmentDistance,
@@ -37,53 +41,44 @@ public float3 integrateWaterSingleScatter(float3 rayOrigin, float3 rayDir, float
                                           float3 lightRadiance, float3 lightDir,
                                           float waterFogStrength, uint volumeSeed) {
     float strength = clamp(waterFogStrength, 0.0, 2.0);
-    float3 normalizedLight = clamp(max(lightRadiance, 0.0) / 21.0, 0.0, 4.0);
-    float daylight = clamp(dot(normalizedLight, float3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
-    if (daylight <= 0.0 || strength <= 0.0) {
-        return float3(0.0, 0.0, 0.0);
-    }
+    float3 light = clamp(lightRadiance / 21.0, 0.0, 4.0);
+    float daylight = saturate(dot(light, float3(0.2126, 0.7152, 0.0722)));
+    float reach = min(segmentDistance, WATER_VOLUME_MAX_DISTANCE);
+    if (!(reach > 0.0) || strength <= 0.0 || daylight <= 0.0) return float3(0.0);
 
-    float3 scatteringCoefficient = WATER_SCATTERING_COEFFICIENT * strength;
+    float up = saturate(rayDir.y);
+    float3 ambient = waterSecondaryScatter(segmentTransmittance, lightRadiance, strength)
+            * (0.7 + 2.6 * up * up);
+    float beam = worldPush.waterScatter.y;
+    if (beam <= 0.0 || reach < 0.05 || lightDir.y <= 0.0) return ambient;
+
+    // The refracted sun occupies a narrower cone when viewed from below.
+    float2 horizontal = lightDir.xz / WATER_IOR;
+    float3 refractedSun = float3(horizontal.x, sqrt(saturate(1.0 - dot(horizontal, horizontal))), horizontal.y);
+    float phase = 0.06 + 0.94 * min(4.0 * PI * waterTyndallPhase(dot(rayDir, refractedSun)), 12.0);
+    float3 tint = lerp(float3(0.035, 0.80, 0.86), float3(0.035, 1.46, 0.46), worldPush.waterScatter.z);
     float absorption = clamp(worldPush.waterTuning.w, 0.0, 2.0);
-    // Match the air shaft control without changing direct water extinction.
-    float scatterShare = 2.0 / (1.0 + absorption);
-    float3 referenceExtinction = baseExtinction + scatteringCoefficient;
-    float3 scatteringFraction = clamp(scatteringCoefficient
-            / max(referenceExtinction, float3(1.0e-5, 1.0e-5, 1.0e-5)), 0.0, 1.0);
-    float3 palette = waterScatterPalette(segmentTransmittance);
-    float3 lostEnergy = clamp(1.0 - segmentTransmittance, 0.0, 1.0);
-    float3 result = lostEnergy * scatteringFraction * palette * (0.080 * daylight);
-    float3 scatteringBound = lostEnergy * palette * (0.22 * strength * daylight);
-
-    float marchDistance = min(segmentDistance, WATER_VOLUME_MAX_DISTANCE);
-    if (marchDistance <= 0.05) {
-        return min(result, scatteringBound);
+    uint samples = 1u << uint(clamp(worldPush.waterScatter.x, 0.0, 2.0));
+    float stepLength = reach / float(samples);
+    float3 scattering = (1.0 - exp(-effectiveExtinction * stepLength))
+            * (0.03 * strength / max(baseExtinction + 0.03 * strength, float3(1e-5)));
+    float3 stepTransmission = exp(-effectiveExtinction * (stepLength * absorption));
+    float3 viewTransmission = float3(1.0);
+    float3 lit = float3(0.0);
+    float cloud = cloudSunTransmittance(worldPush, rayOrigin, lightDir);
+    if (cloud < 0.001) return ambient;
+    // Sample each interval according to the green-channel Beer profile rather
+    // than concentrating work at the far end of an optically thick segment.
+    float rate = max(effectiveExtinction.y * absorption, 1e-4);
+    float mass = 1.0 - exp(-rate * stepLength);
+    [loop] for (uint i = 0; i < samples; ++i) {
+        uint jitterSeed = volumeSeed ^ worldPush.frameIndex * 747796405u ^ i * 2891336453u;
+        float offset = -log(max(1.0 - mass * rndf(jitterSeed), 1e-6)) / rate;
+        float3 point = rayOrigin + rayDir * (float(i) * stepLength + min(offset, stepLength));
+        VisibilityResult shadow = visibility(point, lightDir, 10000.0, true);
+        float3 incident = waterSunTransmission(effectiveExtinction * absorption, shadow.waterHitT, 1.0);
+        lit += viewTransmission * saturate(shadow.transmittance) * incident;
+        viewTransmission *= stepTransmission;
     }
-
-    float stepLength = marchDistance / float(WATER_VOLUME_SLICE_COUNT);
-    float3 stepTransmittance = exp(-effectiveExtinction * stepLength);
-    float3 volumeStepTransmittance = exp(-effectiveExtinction * (stepLength * absorption));
-    float3 sliceLostEnergy = clamp(1.0 - stepTransmittance, 0.0, 1.0);
-    float3 sliceScatteredEnergy = sliceLostEnergy * scatteringFraction;
-    float3 viewTransmittance = float3(1.0, 1.0, 1.0);
-    float phaseBoost = clamp(4.0 * PI * waterTyndallPhase(dot(rayDir, lightDir)), 0.15, 6.0);
-    float3 directionalLight = normalizedLight * (0.35 * phaseBoost * scatterShare);
-
-    for (uint slice = 0u; slice < WATER_VOLUME_SLICE_COUNT; ++slice) {
-        // Independent strata move between frames and converge through the existing temporal denoiser.
-        // This replaces persistent 6-block midpoint steps at the 48-block cap with a stable expectation.
-        uint jitterSeed = volumeSeed ^ worldPush.frameIndex * 747796405u ^ slice * 2891336453u;
-        float sliceJitter = (float(pcg(jitterSeed) & 0x00ffffffu) + 0.5) / 16777216.0;
-        float sampleDistance = (float(slice) + sliceJitter) * stepLength;
-        float3 samplePosition = rayOrigin + rayDir * sampleDistance;
-        VisibilityResult shadow = visibility(samplePosition, lightDir, 10000.0,true);
-        float3 lightPathTransmittance = shadow.waterHitT > 0.0
-                ? exp(-effectiveExtinction * (shadow.waterHitT * absorption))
-                : float3(1.0, 1.0, 1.0);
-        result += viewTransmittance * sliceScatteredEnergy * palette * directionalLight
-                * clamp(shadow.transmittance, 0.0, 1.0) * lightPathTransmittance;
-        viewTransmittance *= volumeStepTransmittance;
-    }
-
-    return min(result, scatteringBound);
+    return ambient + lit * scattering * tint * light * (cloud * beam * phase * 0.48);
 }

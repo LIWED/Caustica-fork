@@ -13,7 +13,7 @@ float fogCorner(int3 p) {
     return float(fogHash(uint3(p)) >> 8u) * (1.0 / 16777215.0);
 }
 
-float fogValueNoise(float3 p) {
+public float fogValueNoise(float3 p) {
     int3 cell = int3(floor(p));
     float3 f = frac(p);
     float3 u = f * f * (3.0 - 2.0 * f);

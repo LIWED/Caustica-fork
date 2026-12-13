@@ -17,6 +17,7 @@ import cloud_nubis_math;
 import cloud_volume;
 #endif
 import sunset_halo;
+import twilight;
 
 [[vk::push_constant]] WorldPushConstants pc;
 
@@ -314,7 +315,7 @@ void main(inout Payload payload) {
     col += nightAmbient * (1.0 - day);
     col *= downFade;
     col *= weatherSky;
-    col += stars(dir, starBrightness, VdotS, worldPush.celestial) * weatherDirect;
+    float3 starLight = stars(dir, starBrightness, VdotS, worldPush.celestial) * weatherDirect;
 
     // Sun & moon discs — sampled from the vanilla celestials atlas, gated to rays that haven't already
     // accounted for the light via diffuse NEE. squareBody gives the body-local [-1,1] coord; the
@@ -360,7 +361,11 @@ void main(inout Payload payload) {
     // transmittance still leaves the sun white after tone mapping when rain clouds cover its direction.
     float discTransmittance = cloud.transmittance * cloud.transmittance;
     discTransmittance *= discTransmittance;
-    col = col * cloud.transmittance + cloud.radiance + celestialRadiance * discTransmittance;
+    float2 twilight = twilightWeights(sd, worldPush.weather.x, worldPush.fogFeatures.y);
+    col = duskAmbient(col * cloud.transmittance + cloud.radiance, twilight.y);
+    if (any(twilight > 0.0))
+        col += twilightInscatter(dir, sd, twilight, cloud.transmittance, worldPush.airTuning.w) * downFade;
+    col += starLight * cloud.transmittance + celestialRadiance * discTransmittance;
 
     // albedo is a half3 lane, so the sky's HDR radiance is clamped to half's finite range rather than
     // allowed to round up to +inf and propagate as NaN through the path throughput. This is a guard, not

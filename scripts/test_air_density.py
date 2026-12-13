@@ -115,8 +115,13 @@ volume_source = re.sub(r'^import .*?;\s*$', '', volume_source, flags=re.M)
 # external device read, while the field walker itself is exercised with real data by test_fog_phase2.
 volume_source = volume_source.replace('ConstPtr<uint>(address)[index]', '0u')
 volume_test = (ROOT / 'src/test/slang/air_volume_test.slang').read_text(encoding='utf-8')
+water_source = (ROOT / 'shaders/world/water_volume.slang').read_text(encoding='utf-8')
+water_source = water_source[water_source.index('public static const float WATER_VOLUME_MAX_DISTANCE'):]
+medium = (ROOT / 'shaders/world/medium.slang').read_text(encoding='utf-8')
+water_source = re.search(r'public float waterTyndallPhase\(.*?\n\}', medium, re.S).group(0) + '\n' + water_source
 harness = OUT / 'air-volume-test.slang'
 harness.write_text(volume_test.replace('// PRODUCTION_MATH', math_functions)
+                   .replace('// PRODUCTION_WATER_VOLUME', water_source)
                    .replace('// PRODUCTION_AIR_VOLUME', volume_source), encoding='utf-8')
 cpp = OUT / 'air-volume-test.cpp'
 dll = OUT / 'air-volume-test.dll'
@@ -130,9 +135,10 @@ class VolumeGlobals(ctypes.Structure):
     _fields_ = [('results', ctypes.POINTER(Float4)), ('result_count', ctypes.c_size_t)]
 
 
-gate_values = (Float4 * 32)()
-gate_globals = VolumeGlobals(gate_values, 32)
-gate_dispatch = Dispatch((0, 0, 0), (16, 1, 1))
+gate_count = 31
+gate_values = (Float4 * (2 * gate_count))()
+gate_globals = VolumeGlobals(gate_values, len(gate_values))
+gate_dispatch = Dispatch((0, 0, 0), (gate_count, 1, 1))
 volume_library = ctypes.CDLL(str(dll))
 gates = volume_library.airVolumeGates
 gates.argtypes = [ctypes.POINTER(Dispatch), ctypes.c_void_p, ctypes.POINTER(VolumeGlobals)]
@@ -151,6 +157,22 @@ for i in range(16):
         assert color.x > 0 and color.w < 1 and state.x == 2, 'Outdoor fog survives a clear indoor prefix'
     else:
         assert color.x > 0 and state.x == 4, ('four shadow rays', i)
+for i, budget in enumerate((1, 2, 4), 16):
+    value, state = gate_values[2*i:2*i+2]
+    assert state.x == budget and value.x == value.y == value.z > 0, ("neutral noon shaft budget", i)
+    near(value.x, gate_values[32].x, "constant lighting invariant", i)
+    gap, gap_state = gate_values[2*(i+3):2*(i+4)]
+    assert gap_state.x <= budget and 0 <= gap.x <= value.x + 1e-5
+assert gate_values[42].x > 0 and gate_values[43].x == 2, "sunlight survives camera cloud shadow"
+assert gate_values[44].x == gate_values[45].x == 0, "zero strength skips rays"
+near(gate_values[46].x, gate_values[46].z, "no golden tint on moonlight", 23)
+assert gate_values[48].x > 0, "zero contrast ignores clouds"
+for i in (25, 26):
+    assert gate_values[2*i].x == gate_values[2*i+1].x == 0 and gate_values[2*i].w == 1
+assert gate_values[54].x > gate_values[54].y > gate_values[54].z, "warm low sun"
+near(gate_values[56].x, gate_values[56].z, "zero low sun tint", 28)
+for component in "xyzw":
+    near(getattr(gate_values[58], component), getattr(gate_values[60], component), "untinted ambient", 30)
 ambient, shafts, both = gate_values[2], gate_values[4], gate_values[6]
 assert shafts.w == 1 and ambient.w == both.w, 'Independent fog and shaft switches'
 near(both.x, ambient.x + shafts.x, 'ambient/shaft sum', 0)
@@ -172,4 +194,54 @@ near(v_both.y, v_amb.y + v_shf.y, 'patched ambient/shaft single-pass sum y', 0)
 near(v_both.z, v_amb.z + v_shf.z, 'patched ambient/shaft single-pass sum z', 0)
 near(v_cloud_blocked.x, v_amb.x, 'cloud-blocked fallback keeps fog', 0)
 assert variant_values[7].x == 0, 'cloud-blocked skips visibility rays'
-print('Production air integrator: 16 gate/budget + 4 single-pass cases passed; maximum 4 scene visibility calls')
+print('Production air integrator: 31 gate/budget + 4 single-pass cases passed; maximum 4 scene visibility calls')
+
+# The moving bank varies in altitude and thickness. A phase wrap must not
+# change the field when terrain is rebased, including the half-frequency axis.
+bank_values = (Float4 * 512)()
+bank_globals = VolumeGlobals(bank_values, 512)
+bank_dispatch = Dispatch((0, 0, 0), (256, 1, 1))
+banks = volume_library.airLayerProfiles
+banks.argtypes = gates.argtypes
+banks.restype = None
+banks(ctypes.byref(bank_dispatch), None, ctypes.byref(bank_globals))
+for i in range(256):
+    bank, wrapped = bank_values[2*i:2*i+2]
+    assert 0 <= bank.x <= .063 and bank.y > 0 and bank.w >= 0 and wrapped.w == 0
+    for component in "xyz":
+        near(getattr(bank, component), getattr(wrapped, component), "bank wrap", i)
+assert max(v.z for v in bank_values) - min(v.z for v in bank_values) > 5
+assert max(v.y for v in bank_values) > 2 * min(v.y for v in bank_values)
+assert max(v.w for v in bank_values[::2]) > .1
+print("256 drifting bank profiles passed")
+
+sky = (Float4 * 16)()
+sky_globals = VolumeGlobals(sky, len(sky))
+sky_dispatch = Dispatch((0, 0, 0), (8, 1, 1))
+twilight = volume_library.twilightProfiles
+twilight.argtypes = gates.argtypes
+twilight.restype = None
+twilight(ctypes.byref(sky_dispatch), None, ctypes.byref(sky_globals))
+assert sky[0].x > sky[0].y > sky[0].z > 0 and sky[0].x > sky[2].x > sky[1].x
+assert sky[3].x > 3 * sky[3].y > sky[3].z and sky[3].x > sky[4].x
+assert sky[11].x < sky[11].w * .5 and sky[11].y > sky[11].z, "compact orange sunset"
+near(sky[8].x, sky[8].w, 'sunset width must not affect sunrise', 0)
+for i in (5, 6, 7):
+    assert sky[i].x == sky[i].y == sky[i].z == 0 and sky[i].w == 1
+print("Twilight direction, cloud attenuation, noon and midnight gates passed")
+
+water = (Float4 * 16)()
+water_globals = VolumeGlobals(water, 16)
+water_cases = volume_library.waterVolumeGates
+water_cases.argtypes = gates.argtypes
+water_cases.restype = None
+water_cases(ctypes.byref(sky_dispatch), None, ctypes.byref(water_globals))
+for i, rays in enumerate((1, 2, 4, 0, 0, 0, 1, 0)):
+    color, incident = water[2*i:2*i+2]
+    assert color.w == rays, ("water ray count", i, color.w)
+    assert 0 <= color.x <= color.y <= color.z and math.isfinite(color.z), ("water spectrum", i)
+    for channel, rate in zip("xyz", (0.25, 0.06, 0.02)):
+        near(getattr(incident, channel), math.exp(-rate * max(i-1, 0)), "incident attenuation", i)
+assert water[6].z == water[14].z == 0
+assert 0 < water[8].z == water[10].z < water[12].z < water[0].z
+print("Water illumination, absorption and 1/2/4 visibility budgets passed")

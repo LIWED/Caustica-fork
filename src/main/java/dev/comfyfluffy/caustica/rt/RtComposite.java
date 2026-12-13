@@ -1313,8 +1313,9 @@ public final class RtComposite {
                             CausticaConfig.Rt.Composite.AIR_FOG_THUNDER.value(),
                             CausticaConfig.Rt.Composite.AIR_FOG_LOW_LAYER.value(),
                             CausticaConfig.Rt.Composite.AIR_FOG_LAYER_STRENGTH.value()));
-            Float4 airVolume = new Float4(fog.baseDensity(), 0.004f, 64.0f - terrain.blockY, 512.0f);
-            Float4 airLayer = new Float4(fog.layerDensity(),
+            float hazeDepth = CausticaConfig.Rt.Composite.AIR_FOG_DEPTH.value();
+            Float4 airVolume = new Float4(fog.baseDensity() * hazeDepth, 0.012f, 64.0f - terrain.blockY, 512.0f);
+            Float4 airLayer = new Float4(fog.layerDensity() * hazeDepth,
                     1.0f / CausticaConfig.Rt.Composite.AIR_FOG_LAYER_THICKNESS.value(),
                     CausticaConfig.Rt.Composite.AIR_FOG_LAYER_HEIGHT.value() - terrain.blockY,
                     RtFogNoise.patchPeak(fog.effectiveScale(), CausticaConfig.Rt.Composite.AIR_FOG_LAYER_THICKNESS.value()));
@@ -1324,7 +1325,7 @@ public final class RtComposite {
                     + Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false)) / 20.0;
             Float4[] fogWaves = RtFogNoise.waves(fogSeconds, CausticaConfig.Rt.Composite.AIR_FOG_PATCH_SCALE.value(),
                     CausticaConfig.Rt.Composite.AIR_FOG_PATCH_SPEED.value(), terrain.blockX, terrain.blockY, terrain.blockZ);
-            boolean fogMediumActive = (flags & 192) != 0 && fog.baseDensity() + fog.layerDensity() > 0.0f;
+            boolean fogMediumActive = (flags & 192) != 0 && airVolume.x() + airLayer.x() + airLayer.w() * patchAmount > 0.0f;
             var fogField = RtFogExposure.INSTANCE.update(fogLevel, Mth.floor(camX), Mth.floor(camY), Mth.floor(camZ),
                     fogLevel != null ? fogLevel.getGameTime() : 0L,
                     fogMediumActive && CausticaConfig.Rt.Composite.AIR_FOG_SHELTER.value());
@@ -1425,7 +1426,18 @@ public final class RtComposite {
                     lodFrame.columnShadowAddress(), lodFrame.columnShadowOrigin(),
                     lightGlobalPoolAddr,
                     primaryHitBuffer != null ? primaryHitBuffer.deviceAddress : 0L,
-                    lightCellPoolAddr
+                    lightCellPoolAddr,
+                    new Float4(CausticaConfig.Rt.Composite.SHAFT_STRENGTH.value(),
+                            CausticaConfig.Rt.Composite.SHAFT_WARMTH.value(),
+                            CausticaConfig.Rt.Composite.SHAFT_FOCUS.value(),
+                            CausticaConfig.Rt.Composite.SHAFT_DISTANCE.value()),
+                    new Float4(CausticaConfig.Rt.Composite.AIR_FOG_QUALITY.value(),
+                            CausticaConfig.Rt.Composite.SHAFT_CLOUD_CONTRAST.value(),
+                            CausticaConfig.Rt.Composite.AIR_FOG_AMBIENT.value(),
+                            CausticaConfig.Rt.Composite.SUNSET_WIDTH.value()),
+                    new Float4(CausticaConfig.Rt.Composite.WATER_FOG_QUALITY.value(),
+                            CausticaConfig.Rt.Composite.WATER_SHAFT_STRENGTH.value(),
+                            CausticaConfig.Rt.Composite.WATER_FOG_TURQUOISE.value(), 0.0f)
             );
             framePush.write(push);
             gpuTimings.frameContext(terrain.lightCount(),framePush.risCandidates(),framePush.spp(),framePush.maxBounces(),flags&0xf0);

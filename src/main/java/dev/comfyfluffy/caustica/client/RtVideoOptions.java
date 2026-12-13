@@ -64,14 +64,27 @@ public final class RtVideoOptions {
             }),
             new Section("caustica.options.rt.group.water", new OptionInstance<?>[] {
                 waterWaves(), waterWaveStrength(), waterFog(), waterFogStrength(), waterTransparency(),
+                fogQuality("waterFogQuality", CausticaConfig.Rt.Composite.WATER_FOG_QUALITY),
+                fogFactor("waterShaftStrength", CausticaConfig.Rt.Composite.WATER_SHAFT_STRENGTH, 300),
+                fogFactor("waterFogTurquoise", CausticaConfig.Rt.Composite.WATER_FOG_TURQUOISE, 100),
             }),
             new Section("caustica.options.rt.group.atmosphere", new OptionInstance<?>[] {
-                airFog(), airFogStrength(), airFogVisibility(), airFogBase(),
+                airFog(), fogQuality("airFogQuality", CausticaConfig.Rt.Composite.AIR_FOG_QUALITY),
+                airFogStrength(), airFogVisibility(), airFogBase(),
+                fogFactor("airFogDepth", CausticaConfig.Rt.Composite.AIR_FOG_DEPTH, 300),
+                fogFactor("airFogAmbient", CausticaConfig.Rt.Composite.AIR_FOG_AMBIENT, 200),
                 airFogMorning(), airFogNoon(), airFogEvening(), airFogNight(), airFogRain(), airFogThunder(),
                 airFogLowLayer(), airFogLayerStrength(), airFogLayerHeight(), airFogLayerThickness(),
                 airFogPatches(), airFogIndirectQuality(), airFogPatchStrength(), airFogPatchScale(), airFogPatchSpeed(),
                 airFogShelter(), sunsetHalo(),
-                volumetricLight(), volumetricAbsorption(),
+                fogFactor("sunsetWidth", CausticaConfig.Rt.Composite.SUNSET_WIDTH, 20, 130),
+                volumetricLight(),
+                fogFactor("shaftStrength", CausticaConfig.Rt.Composite.SHAFT_STRENGTH, 400),
+                fogFactor("shaftWarmth", CausticaConfig.Rt.Composite.SHAFT_WARMTH, 100),
+                fogBlocks("shaftDistance", CausticaConfig.Rt.Composite.SHAFT_DISTANCE, 32, 512),
+                fogFactor("shaftFocus", CausticaConfig.Rt.Composite.SHAFT_FOCUS, 90),
+                fogFactor("shaftCloudContrast", CausticaConfig.Rt.Composite.SHAFT_CLOUD_CONTRAST, 300),
+                volumetricAbsorption(),
             }),
             new Section("caustica.options.rt.group.clouds", new OptionInstance<?>[] {
                 planarClouds(), cloudMode(), cloudQuality(), cloudLayers(), cloudSamples(), cloudCoverage(),
@@ -338,12 +351,16 @@ public final class RtVideoOptions {
      * Percent-labelled option over one of the fog factors shared by the CPU air profile.
      */
     private static OptionInstance<Integer> fogFactor(String key, FloatSetting setting, int maxPercent) {
+        return fogFactor(key, setting, 0, maxPercent);
+    }
+
+    private static OptionInstance<Integer> fogFactor(String key, FloatSetting setting, int minPercent, int maxPercent) {
         return new OptionInstance<>(
             "caustica.options.rt." + key,
             OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt." + key + ".tooltip")),
             (caption, percent) -> Options.genericValueLabel(caption, Component.literal(percent + "%")),
-            new OptionInstance.IntRange(0, maxPercent),
-            Math.clamp(Math.round(setting.value() * 100.0f), 0, maxPercent),
+            new OptionInstance.IntRange(minPercent, maxPercent),
+            Math.clamp(Math.round(setting.value() * 100.0f), minPercent, maxPercent),
             percent -> setting.set(percent / 100.0f));
     }
 
@@ -439,6 +456,15 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Integer> sunsetHalo() {
         return fogFactor("sunsetHalo", CausticaConfig.Rt.Composite.SUNSET_HALO, 200);
+    }
+
+    private static OptionInstance<Integer> fogQuality(String name, IntSetting setting) {
+        String key = "caustica.options.rt." + name;
+        return new OptionInstance<>(key,
+            OptionInstance.cachedConstantTooltip(Component.translatable(key + ".tooltip")),
+            (caption, value) -> Options.genericValueLabel(caption, Component.translatable(key + "." + value)),
+            new OptionInstance.Enum<>(List.of(0, 1, 2), Codec.INT),
+            setting.value(), setting::set);
     }
 
     private static OptionInstance<Boolean> volumetricLight() {

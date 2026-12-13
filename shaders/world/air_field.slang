@@ -23,6 +23,25 @@ float airCornerExposure(float3 p, uint corners) {
     return lerp(lerp(a,b,p.z),lerp(c,d,p.z),p.y)/15.0;
 }
 
+// Point form of the same packed exposure field for bounded-cost scattering.
+// Exterior points use the open-air convention of the exact traversal.
+public float airExposureAt<T : IAirFieldReader>(T reader, float3 origin, int3 dims, float3 p) {
+    float3 pos = p - origin;
+    if (any(pos < 0.0) || any(pos >= float3(dims))) return 1.0;
+    int3 cell = int3(pos);
+    int3 macro = cell >> 3;
+    int3 md = dims >> 3;
+    uint header = reader.load(uint(macro.x + md.x * (macro.z + md.z * macro.y)));
+    if ((header & 0x80000000u) == 0u) return float(header) / 15.0;
+    int3 brick = cell >> 2;
+    int3 bd = dims >> 2;
+    header = reader.load(uint(md.x * md.y * md.z + brick.x + bd.x * (brick.z + bd.z * brick.y)));
+    if ((header & 0x80000000u) == 0u) return float(header) / 15.0;
+    int3 local = cell & 3;
+    uint index = uint(local.x + 4 * local.z + 16 * local.y);
+    return airCornerExposure(frac(pos), reader.load((header & 0x7fffffffu) + index));
+}
+
 float airMixedSpan(float3 ro, float3 rd, float start, float end, float3 cellOrigin, uint corners, AirFogMedium medium) {
     float halfLength = (end - start) * 0.5, mid = (start + end) * 0.5;
     float4 c0 = float4(float(corners & 15u), float((corners >> 4u) & 15u),
