@@ -6,8 +6,8 @@ public float2 twilightWeights(float3 sun, float rain, float duskStrength) {
     float clear = 1.0 - saturate(rain);
     float sunrise = smoothstep(0.0, 0.9, sun.x) * smoothstep(-0.07, 0.045, sun.y)
             * (1.0 - smoothstep(0.11, 0.35, sun.y));
-    float sunset = smoothstep(0.0, 0.9, -sun.x) * smoothstep(-0.18, -0.055, sun.y)
-            * (1.0 - smoothstep(-0.018, 0.16, sun.y));
+    float sunset = smoothstep(0.0, 0.9, -sun.x) * smoothstep(-0.30, -0.035, sun.y)
+            * (1.0 - smoothstep(0.01, 0.21, sun.y));
     return float2(sunrise, sunset * duskStrength) * clear;
 }
 
@@ -29,18 +29,26 @@ public float3 twilightInscatter(float3 rd, float3 sun, float2 weights, float tra
         // Measure the dusk falloff around the sun's azimuth on the horizon,
         // even once the actual solar disc has dipped below it.
         float angular = max(0.0, 1.0 - dot(rd.xz, sun.xz) * rsqrt(max(dot(sun.xz, sun.xz), 1e-5)));
-        float invWidth2 = rcp(max(width * width, 0.04));
-        float horizon = exp2(-128.0 * height * height * invWidth2);
-        float rim = exp2((-255.0 * height * height - 36.0 * angular) * invWidth2);
-        glow += weights.y * (0.42 + 0.58 * window)
-                * (float3(0.016, 0.0022, 0.00006) * horizon * exp2(-8.0 * angular * invWidth2)
-                + float3(0.165, 0.028, 0.00018) * rim);
+        // A narrow red line runs along the horizon. Its upper and lower
+        // envelopes widen independently toward the setting azimuth.
+        float lateral = angular / max(width * width, 0.04);
+        float wings = exp2(-2.8 * lateral);
+        float crown = exp2(-9.0 * lateral);
+        float thickness = 0.008 + 0.085 * crown + 0.043 * wings;
+        float h = height / (thickness * (height > 0.0 ? 1.0 : 0.63));
+        float veil = wings * exp2(-h * h);
+        float core = exp2(-28.0 * lateral - 420.0 * height * height);
+        glow += weights.y * (0.30 + 0.70 * window)
+                * (float3(0.079, 0.0045, 0.00014) * veil
+                + float3(0.185, 0.023, 0.00028) * core);
     }
     return glow;
 }
 
 public float3 twilightSkyScale(float sunset) {
-    return lerp(float3(1.0), float3(0.012, 0.017, 0.025), saturate(sunset));
+    // Blend in stops: a linear interpolation from a tiny minimum produced
+    // a second bright flash just as the warm band faded.
+    return exp2(float3(-4.75, -4.80, -4.15) * saturate(sunset));
 }
 
 

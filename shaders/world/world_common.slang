@@ -99,6 +99,7 @@ public struct WorldPush {
     public float4 shaftTuning; // intensity, daylight warmth, forward anisotropy, reach
     public float4 airTuning;   // quality, cloud contrast, ambient light, sunset width
     public float4 waterScatter; // water fog quality, shaft strength, turquoise fraction, reserved
+    public float4 skyTuning; // near terrain radius, water glitter, moon halo, stellar scintillation
 };
 
 // 32-byte hot area-light record. Radiance uses packed R11G11B10 and the grid-relative owner section

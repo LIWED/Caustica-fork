@@ -12,6 +12,8 @@ public struct AirLayers {
     public float4 wave1;
     public float4 wave2;
     public float bankStrength;
+    public float2 eyeXZ;
+    public float radius;
 };
 
 // The two horizontal wind coordinates are invariant under terrain rebasing.
@@ -42,8 +44,15 @@ public float2 layerDepth(AirLayers layers, float3 ro, float3 rd, float span) {
         if (nearest * g.y < 5.0) {
             float f = abs(b - a) > 1e-5 ? saturate(-a / (b - a)) : 0.5;
             float probe = lerp(0.5, f, smoothstep(0.2, 1.0, abs(b - a) * g.y));
-            float3 bank = bankProfile(layers, ro + rd * (span * probe));
-            mist += airBandOpticalDepth(ro, rd, span, bank.x, bank.y, bank.z);
+            float3 point = ro + rd * (span * probe);
+            // Bound only the local moving banks. Haze may continue over the
+            // horizon, and a vertical flight must not push the banks away.
+            float range = max(layers.radius, 1.0);
+            float fade = 1.0 - smoothstep(range * 0.65, range * 0.96, length(point.xz - layers.eyeXZ));
+            if (fade > 0.0) {
+                float3 bank = bankProfile(layers, point);
+                mist += fade * airBandOpticalDepth(ro, rd, span, bank.x, bank.y, bank.z);
+            }
         }
     }
     return float2(haze, mist);

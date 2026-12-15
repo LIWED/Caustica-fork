@@ -22,6 +22,7 @@ import water;
 import trace;
 import water_volume;
 import air_volume;
+import air_noise;
 #ifdef CAUSTICA_VOLUME_CLOUDS
 import cloud_nubis;
 import cloud_nubis_math;
@@ -44,6 +45,7 @@ public PathSegment tracePrimary(PathSegment seg,
                                 uint splitRecord,
                                 uint pixelIndex,
                                 out uint nextRecord,
+                                out float waterGlintWeight,
                                 out float cameraDistance,
                                 out float3 prefixRadiance) {
     float3 ro = seg.ro;
@@ -56,6 +58,7 @@ public PathSegment tracePrimary(PathSegment seg,
     bool showCelestial = seg.showCelestial;
     nextRecord = PATH_NO_NEXT;
     prefixRadiance = float3(0.0, 0.0, 0.0);
+    waterGlintWeight = 0.0;
 
     {
         int bounce = seg.bounce;
@@ -147,7 +150,11 @@ public PathSegment tracePrimary(PathSegment seg,
                                               float3(0.0, 0.0, 0.0));
                 } else {
                     float3 v = -rd;
-                    gv_albedo = diffAlb;
+                    // Scattered light is additive. A saturated, unattenuated
+                    // surface guide otherwise tints RR across fog silhouettes.
+                    float mistWeight = mediumIsAir(medium.current) && !exactSpecular && (worldPush.flags & 64u) != 0u
+                            ? saturate(1.0 - throughput.x) : 0.0;
+                    gv_albedo = lerp(diffAlb, float3(0.35), mistWeight);
                     gv_rough = rough;
                     float3 previousNormal = n;
                     float exposure = payloadRainExposure(payload.flags);
@@ -265,6 +272,8 @@ public PathSegment tracePrimary(PathSegment seg,
         if (dot(transmittedDir, transmittedDir) <= 0.0) {
             F = 1.0;
         }
+        if (isWater && entering && mediumIsAir(medium.current) && geometricNormal.y > 0.95)
+            waterGlintWeight = F * throughput.x * worldPush.skyTuning.y;
         float transmitBias = isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS;
 
         if (bounce == 0) {
@@ -275,6 +284,15 @@ public PathSegment tracePrimary(PathSegment seg,
             gv_spec = makeSpecSurface(gv_physicalProjection.position, n, previousNormal, geometricNormal,
                                       isWater ? float3(0.0, 0.0, 0.0) : float3(payload.motionPrev),
                                       gv_rough, float3(F, F, F));
+            // Total internal reflection does not provide a transmitted guide.
+            // Give RR the diffuse contribution of suspended particles while
+            // retaining the true Fresnel, surface normal and reflection motion.
+            if (isWater && !entering && medium.current.water && (worldPush.flags & 32u) != 0u
+                    && dot(transmittedDir, transmittedDir) <= 0.0 && !firstPerson) {
+                float3 extinction = waterEffectiveExtinction(medium.current.extinction, true, worldPush.waterTuning.y);
+                float weight = waterFogGuideWeight(extinction.y, cameraDistance, worldPush.waterAnchor.w);
+                gv_albedo = float3(0.35 * weight);
+            }
 #ifdef CAUSTICA_PSR
             if ((uint(worldPush.fogFeatures.w) & 64u)!=0u && !isWater) {
                 gv_psrReason=(!entering || firstPerson || !mediumIsAir(medium.current))
@@ -365,6 +383,36 @@ public PathSegment tracePrimary(PathSegment seg,
     }
 }
 
+// Fine capillary facets are independent of the refraction wave control.
+// Filter their highlights by the projected pixel footprint at grazing angles.
+float3 surfaceGlitter(float3 hit, float3 view, float footprint, float weight) {
+    float3 light = worldPush.lightDir.xyz;
+    float3 h = light + view;
+    if (light.y <= 0.02 || h.y <= 0.0) return float3(0.0);
+    float2 slope = h.xz / h.y;
+    if (dot(slope, slope) > 0.12) return float3(0.0);
+    float2 p = hit.xz + worldPush.waterAnchor.xy;
+    float t = worldPush.waterParams.w * (2.0 * PI);
+    // Aperiodic capillary facets ride on the long swells. The cell scale
+    // divides the water anchor period, including across terrain rebases.
+    float2 drift = float2(sin(t * 0.25), cos(t * 0.5));
+    float2 swell = float2(fogValueNoise(float3(p * 0.5, drift.x)),
+                          fogValueNoise(float3(p.yx * 0.5 + 37.0, drift.y))) - 0.5;
+    float2 sampleXZ = p * 7.0 + swell * 2.0 + drift * 0.42;
+    float2 facets = float2(fogValueNoise(float3(sampleXZ, 6.0 + drift.x)),
+                           fogValueNoise(float3(sampleXZ.yx + 51.0, drift.y))) - 0.5;
+    float2 delta = slope - swell * 0.18 - facets * 0.32;
+    float variance = 0.00028 + min(0.005, footprint * footprint * 0.28);
+    float highlight = exp(-0.5 * dot(delta, delta) / variance) * (0.00028 / variance);
+    if (highlight < 0.006) return float3(0.0);
+    float3 start = hit + float3(0.0, SURF_BIAS, 0.0);
+    float transmission = cloudSunTransmittance(worldPush, start, light);
+    float3 power = max(worldPush.lightRadiance.xyz, 0.0);
+    float3 energy = power * (weight * highlight * transmission * lerp(196.0, 8.0, worldPush.sunDir.w));
+    VisibilityResult sun = visibility(start, light, 10000.0);
+    return energy * saturate(sun.transmittance);
+}
+
 [shader("raygeneration")]
 void main() {
     uint2 dispatchIndex = DispatchRaysIndex().xy;
@@ -397,9 +445,10 @@ void main() {
             cameraMedium, 0.0, rayConeSpread, seed, 0, true);
     uint nextRecord;
     float3 prefixRadiance;
+    float waterGlintWeight;
     float cameraDistance;
     PathSegment terminal = tracePrimary(
-            current, queue, splitRecord, pixelIndex, nextRecord, cameraDistance, prefixRadiance);
+            current, queue, splitRecord, pixelIndex, nextRecord, waterGlintWeight, cameraDistance, prefixRadiance);
     PackedPathSegment packedTerminal = packPathSegment(terminal, nextRecord);
     packedTerminal.pathFlags |= PATH_AIR_VOLUME_CONSUMED;
     if (terminal.bounce == 0 && payload.hitT >= 0.0 && worldPush.primaryHitAddr != 0) {
@@ -430,8 +479,11 @@ void main() {
         float3 light = worldPush.lightDir.xyz;
         prefixRadiance += integrateWaterSingleScatter(origin, dir, cameraDistance, base, ext,
                 exp(-ext * cameraDistance), worldPush.lightRadiance.xyz,
-                light * rsqrt(max(dot(light, light), 1.0e-8)), worldPush.waterAnchor.w, seed);
+                light * rsqrt(max(dot(light, light), 1.0e-8)), worldPush.waterAnchor.w);
     }
+    if (waterGlintWeight > 0.0)
+        prefixRadiance += surfaceGlitter(origin + dir * cameraDistance, -dir,
+                cameraDistance * rayConeSpread / max(abs(dir.y), 0.2), waterGlintWeight);
     outImage[pix] = float4(prefixRadiance, 1.0);
     if (pc.debugView != 0u) {
         writeDebugView(pix);

@@ -13,6 +13,8 @@ struct AirTestWorld {
     float4 weatherColor;
     float4 weather;
     float4 sunDir;
+    float3 camOffset;
+    float4 skyTuning;
     float4 shaftTuning;
     float4 airTuning;
     float4 lightDir;
@@ -66,6 +68,8 @@ void airVolumeGates(uint3 tid : SV_DispatchThreadID) {
     worldPush.flags = 192u;
     worldPush.fogFeatures = float4(0.0);
     worldPush.fogExposureAddr = 0;
+    worldPush.camOffset = float3(0);
+    worldPush.skyTuning = float4(192,1,1,1);
     worldPush.frameIndex = 100u;
     worldPush.sunDir = float4(0,1,0,1);
     worldPush.shaftTuning = float4(1.65,0.86,0.62,96);
@@ -141,6 +145,8 @@ void airVolumeSinglePassVariants(uint3 tid : SV_DispatchThreadID) {
     worldPush.fogWave2 = float4(-0.002, 0.02, -0.003, 4.7);
     worldPush.fogFeatures = float4(0.85, 0, 0, 0);
     worldPush.fogExposureAddr = 0;
+    worldPush.camOffset = float3(0);
+    worldPush.skyTuning = float4(192,1,1,1);
     worldPush.frameIndex = 100u;
     worldPush.sunDir = float4(0,1,0,1);
     worldPush.shaftTuning = float4(1.65,0.86,0.62,96);
@@ -174,6 +180,8 @@ void airLayerProfiles(uint3 tid : SV_DispatchThreadID) {
     layers.wave0 = float4(0.02, 0.0, 0.01, 0.4);
     layers.wave1 = float4(-0.002, 0.02, 0.002, 2.1);
     layers.wave2 = float4(-0.01, 0, 0.02, 4.7);
+    layers.eyeXZ = float2(0.0);
+    layers.radius = 1024.0;
     layers.bankStrength = 0.062;
     float3 pos = float3(float(tid.x % 16) * 16.0, 64, float(tid.x / 16) * 16.0);
     float3 bank = bankProfile(layers, pos);
@@ -185,6 +193,13 @@ void airLayerProfiles(uint3 tid : SV_DispatchThreadID) {
     float3 wrapped = bankProfile(layers, pos);
     results[2*tid.x] = float4(bank, low.y);
     results[2*tid.x+1] = float4(wrapped, high.y);
+    layers.radius = 192.0;
+    layers.eyeXZ = pos.xz - float2(192.0,0);
+    float2 outside = layerDepth(layers,pos,up,5.0);
+    layers.eyeXZ = pos.xz - float2(154.0,0);
+    float2 edge = layerDepth(layers,pos,up,5.0);
+    results[512+tid.x] = float4(outside, edge);
+
 }
 
 [shader("compute")]
@@ -219,7 +234,20 @@ void waterVolumeGates(uint3 tid : SV_DispatchThreadID) {
     float3 ext = waterEffectiveExtinction(base, true, 1.0);
     float3 light = i == 7u ? float3(0) : float3(21);
     float3 color = integrateWaterSingleScatter(float3(0), float3(0,1,0), 12, base, ext,
-            exp(-ext * 12.0), light, float3(0,1,0), i == 3u ? 0.0 : 1.0, 7u);
+            exp(-ext * 12.0), light, float3(0,1,0), i == 3u ? 0.0 : 1.0);
     results[2*i] = float4(color, float(airTestVisibilityCalls));
-    results[2*i+1] = float4(waterSunTransmission(base, float(i)-1.0, 1.0), 0.0);
+    float visibility = waterFogGuideWeight(ext.y, float(i), 1.0);
+    results[2*i+1] = float4(waterSunTransmission(base, float(i)-1.0, 1.0), visibility);
+}
+
+[shader("compute")]
+[numthreads(1,1,1)]
+void duskSequence(uint3 tid : SV_DispatchThreadID) {
+    float elevation = 0.25 - 0.001 * float(tid.x);
+    float3 sun = float3(-sqrt(1.0 - elevation * elevation), elevation, 0.0);
+    float2 w = twilightWeights(sun, 0.0, 1.0);
+    float3 center = twilightInscatter(float3(-1,0,0), sun, w, 1.0, 0.66);
+    float3 wing = twilightInscatter(normalize(float3(-1,0,0.70)), sun, w, 1.0, 0.66);
+    float3 above = twilightInscatter(normalize(float3(-1,0.18,0.70)), sun, w, 1.0, 0.66);
+    results[tid.x] = float4(center.x, wing.x, above.x, twilightSkyScale(w.y).g);
 }

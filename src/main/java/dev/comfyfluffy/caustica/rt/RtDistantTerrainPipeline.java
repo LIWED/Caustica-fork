@@ -163,7 +163,7 @@ public final class RtDistantTerrainPipeline {
         boolean fog = (world.flags() & (1 << 6)) != 0 && (world.flags() & 1) == 0;
         data.putFloat(464, world.fogFeatures().x()).putFloat(468, ambientScale).putFloat(472, fog ? 1f : 0f).putFloat(476, unifiedNative ? 1f : 0f);
         data.putFloat(480, world.camOffset().x()).putFloat(484, world.camOffset().y())
-                .putFloat(488, world.camOffset().z()).putFloat(492, 0);
+                .putFloat(488, world.camOffset().z()).putFloat(492, world.skyTuning().x());
         put(data, 496, world.fogExposureOrigin());
         var dims = world.fogExposureDims();
         data.putInt(512, dims.x()).putInt(516, dims.y()).putInt(520, dims.z()).putInt(524, dims.w());

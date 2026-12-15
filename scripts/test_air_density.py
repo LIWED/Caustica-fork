@@ -198,7 +198,7 @@ print('Production air integrator: 31 gate/budget + 4 single-pass cases passed; m
 
 # The moving bank varies in altitude and thickness. A phase wrap must not
 # change the field when terrain is rebased, including the half-frequency axis.
-bank_values = (Float4 * 512)()
+bank_values = (Float4 * 768)()
 bank_globals = VolumeGlobals(bank_values, 512)
 bank_dispatch = Dispatch((0, 0, 0), (256, 1, 1))
 banks = volume_library.airLayerProfiles
@@ -207,12 +207,15 @@ banks.restype = None
 banks(ctypes.byref(bank_dispatch), None, ctypes.byref(bank_globals))
 for i in range(256):
     bank, wrapped = bank_values[2*i:2*i+2]
+    boundary = bank_values[512+i]
+    assert boundary.x > 0 and boundary.y == 0, "retain smooth haze outside the render distance"
+    assert boundary.z == boundary.x and 0 <= boundary.w <= bank.w + 1e-5
     assert 0 <= bank.x <= .063 and bank.y > 0 and bank.w >= 0 and wrapped.w == 0
     for component in "xyz":
         near(getattr(bank, component), getattr(wrapped, component), "bank wrap", i)
-assert max(v.z for v in bank_values) - min(v.z for v in bank_values) > 5
-assert max(v.y for v in bank_values) > 2 * min(v.y for v in bank_values)
-assert max(v.w for v in bank_values[::2]) > .1
+assert max(v.z for v in bank_values[:512]) - min(v.z for v in bank_values[:512]) > 5
+assert max(v.y for v in bank_values[:512]) > 2 * min(v.y for v in bank_values[:512])
+assert max(v.w for v in bank_values[:512:2]) > .1
 print("256 drifting bank profiles passed")
 
 sky = (Float4 * 16)()
@@ -224,7 +227,7 @@ twilight.restype = None
 twilight(ctypes.byref(sky_dispatch), None, ctypes.byref(sky_globals))
 assert sky[0].x > sky[0].y > sky[0].z > 0 and sky[0].x > sky[2].x > sky[1].x
 assert sky[3].x > 3 * sky[3].y > sky[3].z and sky[3].x > sky[4].x
-assert sky[11].x < sky[11].w * .5 and sky[11].y > sky[11].z, "compact orange sunset"
+assert 0 < sky[11].x < sky[11].w and sky[11].x > 3 * sky[11].y > sky[11].z, "tapered red sunset wing"
 near(sky[8].x, sky[8].w, 'sunset width must not affect sunrise', 0)
 for i in (5, 6, 7):
     assert sky[i].x == sky[i].y == sky[i].z == 0 and sky[i].w == 1
@@ -239,9 +242,23 @@ water_cases(ctypes.byref(sky_dispatch), None, ctypes.byref(water_globals))
 for i, rays in enumerate((1, 2, 4, 0, 0, 0, 1, 0)):
     color, incident = water[2*i:2*i+2]
     assert color.w == rays, ("water ray count", i, color.w)
+    near(incident.w, 1 - math.exp(-0.13 * i), "submerged guide weight", i)
     assert 0 <= color.x <= color.y <= color.z and math.isfinite(color.z), ("water spectrum", i)
     for channel, rate in zip("xyz", (0.25, 0.06, 0.02)):
         near(getattr(incident, channel), math.exp(-rate * max(i-1, 0)), "incident attenuation", i)
 assert water[6].z == water[14].z == 0
 assert 0 < water[8].z == water[10].z < water[12].z < water[0].z
 print("Water illumination, absorption and 1/2/4 visibility budgets passed")
+
+dusk = (Float4 * 601)()
+dusk_globals = VolumeGlobals(dusk, len(dusk))
+dusk_dispatch = Dispatch((0, 0, 0), (len(dusk), 1, 1))
+sweep = volume_library.duskSequence
+sweep.argtypes = gates.argtypes
+sweep.restype = None
+sweep(ctypes.byref(dusk_dispatch), None, ctypes.byref(dusk_globals))
+assert dusk[0].x == dusk[-1].x == 0
+assert dusk[300].x > dusk[300].y > 0.005 and dusk[300].z < dusk[300].y * 0.05
+for prev, cur in zip(dusk, dusk[1:]):
+    assert abs(cur.x - prev.x) < .003 and abs(math.log2(cur.w/prev.w)) < .05
+print("601 solar elevations, tapered wings and sky exposure continuity passed")

@@ -625,6 +625,12 @@ public final class CausticaConfig {
                     bool("caustica.rt.airFogShelter", "composite.air-fog-shelter", true);
             public static final FloatSetting SUNSET_HALO =
                     clampedFloat("caustica.rt.sunsetHalo", "composite.sunset-halo", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting WATER_GLITTER =
+                    clampedFloat("caustica.rt.waterGlitter", "composite.water-glitter", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting MOON_GLOW =
+                    clampedFloat("caustica.rt.moonGlow", "composite.moon-glow", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting STAR_TWINKLE =
+                    clampedFloat("caustica.rt.starTwinkle", "composite.star-twinkle", 1.0f, 0.0f, 2.0f);
             public static final FloatSetting SUNSET_WIDTH =
                     clampedFloat("caustica.rt.sunsetWidth", "composite.sunset-width", 0.68f, 0.20f, 1.3f);
             public static final IntSetting AIR_FOG_QUALITY =

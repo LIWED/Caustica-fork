@@ -23,6 +23,8 @@ struct FogDeviceReader : IAirFieldReader {
 
 AirLayers airSceneLayers() {
     AirLayers layers;
+    layers.eyeXZ = worldPush.camOffset.xz;
+    layers.radius = worldPush.skyTuning.x;
     layers.haze = worldPush.airVolume;
     layers.ground = worldPush.airLayer;
     layers.wave0 = worldPush.fogWave0;
@@ -79,6 +81,10 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     FogDeviceReader reader;
     reader.address = worldPush.fogExposureAddr;
     int3 dims = reader.address == 0 ? int3(0) : worldPush.fogExposureDims.xyz;
+    // A descending miss has no loaded receiver. Do not project banks onto
+    // the empty plane behind the final terrain chunk.
+    if (distance >= 9999.0 && rd.y < 0.0)
+        layers.bankStrength *= smoothstep(-0.06, 0.0, rd.y);
     float2 twilight = twilightWeights(worldPush.sunDir.xyz, worldPush.weather.x, worldPush.fogFeatures.y);
     float3 sky = duskAmbient(max(worldPush.weatherColor.xyz, 0.0), twilight.y);
     float skyScale = 0.55 * worldPush.airTuning.z * (1.0 + 0.35 * saturate(worldPush.weather.z));
@@ -104,11 +110,11 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     if (fogEnabled) result.transmittance = float3(exp(-opticalDepth));
     // A low western horizon is still a secondary light source after the
     // direct solar disc has set. Weight by the air actually on this path.
-    if (fogEnabled && twilight.y > 0.0) {
+    if (sampleShafts && fogEnabled && twilight.y > 0.0) {
         float width = worldPush.airTuning.w;
         float west = exp2((-9.0 * max(0.0, 1.0 - dot(rd, worldPush.sunDir.xyz)) - 24.0 * rd.y * rd.y)
                 / max(width * width, 0.04));
-        result.radiance += float3(0.022, 0.0025, 0.00008) * west * twilight.y
+        result.radiance += float3(0.013, 0.00076, 0.00008) * west * twilight.y
                 * (1.0 - exp(-opticalDepth)) * worldPush.airTuning.z;
     }
     if (!runShafts) return result;
@@ -120,6 +126,8 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     float mu = clamp(dot(rd, lightDir), -1.0, 1.0);
     // A broad lobe lights side-on dust, while the forward lobe catches the sun.
     float mistPhase = 0.24 + 0.76 * min(4.0 * PI * hg(mu, g), 5.0);
+    // A wider scattering lobe keeps backlit banks legible from above.
+    mistPhase += 0.36 * (1.0 - smoothstep(0.65, 1.0, mu)) * max(mu, 0.0);
     float airPhase = 0.23 * (1.0 + mu * mu);
     float absorption = clamp(worldPush.waterTuning.w, 0.0, 2.0);
     float3 shaftScale = sunlight * (0.62 * worldPush.shaftTuning.x * 2.0 / (1.0 + absorption));
@@ -173,10 +181,13 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     // Strong forward scattering is confined to the low eastern sun. Retain
     // actual shadow visibility to resolve shafts between trees and buildings.
     if (twilight.x > 0.0) {
-        float alignment = exp2(-9.0 * (1.0 - mu));
+        float alignment = exp2(-6.0 * (1.0 - mu));
         float boost = twilight.x * alignment * worldPush.shaftTuning.y;
         shaftScale *= 1.0 + float3(7.0, 10.5, 1.75) * boost;
     }
+    // At sunset keep direct colour in the visible sky. Prevent saturated
+    // forward scattering from washing out foreground materials.
+    shaftScale *= 1.0 - 0.68 * saturate(twilight.y);
     result.radiance += shaftScale * lit;
     return result;
 }

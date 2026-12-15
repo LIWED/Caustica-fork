@@ -1437,7 +1437,11 @@ public final class RtComposite {
                             CausticaConfig.Rt.Composite.SUNSET_WIDTH.value()),
                     new Float4(CausticaConfig.Rt.Composite.WATER_FOG_QUALITY.value(),
                             CausticaConfig.Rt.Composite.WATER_SHAFT_STRENGTH.value(),
-                            CausticaConfig.Rt.Composite.WATER_FOG_TURQUOISE.value(), 0.0f)
+                            CausticaConfig.Rt.Composite.WATER_FOG_TURQUOISE.value(), 0.0f),
+                    new Float4(16f * Math.max(1, Minecraft.getInstance().options.getEffectiveRenderDistance()),
+                            CausticaConfig.Rt.Composite.WATER_GLITTER.value(),
+                            CausticaConfig.Rt.Composite.MOON_GLOW.value(),
+                            CausticaConfig.Rt.Composite.STAR_TWINKLE.value())
             );
             framePush.write(push);
             gpuTimings.frameContext(terrain.lightCount(),framePush.risCandidates(),framePush.spp(),framePush.maxBounces(),flags&0xf0);
@@ -1764,6 +1768,13 @@ public final class RtComposite {
             rr = sunPeak * trans[0] * fade * (1.0f + 0.35f * warmth);
             rg = sunPeak * trans[1] * fade * (1.0f + 0.08f * warmth);
             rb = sunPeak * trans[2] * fade * (1.0f - 0.20f * warmth);
+            // Neutral diffuse fill near the western horizon. The orange aureole
+            // belongs to the sky, not every sunlit surface in the world.
+            float lowWest = smoothstep(0.0f, 0.8f, -sunX) * (1.0f - smoothstep(0.0f, 0.16f, sunY));
+            float energy = 0.2126f * rr + 0.7152f * rg + 0.0722f * rb;
+            rr = Mth.lerp(lowWest, rr, 1.28f * energy);
+            rg = Mth.lerp(lowWest, rg, 0.96f * energy);
+            rb = Mth.lerp(lowWest, rb, 0.76f * energy);
             lightRadius = CausticaConfig.Rt.Composite.SUN_ANGULAR_RADIUS.value();
         } else {
             // Moon: dim cool light, ramping up from zero at the sun→moon handoff (sunY = -0.05, where

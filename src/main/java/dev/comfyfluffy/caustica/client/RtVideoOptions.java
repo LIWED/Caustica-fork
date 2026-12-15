@@ -64,6 +64,7 @@ public final class RtVideoOptions {
             }),
             new Section("caustica.options.rt.group.water", new OptionInstance<?>[] {
                 waterWaves(), waterWaveStrength(), waterFog(), waterFogStrength(), waterTransparency(),
+                fogFactor("waterGlitter", CausticaConfig.Rt.Composite.WATER_GLITTER, 200),
                 fogQuality("waterFogQuality", CausticaConfig.Rt.Composite.WATER_FOG_QUALITY),
                 fogFactor("waterShaftStrength", CausticaConfig.Rt.Composite.WATER_SHAFT_STRENGTH, 300),
                 fogFactor("waterFogTurquoise", CausticaConfig.Rt.Composite.WATER_FOG_TURQUOISE, 100),
@@ -78,6 +79,8 @@ public final class RtVideoOptions {
                 airFogPatches(), airFogIndirectQuality(), airFogPatchStrength(), airFogPatchScale(), airFogPatchSpeed(),
                 airFogShelter(), sunsetHalo(),
                 fogFactor("sunsetWidth", CausticaConfig.Rt.Composite.SUNSET_WIDTH, 20, 130),
+                fogFactor("moonGlow", CausticaConfig.Rt.Composite.MOON_GLOW, 200),
+                fogFactor("starTwinkle", CausticaConfig.Rt.Composite.STAR_TWINKLE, 200),
                 volumetricLight(),
                 fogFactor("shaftStrength", CausticaConfig.Rt.Composite.SHAFT_STRENGTH, 400),
                 fogFactor("shaftWarmth", CausticaConfig.Rt.Composite.SHAFT_WARMTH, 100),

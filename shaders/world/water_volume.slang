@@ -29,6 +29,11 @@ public float3 waterSunTransmission(float3 extinction, float exitDistance, float 
     return lerp(float3(1.0), exp(-max(extinction, 0.0) * exitDistance), saturate(strength));
 }
 
+public float waterFogGuideWeight(float greenExtinction, float distance, float strength) {
+    float opticalDepth = max(0.0, greenExtinction * distance) * clamp(strength, 0.0, 2.0);
+    return 1.0 - exp(-opticalDepth);
+}
+
 public float3 waterSecondaryScatter(float3 transmittance, float3 radiance, float strength) {
     float daylight = saturate(dot(max(radiance, 0.0), float3(0.2126, 0.7152, 0.0722)) / 21.0);
     float3 deep = lerp(float3(0.010, 0.21, 0.51), float3(0.010, 0.49, 0.43), worldPush.waterScatter.z);
@@ -39,7 +44,7 @@ public float3 integrateWaterSingleScatter(float3 rayOrigin, float3 rayDir, float
                                           float3 baseExtinction, float3 effectiveExtinction,
                                           float3 segmentTransmittance,
                                           float3 lightRadiance, float3 lightDir,
-                                          float waterFogStrength, uint volumeSeed) {
+                                          float waterFogStrength) {
     float strength = clamp(waterFogStrength, 0.0, 2.0);
     float3 light = clamp(lightRadiance / 21.0, 0.0, 4.0);
     float daylight = saturate(dot(light, float3(0.2126, 0.7152, 0.0722)));
@@ -72,8 +77,9 @@ public float3 integrateWaterSingleScatter(float3 rayOrigin, float3 rayDir, float
     float rate = max(effectiveExtinction.y * absorption, 1e-4);
     float mass = 1.0 - exp(-rate * stepLength);
     [loop] for (uint i = 0; i < samples; ++i) {
-        uint jitterSeed = volumeSeed ^ worldPush.frameIndex * 747796405u ^ i * 2891336453u;
-        float offset = -log(max(1.0 - mass * rndf(jitterSeed), 1e-6)) / rate;
+        // The total-internal-reflection image has no reliable temporal
+        // history for stochastic light samples. Use a fixed optical median.
+        float offset = -log(max(1.0 - 0.5 * mass, 1e-6)) / rate;
         float3 point = rayOrigin + rayDir * (float(i) * stepLength + min(offset, stepLength));
         VisibilityResult shadow = visibility(point, lightDir, 10000.0, true);
         float3 incident = waterSunTransmission(effectiveExtinction * absorption, shadow.waterHitT, 1.0);

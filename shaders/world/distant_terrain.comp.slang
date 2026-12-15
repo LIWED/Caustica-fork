@@ -54,6 +54,8 @@ float3 applyDistantFog(float3 radiance, float3 point) {
     float3 rd = delta / distance;
     distance = min(distance, parameters.fogHaze.w);
     AirLayers layers;
+    layers.eyeXZ = parameters.fogCameraOrigin.xz;
+    layers.radius = parameters.fogCameraOrigin.w;
     layers.haze = parameters.fogHaze;
     layers.ground = parameters.fogLayer;
     layers.wave0 = parameters.fogWave0;
