@@ -5,6 +5,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class RtNightLightingTest {
     @Test
+    void sunsetCompensationFadesBeforeNightAndLeavesDawnAndRainAlone() {
+        for (float height : new float[]{-0.2f, -0.06f, 0.55f, 1f})
+            assertEquals(0f, RtNightLighting.sunsetStops(-1, height, 0));
+        assertEquals(0f, RtNightLighting.sunsetStops(1, 0.07f, 0));
+        assertEquals(0f, RtNightLighting.sunsetStops(-1, 0.07f, 1));
+        assertEquals(0f, RtNightLighting.sunsetStops(-1, Float.NaN, 0));
+        float previous = 0;
+        for (int i = 0; i <= 700; i++) {
+            float current = RtNightLighting.sunsetStops(-1, 0.6f - i * 0.001f, 0);
+            // The sun moves by at most 0.0003 per tick through this interval.
+            assertTrue(current >= 0 && current < 2 && Math.abs(current - previous) < 0.041f);
+            previous = current;
+        }
+        assertTrue(RtNightLighting.sunsetStops(-1, 0.067f, 0) > 1.4f);
+    }
+
+    @Test
     void daytimeKeepsTheConfiguredCeilingAndNightHasHalfAStopLessGain() {
         assertEquals(4.0f, RtNightLighting.exposureCeiling(-1.5f, 4.0f, 1.0f));
         assertEquals(4.0f, RtNightLighting.exposureCeiling(-1.5f, 4.0f, 0.0f));

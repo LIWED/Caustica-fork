@@ -64,11 +64,16 @@ public final class RtExposure {
 
     /** A scene-specific automatic ceiling does not alter the user's settings or manual exposure. */
     public void record(RtContext ctx, VkCommandBuffer cmd, MemoryStack stack, RtImage traceColor, float maxAutoEv) {
+        record(ctx, cmd, stack, traceColor, maxAutoEv, 0f);
+    }
+
+    public void record(RtContext ctx, VkCommandBuffer cmd, MemoryStack stack, RtImage traceColor,
+                       float maxAutoEv, float sunsetStops) {
         if (image == null) {
             throw new IllegalStateException("RT exposure image not created");
         }
         if (mode() == Mode.AUTO) {
-            recordAuto(ctx, cmd, stack, traceColor, maxAutoEv);
+            recordAuto(ctx, cmd, stack, traceColor, maxAutoEv, sunsetStops);
             return;
         }
         try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "exposure manual write")) {
@@ -106,7 +111,8 @@ public final class RtExposure {
         return CausticaConfig.Rt.Exposure.clampScale((float) Math.pow(2.0, manualEv()));
     }
 
-    private void recordAuto(RtContext ctx, VkCommandBuffer cmd, MemoryStack stack, RtImage traceColor, float maxAutoEv) {
+    private void recordAuto(RtContext ctx, VkCommandBuffer cmd, MemoryStack stack, RtImage traceColor,
+                            float maxAutoEv, float sunsetStops) {
         if (pipeline == null || histogram == null || state == null) {
             throw new IllegalStateException("RT auto exposure resources not created");
         }
@@ -117,7 +123,8 @@ public final class RtExposure {
         VulkanCommandEncoder.memoryBarrier(cmd, stack);
         pipeline.dispatchHistogram(cmd, traceColor.width, traceColor.height);
         VulkanCommandEncoder.memoryBarrier(cmd, stack);
-        pipeline.dispatchResolve(cmd, Math.max(1, traceColor.width * traceColor.height), autoConfig(maxAutoEv), frameTimeSeconds());
+        pipeline.dispatchResolve(cmd, Math.max(1, traceColor.width * traceColor.height),
+                autoConfig(maxAutoEv, sunsetStops), frameTimeSeconds());
     }
 
     private float frameTimeSeconds() {
@@ -163,17 +170,17 @@ public final class RtExposure {
     }
 
     private static AutoConfig autoConfig() {
-        return autoConfig(CausticaConfig.Rt.Exposure.maxEv());
+        return autoConfig(CausticaConfig.Rt.Exposure.maxEv(), 0f);
     }
 
-    private static AutoConfig autoConfig(float maxAutoEv) {
+    private static AutoConfig autoConfig(float maxAutoEv, float sunsetStops) {
         return new AutoConfig(
                 CausticaConfig.Rt.Exposure.KEY.value(),
                 CausticaConfig.Rt.Exposure.minEv(),
-                Math.clamp(maxAutoEv, CausticaConfig.Rt.Exposure.minEv(), CausticaConfig.Rt.Exposure.maxEv()),
+                Math.clamp(maxAutoEv - sunsetStops, CausticaConfig.Rt.Exposure.minEv(), CausticaConfig.Rt.Exposure.maxEv()),
                 CausticaConfig.Rt.Exposure.ADAPT_UP.value(),
                 CausticaConfig.Rt.Exposure.ADAPT_DOWN.value(),
-                manualEv());
+                manualEv() - sunsetStops);
     }
 
     record AutoConfig(float key, float minEv, float maxEv, float adaptUp, float adaptDown, float evBias) {

@@ -11,6 +11,21 @@ public float2 twilightWeights(float3 sun, float rain, float duskStrength) {
     return float2(sunrise, sunset * duskStrength) * clear;
 }
 
+// Begin attenuating diffuse skylight before the red horizon becomes visible.
+// The late twilight scale already handles the sun below the horizon.
+public float eveningSkyTransmission(float3 sun, float rain) {
+    float lowWest = smoothstep(0.0, 0.8, -sun.x) * (1.0 - smoothstep(0.16, 0.76, sun.y));
+    return 1.0 - 0.42 * lowWest * smoothstep(-0.04, 0.14, sun.y) * (1.0 - saturate(rain));
+}
+
+// Angular distance keeps the scattering lobe round. As the sun sets only
+// the atmosphere above its shadow remains illuminated near the horizon.
+public float sunsetAureole(float3 rd, float3 sun, float width) {
+    float3 axis = normalize(float3(sun.x, max(sun.y, -0.012), sun.z));
+    float radius = 0.135 * max(width, 0.2);
+    return exp2(-max(0.0, 2.0 - 2.0 * dot(rd, axis)) / (radius * radius));
+}
+
 // Approximate a lit horizon under the cloud deck, plus a narrow aureole at
 // sunrise. Emission is angular and attenuated by the existing cloud trace.
 public float3 twilightInscatter(float3 rd, float3 sun, float2 weights, float transmission, float width) {
@@ -26,21 +41,18 @@ public float3 twilightInscatter(float3 rd, float3 sun, float2 weights, float tra
                 + float3(1.0, 0.72, 0.23) * (48.0 * core));
     }
     if (weights.y > 0.0) {
-        // Measure the dusk falloff around the sun's azimuth on the horizon,
-        // even once the actual solar disc has dipped below it.
-        float angular = max(0.0, 1.0 - dot(rd.xz, sun.xz) * rsqrt(max(dot(sun.xz, sun.xz), 1e-5)));
-        // A narrow red line runs along the horizon. Its upper and lower
-        // envelopes widen independently toward the setting azimuth.
-        float lateral = angular / max(width * width, 0.04);
-        float wings = exp2(-2.8 * lateral);
-        float crown = exp2(-9.0 * lateral);
-        float thickness = 0.008 + 0.085 * crown + 0.043 * wings;
-        float h = height / (thickness * (height > 0.0 ? 1.0 : 0.63));
-        float veil = wings * exp2(-h * h);
-        float core = exp2(-28.0 * lateral - 420.0 * height * height);
-        glow += weights.y * (0.30 + 0.70 * window)
-                * (float3(0.079, 0.0045, 0.00014) * veil
-                + float3(0.185, 0.023, 0.00028) * core);
+        float angular = max(0.0, 1.0 - dot(rd.xz, sun.xz)
+                * rsqrt(max(dot(sun.xz, sun.xz) * dot(rd.xz, rd.xz), 1e-6)));
+        float wings = exp2(-4.0 * angular / max(width * width, 0.04));
+        float ridge = 0.001 + 0.019 * wings;
+        float h = (height - ridge) / (0.015 + 0.025 * wings);
+        float band = wings * exp2(-h * h);
+        float haze = wings * wings * wings * exp2(-75.0 * height * height);
+        float halo = sunsetAureole(rd, sun, width);
+        float ember = smoothstep(-0.15, -0.035, sun.y);
+        glow += weights.y * ((float3(0.102, 0.008, 0.00013) * band
+                + float3(0.047, 0.0028, 0.00010) * haze) * (0.24 + 0.76 * window)
+                + float3(0.159, 0.016, 0.00027) * halo * ember * window);
     }
     return glow;
 }

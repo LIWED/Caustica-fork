@@ -62,6 +62,14 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
     float3 ro = seg.ro;
     float3 rd = seg.rd;
     float3 throughput = seg.throughput;
+    // Near sunset the last stretch through the lower atmosphere attenuates
+    // sunlight reaching walls and foliage. The sky and suspended droplets
+    // see light earlier along that path. Exclude the active moon direction.
+    float west = smoothstep(0.0, 0.8, -worldPush.sunDir.x);
+    float setting = (1.0 - smoothstep(0.0, 0.36, worldPush.sunDir.y))
+            * smoothstep(-0.05, 0.0, worldPush.sunDir.y);
+    float3 surfaceLight = worldPush.lightRadiance.xyz
+            * (1.0 - 0.91 * west * setting * (1.0 - saturate(worldPush.weather.x)));
     // Pass A is fixed at one sample per pixel. Decorrelate each Pass B resample here so configured SPP
     // produces independent lighting/BSDF paths from the shared terminal continuation.
     uint seed = seg.seed ^ sampleIndex * 2246822519u;
@@ -370,7 +378,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 float3 vis = visibility(shadowOrigin, lightDir, 10000.0).transmittance;
                 vis *= cloudSunTransmittance(worldPush, shadowOrigin, lightDir);
                 if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
-                    float3 contribution=throughput*albedo*INV_PI*worldPush.lightRadiance.xyz*ndl*vis;
+                    float3 contribution=throughput*albedo*INV_PI*surfaceLight*ndl*vis;
                     L+=contribution;lightingProbeAdd(2u,contribution);
                 }
             }
@@ -483,7 +491,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
             float3 v = -rd;
             if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
                 float3 brdfCos = directSurfaceBrdfCosine(n, v, lightDir, diffAlb, F0, rough, !exactSpecular);
-                float3 solarContribution = throughput * brdfCos * worldPush.lightRadiance.xyz * vis;
+                float3 solarContribution = throughput * brdfCos * surfaceLight * vis;
                 L += solarContribution;
                 lightingProbeAdd(2u,solarContribution);
             }
@@ -534,7 +542,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 }
                 if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
                     float cosT = dot(lightDir, rd);
-                    float3 contribution=throughput*diffAlb*sss*SSS_STRENGTH*hg(cosT,SSS_G)*backNdl*worldPush.lightRadiance.xyz*visB;
+                    float3 contribution=throughput*diffAlb*sss*SSS_STRENGTH*hg(cosT,SSS_G)*backNdl*surfaceLight*visB;
                     L+=contribution;lightingProbeAdd(2u,contribution);
                 }
             }

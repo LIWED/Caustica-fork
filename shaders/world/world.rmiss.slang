@@ -335,6 +335,7 @@ void main(inout Payload payload) {
     discTransmittance *= discTransmittance;
     float2 twilight = twilightWeights(sd, worldPush.weather.x, worldPush.fogFeatures.y);
     col = duskAmbient(col * cloud.transmittance + cloud.radiance, twilight.y);
+    col *= eveningSkyTransmission(sd, worldPush.weather.x);
     col += nightAmbient * ((1.0 - day) * downFade * weatherSky * cloud.transmittance);
     if (showCelestial && any(twilight > 0.0)) {
         // Long sunset paths attenuate blue skylight under the red strip.

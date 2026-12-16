@@ -135,7 +135,7 @@ class VolumeGlobals(ctypes.Structure):
     _fields_ = [('results', ctypes.POINTER(Float4)), ('result_count', ctypes.c_size_t)]
 
 
-gate_count = 31
+gate_count = 33
 gate_values = (Float4 * (2 * gate_count))()
 gate_globals = VolumeGlobals(gate_values, len(gate_values))
 gate_dispatch = Dispatch((0, 0, 0), (gate_count, 1, 1))
@@ -171,6 +171,9 @@ for i in (25, 26):
     assert gate_values[2*i].x == gate_values[2*i+1].x == 0 and gate_values[2*i].w == 1
 assert gate_values[54].x > gate_values[54].y > gate_values[54].z, "warm low sun"
 near(gate_values[56].x, gate_values[56].z, "zero low sun tint", 28)
+warm, plain = gate_values[62], gate_values[64]
+assert warm.x > 2 * warm.y and warm.y > 2 * warm.z, "amber sunset shafts after neutral surface fill"
+near(plain.x / plain.z, 1.28/0.76, "western shaft warmth disabled", 32)
 for component in "xyzw":
     near(getattr(gate_values[58], component), getattr(gate_values[60], component), "untinted ambient", 30)
 ambient, shafts, both = gate_values[2], gate_values[4], gate_values[6]
@@ -194,7 +197,7 @@ near(v_both.y, v_amb.y + v_shf.y, 'patched ambient/shaft single-pass sum y', 0)
 near(v_both.z, v_amb.z + v_shf.z, 'patched ambient/shaft single-pass sum z', 0)
 near(v_cloud_blocked.x, v_amb.x, 'cloud-blocked fallback keeps fog', 0)
 assert variant_values[7].x == 0, 'cloud-blocked skips visibility rays'
-print('Production air integrator: 31 gate/budget + 4 single-pass cases passed; maximum 4 scene visibility calls')
+print(f'Production air integrator: {gate_count} gate/budget + 4 single-pass cases passed; maximum 4 scene visibility calls')
 
 # The moving bank varies in altitude and thickness. A phase wrap must not
 # change the field when terrain is rebased, including the half-frequency axis.
@@ -262,3 +265,13 @@ assert dusk[300].x > dusk[300].y > 0.005 and dusk[300].z < dusk[300].y * 0.05
 for prev, cur in zip(dusk, dusk[1:]):
     assert abs(cur.x - prev.x) < .003 and abs(math.log2(cur.w/prev.w)) < .05
 print("601 solar elevations, tapered wings and sky exposure continuity passed")
+
+shape = volume_library.sunsetShape
+shape.argtypes = gates.argtypes
+shape.restype = None
+single = Dispatch((0, 0, 0), (1, 1, 1))
+shape(ctypes.byref(single), None, ctypes.byref(dusk_globals))
+profile = dusk[0]
+near(profile.x, profile.y, 'round sunset aureole', 0)
+assert 0.3 < profile.x < 0.7 and profile.z > 0.03 and profile.w < profile.z * 0.05
+print("Round aureole and thin extended horizon passed")

@@ -86,7 +86,8 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     if (distance >= 9999.0 && rd.y < 0.0)
         layers.bankStrength *= smoothstep(-0.06, 0.0, rd.y);
     float2 twilight = twilightWeights(worldPush.sunDir.xyz, worldPush.weather.x, worldPush.fogFeatures.y);
-    float3 sky = duskAmbient(max(worldPush.weatherColor.xyz, 0.0), twilight.y);
+    float3 sky = duskAmbient(max(worldPush.weatherColor.xyz, 0.0), twilight.y)
+            * eveningSkyTransmission(worldPush.sunDir.xyz, worldPush.weather.x);
     float skyScale = 0.55 * worldPush.airTuning.z * (1.0 + 0.35 * saturate(worldPush.weather.z));
     float opticalDepth = 0.0;
     // Integrate sky light front to back. Secondary rays take a single bounded
@@ -112,9 +113,8 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     // direct solar disc has set. Weight by the air actually on this path.
     if (sampleShafts && fogEnabled && twilight.y > 0.0) {
         float width = worldPush.airTuning.w;
-        float west = exp2((-9.0 * max(0.0, 1.0 - dot(rd, worldPush.sunDir.xyz)) - 24.0 * rd.y * rd.y)
-                / max(width * width, 0.04));
-        result.radiance += float3(0.013, 0.00076, 0.00008) * west * twilight.y
+        float west = sunsetAureole(rd, worldPush.sunDir.xyz, width);
+        result.radiance += float3(0.052, 0.0033, 0.00014) * west * twilight.y
                 * (1.0 - exp(-opticalDepth)) * worldPush.airTuning.z;
     }
     if (!runShafts) return result;
@@ -122,6 +122,15 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     float3 lightDir = rawLightDir * rsqrt(lightLengthSq);
     float3 sunlight = airBeamLight(rawLightRadiance / 21.0, worldPush.sunDir.y, worldPush.sunDir.w,
             worldPush.shaftTuning.y, worldPush.weather.x);
+    // Surface lighting uses a neutral fill near sunset. Model the extra
+    // optical path for the direct beam alone, keeping diffuse fog separate.
+    float west = smoothstep(0.0, 0.8, -worldPush.sunDir.x) * (1.0 - saturate(worldPush.weather.x))
+            * smoothstep(-0.045, 0.02, worldPush.sunDir.y)
+            * (1.0 - smoothstep(0.05, 0.39, worldPush.sunDir.y));
+    float path = west * saturate(worldPush.shaftTuning.y);
+    float3 amber = sunlight * exp2(-path * float3(0.0, 1.32, 3.85));
+    float3 luma = float3(0.2126, 0.7152, 0.0722);
+    if (path > 0.0) sunlight = amber * (dot(sunlight, luma) / max(dot(amber, luma), 1e-7));
     float g = clamp(worldPush.shaftTuning.z, 0.0, 0.9);
     float mu = clamp(dot(rd, lightDir), -1.0, 1.0);
     // A broad lobe lights side-on dust, while the forward lobe catches the sun.
@@ -185,9 +194,11 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
         float boost = twilight.x * alignment * worldPush.shaftTuning.y;
         shaftScale *= 1.0 + float3(7.0, 10.5, 1.75) * boost;
     }
-    // At sunset keep direct colour in the visible sky. Prevent saturated
-    // forward scattering from washing out foreground materials.
-    shaftScale *= 1.0 - 0.68 * saturate(twilight.y);
+    // Keep contrast in forward shafts without flooding the entire landscape.
+    float forward = smoothstep(0.72, 1.0, mu);
+    float nearHorizon = 1.0 - smoothstep(0.025, 0.28, rd.y);
+    shaftScale *= 1.0 - (0.68 - 0.22 * west * forward) * saturate(twilight.y);
+    shaftScale *= 1.0 - 0.80 * west * (1.0 - nearHorizon * (0.4 + 0.6 * forward));
     result.radiance += shaftScale * lit;
     return result;
 }

@@ -35,6 +35,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.attribute.EnvironmentAttributes;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.MoonPhase;
 import net.minecraft.world.level.material.FluidState;
 import org.joml.Matrix4f;
@@ -1561,11 +1562,20 @@ public final class RtComposite {
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.exposure")) {
                 gpuTimings.beginStage(cmd,gpuStageTokens,6);
                 float maxAutoEv = CausticaConfig.Rt.Exposure.maxEv();
+                float sunsetStops = 0;
                 if (level != null && level.dimensionType().hasSkyLight()) {
                     maxAutoEv = RtNightLighting.exposureCeiling(CausticaConfig.Rt.Exposure.minEv(),
                             maxAutoEv, sky.sunDir().y());
+                    if ((flags & 1) == 0) {
+                        sunsetStops = RtNightLighting.sunsetStops(sky.sunDir().x(), sky.sunDir().y(), sky.weather().x());
+                        // Avoid dimming caves and lamp-lit interiors as the sun sets outside.
+                        if (sunsetStops > 0f) {
+                            int skyLight = level.getLightEngine().getLayerListener(LightLayer.SKY).getLightValue(cameraBlockPos);
+                            sunsetStops *= smoothstep(0f, 12f, skyLight);
+                        }
+                    }
                 }
-                exposure.record(ctx, cmd, stack, displaySource, maxAutoEv);
+                exposure.record(ctx, cmd, stack, displaySource, maxAutoEv, sunsetStops);
                 gpuTimings.endStage(cmd,gpuStageTokens,6);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // exposure image visible to the display mapper

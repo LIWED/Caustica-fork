@@ -114,6 +114,12 @@ void airVolumeGates(uint3 tid : SV_DispatchThreadID) {
         }
         if (i == 22u) worldPush.shaftTuning.x = 0.0;
         if (i == 23u) worldPush.sunDir.w = 0.0;
+        if (i >= 31u) {
+            worldPush.sunDir = float4(-0.998,0.067,0,0.95);
+            worldPush.lightDir = float4(-0.998,0.067,0,0);
+            worldPush.lightRadiance = float4(1.28,0.96,0.76,0) * 7.0;
+            worldPush.shaftTuning.y = i == 31u ? 0.65 : 0.0;
+        }
         if (i == 24u) { worldPush.airTuning.y = 0.0; airTestCloudShade = 0.0; }
         if (i == 25u || i == 26u) {
             worldPush.flags = 192u;
@@ -250,4 +256,17 @@ void duskSequence(uint3 tid : SV_DispatchThreadID) {
     float3 wing = twilightInscatter(normalize(float3(-1,0,0.70)), sun, w, 1.0, 0.66);
     float3 above = twilightInscatter(normalize(float3(-1,0.18,0.70)), sun, w, 1.0, 0.66);
     results[tid.x] = float4(center.x, wing.x, above.x, twilightSkyScale(w.y).g);
+}
+
+[shader("compute")]
+[numthreads(1,1,1)]
+void sunsetShape(uint3 tid : SV_DispatchThreadID) {
+    float3 sun = float3(-1,0,0);
+    float3 horizontal = normalize(float3(-1,0,0.09));
+    float3 vertical = normalize(float3(-1,0.09,0));
+    float2 w = twilightWeights(sun, 0, 1);
+    float3 wing = normalize(float3(-1,0.015,0.70));
+    float3 edge = normalize(float3(-1,0.08,0.70));
+    results[0] = float4(sunsetAureole(horizontal, sun, 0.66), sunsetAureole(vertical, sun, 0.66),
+            twilightInscatter(wing, sun, w, 1, 0.66).x, twilightInscatter(edge, sun, w, 1, 0.66).x);
 }
