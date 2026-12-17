@@ -115,12 +115,16 @@ volume_source = re.sub(r'^import .*?;\s*$', '', volume_source, flags=re.M)
 # external device read, while the field walker itself is exercised with real data by test_fog_phase2.
 volume_source = volume_source.replace('ConstPtr<uint>(address)[index]', '0u')
 volume_test = (ROOT / 'src/test/slang/air_volume_test.slang').read_text(encoding='utf-8')
+surface = (ROOT / 'shaders/world/water.slang').read_text(encoding='utf-8')
+surface = surface[surface.index('public static const float WATER_WAVE_STRENGTH'):
+                  surface.index('public float2 waterRefractionGrad(')]
 water_source = (ROOT / 'shaders/world/water_volume.slang').read_text(encoding='utf-8')
 water_source = water_source[water_source.index('public static const float WATER_VOLUME_MAX_DISTANCE'):]
 medium = (ROOT / 'shaders/world/medium.slang').read_text(encoding='utf-8')
 water_source = re.search(r'public float waterTyndallPhase\(.*?\n\}', medium, re.S).group(0) + '\n' + water_source
 harness = OUT / 'air-volume-test.slang'
 harness.write_text(volume_test.replace('// PRODUCTION_MATH', math_functions)
+                   .replace('// PRODUCTION_WATER_SURFACE', surface)
                    .replace('// PRODUCTION_WATER_VOLUME', water_source)
                    .replace('// PRODUCTION_AIR_VOLUME', volume_source), encoding='utf-8')
 cpp = OUT / 'air-volume-test.cpp'
@@ -294,3 +298,16 @@ assert sum(s.x for s in patches) > 2 * sum(s.y for s in patches), "tilted wave s
 assert max(s.z for s in patches) < 0.15, "filter unresolved capillary waves"
 assert sum(abs(s.w - s.x) for s in patches) > 0.01 * patch_count, "live wave phase"
 print("4096 water glint samples passed for normal, time, anchor, footprint and flat water")
+
+waves = volume_library.waterPacketProfiles
+waves.argtypes = gates.argtypes
+waves.restype = None
+waves(ctypes.byref(glint_dispatch), None, ctypes.byref(glint_globals))
+base_rms, surface_rms, far_rms = [
+    math.sqrt(sum(getattr(p, field)**2 for p in glints[::2]) / patch_count) for field in "xyz"]
+assert 1.5 * base_rms < surface_rms < 0.11 and far_rms < 0.85 * surface_rms
+for sample, errors in zip(glints[::2], glints[1::2]):
+    assert sample.y <= 0.35001 and sample.w == 0, "bounded and flat normals"
+    assert errors.x < 0.0001 and errors.y < 0.0025, "current and previous shading/guide normals"
+    assert errors.z < 0.0001 and errors.w < 0.0001, "phase reset and anchored packet field"
+print(f"Water slopes RMS: original {base_rms:.4f}, packets {surface_rms:.4f}, distant {far_rms:.4f}")

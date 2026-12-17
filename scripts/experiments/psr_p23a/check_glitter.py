@@ -7,6 +7,19 @@ import numpy as np
 from check_horizon import read
 
 
+def ripple_metrics(rgb):
+    """RMS and concentration of wave detail outside the sun path on the fixed slant view."""
+    y = rgb[400:720, 64:576] @ np.float32([0.2126, 0.7152, 0.0722])
+    h, w = y.shape
+    window = np.hanning(h)[:, None] * np.hanning(w)[None, :]
+    radius2 = np.fft.fftfreq(h)[:, None]**2 + np.fft.fftfreq(w)[None, :]**2
+    power = abs(np.fft.fft2((y - y.mean()) * window))**2
+    power *= (radius2 > 1/60**2) & (radius2 < 1/5**2)
+    rms = np.sqrt(power.sum() / window.size / (window**2).sum())
+    dominant = np.sort(power.ravel())[-10:].sum() / max(power.sum(), 1e-9)
+    return round(float(rms), 2), round(100 * float(dominant), 2)
+
+
 def grid_peak(rgb):
     """Largest nonlocal correlation of the high-pass highlight mask in the water crop."""
     y = rgb[266:778, 644:1156] @ np.float32([0.2126, 0.7152, 0.0722])
@@ -43,6 +56,8 @@ def measure(profile):
     peaks = {name: round(float(grid_peak(read(profile, name))), 3)
              for name in ("noon", "noonB", "shore", "slant", "slantB")}
     print("repeating highlight peaks", peaks)
+    print("wave detail RMS and top ten frequency share (%)",
+          {name: ripple_metrics(read(profile, name)) for name in ("slant", "slantB", "angle")})
     assert max(day["flat"], day["zero"]) <= day["flatOff"] + 50, "glints on flat water"
     assert min(day["noon"], day["noonB"]) > day["off"] + 500, "missing daylight glints"
     assert min(night["moon"], night["moonB"]) > night["moonOff"] + 100, "missing moon glints"

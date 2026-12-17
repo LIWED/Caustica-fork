@@ -15,8 +15,8 @@ public float waterGlintResponse(float3 normal, float3 view, float3 light,
     float2 baseSlope = normal.xz / max(normal.y, 0.5);
     float2 target = halfDir.xz / halfDir.y - baseSlope;
     float slope2 = dot(target, target);
-    float crest = smoothstep(0.006, 0.045, length(baseSlope));
-    float amplitude = sqrt(strength) * (0.94 + 0.46 * crest);
+    float crest = smoothstep(0.018, 0.105, length(baseSlope));
+    float amplitude = sqrt(strength) * (0.53 + 0.68 * crest);
     float reach = 0.046 + 0.26 * amplitude;
     if (slope2 > reach * reach) return 0.0;
 
@@ -33,7 +33,7 @@ public float waterGlintResponse(float3 normal, float3 view, float3 light,
     // Bend each crest independently across its direction of travel. Keep
     // the wave displacement separate from large world coordinates so even
     // sub-pixel movement survives a terrain rebase.
-    float2 displacement = -1.75 * baseSlope;
+    float2 displacement = -0.24 * baseSlope;
     float2 ripple = float2(0.0);
     float unresolved = 0.0;
     [unroll] for (int i = 0; i < 6; ++i) {
@@ -57,7 +57,10 @@ public float waterGlintResponse(float3 normal, float3 view, float3 light,
 
     float2 delta = target - amplitude * ripple;
     float baseVariance = 0.00023 + 0.125 * lightRadius * lightRadius;
-    float variance = baseVariance + amplitude * amplitude * unresolved;
+    // The crest signal disappears as the pixel covers more wave groups.
+    // Converge to the band-average variance, including in a local trough.
+    float filteredPower = lerp(amplitude * amplitude, strength, smoothstep(0.06, 0.22, footprint));
+    float variance = baseVariance + filteredPower * unresolved;
     float response = exp(-0.5 * dot(delta, delta) / variance) * (baseVariance / variance);
     float visibility = smoothstep(0.02, 0.11, light.y) * smoothstep(0.0, 0.16, view.y);
     return response * visibility * smoothstep(0.0, 0.32, strength);

@@ -16,6 +16,7 @@
 import world_common;
 import world_core;
 import rain_surface;
+import water_packets;
 
 public static const float WATER_WAVE_STRENGTH = 0.3;  // slope scale (higher = choppier glints / more broken reflections)
 public static const float WAVE_SPEED = 0.8;           // global time scale; dispersion keeps relative speeds physical
@@ -159,8 +160,10 @@ public float2 waterBoundRoleGrad(float2 grad, float roleScale, float maxSlope) {
 }
 
 public float2 waterSurfaceGrad(float2 p, float t, float footprint, float strength) {
+    if (strength <= 0.0) return float2(0.0);
     float2 grad, gradDt;
     waterWaveSpectrum<0>(p, t, footprint, WAVE_COMPONENT_COUNT, grad, gradDt);
+    grad = waterPacketSlope(p, t, footprint, grad);
     float amplitudeResponse = clamp(strength, 0.0, 2.0);
     return waterBoundRoleGrad(
             grad, amplitudeResponse * WATER_SURFACE_GAIN, WATER_SURFACE_MAX_SLOPE);
@@ -168,17 +171,21 @@ public float2 waterSurfaceGrad(float2 p, float t, float footprint, float strengt
 
 public void waterSurfaceGradTemporal(float2 p, float currentT, float previousT,
         float footprint, float strength, out float2 currentGrad, out float2 previousGrad) {
+    if (strength <= 0.0) {
+        currentGrad = previousGrad = float2(0.0);
+        return;
+    }
     float2 rawCurrentGrad, rawGradDt;
     waterWaveSpectrum<1>(p, currentT, footprint, WAVE_COMPONENT_COUNT,
             rawCurrentGrad, rawGradDt);
     float amplitudeResponse = clamp(strength, 0.0, 2.0);
-    currentGrad = waterBoundRoleGrad(
-            rawCurrentGrad, amplitudeResponse * WATER_SURFACE_GAIN, WATER_SURFACE_MAX_SLOPE);
+    currentGrad = waterBoundRoleGrad(waterPacketSlope(p, currentT, footprint, rawCurrentGrad),
+            amplitudeResponse * WATER_SURFACE_GAIN, WATER_SURFACE_MAX_SLOPE);
     float frameDelta = currentT - previousT;
     if (abs(frameDelta) <= WATER_TEMPORAL_LINEAR_LIMIT) {
         float2 rawPreviousGrad = rawCurrentGrad - frameDelta * WAVE_SPEED * rawGradDt;
-        previousGrad = waterBoundRoleGrad(
-                rawPreviousGrad, amplitudeResponse * WATER_SURFACE_GAIN, WATER_SURFACE_MAX_SLOPE);
+        previousGrad = waterBoundRoleGrad(waterPacketSlope(p, previousT, footprint, rawPreviousGrad),
+                amplitudeResponse * WATER_SURFACE_GAIN, WATER_SURFACE_MAX_SLOPE);
     } else {
         previousGrad = waterSurfaceGrad(p, previousT, footprint, strength);
     }

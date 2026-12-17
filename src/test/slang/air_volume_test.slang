@@ -3,6 +3,7 @@ import air_density;
 import air_layers;
 import twilight;
 import water_glint;
+import water_packets;
 import air_field;
 
 struct AirTestWorld {
@@ -57,10 +58,30 @@ VisibilityResult visibility(float3 origin, float3 dir, float distance, bool wate
 }
 
 // PRODUCTION_MATH
+// PRODUCTION_WATER_SURFACE
 // PRODUCTION_WATER_VOLUME
 // PRODUCTION_AIR_VOLUME
 
 RWStructuredBuffer<float4> results;
+
+[shader("compute")]
+[numthreads(1,1,1)]
+void waterPacketProfiles(uint3 tid : SV_DispatchThreadID) {
+    uint i = tid.x;
+    float2 p = float2(i % 64, i / 64) * 0.375;
+    float t = 12.75;
+    float2 base = waterWaveGrad(p, t, 0.02);
+    float2 surface = waterSurfaceGrad(p, t, 0.02, 1.0);
+    results[2*i] = float4(length(base * WATER_SURFACE_GAIN), length(surface),
+        length(waterSurfaceGrad(p,t,0.65,1.0)), length(waterSurfaceGrad(p,t,0.02,0.0)));
+    float2 now, prev;
+    waterSurfaceGradTemporal(p,t,t-0.016,0.02,1.0,now,prev);
+    float2 stalledNow, stalledPrev;
+    waterSurfaceGradTemporal(p,t,t-0.2,0.02,1.0,stalledNow,stalledPrev);
+    results[2*i+1] = float4(length(now - surface), length(prev - waterSurfaceGrad(p,t-0.016,0.02,1.0)),
+        length(stalledPrev - waterSurfaceGrad(p,t-0.2,0.02,1.0)),
+        length(waterPacketSlope(p+float2(4096,-4096),t,0.02,base)-waterPacketSlope(p,t,0.02,base)));
+}
 
 // Sample the same patch with fixed light and camera. Vary the resolved
 // wave normal independently of position so a detached overlay fails.
