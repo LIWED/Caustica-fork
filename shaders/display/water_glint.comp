@@ -1,0 +1,31 @@
+#version 460
+
+// Same descriptor set as display.comp. Each invocation updates only its own
+// HDR pixel before metering, depth of field, motion blur and tone mapping.
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(binding = 1, rgba16f) uniform image2D scene;
+layout(binding = 8, rgba16f) uniform readonly image2D glints;
+layout(push_constant) uniform Push { vec2 jitter; } pc;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(scene);
+    if (any(greaterThanEqual(p, size))) return;
+    ivec2 grid = imageSize(glints);
+    ivec2 hi = grid - 1;
+    vec2 uv = (vec2(p) + 0.5) * vec2(grid) / vec2(size) - 0.5 - pc.jitter;
+    ivec2 origin = ivec2(floor(uv));
+    vec2 f = fract(uv);
+    // Reject silhouettes before gathering neighbouring water samples.
+    ivec2 closest = clamp(ivec2(floor(uv + 0.5)), ivec2(0), hi);
+    if (imageLoad(glints, closest).a == 0.0) return;
+    ivec2 a = clamp(origin, ivec2(0), hi);
+    ivec2 b = clamp(origin + 1, ivec2(0), hi);
+    vec3 upper = mix(imageLoad(glints, a).rgb, imageLoad(glints, ivec2(b.x, a.y)).rgb, f.x);
+    vec3 lower = mix(imageLoad(glints, ivec2(a.x, b.y)).rgb, imageLoad(glints, b).rgb, f.x);
+    vec3 light = mix(upper, lower, f.y);
+    if (any(greaterThan(light, vec3(0.0)))) {
+        vec4 base = imageLoad(scene, p);
+        imageStore(scene, p, vec4(min(base.rgb + light, vec3(65504.0)), base.a));
+    }
+}

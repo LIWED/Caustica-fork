@@ -66,6 +66,7 @@ public final class RtPipeline {
     private static final int FIRST_INTERFACE_DEPTH_BINDING = 13;
     private static final int FIRST_INTERFACE_MOTION_BINDING = 14;
     private static final int FG_MOTION_BINDING = 15;
+    private static final int WATER_GLINT_BINDING = 16;
     /** Set 1: entity albedo plus three independently indexed canonical material-page arrays. */
     private static final int BINDLESS_BINDINGS = 4;
     private static final int ENTITY_ALBEDO_BINDING = 0;
@@ -223,7 +224,7 @@ public final class RtPipeline {
             }
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(FG_MOTION_BINDING + 1, stack);
+            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(WATER_GLINT_BINDING + 1, stack);
             binds.get(0).binding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
             binds.get(1).binding(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
@@ -239,7 +240,7 @@ public final class RtPipeline {
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_MISS_BIT_KHR);
             binds.get(DISOCCLUSION_BINDING).binding(DISOCCLUSION_BINDING).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
-            for (int binding = FIRST_INTERFACE_DEPTH_BINDING; binding <= FG_MOTION_BINDING; binding++) {
+            for (int binding = FIRST_INTERFACE_DEPTH_BINDING; binding <= WATER_GLINT_BINDING; binding++) {
                 binds.get(binding).binding(binding).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
                         .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
             }
@@ -257,7 +258,7 @@ public final class RtPipeline {
             VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(4, stack);
             poolSizes.get(0).type(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(RING);
             // output image (binding 1) + the extra guide images share the storage-image type.
-            poolSizes.get(1).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(RING * (1 + GUIDE_COUNT + 3));
+            poolSizes.get(1).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(RING * (1 + GUIDE_COUNT + 4));
             poolSizes.get(2).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(RING * 2);
             poolSizes.get(3).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(RING);
             VkDescriptorPoolCreateInfo dpci = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default().maxSets(RING).pPoolSizes(poolSizes);
@@ -546,7 +547,14 @@ public final class RtPipeline {
     /** Write a guide image into its binding across every ring slot. */
     public void setExtraStorageImage(int slot, long imageView) {
         if (slot < 0 || slot >= GUIDE_COUNT) throw new IllegalArgumentException("guide slot " + slot);
-        int binding = slot == GUIDE_COUNT - 1 ? DISOCCLUSION_BINDING : FIRST_GUIDE_BINDING + slot;
+        setSharedStorageImage(slot == GUIDE_COUNT - 1 ? DISOCCLUSION_BINDING : FIRST_GUIDE_BINDING + slot, imageView);
+    }
+
+    public void setWaterGlints(long imageView) {
+        setSharedStorageImage(WATER_GLINT_BINDING, imageView);
+    }
+
+    private void setSharedStorageImage(int binding, long imageView) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkDescriptorImageInfo.Buffer imgInfo = VkDescriptorImageInfo.calloc(1, stack);
             imgInfo.get(0).imageView(imageView).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);

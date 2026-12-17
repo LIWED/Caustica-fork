@@ -2,6 +2,7 @@
 import air_density;
 import air_layers;
 import twilight;
+import water_glint;
 import air_field;
 
 struct AirTestWorld {
@@ -60,6 +61,30 @@ VisibilityResult visibility(float3 origin, float3 dir, float distance, bool wate
 // PRODUCTION_AIR_VOLUME
 
 RWStructuredBuffer<float4> results;
+
+// Sample the same patch with fixed light and camera. Vary the resolved
+// wave normal independently of position so a detached overlay fails.
+[shader("compute")]
+[numthreads(1,1,1)]
+void waterGlintProfiles(uint3 tid : SV_DispatchThreadID) {
+    uint i = tid.x;
+    float2 p = float2(i % 64, i / 64) / 16.0;
+    float3 n = float3(0,1,0);
+    float3 tilted = normalize(float3(0.08, 1, -0.04));
+    float3 v = float3(0,0.8,-0.6);
+    float3 l = float3(0,0.8,0.6);
+    float t = 8.5;
+    results[i*2] = float4(
+        waterGlintResponse(n,v,l,p,t,1,0.018,0.01),
+        waterGlintResponse(tilted,v,l,p,t,1,0.018,0.01),
+        waterGlintResponse(n,v,l,p,t,1,0.25,0.01),
+        waterGlintResponse(n,v,l,p,t+0.02,1,0.018,0.01));
+    results[i*2+1] = float4(
+        waterGlintResponse(n,v,l,p,t,0,0.018,0.01),
+        waterGlintResponse(n,v,-l,p,t,1,0.018,0.01),
+        waterGlintResponse(n,v,l,p + float2(4096,-4096),t,1,0.018,0.01),
+        waterGlintResponse(n,v,v,p,t,1,0.018,0.01));
+}
 
 [shader("compute")]
 [numthreads(1, 1, 1)]

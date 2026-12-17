@@ -158,7 +158,7 @@
 	"caustica.options.rt.airFogShelter": "Local Indoor Fog Suppression",
 	"caustica.options.rt.airFogShelter.tooltip": "Keep nearby closed rooms clearer while preserving outdoor fog through windows. Doors and glass block propagation. Updates run in the background; static scenes reuse the field.",
 	"caustica.options.rt.waterGlitter": "Water Glitter",
-	"caustica.options.rt.waterGlitter.tooltip": "Control small sun and moon glints independently of wave amplitude.",
+	"caustica.options.rt.waterGlitter.tooltip": "Adjust sun and moon glints on moving waves. Disabling waves or setting wave strength to zero keeps only the regular reflection.",
 	"caustica.options.rt.moonGlow": "Moon Glow",
 	"caustica.options.rt.moonGlow.tooltip": "Adjust the halo around the moon. Its brightness follows moon phase and clouds.",
 	"caustica.options.rt.starTwinkle": "Star Twinkle",

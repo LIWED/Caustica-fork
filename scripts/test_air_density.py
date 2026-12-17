@@ -275,3 +275,22 @@ profile = dusk[0]
 near(profile.x, profile.y, 'round sunset aureole', 0)
 assert 0.3 < profile.x < 0.7 and profile.z > 0.03 and profile.w < profile.z * 0.05
 print("Round aureole and thin extended horizon passed")
+
+patch_count = 64 * 64
+glints = (Float4 * (2 * patch_count))()
+glint_globals = VolumeGlobals(glints, len(glints))
+glint_dispatch = Dispatch((0, 0, 0), (patch_count, 1, 1))
+glint = volume_library.waterGlintProfiles
+glint.argtypes = gates.argtypes
+glint.restype = None
+glint(ctypes.byref(glint_dispatch), None, ctypes.byref(glint_globals))
+patches = glints[::2]
+for sample, controls in zip(patches, glints[1::2]):
+    assert all(0 <= getattr(sample, c) <= 1 for c in "xyzw")
+    assert controls.x == controls.y == controls.w == 0, "flat, below horizon or facing away"
+    near(controls.z, sample.x, "water anchor wrap", 0)
+assert max(s.x for s in patches) > 0.8
+assert sum(s.x for s in patches) > 2 * sum(s.y for s in patches), "tilted wave shifts the glint lobe"
+assert max(s.z for s in patches) < 0.15, "filter unresolved capillary waves"
+assert sum(abs(s.w - s.x) for s in patches) > 0.01 * patch_count, "live wave phase"
+print("4096 water glint samples passed for normal, time, anchor, footprint and flat water")

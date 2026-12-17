@@ -49,6 +49,7 @@ public final class RtDisplayPipeline {
     private final long descriptorSet;
     private final long pipelineLayout;
     private final long pipeline;
+    private final long glintPipeline;
     private long boundOutputView;
     private long boundRtView;
     private long boundExposureView;
@@ -57,22 +58,24 @@ public final class RtDisplayPipeline {
     private long boundHistoryView;
     private long boundHistoryOutView;
     private long boundMotionView;
+    private long boundGlintView;
     private boolean bindingsDirty = true;
     private boolean destroyed;
 
-    private RtDisplayPipeline(RtContext ctx, long dsl, long pool, long set, long layout, long pipeline) {
+    private RtDisplayPipeline(RtContext ctx, long dsl, long pool, long set, long layout, long pipeline, long glintPipeline) {
         this.ctx = ctx;
         this.descriptorSetLayout = dsl;
         this.descriptorPool = pool;
         this.descriptorSet = set;
         this.pipelineLayout = layout;
         this.pipeline = pipeline;
+        this.glintPipeline = glintPipeline;
     }
 
     public static RtDisplayPipeline create(RtContext ctx) {
         VkDevice vk = ctx.vk();
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(8, stack);
+            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(9, stack);
             binds.get(0).binding(0).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
                     .descriptorCount(1).stageFlags(VK10.VK_SHADER_STAGE_COMPUTE_BIT);
             binds.get(1).binding(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
@@ -92,6 +95,8 @@ public final class RtDisplayPipeline {
             binds.get(7).binding(7).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
                     .descriptorCount(1).stageFlags(VK10.VK_SHADER_STAGE_COMPUTE_BIT);
 
+            binds.get(8).binding(8).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+                    .descriptorCount(1).stageFlags(VK10.VK_SHADER_STAGE_COMPUTE_BIT);
             VkDescriptorSetLayoutCreateInfo dslci = VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default().pBindings(binds);
             LongBuffer p = stack.mallocLong(1);
             check(VK10.vkCreateDescriptorSetLayout(vk, dslci, null, p), "vkCreateDescriptorSetLayout(rt display)");
@@ -99,7 +104,7 @@ public final class RtDisplayPipeline {
             RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, dsl, "display descriptor set layout");
 
             VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(1, stack);
-            poolSizes.get(0).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(8);
+            poolSizes.get(0).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(9);
             VkDescriptorPoolCreateInfo dpci = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default().maxSets(1).pPoolSizes(poolSizes);
             check(VK10.vkCreateDescriptorPool(vk, dpci, null, p), "vkCreateDescriptorPool(rt display)");
             long pool = p.get(0);
@@ -120,30 +125,38 @@ public final class RtDisplayPipeline {
             long layout = p.get(0);
             RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_PIPELINE_LAYOUT, layout, "display pipeline layout");
 
-            long module = loadModule(vk, stack, "display.comp.spv");
-            RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_SHADER_MODULE, module, "display shader module");
+            long display = createCompute(ctx, stack, layout, "display.comp.spv");
+            long glints = createCompute(ctx, stack, layout, "water_glint.comp.spv");
+            return new RtDisplayPipeline(ctx, dsl, pool, set, layout, display, glints);
+        }
+    }
+
+    private static long createCompute(RtContext ctx, MemoryStack stack, long layout, String name) {
+        VkDevice vk = ctx.vk();
+        long module = loadModule(vk, stack, name);
+        try {
             VkPipelineShaderStageCreateInfo stage = VkPipelineShaderStageCreateInfo.calloc(stack).sType$Default()
                     .stage(VK10.VK_SHADER_STAGE_COMPUTE_BIT).module(module).pName(stack.UTF8("main"));
             VkComputePipelineCreateInfo.Buffer cpci = VkComputePipelineCreateInfo.calloc(1, stack);
             cpci.get(0).sType$Default().stage(stage).layout(layout);
-            LongBuffer pPipeline = stack.mallocLong(1);
-            check(VK10.vkCreateComputePipelines(vk, VK10.VK_NULL_HANDLE, cpci, null, pPipeline),
-                    "vkCreateComputePipelines(rt display)");
-            RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_PIPELINE, pPipeline.get(0), "display compute pipeline");
+            LongBuffer handle = stack.mallocLong(1);
+            check(VK10.vkCreateComputePipelines(vk, VK10.VK_NULL_HANDLE, cpci, null, handle),
+                    "vkCreateComputePipelines(" + name + ")");
+            RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_PIPELINE, handle.get(0), name);
+            return handle.get(0);
+        } finally {
             VK10.vkDestroyShaderModule(vk, module, null);
-
-            return new RtDisplayPipeline(ctx, dsl, pool, set, layout, pPipeline.get(0));
         }
     }
 
     public void setImages(long outputImageView, long rtImageView, long exposureImageView,
                           long hdrImageView, long depthImageView,
-                          long historyImageView, long historyOutImageView, long motionImageView) {
+                          long historyImageView, long historyOutImageView, long motionImageView, long glintImageView) {
         if (!bindingsDirty && boundOutputView == outputImageView && boundRtView == rtImageView
                 && boundExposureView == exposureImageView && boundHdrView == hdrImageView
                 && boundDepthView == depthImageView
                 && boundHistoryView == historyImageView && boundHistoryOutView == historyOutImageView
-                && boundMotionView == motionImageView) {
+                && boundMotionView == motionImageView && boundGlintView == glintImageView) {
             return;
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -164,7 +177,9 @@ public final class RtDisplayPipeline {
             VkDescriptorImageInfo.Buffer motionInfo = VkDescriptorImageInfo.calloc(1, stack);
             motionInfo.get(0).imageView(motionImageView).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
 
-            VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(8, stack);
+            VkDescriptorImageInfo.Buffer glintInfo = VkDescriptorImageInfo.calloc(1, stack);
+            glintInfo.get(0).imageView(glintImageView).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
+            VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(9, stack);
             writes.get(0).sType$Default().dstSet(descriptorSet).dstBinding(0)
                     .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(outputInfo);
             writes.get(1).sType$Default().dstSet(descriptorSet).dstBinding(1)
@@ -181,6 +196,8 @@ public final class RtDisplayPipeline {
                     .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(historyOutInfo);
             writes.get(7).sType$Default().dstSet(descriptorSet).dstBinding(7)
                     .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(motionInfo);
+            writes.get(8).sType$Default().dstSet(descriptorSet).dstBinding(8)
+                    .descriptorCount(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(glintInfo);
             VK10.vkUpdateDescriptorSets(ctx.vk(), writes, null);
         }
         boundOutputView = outputImageView;
@@ -191,6 +208,7 @@ public final class RtDisplayPipeline {
         boundHistoryView = historyImageView;
         boundHistoryOutView = historyOutImageView;
         boundMotionView = motionImageView;
+        boundGlintView = glintImageView;
         bindingsDirty = false;
     }
 
@@ -234,11 +252,24 @@ public final class RtDisplayPipeline {
         }
     }
 
+    public void compositeWaterGlints(VkCommandBuffer cmd, int width, int height, float jitterX, float jitterY) {
+        try (MemoryStack stack = MemoryStack.stackPush();
+             RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "water highlights")) {
+            VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, glintPipeline);
+            VK10.vkCmdBindDescriptorSets(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0,
+                    stack.longs(descriptorSet), null);
+            VK10.vkCmdPushConstants(cmd, pipelineLayout, VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                    stack.floats(jitterX, jitterY));
+            VK10.vkCmdDispatch(cmd, (width + 15) / 16, (height + 15) / 16, 1);
+        }
+    }
+
     public void destroy() {
         if (destroyed) {
             return;
         }
         VkDevice vk = ctx.vk();
+        VK10.vkDestroyPipeline(vk, glintPipeline, null);
         VK10.vkDestroyPipeline(vk, pipeline, null);
         VK10.vkDestroyPipelineLayout(vk, pipelineLayout, null);
         VK10.vkDestroyDescriptorPool(vk, descriptorPool, null);

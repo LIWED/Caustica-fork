@@ -158,7 +158,7 @@
 	"caustica.options.rt.airFogShelter": "局部室内抑雾",
 	"caustica.options.rt.airFogShelter.tooltip": "让附近封闭房间保持清晰，透窗仍看得到室外雾。墙、玻璃和门阻挡雾的传播，变化在后台更新，静止场景复用遮蔽场。",
 	"caustica.options.rt.waterGlitter": "水面碎光",
-	"caustica.options.rt.waterGlitter.tooltip": "控制日光和月光在水面的细碎高光。独立于水波幅度。",
+	"caustica.options.rt.waterGlitter.tooltip": "控制日光和月光在波峰上的碎光强度。关闭动态水面或将水波幅度调为零时，仅保留普通倒影。",
 	"caustica.options.rt.moonGlow": "月晕强度",
 	"caustica.options.rt.moonGlow.tooltip": "调节月亮周围的辉光。月晕随月相和云层变化。",
 	"caustica.options.rt.starTwinkle": "星光闪烁",

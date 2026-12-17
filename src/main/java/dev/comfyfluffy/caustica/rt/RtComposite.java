@@ -311,6 +311,7 @@ public final class RtComposite {
     // specular albedo, and reflection motion.
     private RtImage gNormal;
     private RtImage gAlbedo;
+    private RtImage waterGlints;
     private RtImage gDepth;
     private RtImage gMotion;
     private RtImage gSpecAlbedo;
@@ -883,6 +884,7 @@ public final class RtComposite {
         worldPipeline.setExtraStorageImage(5, gSpecMotion.view);
         worldPipeline.setExtraStorageImage(6, gPrimaryProtection.view);
         worldPipeline.setExtraStorageImage(7, gDisocclusionMask.view);
+        worldPipeline.setWaterGlints(waterGlints.view);
     }
 
     private void ensureDistantProtection(RtContext ctx) {
@@ -921,6 +923,10 @@ public final class RtComposite {
         if (gNormal != null) {
             gNormal.destroy();
             gNormal = null;
+        }
+        if (waterGlints != null) {
+            waterGlints.destroy();
+            waterGlints = null;
         }
         if (gAlbedo != null) {
             gAlbedo.destroy();
@@ -1066,6 +1072,8 @@ public final class RtComposite {
                 VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "DOF history B");
         // Guide buffers match the trace (render) resolution; DLSS-RR consumes them at render res.
         gNormal = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "guide normal roughness " + renderW + "x" + renderH);
+        waterGlints = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                "water highlights " + renderW + "x" + renderH);
         gAlbedo = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "guide diffuse albedo " + renderW + "x" + renderH);
         gDepth = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R32_SFLOAT, "guide linear depth " + renderW + "x" + renderH);
         gMotion = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT, "guide motion " + renderW + "x" + renderH);
@@ -1075,7 +1083,7 @@ public final class RtComposite {
         gDisocclusionMask = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R8_UNORM, "RR optical disocclusion mask");
         // Display-res RT image the display mapper reads. Always present (DLSS-RR target, or blit-upscale fallback).
         rrOutput = ctx.createStorageImageDeferred(width, height, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "DLSS-RR output " + width + "x" + height);
-        ctx.initializeStorageImages(output, displayImage, hdrDisplayImage, gNormal, gAlbedo,
+        ctx.initializeStorageImages(output, displayImage, hdrDisplayImage, gNormal, gAlbedo, waterGlints,
                 gDepth, gMotion, gSpecAlbedo, gSpecMotion, gPrimaryProtection, gDisocclusionMask, rrOutput, dofHistoryImage, dofHistoryOutImage);
         exposure.ensureResources(ctx);
         VulkanDiagnostics.logRtMemory(ctx, "new allocated");
@@ -1089,7 +1097,7 @@ public final class RtComposite {
         }
         displayPipeline.setImages(displayImage.view, rrOutput.view, exposure.image().view,
                 hdrDisplayImage.view, gDepth.view, dofHistoryImage.view, dofHistoryOutImage.view,
-                gMotion.view);
+                gMotion.view, waterGlints.view);
         RtDlssFg.INSTANCE.outputReconfigured(displayW, displayH, renderW, renderH);
     }
 
@@ -1551,6 +1559,22 @@ public final class RtComposite {
                 VulkanCommandEncoder.memoryBarrier(cmd, stack);
             }
 
+            // Temporal accumulation reads one history slot and writes the other, so the bindings have
+            // to be refreshed every frame rather than cached: the pass never reads and writes the
+            // same image, and the two swap after each dispatch.
+            RtImage historyRead = dofHistoryImage;
+            RtImage historyWrite = dofHistoryOutImage;
+            displayPipeline.setImages(displayImage.view, displaySource.view, exposure.image().view,
+                    hdrDisplayImage.view, gDepth.view, historyRead.view, historyWrite.view,
+                    gMotion.view, waterGlints.view);
+            // Use the exact same frame snapshot as the primary shader. A disabled
+            // frame leaves the glint image untouched and never samples it.
+            if (debugView == 0 && (framePush.flags() & 16) != 0
+                    && framePush.waterTuning().x() > 0f && framePush.skyTuning().y() > 0f) {
+                displayPipeline.compositeWaterGlints(cmd, displayW, displayH, jitterX, jitterY);
+                VulkanCommandEncoder.memoryBarrier(cmd, stack);
+            }
+
             // Auto-exposure meters rrOutput (the post-RR, denoised/converged image), not the raw
             // pre-RR trace: RR has no notion of exposure (DLSS-RR Integration Guide §3.7 — ignore
             // exposure/auto-exposure/sharpness entirely for RR), so this is purely our own metering
@@ -1591,14 +1615,6 @@ public final class RtComposite {
                 float farDepth = Math.abs(frameProjection.m23()) > 1.0e-6f
                         ? frameProjection.m22() / frameProjection.m23() : 0.0f;
                 boolean dofEnabled = displayHasDof;
-                // Temporal accumulation reads one history slot and writes the other, so the bindings have
-                // to be refreshed every frame rather than cached: the pass never reads and writes the
-                // same image, and the two swap after each dispatch.
-                RtImage historyRead = dofHistoryImage;
-                RtImage historyWrite = dofHistoryOutImage;
-                displayPipeline.setImages(displayImage.view, displaySource.view, exposure.image().view,
-                        hdrDisplayImage.view, gDepth.view, historyRead.view, historyWrite.view,
-                        gMotion.view);
                 // Reprojection runs on the motion-vector image DLSS-RR itself consumes: those vectors
                 // come from the actual primary hit, so they carry object motion and no back-projection
                 // error. They are stored at render resolution, so pass the render -> display scale and
