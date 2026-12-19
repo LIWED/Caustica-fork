@@ -1,7 +1,8 @@
 // Analytic exponential-height air attenuation plus a tightly bounded camera-ray shaft estimate.
 // Smooth ambient fog is analytic; drifting puffs use bounded deterministic quadrature.
-// Expensive celestial visibility is reserved
-// for the single Pass A camera segment, so neither SPP nor later bounces multiply its four rays.
+// Expensive celestial visibility is reserved for the single Pass A camera segment and uses a
+// single importance-sampled slice (unbiased 1-ray Monte Carlo estimator over the 4 quadratic
+// optical-depth strata), so neither SPP nor later bounces multiply shaft shadow rays.
 
 import world_common;
 import world_core;
@@ -57,6 +58,49 @@ public static const float AIR_VOLUME_MIE_G = 0.68;
 public static const float AIR_VOLUME_AMBIENT = 0.55;
 public static const float AIR_VOLUME_DIRECTIONAL = 0.80;
 public static const float AIR_VOLUME_SHAFT_DISTANCE = 96.0;
+
+// Fast purely-analytic ambient fog for indirect bounces in Pass B2. Avoids dragging the sparse
+// 3D brick DDA (air_field), 3D drifting puff noise (air_noise), and shaft visibility TraceRay
+// into the indirect bounce mega-kernel (~2,100 SPIR-V ops eliminated from world.rgen).
+// Camera rays in Pass A retain full integrateAirVolume (sparse exposure + puffs + 1-ray shafts).
+[noinline]
+AirVolumeResult integrateIndirectAirFogSlow(float3 ro, float3 rd, float distance) {
+    AirVolumeResult result;
+    result.transmittance = float3(1.0, 1.0, 1.0);
+    result.radiance = float3(0.0, 0.0, 0.0);
+    float maxDistance = worldPush.airVolume.w;
+    if (!(maxDistance > 0.0)) {
+        return result;
+    }
+    float baseDensity = max(worldPush.airVolume.x, 0.0);
+    float layerDensity = max(worldPush.airLayer.x, 0.0);
+    if (baseDensity + layerDensity <= 0.0) {
+        return result;
+    }
+    float safeDistance = min(distance, maxDistance);
+    float opticalDepth = airProfileOpticalDepth(ro, rd, safeDistance,
+            worldPush.airVolume, worldPush.airLayer);
+    if (opticalDepth <= 0.0) {
+        return result;
+    }
+    float transmittance = exp(-opticalDepth);
+    result.transmittance = float3(transmittance, transmittance, transmittance);
+    float3 fogColor = max(worldPush.weatherColor.xyz, 0.0);
+    float ambientLightningLift = 1.0 + 0.35 * clamp(worldPush.weather.z, 0.0, 1.0);
+    result.radiance = fogColor * (1.0 - transmittance)
+            * (AIR_VOLUME_AMBIENT * ambientLightningLift);
+    return result;
+}
+
+public AirVolumeResult integrateIndirectAirFog(float3 ro, float3 rd, float distance) {
+    AirVolumeResult result;
+    result.transmittance = float3(1.0, 1.0, 1.0);
+    result.radiance = float3(0.0, 0.0, 0.0);
+    if ((worldPush.flags & (1u << 6u)) == 0u || !(distance > 0.0)) {
+        return result;
+    }
+    return integrateIndirectAirFogSlow(ro, rd, distance);
+}
 
 public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, bool sampleShafts, uint seed,
                                            bool twoPointPuffs = false) {
@@ -138,27 +182,55 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     float fogGain = clamp(densityScale, 0.0, 3.0);
     float scatterShare = 2.0 / (1.0 + absorption) * (0.35 + 0.65 * fogGain);
     float3 shaftScale = fogColor * normalizedLight * (AIR_VOLUME_DIRECTIONAL * phase * scatterShare);
+    float shaftScaleMax = max(shaftScale.x, max(shaftScale.y, shaftScale.z));
+    if (shaftScaleMax <= 0.0) {
+        return result;
+    }
+    // Pre-compute the exact analytical scattering weight of all 4 quadratic strata, then
+    // importance-sample a single visibility ray proportionally to each stratum's weight.
+    // Unbiased (expected value matches the 4-ray sum exactly) while cutting Pass A volumetric
+    // shadow rays by 4x (and 0 rays when sheltered indoors or optical depth is negligible).
+    float4 sliceScalarWeights = float4(0.0);
     float opticalBefore = 0.0;
-    float sliceBegin = 0.0;
     for (uint slice = 0u; slice < AIR_VOLUME_SLICE_COUNT; ++slice) {
-        // Quadratic strata spend the same four visibility rays near the camera, where trees
-        // and windows create the visible contrast; analytic fog still covers the full ray.
-        float sliceEnd = slice == 0u ? sliceEnds.x : (slice == 1u ? sliceEnds.y : (slice == 2u ? sliceEnds.z : sliceEnds.w));
-        float opticalAfter = slice == 0u ? sliceDepths.x : (slice == 1u ? sliceDepths.y : (slice == 2u ? sliceDepths.z : sliceDepths.w));
+        float opticalAfter = slice == 0u ? sliceDepths.x
+                : (slice == 1u ? sliceDepths.y : (slice == 2u ? sliceDepths.z : sliceDepths.w));
         float sliceOpticalDepth = max(opticalAfter - opticalBefore, 0.0);
         float cameraTransmittance = slice == 0u ? 1.0 : exp(-opticalBefore * absorption);
         opticalBefore = opticalAfter;
-        float prevBegin = sliceBegin;
-        sliceBegin = sliceEnd;
         if (sliceOpticalDepth <= 0.0) continue;
         float sliceScattered = 1.0 - exp(-sliceOpticalDepth);
-        float3 sliceWeight = cameraTransmittance * sliceScattered * shaftScale;
-        if (max(sliceWeight.x, max(sliceWeight.y, sliceWeight.z)) < 1.0e-4) continue;
-        uint jitterSeed = seed ^ worldPush.frameIndex * 747796405u ^ slice * 2891336453u;
-        float sampleDistance = lerp(prevBegin, sliceEnd, rndf(jitterSeed));
-        float3 samplePosition = ro + rd * sampleDistance;
-        VisibilityResult shadow = visibility(samplePosition, lightDir, 10000.0);
-        result.radiance += sliceWeight * clamp(shadow.transmittance, 0.0, 1.0);
+        float scalarW = cameraTransmittance * sliceScattered;
+        if (scalarW * shaftScaleMax < 1.0e-4) continue;
+        if (slice == 0u) sliceScalarWeights.x = scalarW;
+        else if (slice == 1u) sliceScalarWeights.y = scalarW;
+        else if (slice == 2u) sliceScalarWeights.z = scalarW;
+        else sliceScalarWeights.w = scalarW;
     }
+    float totalScalarW = sliceScalarWeights.x + sliceScalarWeights.y
+            + sliceScalarWeights.z + sliceScalarWeights.w;
+    if (totalScalarW <= 0.0) {
+        return result;
+    }
+    uint sliceSeed = seed ^ worldPush.frameIndex * 747796405u;
+    float pick = rndf(sliceSeed) * totalScalarW;
+    uint chosen = 0u;
+    float cdf = 0.0;
+    for (uint s = 0u; s < AIR_VOLUME_SLICE_COUNT; ++s) {
+        float ws = s == 0u ? sliceScalarWeights.x
+                : (s == 1u ? sliceScalarWeights.y : (s == 2u ? sliceScalarWeights.z : sliceScalarWeights.w));
+        if (ws <= 0.0) continue;
+        chosen = s;
+        cdf += ws;
+        if (pick < cdf) break;
+    }
+    float sliceBegin = chosen == 0u ? 0.0
+            : (chosen == 1u ? sliceEnds.x : (chosen == 2u ? sliceEnds.y : sliceEnds.z));
+    float sliceEnd = chosen == 0u ? sliceEnds.x
+            : (chosen == 1u ? sliceEnds.y : (chosen == 2u ? sliceEnds.z : sliceEnds.w));
+    float sampleDistance = lerp(sliceBegin, sliceEnd, rndf(sliceSeed));
+    float3 samplePosition = ro + rd * sampleDistance;
+    VisibilityResult shadow = visibility(samplePosition, lightDir, 10000.0);
+    result.radiance += (totalScalarW * shaftScale) * clamp(shadow.transmittance, 0.0, 1.0);
     return result;
 }

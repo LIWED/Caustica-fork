@@ -178,7 +178,7 @@ abstract class CompileShaders extends DefaultTask {
 					def variantFlags = [world: [], world_volume: volume, world_near: near, world_near_volume: near + volume]
 					def stage = base.substring("world".length())
 					variantFlags.each { prefix, flags ->
-						def baseFlags = flags + probe
+						def baseFlags = flags + probe + ["-DCAUSTICA_OUTLINE_RAYGEN=1"]
 						[false, true].each { psr ->
 							def stem = psr ? "${prefix}_psr" : prefix
 							def emitFlags = psr ? baseFlags + ["-DCAUSTICA_PSR=1"] : baseFlags
@@ -193,6 +193,11 @@ abstract class CompileShaders extends DefaultTask {
 				} else {
 					if (base == "world.rmiss") {
 						compileOneSlang(src, new File(scratchDir, "world_volume.rmiss.spv"), volume)
+					} else if (base == "world_direct.comp") {
+						def near = ["-DCAUSTICA_NEAR_ONLY=1"]
+						compileOneSlang(src, new File(scratchDir, "world_direct_volume.comp.spv"), volume)
+						compileOneSlang(src, new File(scratchDir, "world_direct_near.comp.spv"), near)
+						compileOneSlang(src, new File(scratchDir, "world_direct_near_volume.comp.spv"), near + volume)
 					}
 					def extra = base == "cloud_environment.comp" ? ["-DCLOUD_DESCRIPTOR_SET=0"]
 							: (base in ["world_shadow.rahit", "shadow.rmiss"]) ? probeFlags : []
@@ -283,8 +288,10 @@ def ngxNativePlatforms = [
 			"ngxshim.dll"
 		],
 		vendorRoot: { dlssSdkRoot, vendorConfig -> new File(dlssSdkRoot, "lib/Windows_x86_64/${vendorConfig}") },
-		vendorIncludes: [
-			"nvngx_dlssd.dll",
+		dlssdIncludes: [
+			"nvngx_dlssd.dll"
+		],
+		dlssgIncludes: [
 			"nvngx_dlssg.dll"
 		]
 	],
@@ -294,8 +301,10 @@ def ngxNativePlatforms = [
 			"libngxshim.so"
 		],
 		vendorRoot: { dlssSdkRoot, vendorConfig -> new File(dlssSdkRoot, "lib/Linux_x86_64/${vendorConfig}") },
-		vendorIncludes: [
-			"libnvidia-ngx-dlssd.so*",
+		dlssdIncludes: [
+			"libnvidia-ngx-dlssd.so*"
+		],
+		dlssgIncludes: [
 			"libnvidia-ngx-dlssg.so*"
 		]
 	]
@@ -323,6 +332,8 @@ if (requestedNgxPlatformsRaw.size() == 1 && requestedNgxPlatformsRaw[0].equalsIg
 
 def dlssSdkEnv = providers.environmentVariable("DLSS_SDK")
 def dlssSdkRootProvider = dlssSdkEnv.map { file(it) }
+def dlssgSdkEnv = providers.environmentVariable("DLSSG_SDK")
+def dlssgSdkRootProvider = dlssgSdkEnv.map { file(it) }.orElse(dlssSdkRootProvider)
 
 def bundleNgxNatives = tasks.register("bundleNgxNatives") {
 	group = "build"
@@ -336,8 +347,11 @@ def bundleNgxNatives = tasks.register("bundleNgxNatives") {
 			include platform.shimIncludes
 		}).withPropertyName("ngxNatives.${platform.name}.shim")
 		inputs.files(fileTree(platform.vendorRoot(dlssSdkRootProvider.getOrElse(file("__missing_dlss_sdk__")), ngxVendorConfig)) {
-			include platform.vendorIncludes
-		}).withPropertyName("ngxNatives.${platform.name}.vendor")
+			include platform.dlssdIncludes
+		}).withPropertyName("ngxNatives.${platform.name}.dlssd")
+		inputs.files(fileTree(platform.vendorRoot(dlssgSdkRootProvider.getOrElse(file("__missing_dlss_sdk__")), ngxVendorConfig)) {
+			include platform.dlssgIncludes
+		}).withPropertyName("ngxNatives.${platform.name}.dlssg")
 	}
 	outputs.dir(ngxNativeGenRoot)
 	outputs.upToDateWhen { false }
@@ -349,6 +363,7 @@ def bundleNgxNatives = tasks.register("bundleNgxNatives") {
 		if (dlssSdkRoot == null) {
 			throw new GradleException("DLSS_SDK environment variable is not set.")
 		}
+		def dlssgSdkRoot = dlssgSdkRootProvider.orNull ?: dlssSdkRoot
 		selectedNgxNativePlatforms.each { platform ->
 			def platformShimFiles = fileTree(ngxShimOutDir) {
 				include platform.shimIncludes
@@ -358,14 +373,19 @@ def bundleNgxNatives = tasks.register("bundleNgxNatives") {
 			}
 		}
 		selectedNgxNativePlatforms.each { platform ->
-			def platformVendorRoot = platform.vendorRoot(dlssSdkRoot, ngxVendorConfig)
-			def missingVendorIncludes = platform.vendorIncludes.findAll { vendorInclude ->
-				fileTree(platformVendorRoot) {
-					include vendorInclude
-				}.files.empty
+			def dlssdRoot = platform.vendorRoot(dlssSdkRoot, ngxVendorConfig)
+			def missingDlssd = platform.dlssdIncludes.findAll { vendorInclude ->
+				fileTree(dlssdRoot) { include vendorInclude }.files.empty
 			}
-			if (!missingVendorIncludes.empty) {
-				missing += "${platform.name} vendor libraries ${missingVendorIncludes.join(', ')} in ${platformVendorRoot}"
+			if (!missingDlssd.empty) {
+				missing += "${platform.name} DLSS-RR libraries ${missingDlssd.join(', ')} in ${dlssdRoot}"
+			}
+			def dlssgRoot = platform.vendorRoot(dlssgSdkRoot, ngxVendorConfig)
+			def missingDlssg = platform.dlssgIncludes.findAll { vendorInclude ->
+				fileTree(dlssgRoot) { include vendorInclude }.files.empty
+			}
+			if (!missingDlssg.empty) {
+				missing += "${platform.name} DLSS-FG libraries ${missingDlssg.join(', ')} in ${dlssgRoot}"
 			}
 		}
 		if (!missing.empty) {
@@ -380,7 +400,11 @@ def bundleNgxNatives = tasks.register("bundleNgxNatives") {
 					into "caustica/natives/${platform.name}"
 				}
 				from(fileTree(platform.vendorRoot(dlssSdkRoot, ngxVendorConfig))) {
-					include platform.vendorIncludes
+					include platform.dlssdIncludes
+					into "caustica/natives/${platform.name}"
+				}
+				from(fileTree(platform.vendorRoot(dlssgSdkRoot, ngxVendorConfig))) {
+					include platform.dlssgIncludes
 					into "caustica/natives/${platform.name}"
 				}
 			}

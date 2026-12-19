@@ -199,12 +199,47 @@ float cloudPhase(float mu) {
     float g = CLOUD_SCATTER_G;
     return (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * mu, 0.01), 1.5);
 }
+// Compact shadow-only density helper (viewDetail == false statically) to avoid inlining the
+// view-warp branch into Pass B / Pass B1 NEE sites while producing identical shadow attenuation.
+float cloudShadowLayerDensity(WorldPush push, float2 worldXZ, float heightOffset, int layer,
+                              int quality, float3 dir) {
+    float cover = cloudCover(push, layer);
+    if (cover <= 0.0) return 0.0;
+    float2 p = cloudCoordinates(push, worldXZ, layer);
+    float body = planarNoise2(p);
+    float threshold = 1.0 - cover;
+    float humidity = clamp(push.weather.x * 0.7 + push.weather.y * 0.3, 0.0, 1.0);
+    float detailWeight = smoothstep(0.05, 0.25, dir.y);
+    float edgeHalfWidth = lerp(0.16, 0.08, detailWeight);
+    float maxDetail = ((quality >= 1 ? 0.15 : 0.0) + (quality >= 2 ? 0.045 : 0.0)) * detailWeight;
+    if (body + maxDetail + humidity * 0.025 <= threshold + 0.01 - edgeHalfWidth) return 0.0;
+    float detail = 0.5, fine = 0.5;
+    if (quality >= 1 && detailWeight > 0.0) {
+        float3 v = float3(p, heightOffset * CLOUD_VERTICAL_SCALE);
+        detail = planarNoise3(float3(v.x * 2.11 - v.y * 0.73,
+                                     v.x * 0.73 + v.y * 2.11,
+                                     v.z) + 17.3);
+        if (quality >= 2) fine = planarNoise3(v * 4.17 - 9.7);
+    }
+    detail = lerp(0.5, detail, detailWeight);
+    fine = lerp(0.5, fine, detailWeight);
+    float shaped = body + (detail - 0.5) * (quality >= 1 ? 0.30 : 0.0)
+                        + (fine - 0.5) * (quality >= 2 ? 0.09 : 0.0)
+                        + humidity * 0.025;
+    float mask = smoothstep(threshold + 0.01 - edgeHalfWidth,
+                            threshold + 0.01 + edgeHalfWidth, shaped);
+    float tower = layer == 0 ? smoothstep(0.52, 0.79, body) : 0.0;
+    float anvil = layer == 0 ? smoothstep(0.46, 0.70, body + (detail - 0.5) * 0.10) : 0.0;
+    return clamp(mask * (layer == 0 ? 0.74 + 0.18 * tower + 0.08 * anvil
+                                    : 0.52 + 0.32 * detail), 0.0, 1.0);
+}
+
 // No camera position, camera ray, or global local-cloud uniform is used here.
-public float cloudSunTransmittance(WorldPush push, float3 worldPos, float3 lightDir) {
-    // Surface NEE jitters lightDir for geometric soft shadows. Cloud coverage uses
-    // the canonical light direction so a stationary cloud shadow never flickers.
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+float cloudSunTransmittanceSlow(WorldPush push, float3 worldPos) {
     float3 stableDir = push.lightDir.xyz;
-    if ((push.flags & (1u << 9u)) == 0u || stableDir.y <= 0.00001 || push.cloudAnchor.z <= 0.0) return 1.0;
     int layers = clamp(int(push.cloudTuning.x), 1, 2);
     int quality = int((push.flags >> 10u) & 3u);
     float strength = float((push.flags >> 24u) & 255u) * 0.01;
@@ -218,6 +253,7 @@ public float cloudSunTransmittance(WorldPush push, float3 worldPos, float3 light
     // reads as the world switching off at sunset rather than as cloud shading.
     float depthScale = CLOUD_SHADOW_OPTICAL_DEPTH * strength / max(stableDir.y, 0.35);
     float opticalDepth = 0.0;
+    [loop]
     for (int layer = 0; layer < layers; ++layer) {
         // Intersect the layer's mid-plane rather than its base: the visible deck is a slab, so the
         // midpoint is what the shadow should correspond to.
@@ -226,14 +262,21 @@ public float cloudSunTransmittance(WorldPush push, float3 worldPos, float3 light
         if (heightDelta <= 0.0) continue;
         float t = heightDelta / elevation;
         float2 xz = worldPos.xz + stableDir.xz * t;
-        float density = cloudLayerDensity(push, xz, midOffset, layer, quality, false,
-                                          worldPos, stableDir, t);
+        float density = cloudShadowLayerDensity(push, xz, midOffset, layer, quality, stableDir);
         if (density > 0.0) {
             opticalDepth += depthScale * cloudDepth(push, layer) * density;
             if (opticalDepth >= 9.0) break;
         }
     }
     return opticalDepth > 0.0 ? exp(-opticalDepth) : 1.0;
+}
+
+public float cloudSunTransmittance(WorldPush push, float3 worldPos, float3 lightDir) {
+    // Surface NEE jitters lightDir for geometric soft shadows. Cloud coverage uses
+    // the canonical light direction so a stationary cloud shadow never flickers.
+    float3 stableDir = push.lightDir.xyz;
+    if ((push.flags & (1u << 9u)) == 0u || stableDir.y <= 0.00001 || push.cloudAnchor.z <= 0.0) return 1.0;
+    return cloudSunTransmittanceSlow(push, worldPos);
 }
 public VolumeCloudResult integrateVolumetricCloud(WorldPush push, float3 origin,
                                                    float3 dir, float limit, float weatherSky) {

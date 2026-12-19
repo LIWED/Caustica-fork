@@ -106,9 +106,10 @@ final class RtLightGridTest {
         int count = data.cellCounts()[cell];
 
         assertEquals(2, count);
-        assertEquals(0.25f, data.cellInvWeightSums()[cell], 1.0e-6f);
-        assertEquals(0.25, aliasProbability(data, first, count, 4), 1.0e-6);
-        assertEquals(0.75, aliasProbability(data, first, count, 8), 1.0e-6);
+        // Same-section (0,0,0) has weight 1.0 / 0.0625 = 16.0; neighbor (1,0,0) has weight 3.0 / 1.0 = 3.0.
+        assertEquals(1.0f / 19.0f, data.cellInvWeightSums()[cell], 1.0e-6f);
+        assertEquals(16.0 / 19.0, aliasProbability(data, first, count, 4), 1.0e-6);
+        assertEquals(3.0 / 19.0, aliasProbability(data, first, count, 8), 1.0e-6);
     }
 
     @Test

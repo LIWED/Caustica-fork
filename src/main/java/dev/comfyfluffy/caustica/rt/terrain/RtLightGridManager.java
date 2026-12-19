@@ -170,8 +170,9 @@ final class RtLightGridManager {
 
     private void submitUpload(RtContext ctx, long requestId, RtLightHierarchy.Data data) {
         RtLightGrid.Data rawGrid = data.grid();
+        int maxPooled = CausticaConfig.Rt.Lights.PRESAMPLE_POOL.value() ? MAX_POOLED_CELLS : 0;
         PooledCells pooled = rawGrid != null
-                ? selectPooledCells(rawGrid, MAX_POOLED_CELLS) : PooledCells.EMPTY;
+                ? selectPooledCells(rawGrid, maxPooled) : PooledCells.EMPTY;
         Layout layout = Layout.of(data, rawGrid != null, pooled.poolSpans().length);
 
         RtBuffer arena = null;

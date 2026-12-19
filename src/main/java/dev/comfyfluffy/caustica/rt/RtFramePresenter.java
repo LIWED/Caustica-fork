@@ -117,8 +117,10 @@ public final class RtFramePresenter {
                 // back to duplicating the real frame for just this one frame. A genuine FG failure instead
                 // throws, caught below, which disables FG for the session.
                 long interpolateStart = System.nanoTime();
+                // NGX sizes every color resource from the backbuffer extent. The swapchain extent
+                // only applies to the presentation blit and can differ in fullscreen.
                 RtImage interp = RtComposite.INSTANCE.fgInterpolate(enc, backbufferView, srcImage,
-                        swapW, swapH, i + 1, generatedCount, hdrBackbuffer);
+                        srcW, srcH, i + 1, generatedCount, hdrBackbuffer);
                 long interpolateEnd = System.nanoTime();
                 interpolateNsInWindow += interpolateEnd - interpolateStart;
                 RtPresentTrace.record(RtPresentTrace.Step.RECORD_GENERATED, interpolateStart, interpolateEnd,

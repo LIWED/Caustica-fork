@@ -24,7 +24,8 @@ import java.lang.foreign.ValueLayout;
 public final class RtDlssRr {
     public static final RtDlssRr INSTANCE = new RtDlssRr();
     public static boolean enabled() {
-        return CausticaConfig.Rt.DlssRr.ENABLED.value();
+        return dev.comfyfluffy.caustica.rt.RtIndoorDiag.INSTANCE.resolveDlssRr(
+                CausticaConfig.Rt.DlssRr.ENABLED.value());
     }
 
     // DLSS feature flags. IsHDR (bit 0): color is linear HDR (rgba16f) — RR requires it ("HDR Color

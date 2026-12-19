@@ -29,13 +29,14 @@ import org.lwjgl.vulkan.VkQueueFamilyProperties;
  */
 public final class RtGpuFrameTimings {
     public static final RtGpuFrameTimings INSTANCE = new RtGpuFrameTimings();
-    private static final int SLOT_COUNT = 32;
+    private static final int SLOT_COUNT = 48;
     private static final int MAX_GROUPS = 32;
     private static final long LOG_INTERVAL_NS = 2_000_000_000L;
     static final int CLOUD_ENVIRONMENT_STAGE = 9;
     static final int DH_COMPOSITE_STAGE = 10;
+    static final int DIRECT_STAGE = 11;
     private static final String[] STAGES = {"composite", "dlssg", "tlas", "primary", "indirect", "rr",
-            "exposure", "display", "copy", "cloudEnvironment", "dhComposite"};
+            "exposure", "display", "copy", "cloudEnvironment", "dhComposite", "direct"};
     public enum DistantStage { CAPTURE, OPAQUE, SSAO, TRANSPARENT, OPAQUE_SNAPSHOT }
     private static final DistantStage[] DISTANT_STAGES = DistantStage.values();
     public interface Scope extends AutoCloseable { @Override void close(); }

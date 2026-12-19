@@ -10,6 +10,9 @@ import native_surface;
 import native_surface_math;
 import lod_surface_payload;
 import rain_streak;
+#ifndef CAUSTICA_LIGHTING_PROBE
+import shadow_query;
+#endif
 
 public static const uint CULL_SECONDARY = 0x01u;
 public static const uint CULL_PRIMARY = 0x02u;
@@ -17,6 +20,7 @@ public static const uint CULL_FIRST_PERSON = 0x04u;
 public static const uint CULL_LOD = 0x08u;
 public static const uint CULL_LOD_PREDECESSOR = 0x10u;
 public static const uint CULL_RAIN = 0x20u;
+public static const uint CULL_HAND_SHADOW = 0x40u;
 public uint worldTraceMask(uint mask, bool includeDistant = true) {
     if (!includeDistant) return mask;
     if ((mask & CULL_SECONDARY) != 0u) return mask | CULL_LOD | CULL_LOD_PREDECESSOR;
@@ -69,14 +73,12 @@ public Payload makeRadiancePayload(uint flags, uint rayCone) {
 public void traceRadiance(uint cullMask, float3 ro, float tmin, float3 rd, float tmax,
                     bool showCelestial, float rayConeWidth, float rayConeSpread,
                     bool includeDistant = true, bool cameraCloud = false) {
-#ifdef CAUSTICA_VOLUME_CLOUDS
     uint flags = showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u;
+    if ((cullMask & CULL_SECONDARY) != 0u && !showCelestial) flags |= PAYLOAD_SKIP_PARALLAX;
+#ifdef CAUSTICA_VOLUME_CLOUDS
     if (cameraCloud || (cullMask & CULL_PRIMARY) != 0u) flags |= PAYLOAD_CAMERA_CLOUD;
-    payload = makeRadiancePayload(flags, packHalf2(float2(rayConeWidth, rayConeSpread)));
-#else
-    payload = makeRadiancePayload(showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u,
-            packHalf2(float2(rayConeWidth, rayConeSpread)));
 #endif
+    payload = makeRadiancePayload(flags, packHalf2(float2(rayConeWidth, rayConeSpread)));
     TraceRay(topLevelAS, RAY_FLAG_NONE, worldTraceMask(cullMask, includeDistant),
             SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_RADIANCE,
             makeRay(ro, tmin, rd, tmax), payload);
@@ -177,6 +179,7 @@ public ShadowPayload makeShadowPayload() {
 
 public VisibilityResult visibility(float3 origin, float3 dir, float tmax,
                                    bool waterReceiver = false, bool recordBlocker = false) {
+#ifdef CAUSTICA_LIGHTING_PROBE
     ShadowPayload shadowPayload = makeShadowPayload();
     // Shadow SBT records set ClosestHit unused and run world_shadow.rahit only for cutout/translucent/
     // water/entity-anyhit/LOD. Dedicated shadow.rmiss (MISS_SHADOW) marks miss without full Payload.
@@ -190,7 +193,6 @@ public VisibilityResult visibility(float3 origin, float3 dir, float tmax,
     result.waterHitT = shadowPayload.waterHitT;
     result.blockerId = SHADOW_PROBE_UNTESTED;
     result.blockerDistance = -1.0;
-#ifdef CAUSTICA_LIGHTING_PROBE
     if (recordBlocker) {
         if (missed) {
             result.blockerId = 0u;
@@ -201,7 +203,12 @@ public VisibilityResult visibility(float3 origin, float3 dir, float tmax,
             result.blockerDistance = shadowPayload.blockerDistance;
         }
     }
+#else
+    // Inline VK_KHR_ray_query eliminates RT continuation splits and register save/restore overhead
+    // around every shadow ray while preserving world_shadow.rahit semantics (including OMM).
+    VisibilityResult result = visibilityInline(origin, dir, tmax, DispatchRaysIndex().xy, true, 0u);
 #endif
+#ifndef CAUSTICA_NEAR_ONLY
     if(waterReceiver & (result.waterHitT < 0.0) & (max(result.transmittance.x,max(result.transmittance.y,result.transmittance.z)) > 0.0)) {
         NativeSurfaceHit boundary;
         if(nativeWaterBoundaryCandidate(origin,dir,RAY_TMIN,tmax,boundary)&&dot(boundary.outward,dir)>0.0) {
@@ -209,7 +216,21 @@ public VisibilityResult visibility(float3 origin, float3 dir, float tmax,
             result.transmittance*=lerp(float3(1),lodSurfaceAlbedo(boundary.albedo.rgb,12u),WATER_INTERFACE_SHADOW_TINT);
         }
     }
+#endif
     return result;
+}
+
+public float3 visibilityHandLight(float3 origin, float3 dir, float tmax) {
+#ifdef CAUSTICA_LIGHTING_PROBE
+    ShadowPayload shadowPayload = makeShadowPayload();
+    TraceRay(topLevelAS,
+            RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
+            CULL_HAND_SHADOW, SBT_SHADOW, SBT_STRIDE_BUCKET, MISS_SHADOW,
+            makeRay(origin, RAY_TMIN, dir, tmax), shadowPayload);
+    return shadowPayload.missed != 0.0h ? float3(shadowPayload.transmittance) : float3(0.0, 0.0, 0.0);
+#else
+    return visibilityInline(origin, dir, tmax, DispatchRaysIndex().xy, false, CULL_HAND_SHADOW).transmittance;
+#endif
 }
 
 // `valid` is false when the point projects behind the previous camera, where the perspective divide

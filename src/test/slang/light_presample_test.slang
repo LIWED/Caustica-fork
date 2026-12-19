@@ -4,6 +4,8 @@ import light_common;
 // Test stubs matching production math.slang / world_core constants without raytracing bindings.
 static const float PI = 3.14159265358979323846;
 static const float INV_PI = 0.31830988618379067154;
+static const float MIRROR_ALPHA_MAX = 4.0e-4;
+static bool isDeltaAlpha(float roughness) { return clamp(roughness, 0.0, 1.0) <= MIRROR_ALPHA_MAX; }
 static float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 static float ggxD(float ndh, float alpha) {
     ndh = clamp(ndh, 0.0, 1.0);
@@ -153,7 +155,7 @@ void testLightEquivalence(uint3 tid : SV_DispatchThreadID) {
     cell.packedSpan = 1u << 24u;
     cell.invWeightSum = 0.25;
     int3 cellCoord = unpackSectionCoord(lg.section);
-    float pdfDirect = localProb * (pl.power * cell.invWeightSum) + (1.0 - localProb) * (pl.power * invGlobalPowerSum);
+    float pdfDirect = localProb * (pl.power * cell.invWeightSum / 0.0625) + (1.0 - localProb) * (pl.power * invGlobalPowerSum);
     float pdfMixed = mixProposalPdf(pl.globalPdf, pl.power, unpackSectionCoord(pl.section),
             cell, cellCoord, localProb);
 

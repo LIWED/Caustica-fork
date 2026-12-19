@@ -96,6 +96,9 @@ public struct WorldPush {
     public uint64_t lightGlobalPoolAddr; // per-frame L2-cached presampled global light pool (0 = direct alias)
     public uint64_t primaryHitAddr;      // per-pixel Pass A -> Pass B non-dielectric hit cache (0 = retrace)
     public uint64_t lightCellPoolAddr;   // per-frame L2-resident presampled uint32 cell local light indices (0 = alias walk)
+    public uint64_t sharcConfigAddr;     // world-space SHaRC irradiance hash cache header BDA (0 = off)
+    public float4   handLightPos;        // xyz rebased dynamic handheld light position, w max range (0 = off)
+    public float4   handLightColor;      // xyz linear radiant intensity RGB, w soft-shadow sphere radius
 };
 
 // 32-byte hot area-light record. Radiance uses packed R11G11B10 and the grid-relative owner section
@@ -165,6 +168,21 @@ public struct PackedPrimaryHit {
     public uint4 surf1;  // x = (f0.z, motionPrev.x), y = motionPrev.yz, z/w = reserved
 };
 
+// 96-byte world-space SHaRC irradiance + pure-indirect + shadow visibility hash cache header.
+// All eight 64-bit BDA pointers sit first (64 bytes = 16-byte aligned) so std430 has zero padding.
+public struct SharcConfig {
+    public uint64_t hashKeysAddr;    // offset  0: uint[capacity]: non-zero 32-bit key tag, 0 = empty
+    public uint64_t accumAddr;       // offset  8: uint4[capacity]: atomic fixed-point RGB total irrad sum + count
+    public uint64_t resolvedAddr;    // offset 16: uint4[capacity]: asuint(float3 totalIrrad), w = count16 | (frame16 << 16)
+    public uint64_t diagStatsAddr;   // offset 24: optional uint[64] P0-1 per-bounce telemetry buffer (0 = off)
+    public uint64_t visAccumAddr;    // offset 32: uint4[capacity]: atomic (sunUnocc, sunCast, risUnocc, risCast)
+    public uint64_t visResolvedAddr; // offset 40: uint[capacity]: packed sunVis8|sunConf8|risVis8|risConf8
+    public uint64_t indAccumAddr;    // offset 48: uint4[capacity]: atomic fixed-point RGB pure-indirect irrad sum + count
+    public uint64_t indResolvedAddr; // offset 56: uint4[capacity]: asuint(float3 pureIndirectIrrad), w = count16 | (frame16 << 16)
+    public int4     worldOrigin;     // offset 64: xyz = terrain.blockX/Y/Z, w = (frameIndex & 0xffff) | flags
+    public uint4    params;          // offset 80: x = capacityMask, y = maxAccum, z = minQuerySamples, w = staleFrames
+};
+
 // TerrainPrim.flags bit 0: this emissive quad is in the light buffer (RtLightCollector membership).
 public static const uint TERRAIN_PRIM_IN_LIGHT_BUFFER = 1u;
 public static const uint TERRAIN_PRIM_RAIN_BIOME = 2u;
@@ -221,6 +239,15 @@ public static const uint PAYLOAD_CAMERA_CLOUD = 1u << 26u;
 // Surface source survives hit shading until the primary guide captures ownership.
 public static const uint PAYLOAD_LOD = 1u << 27u;
 public static const uint PAYLOAD_NATIVE_SURFACE = 1u << 28u;
+// Input-only hint from raygen to world.rchit: skip LabPBR parallax occlusion mapping on diffuse/rough
+// secondary bounces where sub-centimeter relief displacement is invisible. Cleared when rchit writes
+// output flags via payloadSetPacked.
+public static const uint PAYLOAD_SKIP_PARALLAX = 1u << 29u;
+// Set by world.rchit on non-lightning entity hits carrying emission (e.g., player-held emissive
+// blocks, dropped items, emissive mob parts). These tiny un-MIS'd emitters keep full emission on
+// camera rays and crisp mirror/water reflections, but are suppressed on diffuse/rough bounces to
+// prevent severe solid-angle fireflies.
+public static const uint PAYLOAD_ENTITY_EMITTER = 1u << 30u;
 public static const float WATER_INTERFACE_SHADOW_TINT = 0.5;
 public static const uint ENTITY_PRIM_FIRST_PERSON = 1u << 31u;
 public static const uint PAYLOAD_PARALLAX_SHADOW_SHIFT = 8u;

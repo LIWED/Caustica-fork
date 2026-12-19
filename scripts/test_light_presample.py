@@ -12,7 +12,7 @@ OUT = ROOT / "build/light-presample-test"
 OUT.mkdir(parents=True, exist_ok=True)
 SDK = Path(os.environ["VULKAN_SDK"])
 
-lighting_src = (ROOT / "shaders/world/lighting.slang").read_text(encoding="utf-8")
+lighting_src = (ROOT / "shaders/world/lighting_ris.slang").read_text(encoding="utf-8")
 extracted = []
 for pattern in [
     r"float3 evalAcceptedSample\(.*?\n\}",

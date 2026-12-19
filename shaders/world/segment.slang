@@ -63,6 +63,46 @@ public static const uint PATH_NO_NEXT = 0xffffffffu;
 public static const uint PATH_AIR_VOLUME_CONSUMED = 1u << 11u;
 public static const uint PATH_FIRST_PERSON = 1u << 12u;
 public static const uint PATH_PRIMARY_HIT = 1u << 13u;
+// Set by Pass B1 (world_direct.comp) after shading bounce 0 of a primary opaque hit:
+// PATH_BOUNCE1_HANDOFF means queue[pixelIndex] carries the bounce-1 continuation and
+// primaryHitBuffer[pixelIndex] carries PackedBounce1Handoff (0 extra VRAM).
+// PATH_DONE means bounce 0 terminated and Pass B2 can return immediately.
+public static const uint PATH_BOUNCE1_HANDOFF = 1u << 14u;
+public static const uint PATH_DONE = 1u << 15u;
+
+public struct Bounce1Handoff {
+    public float prevBsdfPdf;
+    public uint  prevSharcSlot;
+    public uint  prevSharcDirectBits;
+    public uint  proposalSeed;
+    public int3  risCellCoord;
+    public float risInvWeightSum;
+    public float risLocalProb;
+    public float risM;
+};
+
+public PackedPrimaryHit packBounce1Handoff(Bounce1Handoff h) {
+    PackedPrimaryHit outRec;
+    outRec.meta = uint4(asuint(h.prevBsdfPdf), h.prevSharcSlot, h.prevSharcDirectBits, h.proposalSeed);
+    outRec.surf0 = uint4(asuint(h.risCellCoord.x), asuint(h.risCellCoord.y),
+            asuint(h.risCellCoord.z), asuint(h.risInvWeightSum));
+    outRec.surf1 = uint4(packHalf2(float2(h.risLocalProb, h.risM)), 0u, 0u, 0u);
+    return outRec;
+}
+
+public Bounce1Handoff unpackBounce1Handoff(PackedPrimaryHit rec) {
+    Bounce1Handoff h;
+    h.prevBsdfPdf = asfloat(rec.meta.x);
+    h.prevSharcSlot = rec.meta.y;
+    h.prevSharcDirectBits = rec.meta.z;
+    h.proposalSeed = rec.meta.w;
+    h.risCellCoord = int3(asint(rec.surf0.x), asint(rec.surf0.y), asint(rec.surf0.z));
+    h.risInvWeightSum = asfloat(rec.surf0.w);
+    float2 lp = unpackHalf2(rec.surf1.x);
+    h.risLocalProb = lp.x;
+    h.risM = lp.y;
+    return h;
+}
 
 public PackedPrimaryHit packPrimaryHit(Payload p) {
     PackedPrimaryHit outHit;

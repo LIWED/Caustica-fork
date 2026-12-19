@@ -37,6 +37,10 @@ final class RtLightPresamplerTest {
         long expectedPoolAddr = 0x1234_5678_9ABC_DEF0L;
         long expectedPrimaryHitAddr = 0x0FED_CBA9_8765_4321L;
         long expectedCellPoolAddr = 0x2468_ACE0_1357_9BDFL;
+        long expectedSharcAddr = 0x1122_3344_5566_7788L;
+
+        Float4 expectedHandPos = new Float4(1.25f, -2.5f, 3.75f, 22.0f);
+        Float4 expectedHandColor = new Float4(1.5f, 2.25f, 3.0f, 0.08f);
 
         WorldPushData data = new WorldPushData(
                 m, f3, 1, m, f3, 1, f2, 0, 8,
@@ -46,13 +50,23 @@ final class RtLightPresamplerTest {
                 f4, f4, f4, f4, f4,
                 0L, f4, i4, f4,
                 0L, 0L, f4, i4, 0L, 0L, f4,
-                expectedPoolAddr, expectedPrimaryHitAddr, expectedCellPoolAddr);
+                expectedPoolAddr, expectedPrimaryHitAddr, expectedCellPoolAddr, expectedSharcAddr,
+                expectedHandPos, expectedHandColor);
 
         ByteBuffer buf = ByteBuffer.allocateDirect(WorldPushData.BYTE_SIZE).order(ByteOrder.nativeOrder());
         data.write(buf);
-        assertEquals(944, WorldPushData.BYTE_SIZE);
+        assertEquals(976, WorldPushData.BYTE_SIZE);
         assertEquals(expectedPoolAddr, buf.getLong(912));
         assertEquals(expectedPrimaryHitAddr, buf.getLong(920));
         assertEquals(expectedCellPoolAddr, buf.getLong(928));
+        assertEquals(expectedSharcAddr, buf.getLong(936));
+        assertEquals(expectedHandPos.x(), buf.getFloat(944));
+        assertEquals(expectedHandPos.y(), buf.getFloat(948));
+        assertEquals(expectedHandPos.z(), buf.getFloat(952));
+        assertEquals(expectedHandPos.w(), buf.getFloat(956));
+        assertEquals(expectedHandColor.x(), buf.getFloat(960));
+        assertEquals(expectedHandColor.y(), buf.getFloat(964));
+        assertEquals(expectedHandColor.z(), buf.getFloat(968));
+        assertEquals(expectedHandColor.w(), buf.getFloat(972));
     }
 }

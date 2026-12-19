@@ -41,6 +41,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class MinecraftMixin {
 	@Shadow private boolean windowSurfaceNeedsReconfiguring;
 	@Unique private boolean caustica$fgUsesFifo;
+	@Unique private boolean caustica$reflexActive;
+	@Unique private boolean caustica$reflexBoost;
+	@Unique private boolean caustica$reflexStateInit;
 
 	@Inject(method = "close", at = @At("HEAD"))
 	private void caustica$destroyUiOverlayBeforeRendererShutdown(CallbackInfo ci) {
@@ -70,6 +73,24 @@ public abstract class MinecraftMixin {
 			// Reconfigure on hot toggles. Vanilla already selects FIFO with VSync enabled.
 			if (!((Minecraft) (Object) this).options.enableVsync().get()) {
 				windowSurfaceNeedsReconfiguring = true;
+			}
+		}
+		boolean reflexActive = RtReflex.enabled();
+		boolean reflexBoost = dev.comfyfluffy.caustica.CausticaConfig.Rt.Reflex.LOW_LATENCY_BOOST.value();
+		if (!caustica$reflexStateInit) {
+			caustica$reflexStateInit = true;
+			caustica$reflexActive = reflexActive;
+			caustica$reflexBoost = reflexBoost;
+		} else if (caustica$reflexActive != reflexActive) {
+			caustica$reflexActive = reflexActive;
+			caustica$reflexBoost = reflexBoost;
+			windowSurfaceNeedsReconfiguring = true;
+		} else if (reflexActive && caustica$reflexBoost != reflexBoost) {
+			caustica$reflexBoost = reflexBoost;
+			VulkanDevice dev = caustica$reflexDevice();
+			long swap = RtReflex.INSTANCE.appliedSwapchain();
+			if (dev != null && swap != 0L) {
+				RtReflex.INSTANCE.applySleepMode(dev.vkDevice(), swap);
 			}
 		}
 		long scope = RtReflex.INSTANCE.enterRenderScope();

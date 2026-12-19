@@ -186,7 +186,7 @@ float2 materialParallaxUv(MaterialHeader header, float2 atlasUv, float lod,
     field.inset = max(parallaxFootprintInset(materialSize, field.lod),
             parallaxFootprintInset(albedoSize, lod));
     uint steps = parallaxStepCount(ray, heightResolution,
-            uint(lerp(32.0, 8.0, saturate(dot(n, view)))));
+            uint(lerp(24.0, 8.0, saturate(dot(n, view)))));
     float2 displaced = parallaxTrace(field, local, ray, steps);
     if (all(displaced == local)) return atlasUv;
     reliefNormal = parallaxReliefNormal(field, displaced, 1.0 / heightResolution,
@@ -194,13 +194,19 @@ float2 materialParallaxUv(MaterialHeader header, float2 atlasUv, float lod,
             (uv2 - uv0) * uvScale, n, depth);
     float hitDepth = saturate(dot(displaced - local, ray) / dot(ray, ray));
     cavityOcclusion = 1.0 - 0.35 * smoothstep(0.25, 0.9, hitDepth);
-    float3 lightDir = normalize(worldPush.lightDir.xyz);
     float cameraFade = (1.0 - smoothstep(1.0, 4.0, lod))
             * smoothstep(0.05, 0.15, dot(n, view));
-    float2 lightRay = parallaxProjectedRay(p0, p1, p2, float2(0.0),
-            (uv1 - uv0) * uvScale, (uv2 - uv0) * uvScale, n, lightDir,
-            0.25 * clamp(strength, 0.0, 2.0) * cameraFade);
-    directShadow = parallaxSelfShadow(field, displaced, hitDepth, lightRay, 16u);
+    if (cameraFade > 0.02 && hitDepth > 0.01) {
+        float3 lightDir = normalize(worldPush.lightDir.xyz);
+        float2 lightRay = parallaxProjectedRay(p0, p1, p2, float2(0.0),
+                (uv1 - uv0) * uvScale, (uv2 - uv0) * uvScale, n, lightDir,
+                0.25 * clamp(strength, 0.0, 2.0) * cameraFade);
+        float lightCrossed = length(lightRay * heightResolution) * hitDepth;
+        if (lightCrossed > 0.25) {
+            uint shadowSteps = uint(clamp(ceil(lightCrossed * 1.25), 4.0, 8.0));
+            directShadow = parallaxSelfShadow(field, displaced, hitDepth, lightRay, shadowSteps);
+        }
+    }
     return header.albedoUv.xy + parallaxWrapUv(displaced, field.inset) / uvScale;
 }
 
@@ -432,6 +438,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         payloadSetPacked(payload, material, surface.roughness, surface.metalness,
                 emission, sss, header.params.z, header.params.w,
                 materialEmissionSource(header, emission));
+        if (emission > 0.0) payload.flags |= PAYLOAD_ENTITY_EMITTER;
         if ((pr.flags & ENTITY_PRIM_FIRST_PERSON) != 0u) payload.flags |= PAYLOAD_FIRST_PERSON;
         payloadSetDielectric(payload, material, entering);
         return;
@@ -517,7 +524,8 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     float parallaxShadow = 1.0;
     float parallaxCavity = 1.0;
     float3 parallaxNormal = n;
-    if (materialHeader.model == MATERIAL_OPAQUE && pr.normal.w < 1.5) {
+    bool skipParallax = (payload.flags & PAYLOAD_SKIP_PARALLAX) != 0u;
+    if (!skipParallax && materialHeader.model == MATERIAL_OPAQUE && pr.normal.w < 1.5) {
         uv = materialParallaxUv(materialHeader, uv, blockLod, n,
                 tp0, tp1, tp2, uv0, uv1, uv2, vdir,
                 parallaxShadow, parallaxCavity, parallaxNormal);

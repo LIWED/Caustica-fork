@@ -141,16 +141,16 @@ gates(ctypes.byref(gate_dispatch), None, ctypes.byref(gate_globals))
 for i in range(16):
     color, state = gate_values[i * 2:i * 2 + 2]
     assert all(math.isfinite(getattr(v, c)) for v in [color, state] for c in ['x', 'y', 'z', 'w'])
-    assert 0 <= state.x <= 4, ('shadow ray budget', i, state.x)
+    assert 0 <= state.x <= 1, ('shadow ray budget', i, state.x)
     assert 0 <= color.w <= 1, ('transmittance bound', i)
     if i in [0, 4, 5, 8, 9, 15]:
         assert color.x == color.y == color.z == state.x == 0 and color.w == 1, ('identity gate', i)
     elif i in [1, 10, 11]:
         assert color.x > 0 and color.w < 1 and state.x == 0, ('ambient only', i)
     elif i == 14:
-        assert color.x > 0 and color.w < 1 and state.x == 2, 'Outdoor fog survives a clear indoor prefix'
+        assert color.x > 0 and color.w < 1 and state.x == 1, 'Outdoor fog survives a clear indoor prefix with 1 importance-sampled ray'
     else:
-        assert color.x > 0 and state.x == 4, ('four shadow rays', i)
+        assert color.x > 0 and state.x == 1, ('one importance-sampled shadow ray', i)
 ambient, shafts, both = gate_values[2], gate_values[4], gate_values[6]
 assert shafts.w == 1 and ambient.w == both.w, 'Independent fog and shaft switches'
 near(both.x, ambient.x + shafts.x, 'ambient/shaft sum', 0)
@@ -172,4 +172,4 @@ near(v_both.y, v_amb.y + v_shf.y, 'patched ambient/shaft single-pass sum y', 0)
 near(v_both.z, v_amb.z + v_shf.z, 'patched ambient/shaft single-pass sum z', 0)
 near(v_cloud_blocked.x, v_amb.x, 'cloud-blocked fallback keeps fog', 0)
 assert variant_values[7].x == 0, 'cloud-blocked skips visibility rays'
-print('Production air integrator: 16 gate/budget + 4 single-pass cases passed; maximum 4 scene visibility calls')
+print('Production air integrator: 16 gate/budget + 4 single-pass cases passed; maximum 1 scene visibility call')

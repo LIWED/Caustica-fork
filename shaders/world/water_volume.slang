@@ -31,6 +31,7 @@ public float3 waterScatterPalette(float3 transmittance) {
     return lerp(shallowEmerald, deepCyan, depthMix);
 }
 
+[noinline]
 public float3 integrateWaterSingleScatter(float3 rayOrigin, float3 rayDir, float segmentDistance,
                                           float3 baseExtinction, float3 effectiveExtinction,
                                           float3 segmentTransmittance,

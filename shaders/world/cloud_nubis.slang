@@ -95,8 +95,10 @@ float cloudLightDepth(WorldPush push, float3 p, int layer, int probes) {
     return opticalDepth;
 }
 
-public float cloudSunTransmittance(WorldPush push, float3 worldPos, float3 unusedDirection) {
-    if ((push.flags & (1u << 9u)) == 0u || push.lightDir.y <= 0.0) return 1.0;
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+float cloudSunTransmittanceSlow(WorldPush push, float3 worldPos) {
     int layers = clamp(int(push.cloudTuning.x), 1, 2);
     float depth = 0.0;
     for (int layer = 0; layer < layers; ++layer) {
@@ -114,6 +116,11 @@ public float cloudSunTransmittance(WorldPush push, float3 worldPos, float3 unuse
         }
     }
     return exp(-depth);
+}
+
+public float cloudSunTransmittance(WorldPush push, float3 worldPos, float3 unusedDirection) {
+    if ((push.flags & (1u << 9u)) == 0u || push.lightDir.y <= 0.0) return 1.0;
+    return cloudSunTransmittanceSlow(push, worldPos);
 }
 
 VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
@@ -205,6 +212,14 @@ float cloudDirectionPhase(WorldPush push, float3 direction) {
 public VolumeCloudResult integrateVolumetricCloud(WorldPush push, float3 origin,
                                                    float3 dir, float limit, float weatherSky) {
     return integrateVolumetricCloud(push, origin, dir, limit, weatherSky, cloudDirectionPhase(push, dir));
+}
+
+// Conservative altitude check: finite segments staying strictly below the lowest cloud deck
+// never intersect clouds, avoiding per-bounce cloud phase/march work indoors.
+public bool segmentMayCrossClouds(WorldPush push, float3 origin, float3 dir, float limit) {
+    if (((push.flags >> 24u) & 255u) == 0u || limit <= 0.0) return false;
+    float minBase = cloudBase(push, 0);
+    return max(origin.y, origin.y + dir.y * min(limit, CLOUD_FAR)) >= minBase;
 }
 
 // A strict eight-step fallback for finite secondary segments or a secondary

@@ -73,6 +73,9 @@ class RtWorldShaderVariantTest {
             int atlas = idNamed(module, "celestialsAtlas");
             assertEquals(0, decoration(module, atlas, DESCRIPTOR_SET), name);
             assertEquals(RtPipeline.SKY_ATLAS_BINDING, decoration(module, atlas, BINDING), name);
+            int lut = idNamed(module, "skyViewLut");
+            assertEquals(0, decoration(module, lut, DESCRIPTOR_SET), name);
+            assertEquals(RtPipeline.SKY_LUT_BINDING, decoration(module, lut, BINDING), name);
         }
     }
 
@@ -109,6 +112,19 @@ class RtWorldShaderVariantTest {
         int shadowAhitUbo = idNamed(shadowAhit, "worldPush");
         assertEquals(0, decoration(shadowAhit, shadowAhitUbo, DESCRIPTOR_SET));
         assertEquals(RtPipeline.WORLD_PUSH_BINDING, decoration(shadowAhit, shadowAhitUbo, BINDING));
+
+        for (String direct : new String[]{"world_direct.comp.spv", "world_direct_volume.comp.spv",
+                "world_direct_near.comp.spv", "world_direct_near_volume.comp.spv"}) {
+            ByteBuffer directMod = shader(direct);
+            int directUbo = idNamed(directMod, "worldPush");
+            assertEquals(0, decoration(directMod, directUbo, DESCRIPTOR_SET), direct);
+            assertEquals(RtPipeline.WORLD_PUSH_BINDING, decoration(directMod, directUbo, BINDING), direct);
+            assertFalse(hasDescriptorSet(directMod, 3), direct);
+            assertEquals(direct.contains("volume"), hasDescriptorSet(directMod, 2), direct);
+            if (direct.contains("near")) {
+                assertFalse(names(directMod).contains("lodLoad"), direct);
+            }
+        }
     }
 
     @Test
@@ -126,7 +142,7 @@ class RtWorldShaderVariantTest {
                     String indirect = mode.raygenShaders(ser, psr)[1];
                     ByteBuffer module = shader(indirect);
                     assertEquals(expectedRadianceAbi, structSignature(module, "Payload"), indirect);
-                    assertEquals(expectedShadowAbi, structSignature(module, "ShadowPayload"), indirect);
+                    assertFalse(names(module).contains("ShadowPayload"), indirect);
                 }
             }
         }
