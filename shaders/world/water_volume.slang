@@ -40,6 +40,7 @@ public float3 waterSecondaryScatter(float3 transmittance, float3 radiance, float
     return saturate(1.0 - transmittance) * deep * (0.016 * strength * daylight);
 }
 
+[noinline]
 public float3 integrateWaterSingleScatter(float3 rayOrigin, float3 rayDir, float segmentDistance,
                                           float3 baseExtinction, float3 effectiveExtinction,
                                           float3 segmentTransmittance,

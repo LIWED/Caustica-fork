@@ -20,6 +20,7 @@ public void traceRadianceReordered(uint cullMask, float3 ro, float tmin, float3 
                             bool showCelestial, float rayConeWidth, float rayConeSpread,
                             uint pathPhaseHint, bool includeDistant = true, bool cameraCloud = false) {
     uint flags = showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u;
+    if ((cullMask & CULL_SECONDARY) != 0u && !showCelestial) flags |= PAYLOAD_SKIP_PARALLAX;
 #ifdef CAUSTICA_VOLUME_CLOUDS
     if (cameraCloud || (cullMask & CULL_PRIMARY) != 0u) flags |= PAYLOAD_CAMERA_CLOUD;
 #endif

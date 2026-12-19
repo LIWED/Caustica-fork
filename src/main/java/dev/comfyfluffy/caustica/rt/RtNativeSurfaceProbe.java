@@ -25,6 +25,8 @@ public final class RtNativeSurfaceProbe {
     private static final boolean ENABLED=enabled();
     private static final AtomicInteger REQUESTS=new AtomicInteger();
     private static final long START=System.currentTimeMillis();
+    private static long lastPendingPoll;
+    private static boolean cachedCapturePending;
     private long lastPoll;private Pending pending;
     static final int LIGHTING_FLAG=1<<14;
     private String preparedLightingRequest;private long preparedLightingSequence=-1,lastLightingPoll;
@@ -84,6 +86,26 @@ public final class RtNativeSurfaceProbe {
     }
     private static boolean enabled(){try(var in=RtNativeSurfaceProbe.class.getResourceAsStream("/caustica/dh-surface-probe.properties")){if(in==null)return false;var p=new Properties();p.load(in);return Boolean.parseBoolean(p.getProperty("enabled","false"));}catch(Exception e){return false;}}
     static boolean lightingRequest(String request){return request.matches("CAUSTICA_DH_SURFACE_V4 [0-9a-f]{32}");}
+    public static boolean captureRequested() {
+        if (!ENABLED || REQUESTS.get() >= 3) return false;
+        long now = System.nanoTime();
+        if (now - lastPendingPoll < 250_000_000L) return cachedCapturePending;
+        lastPendingPoll = now;
+        try {
+            Path marker = Minecraft.getInstance().gameDirectory.toPath().resolve("caustica-diagnostics/dh-surface/request-capture.txt");
+            if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || Files.size(marker) > 128
+                    || Files.getLastModifiedTime(marker).toMillis() < START) {
+                cachedCapturePending = false;
+                return false;
+            }
+            String request = Files.readString(marker, StandardCharsets.US_ASCII).strip();
+            cachedCapturePending = request.matches("CAUSTICA_DH_SURFACE_V[1234] [0-9a-f]{32}");
+            return cachedCapturePending;
+        } catch (Exception ignored) {
+            cachedCapturePending = false;
+            return false;
+        }
+    }
     /** Peek only. The normal accepted-frame capture consumes the marker after Pass B has recorded. */
     public boolean prepareLighting(FarTerrainSource.Frame source) {
         if(!ENABLED||pending!=null||REQUESTS.get()>=3||source==null||source.surface()==null)return false;

@@ -67,6 +67,7 @@ public final class RtFrameStats {
                     "frame.recordTlas",
                     "frame.trace",
                     "frame.tracePrimary",
+                    "frame.traceDirect",
                     "frame.traceIndirect",
                     "frame.exposure",
                     "frame.dlssRr",

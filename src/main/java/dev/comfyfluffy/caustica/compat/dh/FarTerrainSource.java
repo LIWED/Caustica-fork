@@ -20,7 +20,15 @@ public interface FarTerrainSource {
      * Original alpha remains in the unlit albedo view in both schemas.
      */
     record Surface(GpuTextureView albedo,GpuTextureView metadata,GpuTextureView opaqueAlbedo,
-                   GpuTextureView opaqueMetadata,GpuTextureView opaqueDepth,int width,int height,long sequence,boolean completeGenerationMetadata) {}
+                   GpuTextureView opaqueMetadata,GpuTextureView opaqueDepth,int width,int height,long sequence,
+                   boolean completeGenerationMetadata,boolean rtOnly) {
+        public Surface(GpuTextureView albedo,GpuTextureView metadata,GpuTextureView opaqueAlbedo,
+                       GpuTextureView opaqueMetadata,GpuTextureView opaqueDepth,int width,int height,long sequence,
+                       boolean completeGenerationMetadata) {
+            this(albedo, metadata, opaqueAlbedo, opaqueMetadata, opaqueDepth, width, height, sequence,
+                    completeGenerationMetadata, false);
+        }
+    }
 
     /**
      * Textures and views belong to the source and must not be closed or retained across captures.

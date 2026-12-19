@@ -96,6 +96,9 @@ public struct WorldPush {
     public uint64_t lightGlobalPoolAddr; // per-frame L2-cached presampled global light pool (0 = direct alias)
     public uint64_t primaryHitAddr;      // per-pixel Pass A -> Pass B non-dielectric hit cache (0 = retrace)
     public uint64_t lightCellPoolAddr;   // per-frame L2-resident presampled uint32 cell local light indices (0 = alias walk)
+    public uint64_t sharcConfigAddr;     // world-space SHaRC irradiance hash cache header BDA (0 = off)
+    public float4   handLightPos;        // xyz rebased dynamic handheld light position, w max range (0 = off)
+    public float4   handLightColor;      // xyz linear radiant intensity RGB, w soft-shadow sphere radius
     public float4 shaftTuning; // intensity, daylight warmth, forward anisotropy, reach
     public float4 airTuning;   // quality, cloud contrast, ambient light, sunset width
     public float4 waterScatter; // water fog quality, shaft strength, turquoise fraction, reserved
@@ -130,8 +133,9 @@ public struct LightAlias {
 };
 
 // Dense light grid cell entry (8 B, naturally 8 B aligned). Empty coordinates have spanCount=0
-// (packedSpan bits 24..30). Populated cells with bit 31 set index into the presampled uint32
-// local cell pool via bits 0..30; unpooled cells encode spanOffset in 0..23 and spanCount in 24..30.
+// (packedSpan bits 24..30). When bit 31 is 1: bit 30 = 0 indexes the presampled uint32 cell pool
+// via bits 0..29; bit 30 = 1 stores a direct single-light index in bits 0..29. Unpooled cells
+// have bit 31 = 0 and encode spanOffset in 0..23 and spanCount in 24..30.
 public struct LightGridCell {
     public uint packedSpan;
     public float invWeightSum;
@@ -168,6 +172,21 @@ public struct PackedPrimaryHit {
     public uint4 surf1;  // x = (f0.z, motionPrev.x), y = motionPrev.yz, z/w = reserved
 };
 
+// 96-byte world-space SHaRC irradiance + pure-indirect + shadow visibility hash cache header.
+// All eight 64-bit BDA pointers sit first (64 bytes = 16-byte aligned) so std430 has zero padding.
+public struct SharcConfig {
+    public uint64_t hashKeysAddr;    // offset  0: uint[capacity]: non-zero 32-bit key tag, 0 = empty
+    public uint64_t accumAddr;       // offset  8: uint4[capacity]: atomic fixed-point RGB total irrad sum + count
+    public uint64_t resolvedAddr;    // offset 16: uint4[capacity]: asuint(float3 totalIrrad), w = count16 | (frame16 << 16)
+    public uint64_t diagStatsAddr;   // offset 24: optional uint[64] P0-1 per-bounce telemetry buffer (0 = off)
+    public uint64_t visAccumAddr;    // offset 32: uint4[capacity]: atomic (sunUnocc, sunCast, risUnocc, risCast)
+    public uint64_t visResolvedAddr; // offset 40: uint[capacity]: packed sunVis8|sunConf8|risVis8|risConf8
+    public uint64_t indAccumAddr;    // offset 48: uint4[capacity]: atomic fixed-point RGB pure-indirect irrad sum + count
+    public uint64_t indResolvedAddr; // offset 56: uint4[capacity]: asuint(float3 pureIndirectIrrad), w = count16 | (frame16 << 16)
+    public int4     worldOrigin;     // offset 64: xyz = terrain.blockX/Y/Z, w = (frameIndex & 0xffff) | flags
+    public uint4    params;          // offset 80: x = capacityMask, y = maxAccum, z = minQuerySamples, w = staleFrames
+};
+
 // TerrainPrim.flags bit 0: this emissive quad is in the light buffer (RtLightCollector membership).
 public static const uint TERRAIN_PRIM_IN_LIGHT_BUFFER = 1u;
 public static const uint TERRAIN_PRIM_RAIN_BIOME = 2u;
@@ -196,6 +215,18 @@ public struct Payload {
     public uint   rayCone;     // packHalf2x16(width, spread)
 };
 
+// Dedicated shadow/visibility ray payload (location 0). Kept compact (12B: f16x3 transmittance +
+// f16 miss marker + f32 water crossing) so shadow TraceRay sites never pay the 48B Payload cost.
+public struct ShadowPayload {
+    public half3 transmittance; // accumulated linear transmittance [0, 1]
+    public half  missed;        // 0.0h while occluded/in-flight; set to 1.0h by shadow.rmiss
+    public float waterHitT;     // nearest water crossing (< 0.0 until a water any-hit records RayTCurrent)
+#ifdef CAUSTICA_LIGHTING_PROBE
+    public uint  blockerId;
+    public float blockerDistance;
+#endif
+};
+
 public static const uint PAYLOAD_SHOW_CELESTIAL = 4u;
 // Auxiliary camera-rain query only. Its local Payload reuses three uint lanes for f32 weighted
 // colour and hitT for optical depth; ordinary hit/guide payloads never carry this bit.
@@ -214,6 +245,15 @@ public static const uint PAYLOAD_LOD = 1u << 27u;
 public static const uint PAYLOAD_NATIVE_SURFACE = 1u << 28u;
 // On a mapped terrain dielectric hit, the input cone lane returns the geometric normal.
 public static const uint PAYLOAD_MAPPED_GLASS = 1u << 29u;
+// Input-only hint from raygen to world.rchit: skip LabPBR parallax occlusion mapping on diffuse/rough
+// secondary bounces where sub-centimeter relief displacement is invisible. Cleared when rchit writes
+// output flags via payloadSetPacked.
+public static const uint PAYLOAD_SKIP_PARALLAX = 1u << 31u;
+// Set by world.rchit on non-lightning entity hits carrying emission (e.g., player-held emissive
+// blocks, dropped items, emissive mob parts). These tiny un-MIS'd emitters keep full emission on
+// camera rays and crisp mirror/water reflections, but are suppressed on diffuse/rough bounces to
+// prevent severe solid-angle fireflies.
+public static const uint PAYLOAD_ENTITY_EMITTER = 1u << 30u;
 public static const float WATER_INTERFACE_SHADOW_TINT = 0.5;
 public static const uint ENTITY_PRIM_FIRST_PERSON = 1u << 31u;
 public static const uint PAYLOAD_PARALLAX_SHADOW_SHIFT = 8u;
@@ -327,14 +367,12 @@ public static const uint BUCKET_CUTOUT = 1u;
 public static const uint BUCKET_TRANSLUCENT = 2u;
 public static const uint BUCKET_WATER = 3u;
 
-// packHalf2x16 equivalent (Slang core module has no GLSL pack builtin; f32tof16 returns the half
-// bit-pattern in the low 16 bits).
 public uint packHalf2(float2 v) {
-    return (f32tof16(v.y) << 16) | (f32tof16(v.x) & 0xFFFFu);
+    return packHalf2x16(v);
 }
 
 public float2 unpackHalf2(uint p) {
-    return float2(f16tof32(p & 0xFFFFu), f16tof32(p >> 16));
+    return unpackHalf2x16ToFloat(p);
 }
 
 public float2 octEncode(float3 direction) {
@@ -389,4 +427,13 @@ public float roundOpticalNormalComponent(float value) {
     float fraction = scaled - float(lower);
     if (fraction > 0.5 || (fraction == 0.5 && (lower & 1u) != 0u)) lower++;
     return asfloat(signBit | asuint(float(lower) / 16777216.0));
+}
+
+// Keep the same low western sun attenuation in the direct compute and
+// indirect ray generation programs. This does not change the visible disc.
+public float3 surfaceSunlight(WorldPush world) {
+    float west = smoothstep(0.0, 0.8, -world.sunDir.x);
+    float setting = (1.0 - smoothstep(0.0, 0.36, world.sunDir.y))
+            * smoothstep(-0.05, 0.0, world.sunDir.y);
+    return world.lightRadiance.xyz * (1.0 - 0.91 * west * setting * (1.0 - saturate(world.weather.x)));
 }

@@ -24,6 +24,15 @@ public struct NativeGpuReader:INativeOpticalReader {
         t.depth=opaque?nativeOpaqueDepth.Load(int3(pixel,0)):nativeDepth.Load(int3(pixel,0));return t;
     }
     public float opaqueDepth(int2 pixel) { return nativeOpaqueDepth.Load(int3(pixel,0)); }
+    override public float4 loadMetadata(int2 pixel,bool opaque){
+        return opaque?nativeOpaqueMetadata.Load(int3(pixel,0)):nativeMetadata.Load(int3(pixel,0));
+    }
+    override public float loadDepth(int2 pixel,bool opaque){
+        return opaque?nativeOpaqueDepth.Load(int3(pixel,0)):nativeDepth.Load(int3(pixel,0));
+    }
+    override public float4 loadAlbedo(int2 pixel,bool opaque){
+        return opaque?nativeOpaqueAlbedo.Load(int3(pixel,0)):nativeAlbedo.Load(int3(pixel,0));
+    }
 };
 public struct LodShadowReader : ILodShadowReader {
     public uint word(uint index) { return ConstPtr<uint>(worldPush.lodShadowAddr)[index]; }

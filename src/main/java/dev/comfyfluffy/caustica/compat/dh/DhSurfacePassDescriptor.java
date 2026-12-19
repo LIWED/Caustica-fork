@@ -16,4 +16,13 @@ final class DhSurfacePassDescriptor {
                 new RenderPassDescriptor.Attachment<>(depth, clearDepth),
                 new RenderPass.RenderArea(0, 0, color.getWidth(0), color.getHeight(0)));
     }
+
+    static RenderPassDescriptor createRtOnly(Supplier<String> name, GpuTextureView albedo, Optional<Vector4fc> clearAlbedo,
+            GpuTextureView depth, OptionalDouble clearDepth, GpuTextureView metadata, Optional<Vector4fc> clearMeta) {
+        return new RenderPassDescriptor(name, List.of(
+                new RenderPassDescriptor.Attachment<>(albedo, clearAlbedo),
+                new RenderPassDescriptor.Attachment<>(metadata, clearMeta)),
+                new RenderPassDescriptor.Attachment<>(depth, clearDepth),
+                new RenderPass.RenderArea(0, 0, albedo.getWidth(0), albedo.getHeight(0)));
+    }
 }

@@ -564,7 +564,7 @@ public final class CausticaConfig {
             public static final IntSetting DEBUG_VIEW = intValue("caustica.rt.debugView", "composite.debug-view", 0);
             public static final IntSetting SPP = intAtLeast("caustica.rt.spp", "composite.spp", 1, 1);
             public static final IntSetting MAX_BOUNCES =
-                    clampedInt("caustica.rt.maxBounces", "composite.max-bounces", 4, 2, 8);
+                    clampedInt("caustica.rt.maxBounces", "composite.max-bounces", 4, 1, 8);
             public static final BooleanSetting WATER_WAVES =
                     bool("caustica.rt.waterWaves", "composite.water-waves", true);
             public static final FloatSetting WATER_WAVE_STRENGTH =
@@ -715,6 +715,18 @@ public final class CausticaConfig {
                     intAtLeast("caustica.rt.risCandidates", "lights.ris-candidates", 8, 0);
             public static final FloatSetting MIN_FILL_RATIO =
                     finiteFloat("caustica.rt.lightMinFillRatio", "lights.min-fill-ratio", 0.25f);
+            // Per-frame shared 256-slot local / 8192-slot global presample pools cause frame-wide
+            // correlated strobing in dense multi-light scenes (e.g. indoor lamps with p < 1/256).
+            // Default off: each pixel draws independently from the O(1) Vose alias tables while
+            // retaining exact single-light cell inline encoding.
+            public static final BooleanSetting PRESAMPLE_POOL =
+                    bool("caustica.rt.lightPresamplePool", "lights.presample-pool", false);
+            public static final BooleanSetting RADIANCE_CACHE =
+                    bool("caustica.rt.radianceCache", "lights.radiance-cache", true);
+            public static final BooleanSetting CHECKERBOARD_DIFFUSE_GI =
+                    bool("caustica.rt.checkerboardDiffuseGi", "lights.checkerboard-diffuse-gi", true);
+            public static final BooleanSetting HANDHELD_LIGHT =
+                    bool("caustica.rt.handheldLight", "lights.handheld-light", true);
             public static final BooleanSetting STATS = bool("caustica.rt.lightStats", "lights.stats", false);
             public static final BooleanSetting DUMP = bool("caustica.rt.lightDump", "lights.dump", false);
             public static final IntSetting DUMP_RADIUS =

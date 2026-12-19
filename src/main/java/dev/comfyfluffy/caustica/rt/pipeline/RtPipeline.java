@@ -5,6 +5,7 @@ import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK12;
 import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkComputePipelineCreateInfo;
 import org.lwjgl.vulkan.VkDescriptorBufferInfo;
 import org.lwjgl.vulkan.VkDescriptorImageInfo;
 import org.lwjgl.vulkan.VkDescriptorPoolCreateInfo;
@@ -69,6 +70,7 @@ public final class RtPipeline {
     private static final int WATER_GLINT_BINDING = 16;
     private static final int WAVE_FIELD_BINDING = 17;
     private final RtWaterSpectrum waves = new RtWaterSpectrum();
+    static final int SKY_LUT_BINDING = 18; // precomputed 256x96 atmosphere Sky-View LUT
     /** Set 1: entity albedo plus three independently indexed canonical material-page arrays. */
     private static final int BINDLESS_BINDINGS = 4;
     private static final int ENTITY_ALBEDO_BINDING = 0;
@@ -99,7 +101,9 @@ public final class RtPipeline {
     private final long nativeDescriptorLayout;
     private final String closestHitShader;
     private final String anyHitShader;
+    private final String shadowAnyHitShader;
     private final Map<ProgramKey, ShaderProgram> programs = new HashMap<>();
+    private final long[] directPipelines = new long[4]; // (nearOnly ? 2 : 0) | (volumeClouds ? 1 : 0)
     private boolean destroyed;
 
     private record ProgramKey(Variant variant, boolean psr) {}
@@ -160,7 +164,8 @@ public final class RtPipeline {
         }
 
         String[] missShaders() {
-            return new String[]{volumeClouds ? "world_volume.rmiss.spv" : "world.rmiss.spv", "world_guide.rmiss.spv"};
+            return new String[]{volumeClouds ? "world_volume.rmiss.spv" : "world.rmiss.spv",
+                    "world_guide.rmiss.spv", "shadow.rmiss.spv"};
         }
     }
 
@@ -173,7 +178,8 @@ public final class RtPipeline {
 
     private RtPipeline(RtContext ctx, long dsl, long pool, long[] sets, long layout,
                        int pushConstantSize, int pushConstantStages, long bindlessLayout, long bindlessPool, long bindlessSet,
-                       long cloudDescriptorLayout, long nativeDescriptorLayout, String closestHitShader, String anyHitShader) {
+                       long cloudDescriptorLayout, long nativeDescriptorLayout,
+                       String closestHitShader, String anyHitShader, String shadowAnyHitShader) {
         this.ctx = ctx;
         this.descriptorSetLayout = dsl;
         this.descriptorPool = pool;
@@ -193,6 +199,7 @@ public final class RtPipeline {
         this.nativeDescriptorLayout = nativeDescriptorLayout;
         this.closestHitShader = closestHitShader;
         this.anyHitShader = anyHitShader;
+        this.shadowAnyHitShader = shadowAnyHitShader;
     }
 
     /** The cloud and native surface layouts are borrowed and must outlive this pipeline. */
@@ -207,17 +214,26 @@ public final class RtPipeline {
     public static RtPipeline create(RtContext ctx, Variant variant, boolean psr, String rchit, String rahit,
                                     int pushConstantSize, int bindlessTextures,
                                     long cloudDescriptorLayout, long nativeDescriptorLayout) {
+        return create(ctx, variant, psr, rchit, rahit, rahit != null ? "world_shadow.rahit.spv" : null,
+                pushConstantSize, bindlessTextures, cloudDescriptorLayout, nativeDescriptorLayout);
+    }
+
+    /** The cloud and native surface layouts are borrowed and must outlive this pipeline. */
+    public static RtPipeline create(RtContext ctx, Variant variant, boolean psr,
+                                    String rchit, String rahit, String shadowRahit,
+                                    int pushConstantSize, int bindlessTextures,
+                                    long cloudDescriptorLayout, long nativeDescriptorLayout) {
         if(nativeDescriptorLayout!=0&&cloudDescriptorLayout==0)throw new IllegalArgumentException("native set3 requires the world set2 layout");
         if (cloudDescriptorLayout != 0L && bindlessTextures <= 0) {
             throw new IllegalArgumentException("cloud set 2 requires the world bindless set 1");
         }
         VkDevice vk = ctx.vk();
-        boolean hasAhit = rahit != null;
+        boolean hasAhit = rahit != null || shadowRahit != null;
         String label = "world RT pipeline";
         if (bindlessTextures > 0) {
             long requiredCombinedSamplers = Math.addExact(
                     Math.multiplyExact((long) bindlessTextures, BINDLESS_BINDINGS),
-                    3L + (cloudDescriptorLayout != 0L ? 3L : 0L));
+                    4L + (cloudDescriptorLayout != 0L ? 3L : 0L));
             long deviceLimit = ctx.updateAfterBindCombinedImageSamplerLimit();
             if (requiredCombinedSamplers > deviceLimit) {
                 throw new UnsupportedOperationException("Configured bindless texture capacity " + bindlessTextures
@@ -226,12 +242,13 @@ public final class RtPipeline {
             }
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(WAVE_FIELD_BINDING + 1, stack);
+            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(SKY_LUT_BINDING + 1, stack);
             binds.get(0).binding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
-                    .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
+                    .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK10.VK_SHADER_STAGE_COMPUTE_BIT);
             binds.get(1).binding(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
-                    .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
-            int atlasStages = VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR | (hasAhit ? VK_SHADER_STAGE_ANY_HIT_BIT_KHR : 0);
+                    .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK10.VK_SHADER_STAGE_COMPUTE_BIT);
+            int atlasStages = VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR
+                    | VK10.VK_SHADER_STAGE_COMPUTE_BIT | (hasAhit ? VK_SHADER_STAGE_ANY_HIT_BIT_KHR : 0);
             binds.get(2).binding(2).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .descriptorCount(1).stageFlags(atlasStages);
             for (int binding = FIRST_GUIDE_BINDING; binding < SKY_ATLAS_BINDING; binding++) {
@@ -249,10 +266,12 @@ public final class RtPipeline {
             binds.get(WAVE_FIELD_BINDING).binding(WAVE_FIELD_BINDING).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
             int worldPushStages = VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR
-                    | VK_SHADER_STAGE_MISS_BIT_KHR
+                    | VK_SHADER_STAGE_MISS_BIT_KHR | VK10.VK_SHADER_STAGE_COMPUTE_BIT
                     | (hasAhit ? VK_SHADER_STAGE_ANY_HIT_BIT_KHR : 0);
             binds.get(WORLD_PUSH_BINDING).binding(WORLD_PUSH_BINDING).descriptorType(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
                     .descriptorCount(1).stageFlags(worldPushStages);
+            binds.get(SKY_LUT_BINDING).binding(SKY_LUT_BINDING).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                    .descriptorCount(1).stageFlags(VK_SHADER_STAGE_MISS_BIT_KHR);
             VkDescriptorSetLayoutCreateInfo dslci = VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default().pBindings(binds);
             LongBuffer p = stack.mallocLong(1);
             check(VK10.vkCreateDescriptorSetLayout(vk, dslci, null, p), "vkCreateDescriptorSetLayout");
@@ -263,7 +282,7 @@ public final class RtPipeline {
             poolSizes.get(0).type(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(RING);
             // output image (binding 1) + the extra guide images share the storage-image type.
             poolSizes.get(1).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(RING * (1 + GUIDE_COUNT + 4));
-            poolSizes.get(2).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(RING * 3);
+            poolSizes.get(2).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(RING * 4);
             poolSizes.get(3).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(RING);
             VkDescriptorPoolCreateInfo dpci = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default().maxSets(RING).pPoolSizes(poolSizes);
             check(VK10.vkCreateDescriptorPool(vk, dpci, null, p), "vkCreateDescriptorPool");
@@ -293,7 +312,10 @@ public final class RtPipeline {
                 java.nio.IntBuffer bindFlags = stack.mallocInt(nb);
                 for (int b = 0; b < nb; b++) {
                     int stages = VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR;
-                    if (b == ENTITY_ALBEDO_BINDING && hasAhit) stages |= VK_SHADER_STAGE_ANY_HIT_BIT_KHR;
+                    if (b == ENTITY_ALBEDO_BINDING) {
+                        stages |= VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK10.VK_SHADER_STAGE_COMPUTE_BIT;
+                        if (hasAhit) stages |= VK_SHADER_STAGE_ANY_HIT_BIT_KHR;
+                    }
                     bl.get(b).binding(b).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                             .descriptorCount(bindlessTextures).stageFlags(stages);
                     int flags = VK12.VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
@@ -329,7 +351,7 @@ public final class RtPipeline {
             // vkCmdPushConstants must be called with exactly these stages, so store them for trace().
             // Miss reads pc for the dynamic sky; widening the stage mask is the whole cost — no gotcha #3.
             int pcStages = VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR
-                    | VK_SHADER_STAGE_MISS_BIT_KHR
+                    | VK_SHADER_STAGE_MISS_BIT_KHR | VK10.VK_SHADER_STAGE_COMPUTE_BIT
                     | (hasAhit ? VK_SHADER_STAGE_ANY_HIT_BIT_KHR : 0);
             if (pushConstantSize > 0) {
                 VkPushConstantRange.Buffer pcr = VkPushConstantRange.calloc(1, stack)
@@ -342,7 +364,8 @@ public final class RtPipeline {
             RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_PIPELINE_LAYOUT, layout, label + " pipeline layout");
 
             RtPipeline world = new RtPipeline(ctx, dsl, pool, sets, layout, pushConstantSize, pcStages,
-                    bindlessLayout, bindlessPool, bindlessSet, cloudDescriptorLayout, nativeDescriptorLayout, rchit, rahit);
+                    bindlessLayout, bindlessPool, bindlessSet, cloudDescriptorLayout, nativeDescriptorLayout,
+                    rchit, rahit, shadowRahit);
             try {
                 world.ensureVariant(variant, psr);
                 return world;
@@ -366,8 +389,10 @@ public final class RtPipeline {
             if (variant.volumeClouds() && cloudDescriptorLayout == 0L) {
                 throw new IllegalStateException("pipeline has no cloud layout");
             }
-            ShaderProgram program = createProgram(ctx, pipelineLayout, variant.raygenShaders(RtDeviceBringup.serExtEnabled(), psr),
-                    variant.missShaders(), closestHitShader, anyHitShader, "world RT " + variant + (psr ? " PSR" : ""));
+            ShaderProgram program = createProgram(ctx, pipelineLayout,
+                    variant.raygenShaders(RtDeviceBringup.serExtEnabled(), psr),
+                    variant.missShaders(), closestHitShader, anyHitShader, shadowAnyHitShader,
+                    "world RT " + variant + (psr ? " PSR" : ""));
             programs.put(key, program);
         }
     }
@@ -376,27 +401,29 @@ public final class RtPipeline {
                                  int raygenCount, int missCount, int hitGroupCount) {}
 
     private static ShaderProgram createProgram(RtContext ctx, long layout, String[] rgen, String[] rmiss,
-                                               String rchit, String rahit, String label) {
+                                               String rchit, String rahit, String shadowRahit, String label) {
         VkDevice vk = ctx.vk();
         boolean hasAhit = rahit != null;
+        boolean hasShadowAhit = shadowRahit != null && !shadowRahit.equals(rahit);
+        boolean hasAnyAhit = hasAhit || shadowRahit != null;
         long pipeline = 0L;
         RtBuffer sbt = null;
         boolean success = false;
-        long[] modules = new long[rgen.length + rmiss.length + 1 + (hasAhit ? 1 : 0)];
+        int stageCount = rgen.length + rmiss.length + 1 + (hasAhit ? 1 : 0) + (hasShadowAhit ? 1 : 0);
+        long[] modules = new long[stageCount];
         try (MemoryStack stack = MemoryStack.stackPush()) {
             // Stages: one per rgen entry, one miss per rmiss entry, the closest-hit, then (optionally)
-            // the any-hit. Groups are N raygen + M miss + the hit records selected by traceRayEXT's SBT
-            // offset/stride. Multiple raygens share one pipeline and are selected at dispatch by pointing
-            // the raygen SBT region at a different record — that is how the primary/guide pass and the
-            // indirect pass coexist without duplicating the hit and miss tables.
+            // the radiance any-hit and dedicated shadow any-hit. Shadow hit groups leave closest-hit unused
+            // and bind shadow any-hit so Vulkan never couples shadow traversal with the 48B radiance Payload.
             int raygenCount = rgen.length;
             int missCount = rmiss.length;
-            int hitGroupCount = hasAhit ? RtAccel.SBT_HIT_GROUP_COUNT : 1;
+            int hitGroupCount = hasAnyAhit ? RtAccel.SBT_HIT_GROUP_COUNT : 1;
             int groupCount = raygenCount + missCount + hitGroupCount;
             int hitGroupIdx = raygenCount + missCount;
             int chitStage = raygenCount + missCount;
-            int ahitStage = chitStage + 1;
-            int stageCount = raygenCount + missCount + 1 + (hasAhit ? 1 : 0);
+            int ahitStage = hasAhit ? chitStage + 1 : -1;
+            int shadowAhitStage = hasShadowAhit ? (hasAhit ? chitStage + 2 : chitStage + 1)
+                    : (shadowRahit != null ? ahitStage : -1);
             long[] mGen = new long[raygenCount];
             for (int g = 0; g < raygenCount; g++) {
                 mGen[g] = modules[g] = loadModule(vk, stack, rgen[g]);
@@ -413,6 +440,10 @@ public final class RtPipeline {
             if (hasAhit) {
                 RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_SHADER_MODULE, mAhit, label + " " + rahit);
             }
+            long mShadowAhit = hasShadowAhit ? (modules[shadowAhitStage] = loadModule(vk, stack, shadowRahit)) : 0L;
+            if (hasShadowAhit) {
+                RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_SHADER_MODULE, mShadowAhit, label + " " + shadowRahit);
+            }
             ByteBuffer entry = stack.UTF8("main");
             VkPipelineShaderStageCreateInfo.Buffer stages = VkPipelineShaderStageCreateInfo.calloc(stageCount, stack);
             for (int g = 0; g < raygenCount; g++) {
@@ -425,6 +456,9 @@ public final class RtPipeline {
             if (hasAhit) {
                 stages.get(ahitStage).sType$Default().stage(VK_SHADER_STAGE_ANY_HIT_BIT_KHR).module(mAhit).pName(entry);
             }
+            if (hasShadowAhit) {
+                stages.get(shadowAhitStage).sType$Default().stage(VK_SHADER_STAGE_ANY_HIT_BIT_KHR).module(mShadowAhit).pName(entry);
+            }
 
             VkRayTracingShaderGroupCreateInfoKHR.Buffer groups = VkRayTracingShaderGroupCreateInfoKHR.calloc(groupCount, stack);
             for (int g = 0; g < raygenCount; g++) {
@@ -436,9 +470,18 @@ public final class RtPipeline {
                         .generalShader(raygenCount + m).closestHitShader(VK_SHADER_UNUSED_KHR).anyHitShader(VK_SHADER_UNUSED_KHR).intersectionShader(VK_SHADER_UNUSED_KHR);
             }
             for (int h = 0; h < hitGroupCount; h++) {
+                boolean shadowGroup = hitGroupIsShadow(h);
+                int groupClosestHit = shadowGroup ? VK_SHADER_UNUSED_KHR : chitStage;
+                int groupAnyHit = VK_SHADER_UNUSED_KHR;
+                if (hitGroupUsesAnyHit(h)) {
+                    int candidate = shadowGroup ? shadowAhitStage : ahitStage;
+                    if (candidate >= 0) {
+                        groupAnyHit = candidate;
+                    }
+                }
                 groups.get(hitGroupIdx + h).sType$Default().type(VK_RAY_TRACING_SHADER_GROUP_TYPE_TRIANGLES_HIT_GROUP_KHR)
-                        .generalShader(VK_SHADER_UNUSED_KHR).closestHitShader(chitStage)
-                        .anyHitShader(hasAhit && hitGroupUsesAnyHit(h) ? ahitStage : VK_SHADER_UNUSED_KHR)
+                        .generalShader(VK_SHADER_UNUSED_KHR).closestHitShader(groupClosestHit)
+                        .anyHitShader(groupAnyHit)
                         .intersectionShader(VK_SHADER_UNUSED_KHR);
             }
 
@@ -486,7 +529,14 @@ public final class RtPipeline {
         }
     }
 
-    private static boolean hitGroupUsesAnyHit(int relativeHitGroup) {
+    static boolean hitGroupIsShadow(int relativeHitGroup) {
+        if (relativeHitGroup < RtAccel.SBT_ENTITY_OFFSET) {
+            return (relativeHitGroup / RtAccel.TERRAIN_BUCKETS) == RtAccel.SBT_RAY_SHADOW;
+        }
+        return ((relativeHitGroup - RtAccel.SBT_ENTITY_OFFSET) / RtAccel.TERRAIN_BUCKETS) == RtAccel.SBT_RAY_SHADOW;
+    }
+
+    static boolean hitGroupUsesAnyHit(int relativeHitGroup) {
         if (relativeHitGroup < RtAccel.SBT_ENTITY_OFFSET) {
             int rayType = relativeHitGroup / RtAccel.TERRAIN_BUCKETS;
             int bucket = relativeHitGroup % RtAccel.TERRAIN_BUCKETS;
@@ -581,6 +631,11 @@ public final class RtPipeline {
         writeAtlasBinding(SKY_ATLAS_BINDING, imageView, sampler);
         waves.ensureReady(ctx);
         writeAtlasBinding(WAVE_FIELD_BINDING, waves.image.view, waves.sampler);
+    }
+
+    /** Bind the precomputed 256x96 atmospheric Sky-View LUT sampled by world.rmiss. */
+    public void setSkyLut(long imageView, long sampler) {
+        writeAtlasBinding(SKY_LUT_BINDING, imageView, sampler);
     }
 
     private void writeAtlasBinding(int binding, long imageView, long sampler) {
@@ -679,11 +734,80 @@ public final class RtPipeline {
         }
     }
 
+    /**
+     * Dispatch Pass B1 (Wavefront Direct Lighting Compute + inline RayQuery shadows), reusing the
+     * active world descriptor sets and push constants with zero extra allocations.
+     */
+    public void dispatchDirect(VkCommandBuffer cmd, int width, int height, ByteBuffer pushConstants,
+                               boolean nearOnly, boolean volumeClouds, long cloudSet) {
+        if (destroyed) throw new IllegalStateException("pipeline is destroyed");
+        if (volumeClouds && (cloudDescriptorLayout == 0L || cloudSet == 0L)) {
+            throw new IllegalStateException("cloud descriptor missing for direct volume compute");
+        }
+        long computePipeline = ensureDirectPipeline(nearOnly, volumeClouds);
+        String label = nearOnly
+                ? (volumeClouds ? "world direct near volume compute" : "world direct near compute")
+                : (volumeClouds ? "world direct volume compute" : "world direct compute");
+        try (MemoryStack stack = MemoryStack.stackPush();
+             RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, label)) {
+            VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline);
+            LongBuffer boundSets = volumeClouds
+                    ? stack.longs(descriptorSets[currentSet], bindlessSet, cloudSet)
+                    : bindlessSet != 0L ? stack.longs(descriptorSets[currentSet], bindlessSet)
+                    : stack.longs(descriptorSets[currentSet]);
+            VK10.vkCmdBindDescriptorSets(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, boundSets, null);
+            if (pushConstants != null && pushConstantSize > 0) {
+                VK10.vkCmdPushConstants(cmd, pipelineLayout, pushConstantStages, 0, pushConstants);
+            }
+            VK10.vkCmdDispatch(cmd, (width + 7) / 8, (height + 7) / 8, 1);
+        }
+    }
+
+    private long ensureDirectPipeline(boolean nearOnly, boolean volumeClouds) {
+        int slot = (nearOnly ? 2 : 0) | (volumeClouds ? 1 : 0);
+        long existing = directPipelines[slot];
+        if (existing != 0L) {
+            return existing;
+        }
+        VkDevice vk = ctx.vk();
+        String shaderName = switch (slot) {
+            case 0 -> "world_direct.comp.spv";
+            case 1 -> "world_direct_volume.comp.spv";
+            case 2 -> "world_direct_near.comp.spv";
+            default -> "world_direct_near_volume.comp.spv";
+        };
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            long module = loadModule(vk, stack, shaderName);
+            try {
+                VkPipelineShaderStageCreateInfo stage = VkPipelineShaderStageCreateInfo.calloc(stack)
+                        .sType$Default().stage(VK10.VK_SHADER_STAGE_COMPUTE_BIT)
+                        .module(module).pName(stack.UTF8("main"));
+                VkComputePipelineCreateInfo.Buffer cpci = VkComputePipelineCreateInfo.calloc(1, stack);
+                cpci.get(0).sType$Default().stage(stage).layout(pipelineLayout);
+                LongBuffer p = stack.mallocLong(1);
+                check(VK10.vkCreateComputePipelines(vk, VK10.VK_NULL_HANDLE, cpci, null, p),
+                        "vkCreateComputePipelines(" + shaderName + ")");
+                long created = p.get(0);
+                RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_PIPELINE, created, shaderName);
+                directPipelines[slot] = created;
+                return created;
+            } finally {
+                VK10.vkDestroyShaderModule(vk, module, null);
+            }
+        }
+    }
+
     public void destroy() {
         if (destroyed) {
             return;
         }
         VkDevice vk = ctx.vk();
+        for (int i = 0; i < directPipelines.length; i++) {
+            if (directPipelines[i] != 0L) {
+                VK10.vkDestroyPipeline(vk, directPipelines[i], null);
+                directPipelines[i] = 0L;
+            }
+        }
         for (ShaderProgram program : programs.values()) {
             program.sbt().destroy();
             VK10.vkDestroyPipeline(vk, program.pipeline(), null);

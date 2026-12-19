@@ -162,11 +162,13 @@ public final class RtExposure {
     }
 
     private static Mode mode() {
-        return Mode.parse(CausticaConfig.Rt.Exposure.MODE.get());
+        return Mode.parse(dev.comfyfluffy.caustica.rt.RtIndoorDiag.INSTANCE.resolveExposureMode(
+                CausticaConfig.Rt.Exposure.MODE.get()));
     }
 
     private static float manualEv() {
-        return CausticaConfig.Rt.Exposure.MANUAL_EV.value();
+        return dev.comfyfluffy.caustica.rt.RtIndoorDiag.INSTANCE.resolveManualEv(
+                CausticaConfig.Rt.Exposure.MANUAL_EV.value());
     }
 
     private static AutoConfig autoConfig() {

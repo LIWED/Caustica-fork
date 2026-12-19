@@ -38,7 +38,8 @@ public final class RtVideoOptions {
     public static List<Section> runtimeSections() {
         return List.of(
             new Section("caustica.options.rt.group.render", new OptionInstance<?>[] {
-                spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), fgEnabled(),
+                spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), dlssPreset(),
+                checkerboardDiffuseGi(), fgEnabled(), reflexMode(),
                 distantHorizons(), distantRayTracing(), distantLowResolution(),
             }),
             new Section("caustica.options.rt.group.psrCandidates", new OptionInstance<?>[] {
@@ -644,8 +645,52 @@ public final class RtVideoOptions {
             position -> setting.set(DLSS_QUALITY_ORDER.get(position)));
     }
 
+    private static OptionInstance<String> dlssPreset() {
+        IntSetting setting = CausticaConfig.Rt.DlssRr.PRESET;
+        String initial = switch (setting.value()) {
+            case 4 -> "d";
+            case 5 -> "e";
+            case 6 -> "f";
+            default -> "auto";
+        };
+        return new OptionInstance<>(
+            "caustica.options.rt.dlssPreset",
+            OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.dlssPreset.tooltip")),
+            (caption, value) -> Component.translatable("caustica.options.rt.dlssPreset." + value),
+            new OptionInstance.Enum<>(List.of("auto", "d", "e", "f"), Codec.STRING),
+            initial,
+            mode -> setting.set(switch (mode) {
+                case "d" -> 4;
+                case "e" -> 5;
+                case "f" -> 6;
+                default -> 0;
+            }));
+    }
+
+    private static OptionInstance<Boolean> checkerboardDiffuseGi() {
+        return bool("caustica.options.rt.checkerboardDiffuseGi", CausticaConfig.Rt.Lights.CHECKERBOARD_DIFFUSE_GI);
+    }
+
     private static OptionInstance<Boolean> fgEnabled() {
         return bool("caustica.options.rt.frameGeneration", CausticaConfig.Rt.Fg.ENABLED);
+    }
+
+    private static OptionInstance<String> reflexMode() {
+        String initial = !CausticaConfig.Rt.Reflex.ENABLED.value()
+                ? "off"
+                : (CausticaConfig.Rt.Reflex.LOW_LATENCY_BOOST.value() ? "boost" : "on");
+        return new OptionInstance<>(
+            "caustica.options.rt.reflex",
+            OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.reflex.tooltip")),
+            (caption, value) -> Component.translatable("caustica.options.rt.reflex." + value),
+            new OptionInstance.Enum<>(List.of("off", "on", "boost"), Codec.STRING),
+            initial,
+            mode -> {
+                boolean enabled = !"off".equals(mode);
+                boolean boost = "boost".equals(mode);
+                CausticaConfig.Rt.Reflex.ENABLED.set(enabled);
+                CausticaConfig.Rt.Reflex.LOW_LATENCY_BOOST.set(boost);
+            });
     }
 
     private static OptionInstance<Boolean> hdrEnabled() {

@@ -58,8 +58,9 @@ final class RtLightHierarchyTest {
         assertEquals(1, grid.spanFirstLights()[firstSpan + 1]);
         assertEquals(1, grid.spanLightCounts()[firstSpan]);
         assertEquals(1, grid.spanLightCounts()[firstSpan + 1]);
-        assertEquals(0.5, spanAliasProbability(grid, firstSpan, 2, 0), 1.0e-6);
-        assertEquals(0.5, spanAliasProbability(grid, firstSpan, 2, 1), 1.0e-6);
+        // Same-section (0,0,0) gets 16x weight (1/0.0625) over neighbor (1,0,0) (1/1.0): 16/17 vs 1/17.
+        assertEquals(16.0 / 17.0, spanAliasProbability(grid, firstSpan, 2, 0), 1.0e-6);
+        assertEquals(1.0 / 17.0, spanAliasProbability(grid, firstSpan, 2, 1), 1.0e-6);
         assertEquals(grid.spanFirstLights().length * 16L, grid.spanBytes());
     }
 

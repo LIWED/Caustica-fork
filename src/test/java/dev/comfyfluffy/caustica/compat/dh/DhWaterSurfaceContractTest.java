@@ -55,7 +55,9 @@ class DhWaterSurfaceContractTest {
         assertTrue(shader.vertex().contains("uint causticaMaterial = (irisMaterial == 12u && vColor.a >= 1.0) ? 0u : irisMaterial;"));
         assertTrue(shader.vertex().contains("if (causticaMaterial == 12u) causticaPosition.y -= "+Float.toString(LodWaterSurface.LOWERING)));
         assertTrue(shader.vertex().contains("causticaSurfaceTag = causticaMaterial |"));
-        assertTrue(shader.fragment().contains("== 12u) causticaSurfaceAlbedo = causticaUnlitColor; else causticaSurfaceAlbedo = causticaUnlitMain();"));
+        assertTrue(shader.fragment().contains("bool causticaIsWater = (causticaSurfaceTag & 255u) == 12u;"));
+        assertTrue(shader.fragment().contains("if (!causticaIsWater)"));
+        assertTrue(shader.fragment().contains("causticaSurfaceAlbedo = causticaLocalAlbedo;"));
         assertTrue(shader.fragment().contains("192.0/255.0"));
         assertTrue(shader.fragment().contains("causticaPackedLight"));
         assertTrue(shader.vertex().contains("layout(location=10) out vec2 causticaLightLevels"));

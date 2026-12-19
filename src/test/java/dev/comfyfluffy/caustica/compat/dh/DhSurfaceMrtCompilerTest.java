@@ -76,9 +76,18 @@ class DhSurfaceMrtCompilerTest {
         verify(DhSurfaceShaders.packOpaque(nativeSources), 4, Map.of("fragColor", 0));
         verify(DhSurfaceShaders.packOpaque(DhSurfaceShaders.adapt(nativeSources)), 7,
                 Map.of("fragColor", 0, "causticaSurfaceAlbedo", 1, "causticaSurfaceMeta", 2));
+        verify(DhSurfaceShaders.adaptRtOnly(nativeSources), 8,
+                Map.of("causticaSurfaceAlbedo", 0, "causticaSurfaceMeta", 1), false);
+        verify(DhSurfaceShaders.packOpaque(DhSurfaceShaders.adaptRtOnly(nativeSources)), 6,
+                Map.of("causticaSurfaceAlbedo", 0, "causticaSurfaceMeta", 1), false);
     }
 
     private static void verify(DhSurfaceShaders.Sources adapted, int inputCount, Map<String, Integer> attachments) throws Exception {
+        verify(adapted, inputCount, attachments, true);
+    }
+
+    private static void verify(DhSurfaceShaders.Sources adapted, int inputCount, Map<String, Integer> attachments,
+            boolean expectLightMap) throws Exception {
         ShaderSource source = new ShaderSource() {
             @Override public String getShader(Identifier id, ShaderType type) {
                 return type == ShaderType.VERTEX ? adapted.vertex() : adapted.fragment();
@@ -99,7 +108,25 @@ class DhSurfaceMrtCompilerTest {
             Set<String> uniforms = new HashSet<>();
             vertex.reflect().descriptors().forEach(descriptor -> uniforms.add(descriptor.name()));
             fragment.reflect().descriptors().forEach(descriptor -> uniforms.add(descriptor.name()));
-            assertTrue(uniforms.contains("uLightMap") && uniforms.contains("uBlockAtlas"));
+            assertEquals(expectLightMap, uniforms.contains("uLightMap"), "uLightMap");
+            assertTrue(uniforms.contains("uBlockAtlas"), "uBlockAtlas");
+            if (attachments.size() >= 2) {
+                assertEquals(1, countOpcode(fragment.spv(), 87), "Expected single OpImageSampleImplicitLod");
+                assertEquals(1, countOpcode(fragment.spv(), 103), "Expected single OpImageQuerySizeLod");
+                assertEquals(1, countOpcode(fragment.spv(), 207), "Expected single OpDPdx");
+                assertEquals(1, countOpcode(fragment.spv(), 208), "Expected single OpDPdy");
+            }
         }
+    }
+
+    private static int countOpcode(ByteBuffer source, int targetOpcode) {
+        var words = source.duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+        int count = 0;
+        for (int i = 5; i < words.limit(); ) {
+            int size = words.get(i) >>> 16, opcode = words.get(i) & 65535;
+            if (opcode == targetOpcode) count++;
+            i += size;
+        }
+        return count;
     }
 }

@@ -43,4 +43,15 @@ class DhSurfaceShadeTest {
         Object owner=new Object();var parent=new CompletableFuture<Object>();var published=DhSurfaceShade.beforePublish(ticket(1,owner),parent);
         assertTrue(published.cancel(true));assertTrue(parent.isCancelled());assertTrue(published.isCancelled());
     }
+
+    @Test void allContainersTrustedRequiresEveryContainerToMatchShade() {
+        Object owner = new Object(), c1 = new Object(), c2 = new Object(), untrusted = new Object();
+        DhSurfaceShade.completed(ticket(1, owner), CompletableFuture.completedFuture(c1));
+        DhSurfaceShade.completed(ticket(2, owner), CompletableFuture.completedFuture(c2));
+        assertTrue(DhSurfaceShade.allContainersTrusted(owner, java.util.List.of(c1, c2), SHADE));
+        assertFalse(DhSurfaceShade.allContainersTrusted(owner, java.util.List.of(c1, untrusted), SHADE));
+        assertFalse(DhSurfaceShade.allContainersTrusted(new Object(), java.util.List.of(c1), SHADE));
+        DhSurfaceShade.closed(c2);
+        assertFalse(DhSurfaceShade.allContainersTrusted(owner, java.util.List.of(c1, c2), SHADE));
+    }
 }

@@ -9,7 +9,10 @@ public static const uint GLOBAL_LIGHT_POOL_MASK = GLOBAL_LIGHT_POOL_SIZE - 1u;
 public static const uint CELL_LIGHT_POOL_SHIFT = 8u;
 public static const uint CELL_LIGHT_POOL_SIZE = 1u << CELL_LIGHT_POOL_SHIFT;
 public static const uint CELL_LIGHT_POOL_MASK = CELL_LIGHT_POOL_SIZE - 1u;
+public static const uint CELL_LIGHT_POOL_QUAD_MASK = (CELL_LIGHT_POOL_SIZE >> 2u) - 1u;
 public static const uint LIGHT_CELL_POOLED_BIT = 0x80000000u;
+public static const uint LIGHT_CELL_SINGLE_BIT = 0x40000000u;
+public static const uint LIGHT_CELL_VALUE_MASK = 0x3fffffffu;
 
 public uint presampleHash(uint x) {
     uint state = x * 747796405u + 2891336453u;
@@ -98,6 +101,15 @@ public float3 unpackHalfAxisU(uint halfUxy, uint halfUzVx) {
 
 public float3 unpackHalfAxisV(uint halfUzVx, uint halfVyz) {
     return float3(unpackHalf2(halfUzVx).y, unpackHalf2(halfVyz));
+}
+
+public void unpackLightAxes(uint halfUxy, uint halfUzVx, uint halfVyz,
+                            out float3 halfU, out float3 halfV) {
+    float2 uxy = unpackHalf2(halfUxy);
+    float2 uzvx = unpackHalf2(halfUzVx);
+    float2 vyz = unpackHalf2(halfVyz);
+    halfU = float3(uxy.x, uxy.y, uzvx.x);
+    halfV = float3(uzvx.y, vyz.x, vyz.y);
 }
 
 public float3 lightHalfU(Light light) {

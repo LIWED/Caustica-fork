@@ -114,11 +114,11 @@ public final class RtComposite {
     }
 
     private static int spp() {
-        return CausticaConfig.Rt.Composite.SPP.value();
+        return RtIndoorDiag.INSTANCE.resolveSpp(CausticaConfig.Rt.Composite.SPP.value());
     }
 
     private static int maxBounces() {
-        return CausticaConfig.Rt.Composite.MAX_BOUNCES.value();
+        return RtIndoorDiag.INSTANCE.resolveMaxBounces(CausticaConfig.Rt.Composite.MAX_BOUNCES.value());
     }
 
     private static boolean waterWaves() {
@@ -214,6 +214,10 @@ public final class RtComposite {
             new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtLightPresampler lightPresampler =
             new dev.comfyfluffy.caustica.rt.pipeline.RtLightPresampler();
+    private final dev.comfyfluffy.caustica.rt.pipeline.RtRadianceCache radianceCache =
+            new dev.comfyfluffy.caustica.rt.pipeline.RtRadianceCache();
+    private final dev.comfyfluffy.caustica.rt.pipeline.RtSkyLut skyLut =
+            new dev.comfyfluffy.caustica.rt.pipeline.RtSkyLut();
     // Set at the HEAD of Minecraft.reloadResourcePacks() (mixin): a resource reload recreates the block
     // atlas + entity textures. We tear down the world pipeline there (drops all descriptor references) and
     // rebuild it once the NEW atlas is in place — detected by the atlas view handle changing away from
@@ -340,6 +344,8 @@ public final class RtComposite {
     private LodMeshSource.Frame lodMeshes=LodMeshSource.Frame.empty(0);
     private boolean lodProjectionActive;
     private boolean distantLowResolutionActive;
+    private boolean prevNativeSurfaceReadyForDedicatedRt;
+    private int skippedDistantCompositeFrames;
     private float lodProjectionFar=10000f;
     private final RtExposure exposure = new RtExposure();
 
@@ -578,6 +584,8 @@ public final class RtComposite {
             return false;
         }
         try {
+            RtIndoorDiag.INSTANCE.finishPendingCaptureAfterSubmit();
+            RtIndoorDiag.INSTANCE.poll();
             if (displayPipeline == null) {
                 displayPipeline = RtDisplayPipeline.create(ctx);
             }
@@ -616,6 +624,10 @@ public final class RtComposite {
                     && (renderW < displayW || renderH < displayH);
             boolean distantResolutionChanged = distantLowResolutionActive != distantLowResolution;
             distantLowResolutionActive = distantLowResolution;
+            RtTerrain currentTerrain = RtTerrain.currentOrNull();
+            boolean nearCoverageReadyForDedicatedRt = lodRequested && prevNativeSurfaceReadyForDedicatedRt
+                    && currentTerrain != null && currentTerrain.lodCoverageSnapshot().valid()
+                    && currentTerrain.lodCoverageSnapshot().words().length > 0;
             DistantLodBridge.setEnabled(lodRequested);
             try (RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.dhNative")) {
                 distantFrame = null;
@@ -625,7 +637,7 @@ public final class RtComposite {
                     try (var ignored = timings.beginDistantCapture(frameCounter, distantLowResolution ? renderW : displayW,
                             distantLowResolution ? renderH : displayH, displayW, displayH, lodRequested)) {
                         distantFrame = DistantHorizonsCompat.capture(frameViewRotation, renderW, renderH,
-                                distantLowResolution, frameCounter);
+                                distantLowResolution, frameCounter, nearCoverageReadyForDedicatedRt);
                     }
                 }
             }
@@ -653,15 +665,29 @@ public final class RtComposite {
             }
             if(lodRequested&&!projectionExtended){DistantLodBridge.setEnabled(false);lodMeshes=LodMeshSource.Frame.empty(0);}
             updateMotion();
+            boolean canSkipDistantCompositeEarly = distantFrame != null
+                    && distantFrame.surface() != null
+                    && distantFrame.surface().rtOnly()
+                    && distantFrame.surface().completeGenerationMetadata()
+                    && lodRequested && projectionExtended && variant.usesDistantSurface()
+                    && currentTerrain != null && currentTerrain.lodCoverageSnapshot().valid()
+                    && currentTerrain.lodCoverageSnapshot().words().length > 0
+                    && !RtNativeSurfaceProbe.captureRequested();
             if (distantFrame != null) {
                 ensureDistantProtection(ctx);
-                if (distantTerrain == null) distantTerrain = RtDistantTerrainPipeline.create(ctx);
-                distantTerrain.ensureResources(ctx, displayW, displayH);
+                if (!canSkipDistantCompositeEarly) {
+                    if (distantTerrain == null) distantTerrain = RtDistantTerrainPipeline.create(ctx);
+                    distantTerrain.ensureResources(ctx, displayW, displayH);
+                } else if (distantTerrain != null && skippedDistantCompositeFrames >= 8) {
+                    distantTerrain.releaseOutput(ctx);
+                }
             } else if (!distantEnabled && distantTerrain != null) {
                 ctx.waitIdle();
                 distantTerrain.destroy();
                 distantTerrain = null;
                 DistantHorizonsCompat.release();
+                prevNativeSurfaceReadyForDedicatedRt = false;
+                skippedDistantCompositeFrames = 0;
                 if (gPrimaryProtection.width != 1 || gPrimaryProtection.height != 1) {
                     replaceDistantProtectionAfterIdle(ctx, 1, 1);
                 }
@@ -743,7 +769,8 @@ public final class RtComposite {
     private RtPipeline ensureWorld(RtContext ctx, RtPipeline.Variant variant, boolean psrRequested) {
         if (worldPipeline == null) {
             bindlessTextureCapacity = RtEntityTextures.maxTextures();
-            worldPipeline = RtPipeline.create(ctx, variant, psrRequested, "world.rchit.spv", "world.rahit.spv",
+            worldPipeline = RtPipeline.create(ctx, variant, psrRequested,
+                    "world.rchit.spv", "world.rahit.spv", "world_shadow.rahit.spv",
                     WorldPushConstantsData.BYTE_SIZE, bindlessTextureCapacity,
                     cloudVolume.ensureLayout(ctx), nativeSurface.ensureLayout(ctx));
             lastWorldVariant = null;
@@ -786,6 +813,9 @@ public final class RtComposite {
         cloudVolume.destroy();
         cloudHistory.clear();
         lightPresampler.destroy();
+        radianceCache.destroy();
+        skyLut.destroy();
+        RtIndoorDiag.INSTANCE.destroy();
         bindlessTextureCapacity = 0;
         materialBindingsReady = false;
     }
@@ -818,6 +848,8 @@ public final class RtComposite {
         long celView = celestialsAtlasView();
         worldPipeline.setSkyAtlas(celView != 0L ? celView : atlasView, sampler);
         setCelestialUvAtlas(celView);
+        skyLut.ensureResources(ctx);
+        worldPipeline.setSkyLut(skyLut.imageView(), skyLut.sampler());
         // Atlas UVs and material IDs are one resource epoch. Drop old terrain as a unit rather than
         // incrementally displaying old UVs/IDs against the new atlas/table.
         RtTerrain.requestFullClear();
@@ -1376,12 +1408,32 @@ public final class RtComposite {
                 nativeSurfaceAddress = nativeSurfaceFrame.address();
                 nativeSurfaceSet = nativeSurfaceFrame.descriptor();
             }
-            int risCandidates = CausticaConfig.Rt.Lights.RIS_CANDIDATES.value();
-            long lightGlobalPoolAddr = terrain.lightBufferAddress() != 0L
+            int risCandidates = RtIndoorDiag.INSTANCE.resolveRisCandidates(
+                    CausticaConfig.Rt.Lights.RIS_CANDIDATES.value());
+            boolean presamplePools = CausticaConfig.Rt.Lights.PRESAMPLE_POOL.value();
+            long lightGlobalPoolAddr = presamplePools && terrain.lightBufferAddress() != 0L
                     ? lightPresampler.ensurePoolAddress(ctx, terrain.lightCount(), risCandidates) : 0L;
-            int pooledCellCount = terrain.lightGridPooledCellCount();
-            long lightCellPoolAddr = terrain.lightBufferAddress() != 0L && pooledCellCount > 0
+            int pooledCellCount = presamplePools ? terrain.lightGridPooledCellCount() : 0;
+            long lightCellPoolAddr = presamplePools && terrain.lightBufferAddress() != 0L && pooledCellCount > 0
                     ? lightPresampler.ensureLocalPoolAddress(ctx, pooledCellCount, risCandidates) : 0L;
+            boolean sharcActive = RtIndoorDiag.INSTANCE.resolveRadianceCache(
+                    CausticaConfig.Rt.Lights.RADIANCE_CACHE.value())
+                    && debugView == 0
+                    && maxBounces() >= 2;
+            boolean pathStatsActive = RtIndoorDiag.INSTANCE.pathStatsEnabled() && debugView == 0;
+            long diagStatsAddr = pathStatsActive ? RtIndoorDiag.INSTANCE.ensureStatsAddress(ctx) : 0L;
+            long sharcConfigAddr = (sharcActive || pathStatsActive)
+                    ? radianceCache.ensureConfigAddress(ctx) : 0L;
+            // B1 rejects mirrors before writing the bounce-1 handoff. PSR
+            // can therefore coexist with B1 on the other primary surfaces.
+            boolean runDirectCompute = Boolean.parseBoolean(System.getProperty("caustica.rt.directCompute", "true"))
+                    && spp() == 1 && debugView == 0
+                    && primaryHitBuffer != null && !pathStatsActive
+                    && RtIndoorDiag.INSTANCE.diagFlags() == 0;
+            dev.comfyfluffy.caustica.rt.entity.RtHandLight.Sample handLight =
+                    dev.comfyfluffy.caustica.rt.entity.RtHandLight.INSTANCE.sample(
+                            Minecraft.getInstance(), frameViewRotation, camX, camY, camZ,
+                            terrain.blockX, terrain.blockY, terrain.blockZ);
             WorldPushData framePush = new WorldPushData(
                     frameInvViewProj,
                     new Float3((float) (camX - terrain.blockX), (float) (camY - terrain.blockY),
@@ -1419,7 +1471,8 @@ public final class RtComposite {
                     new Float4(terrain.lightRebaseOffsetX(), terrain.lightRebaseOffsetY(),
                             terrain.lightRebaseOffsetZ(), terrain.lightInvGlobalPowerSum()),
                     new Float4(terrain.lightGridOriginX(), terrain.lightGridOriginY(), terrain.lightGridOriginZ(), 16f),
-                    new Int4(terrain.lightGridDimX(), terrain.lightGridDimY(), terrain.lightGridDimZ(), 0),
+                    new Int4(terrain.lightGridDimX(), terrain.lightGridDimY(), terrain.lightGridDimZ(),
+                            RtIndoorDiag.INSTANCE.diagFlags()),
                     terrain.lightCount(),
                     risCandidates,
                     airLayer,
@@ -1436,6 +1489,9 @@ public final class RtComposite {
                     lightGlobalPoolAddr,
                     primaryHitBuffer != null ? primaryHitBuffer.deviceAddress : 0L,
                     lightCellPoolAddr,
+                    sharcConfigAddr,
+                    handLight.pos(),
+                    handLight.color(),
                     new Float4(CausticaConfig.Rt.Composite.SHAFT_STRENGTH.value(),
                             CausticaConfig.Rt.Composite.SHAFT_WARMTH.value(),
                             CausticaConfig.Rt.Composite.SHAFT_FOCUS.value(),
@@ -1455,10 +1511,27 @@ public final class RtComposite {
             framePush.write(push);
             gpuTimings.frameContext(terrain.lightCount(),framePush.risCandidates(),framePush.spp(),framePush.maxBounces(),flags&0xf0);
             pushBuf.flush(0L, WORLD_PUSH_SIZE);
-            lightPresampler.prepare(ctx, cmd, pushBuf.deviceAddress, terrain.lightBufferAddress(),
-                    terrain.lightAliasBufferAddress(), terrain.lightLocalAliasBufferAddress(),
-                    terrain.lightGridSpanBufferAddress(), terrain.lightGridCellPoolSpanAddress(),
-                    terrain.lightCount(), pooledCellCount, risCandidates);
+            if (presamplePools) {
+                lightPresampler.prepare(ctx, cmd, pushBuf.deviceAddress, terrain.lightBufferAddress(),
+                        terrain.lightAliasBufferAddress(), terrain.lightLocalAliasBufferAddress(),
+                        terrain.lightGridSpanBufferAddress(), terrain.lightGridCellPoolSpanAddress(),
+                        terrain.lightCount(), pooledCellCount, risCandidates);
+            }
+            if (pathStatsActive) {
+                RtIndoorDiag.INSTANCE.prepareStats(ctx, cmd);
+            }
+            boolean checkerboardGi = sharcActive && runDirectCompute
+                    && CausticaConfig.Rt.Lights.CHECKERBOARD_DIFFUSE_GI.value();
+            if ((sharcActive || pathStatsActive) && sharcConfigAddr != 0L) {
+                radianceCache.prepare(ctx, cmd, level, terrain.blockX, terrain.blockY, terrain.blockZ,
+                        frameCounter, sharcActive, checkerboardGi, diagStatsAddr,
+                        sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(),
+                        sky.sunDir().y() > -0.05f);
+            }
+            if (!sharcActive) {
+                radianceCache.invalidate();
+            }
+            skyLut.prepare(ctx, cmd, sky.sunDir().x(), sky.sunDir().y(), sky.sunDir().z());
             long cloudSet = 0L;
             if (volumeClouds) {
                 gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
@@ -1513,11 +1586,26 @@ public final class RtComposite {
                 gpuTimings.endStage(cmd,gpuStageTokens,3);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // continuation/guide writes visible to pass B
+            if (runDirectCompute) {
+                try (RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.traceDirect")) {
+                    gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.DIRECT_STAGE);
+                    active.dispatchDirect(cmd, renderW, renderH, pushConstants,
+                            !variant.usesDistantSurface(), volumeClouds, cloudSet);
+                    gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.DIRECT_STAGE);
+                }
+                VulkanCommandEncoder.memoryBarrier(cmd, stack); // Pass B1 writes visible to Pass B2
+            }
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world indirect trace");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.traceIndirect")) {
-                gpuTimings.beginStage(cmd,gpuStageTokens,4);
+                gpuTimings.beginStage(cmd, gpuStageTokens, 4);
                 active.trace(cmd, renderW, renderH, pushConstants, 1, variant, psrRequested, cloudSet, nativeSurfaceSet);
-                gpuTimings.endStage(cmd,gpuStageTokens,4);
+                gpuTimings.endStage(cmd, gpuStageTokens, 4);
+            }
+            if (sharcActive && sharcConfigAddr != 0L) {
+                radianceCache.resolve(cmd);
+            }
+            if (pathStatsActive) {
+                RtIndoorDiag.INSTANCE.copyAndLogStats(cmd, maxBounces(), risCandidates, sharcActive, rrPath, spp());
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // RT writes visible to DLSS reads
             // DLSS-RR denoise + upscale. The RT pass wrote noisy color (render res) + guides;
@@ -1549,7 +1637,21 @@ public final class RtComposite {
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // rrOutput visible to exposure histogram
 
             RtImage displaySource = rrOutput;
-            if (distantFrame != null && distantTerrain != null) {
+            boolean nativeSurfaceReadyForDedicatedRt = distantFrame != null
+                    && distantFrame.surface() != null
+                    && distantFrame.surface().completeGenerationMetadata()
+                    && nativeSurfaceAddress != 0L
+                    && variant.usesDistantSurface()
+                    && lodFrame != null && lodFrame.nearCoverageReady()
+                    && !RtNativeSurfaceProbe.captureRequested();
+            prevNativeSurfaceReadyForDedicatedRt = nativeSurfaceReadyForDedicatedRt;
+            boolean skipDistantComposite = nativeSurfaceReadyForDedicatedRt && distantFrame.surface().rtOnly();
+            if (skipDistantComposite) {
+                skippedDistantCompositeFrames = Math.min(skippedDistantCompositeFrames + 1, 100);
+            } else {
+                skippedDistantCompositeFrames = 0;
+            }
+            if (distantFrame != null && distantTerrain != null && distantTerrain.hasOutput() && !skipDistantComposite) {
                 gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.DH_COMPOSITE_STAGE);
                 displaySource = distantTerrain.record(cmd, rrOutput, output, gAlbedo, gNormal, gDepth, gMotion, gPrimaryProtection,
                         distantFrame, mvCurProjView, frameInvViewProj, mvPushMatrix,
@@ -1605,6 +1707,9 @@ public final class RtComposite {
                 gpuTimings.endStage(cmd,gpuStageTokens,6);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // exposure image visible to the display mapper
+            RtIndoorDiag.INSTANCE.recordCaptureIfRequested(ctx, cmd, stack,
+                    output, rrOutput, gAlbedo, gNormal, gDepth, gMotion, gSpecAlbedo, exposure.image(),
+                    camX, camY, camZ, maxBounces(), risCandidates, spp(), sharcActive, rrPath);
 
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "map RT to display");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.displayMap")) {
@@ -2009,6 +2114,9 @@ public final class RtComposite {
         cloudVolume.destroy();
         cloudHistory.clear();
         lightPresampler.destroy();
+        radianceCache.destroy();
+        skyLut.destroy();
+        RtIndoorDiag.INSTANCE.destroy();
         bindlessTextureCapacity = 0;
         materialBindingsReady = false;
         materialEpochTraceGate = false;

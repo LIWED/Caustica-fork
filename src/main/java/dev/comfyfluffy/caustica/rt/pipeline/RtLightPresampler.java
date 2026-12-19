@@ -95,7 +95,7 @@ public final class RtLightPresampler {
             VkMemoryBarrier.Buffer before = VkMemoryBarrier.calloc(1, stack);
             before.get(0).sType$Default()
                     .srcAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT)
-                    .dstAccessMask(VK_ACCESS_SHADER_WRITE_BIT);
+                    .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
             vkCmdPipelineBarrier(cmd,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_HOST_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, before, null, null);

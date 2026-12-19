@@ -51,6 +51,51 @@ float3 airBeamLight(float3 radiance, float elevation, float day, float warmth, f
     return lerp(neutral, warm, saturate(warmth) * lowSun);
 }
 
+// Keep indirect fog outside the B2 bounce loop. airLayerSpan integrates
+// smooth air analytically, sampling only when banks or shelter require it.
+[noinline]
+AirVolumeResult integrateIndirectAirFogSlow(float3 ro, float3 rd, float distance) {
+    AirVolumeResult result;
+    result.transmittance = float3(1.0, 1.0, 1.0);
+    result.radiance = float3(0.0, 0.0, 0.0);
+    float maxDistance = worldPush.airVolume.w;
+    if (!(maxDistance > 0.0)) {
+        return result;
+    }
+    AirLayers layers = airSceneLayers();
+    if (layers.haze.x + layers.ground.x + layers.bankStrength <= 0.0) return result;
+    if (distance >= 9999.0 && rd.y < 0.0) layers.bankStrength *= smoothstep(-0.06, 0.0, rd.y);
+    float safeDistance = min(distance, maxDistance);
+    FogDeviceReader reader;
+    reader.address = worldPush.fogExposureAddr;
+    int3 dims = reader.address == 0 ? int3(0) : worldPush.fogExposureDims.xyz;
+    float2 depth = airLayerSpan(reader, worldPush.fogExposureOrigin.xyz, dims, layers, ro, rd,
+            safeDistance, worldPush.fogFeatures.z > 0.5 ? 2u : 4u);
+    float opticalDepth = depth.x + depth.y;
+    if (opticalDepth <= 0.0) {
+        return result;
+    }
+    float transmittance = exp(-opticalDepth);
+    result.transmittance = float3(transmittance, transmittance, transmittance);
+    float dusk = twilightWeights(worldPush.sunDir.xyz, worldPush.weather.x, worldPush.fogFeatures.y).y;
+    float3 fogColor = duskAmbient(max(worldPush.weatherColor.xyz, 0.0), dusk)
+            * eveningSkyTransmission(worldPush.sunDir.xyz, worldPush.weather.x);
+    float ambientLightningLift = 1.0 + 0.35 * clamp(worldPush.weather.z, 0.0, 1.0);
+    result.radiance = airSkyScatter(fogColor, depth)
+            * (0.55 * worldPush.airTuning.z * ambientLightningLift);
+    return result;
+}
+
+public AirVolumeResult integrateIndirectAirFog(float3 ro, float3 rd, float distance) {
+    AirVolumeResult result;
+    result.transmittance = float3(1.0, 1.0, 1.0);
+    result.radiance = float3(0.0, 0.0, 0.0);
+    if ((worldPush.flags & (1u << 6u)) == 0u || !(distance > 0.0)) {
+        return result;
+    }
+    return integrateIndirectAirFogSlow(ro, rd, distance);
+}
+
 public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, bool sampleShafts, uint seed,
                                            bool twoPointPuffs = false) {
     AirVolumeResult result;

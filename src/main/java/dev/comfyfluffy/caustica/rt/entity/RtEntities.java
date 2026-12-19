@@ -94,8 +94,9 @@ public final class RtEntities {
     private static final int MASK_SECONDARY = 0x01;
     private static final int MASK_PRIMARY = 0x02;
     private static final int MASK_RAIN = 0x20;
+    private static final int MASK_HAND_SHADOW = 0x40;
     /** Default mask: visible to every ray (terrain and ordinary entities use this). */
-    private static final int MASK_ALL = MASK_PRIMARY | MASK_SECONDARY;
+    private static final int MASK_ALL = MASK_PRIMARY | MASK_SECONDARY | MASK_HAND_SHADOW;
     /** Particles are primary-ray-only: visible/lit by the camera path, invisible to shadows/GI/reflections. */
     public static final int PARTICLE_MASK = MASK_PRIMARY;
     /** 3D rain ribbons use a dedicated visibility bit so camera/guide rays skip them and rain queries skip terrain. */
@@ -771,8 +772,11 @@ public final class RtEntities {
             if (entity.isInvisible()) {
                 continue;
             }
-            boolean firstPersonSelf = entity == cameraEntity && firstPerson;
-            int mask = firstPersonSelf ? MASK_SECONDARY : MASK_ALL;
+            boolean isCameraSelf = entity == cameraEntity;
+            boolean firstPersonSelf = isCameraSelf && firstPerson;
+            int mask = isCameraSelf
+                    ? (firstPerson ? MASK_SECONDARY : (MASK_PRIMARY | MASK_SECONDARY))
+                    : MASK_ALL;
             float ix;
             float iy;
             float iz;

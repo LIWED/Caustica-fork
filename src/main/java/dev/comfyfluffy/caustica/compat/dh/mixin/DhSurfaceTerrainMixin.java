@@ -2,11 +2,15 @@ package dev.comfyfluffy.caustica.compat.dh.mixin;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
+import com.seibel.distanthorizons.common.render.blaze.wrappers.RenderPassWrapper;
+import com.seibel.distanthorizons.common.render.blaze.wrappers.buffer.BlazeVertexBufferWrapper;
 import com.seibel.distanthorizons.core.config.types.ConfigEntry;
 import com.seibel.distanthorizons.core.render.RenderParams;
 import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodBufferContainer;
 import com.seibel.distanthorizons.core.util.objects.SortedArraySet;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IProfilerWrapper;
+import dev.comfyfluffy.caustica.compat.dh.DhLodOpaqueBounds;
 import dev.comfyfluffy.caustica.compat.dh.DhSurfaceCapture;
 import dev.comfyfluffy.caustica.compat.dh.DistantHorizonsCompat;
 import dev.comfyfluffy.caustica.rt.RtGpuFrameTimings;
@@ -26,7 +30,8 @@ public abstract class DhSurfaceTerrainMixin {
 
     @WrapMethod(method="render",remap=false)
     private void caustica$terrain(RenderParams p,boolean opaque,SortedArraySet<LodBufferContainer> buffers,IProfilerWrapper profiler,Operation<Void> original){
-        DhSurfaceCapture.terrainBegin(opaque);
+        DhSurfaceCapture.terrainBegin(opaque, buffers);
+        if (opaque) DhLodOpaqueBounds.beginOpaqueRender(p, buffers);
         try {
             try (var ignored = RtGpuFrameTimings.INSTANCE.beginDistantStage(opaque ? DistantStage.OPAQUE : DistantStage.TRANSPARENT)) {
                 original.call(p,opaque,buffers,profiler);
@@ -34,5 +39,30 @@ public abstract class DhSurfaceTerrainMixin {
             DhSurfaceCapture.terrainEnd();
         }
         catch(RuntimeException|Error error){DhSurfaceCapture.abort();throw error;}
+        finally{if (opaque) DhLodOpaqueBounds.endOpaqueRender();}
+    }
+
+    @WrapOperation(
+            method = "render",
+            remap = false,
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lcom/seibel/distanthorizons/common/render/blaze/wrappers/RenderPassWrapper;drawIndexed(I)V"
+            ),
+            require = 1
+    )
+    private void caustica$drawOpaqueCulled(
+            RenderPassWrapper wrapper,
+            int indexCount,
+            Operation<Void> original,
+            @Local(argsOnly = true) boolean opaque,
+            @Local LodBufferContainer container,
+            @Local BlazeVertexBufferWrapper vbo
+    ) {
+        if (!opaque || !DhLodOpaqueBounds.tryDrawOpaqueCulled(
+                ((DhRenderPassWrapperAccessor) (Object) wrapper).caustica$renderPass(),
+                indexCount, container, vbo)) {
+            original.call(wrapper, indexCount);
+        }
     }
 }

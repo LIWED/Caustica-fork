@@ -78,6 +78,34 @@ public final class DhSurfaceShade {
             return value!=null&&Arrays.equals(value.shade,expected);
         }
     }
+    public static boolean allContainersTrusted(Object owner, Iterable<?> containers, float[] expected) {
+        if (owner == null || containers == null || expected == null) return false;
+        synchronized (LEVELS) {
+            var r = LEVELS.get(owner);
+            if (r == null) return false;
+            for (Object container : containers) {
+                if (container == null) continue;
+                var value = r.containers.get(container);
+                if (value == null || !Arrays.equals(value.shade, expected)) return false;
+            }
+            return true;
+        }
+    }
+
+    public static boolean allContainersTrusted(Object owner, java.util.function.IntFunction<?> containerAt, int count, float[] expected) {
+        if (owner == null || containerAt == null || expected == null) return false;
+        synchronized (LEVELS) {
+            var r = LEVELS.get(owner);
+            if (r == null) return false;
+            for (int i = 0; i < count; i++) {
+                Object container = containerAt.apply(i);
+                if (container == null) continue;
+                var value = r.containers.get(container);
+                if (value == null || !Arrays.equals(value.shade, expected)) return false;
+            }
+            return true;
+        }
+    }
     public static void closed(Object container){
         synchronized(LEVELS){CLOSED.add(container);for(var r:LEVELS.values())r.containers.remove(container);}
     }

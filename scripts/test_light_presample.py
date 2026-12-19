@@ -12,7 +12,7 @@ OUT = ROOT / "build/light-presample-test"
 OUT.mkdir(parents=True, exist_ok=True)
 SDK = Path(os.environ["VULKAN_SDK"])
 
-lighting_src = (ROOT / "shaders/world/lighting.slang").read_text(encoding="utf-8")
+lighting_src = (ROOT / "shaders/world/lighting_ris.slang").read_text(encoding="utf-8")
 extracted = []
 for pattern in [
     r"float3 evalAcceptedSample\(.*?\n\}",
@@ -69,7 +69,7 @@ fn_unpack(ctypes.byref(d1), None, ctypes.byref(g1))
 for i in range(3072):
     fast, ref = out_f[i].x, out_f[i].y
     assert math.isfinite(fast) and fast == ref, (i, fast, ref)
-assert list(out_u[:9]) == [8192, 8, 4, 2, 2, 1, 0, 256, 0x80000000], list(out_u[:9])
+assert list(out_u[:11]) == [8192, 8, 4, 2, 2, 1, 0, 256, 0x80000000, 0x40000000, 63], list(out_u[:11])
 
 # 2. Equivalence between evalSampleContrib, fast Light cross-cancellation, and PresampledLight
 def float_to_half_bits(v):

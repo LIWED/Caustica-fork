@@ -1,5 +1,11 @@
 # Bug 记录
 
+## P3.8 分支整合
+
+- 天空查找表和第一界面深度原本都使用绑定 13。深度仍用 13，天空移至 18。合并的 WorldPush 同时携带光照缓存、手持光、空气雾、水下和天体设置，序列化大小 1040 字节。
+- 原性能分支在启用 PSR 时整帧跳过直接光计算与棋盘格 GI。当前版保留镜面原始命中及 FG 平面标记，其余符合条件的像素可走 B1。前景水面和分裂介质继续交由原路径处理。
+- 固定室内回放中亮度波动均值下降，但个别像素的最大变化仍可超过旧版。多级透明光路、镜面边缘残影和偶发全屏闪烁继续跟踪。[数据](performance/stage4rb-sync.md)
+
 - 2026-12-19 Git 可将波场文件识别为文本，有自动换行转换风险。已显式指定二进制属性，开启 `core.autocrlf=true` 检出并逐字节验证。原文件未发现损坏。
 
 ## P3.7 水面和着色
@@ -145,6 +151,143 @@
 ## TIR 历史首段漏掉近侧面
 
 - 2026-11-30 历史可见性检查在入口偏移后用 0.001 格的原距离下限，近侧面可能在求交前回退。e-11 对候选近面复用当前玻璃射线的求交约定。回归覆盖命中、遮挡、入口回击和较远侧面。
+
+## 已修复：Stage 4-R A 步 Pass B1 `[noinline]` 导致 `+1.0–1.2 ms` 回退与 4 处残余 Firefly 根因（2026-12-19）
+
+- **现象**：用户实机抓帧 [stage4r.ngfx-gputrace](file:///E:/NVIDIA%20Nsight%20Graphics/documents/stage4r.ngfx-gputrace) 后验证 Pass B2 暴降 `-1.863 ms (-27.3%)`，但 `stage=direct`（Pass B1）同步回退 `+1.012 ms`（Boost `1.682 → 2.694 ms`）/ `+1.232 ms`（Nsight `2.098 → 3.330 ms`），且画面仍存在零星残余 Firefly。
+- **根因定位（Nsight CT + 源码审计实锤）**：
+  1. **Pass B1 回退根因**：Stage 4-R A 步全局给 `risInitialWithBudgetAndContext` 与 `visibilityInline` 加 `[noinline]`，波及原本已稳居 L1 I-Cache（停顿仅 `1.02%`）的 [world_direct.comp.slang](../shaders/world/world_direct.comp.slang)。[lighting_ris.slang](../shaders/world/lighting_ris.slang#L421) `return r;` 按值返回 56 B `Reservoir` 结构体单行即占 `PASS_B1` `7.76%` 样本（`68%` `Branch Resolving`），令 `PASS_B1` `Stalled on Branch Resolving` 暴增 **`5.0×`**（`0.48 → 2.42`）、SM 发射指令增加 **`+40.5%`**（`157.5M → 221.3M`）、Occupancy 降 `38.7% → 33.1%`。同时 Pass B2 内 `risInitialWithBudgetAndContext` 的 ABI 返回也占 `8.02%`，且 [sharc.slang](../shaders/world/sharc.slang#L309) `sharcRecordSunVis` 重复 BDA 读取 `SharcConfig` + `1/4` 原子写入成为 Pass B2 新 #1 热点（`3.08%`，`65%` `Long Scoreboard`）。
+  2. **残余 Firefly 根因 1（`sharpMirrorRay` 门限过宽）**：[world_core.slang](../shaders/world/world_core.slang#L89) `RAY_CONE_GLOSSY_SPREAD_SCALE = 0.35` 下，原 `rayConeSpread < 0.04` 门限把所有 `rough < 0.114` 的普通光滑建筑方块（中位 `rough ≈ 0.075`）误判为纯镜面，绕过了 [world.rmiss.slang](../shaders/world/world.rmiss.slang#L221) 星星门控、[world.rgen.slang](../shaders/world/world.rgen.slang#L421) 天空钳位、[world.rgen.slang](../shaders/world/world.rgen.slang#L703-L710) 夜间 `4.5`/稀疏自发光 `1.5` 钳位及 [world.rgen.slang](../shaders/world/world.rgen.slang#L678) 实体微光源衰减（仍保留 `78%`）。
+  3. **残余 Firefly 根因 2（Bounce 0 RIS 无钳位与 `evalAcceptedSample` 除 `ndl`）**：`risVisProb >= 1.0` 时 Bounce 0 RIS 完全无上限，跨 16 格区块边界（`1/d⁴` 权重与 `±2` 格抖动）或贴近小光源时 `W` 放大叠 `GGX_D` 产生极端单帧亮斑；且 [lighting_ris.slang](../shaders/world/lighting_ris.slang#L75-L82) 直接写 `normalize(wi + v)` 且先除 `4 * ndv * ndl` 再乘 `ndl` 存在极小 `ndl` `Inf/NaN` 风险。
+  4. **残余 Firefly 根因 3（Bounce ≥ 1 太阳/月亮 NEE 漏钳位）**：[world.rgen.slang](../shaders/world/world.rgen.slang#L861) 仅在 `sunVisProb < 1.0` 时钳位 `solarContribution`，高光首弹命中光滑受光面（`S→S` 未正则化）可产生无上限尖峰。
+  5. **残余 Firefly 根因 4（手持光源抖动方向直接驱动点光源 GGX）**：`±0.08 m` 软阴影抖动（1 m 处张角 `~9°`）直接输入 `1°–4°` 窄 GGX 波瓣导致随机高光闪烁尖峰。
+- **修复（Stage 4-R B 步）**：
+  1. [build.gradle](../build.gradle) 新增仅对 Raygen 生效的 `-DCAUSTICA_OUTLINE_RAYGEN=1`，[shadow_query.slang](../shaders/world/shadow_query.slang) / [cloud_volume.slang](../shaders/world/cloud_volume.slang) / [cloud_nubis.slang](../shaders/world/cloud_nubis.slang) / [sharc.slang](../shaders/world/sharc.slang) 按宏门控 `[noinline]`，Pass B1 恢复单函数全内联（`funcs=1, calls=0`）；取消 `risInitialWithBudgetAndContext` 的 `[noinline]`，改为把 [world.rgen.slang](../shaders/world/world.rgen.slang) 冷 `MATERIAL_PARTICLE` 整体外提为 `shadeParticleVertex`（`main` 反降 `-300` ops）。
+  2. [sharc.slang](../shaders/world/sharc.slang) 新增 `sharcLoadConfig` + `*Cfg` / `sharcRecord*VisAddr` 重载，Pass B1/B2 每顶点只读 1 次 `SharcConfig` 并复用 `visAccumAddr`，已收敛体素（`conf >= 64 && visProb >= 1.0`）刷新率降至 `1/16`（保持冷/裁剪体素 `100%` 实时快攻）。
+  3. 同步落地 4 项 Firefly 根治：收紧 `sharpMirrorRay` / 星星 / 实体衰减门限至 `0.008`（`smoothstep(0.004, 0.012)`）；[lighting_ris.slang](../shaders/world/lighting_ris.slang) 同步安全半程向量与 `ndl` 解析约去并给 Bounce 0 RIS 加 `2.0×` 护栏；[world.rgen.slang](../shaders/world/world.rgen.slang) 补齐 `bounce > 0` 太阳/月亮 NEE 钳位与渐进 `S→S` 正则化（保护纯镜面与 PSR 链）；手持光源分离软阴影抖动与未抖动球心方向 + Karis 球面粗糙度展宽（`saturate(rough + R / max(2d, 0.1))`），Bounce 0 护栏收敛至 `1.5×`。
+
+## 已修复：Stage 4 1D 流压缩无提速且引入 1D 哈希抖动 Firefly + Bounce 0 手持光高光未限幅（2026-12-19）
+
+- **现象**：用户实机测试 Stage 4（`caustica-0.5-mc26.3-stage4-compact-b2-20261219-121706.jar`）反馈游玩帧率无提升，且画面重新出现零星 Firefly（虽很少，但稳定性下降）。
+- **根因（Nsight CT + 稳态日志 + 代码审计实证）**：
+  1. **性能负收益根因**：[stage3v6.ngfx-gputrace](file:///E:/NVIDIA%20Nsight%20Graphics/documents/stage3v6.ngfx-gputrace) vs [stage4.ngfx-gputrace](file:///E:/NVIDIA%20Nsight%20Graphics/documents/stage4.ngfx-gputrace)（锁频 `1920/8163 MHz`）及稳态日志（`lights > 40,000`，`1485×835 → 2560×1440`）显示：Stage 4 虽然把 Pass B2 发射 Warp 压掉 **`-33.0%`**（`2,091 → 1,401`），但 **`Active Threads/Warp` 反而下降 `53.1% → 51.9%`**、**`Stalled on No Instructions` 恶化 `11.64% → 13.00%`（占全部驻留 `13.08` Warp 的 `47.7%`！）**、`Register Limited` `39.74% → 40.84%`，并给 Pass B1 新增 `GroupMemoryBarrier` 等待（`0.00 → 0.85` Warp，热点 `4.02%`）；日志稳态 `indirect` p50 从 `6.413` 退至 **`6.958 ms`**（总帧 p50 `20.036 → 20.636 ms`）。Pass B2 瓶颈是极度 **L1 I-Cache 饥饿**（`9` 个 `OpTraceRayKHR` + `1` 个 SER `HitObject` + `3` 份重复内联 `cloud_volume`），而非空线程发射开销。
+  2. **零星 Firefly 根因 A（1D 派发破坏 Any-Hit/Miss 哈希）**：[world.rahit.slang](../shaders/world/world.rahit.slang#L78)、[world_shadow.rahit.slang](../shaders/world/world_shadow.rahit.slang#L59) 与 [world.rmiss.slang](../shaders/world/world.rmiss.slang#L162) 仍使用 `DispatchRaysIndex().xy`；1D 压缩后变为 `(compactIdx, 0)` 且每帧随活跃像素数漂移，导致随机透明实体/树叶与阴影采样哈希失关联闪烁。
+  3. **零星 Firefly 根因 B（Bounce 0 手持光高光未限幅）**：[world_direct.comp.slang](../shaders/world/world_direct.comp.slang) 与 [world.rgen.slang](../shaders/world/world.rgen.slang) 在 `bounce == 0` 对 `shadeHandLight*` 未施加温和上限，贴近光滑/湿润方块时抖动球光源击中 GGX 尖峰偶发单像素亮点。
+- **修复（Stage 4-R A 步）**：完整回退 Stage 4 1D 流压缩（保留无偏 `<= 1.0e-5` 零吞吐提前终止），恢复 2D 派发与稳定 2D Any-Hit/Miss 哈希；在 Pass B1 与 Pass B2 `bounce == 0` 增加手持光温和上限（`2.5 × directFireflyLimit` / `2.5 × indirectContribLimit`）；将全部阴影 `OpTraceRayKHR` 切至共享 `[noinline]` `visibilityInline`（`world_near_ser.rgen.spv` `OpTraceRayKHR 9 → 1`、`RQ = 1`），并外提冷/重复函数缓解 I-Cache 停顿。
+
+## 已修复：Stage 3-v5 抑制实体微光源后手持发光方块失去动态照明（2026-12-19）
+
+- **现象**：用户实机测试 Stage 3-v5（`caustica-0.5-mc26.3-stage3v5-firefly-opt-20261218-220935.jar`）确认 Firefly 明显改善，但主手手持海晶灯等光源方块不再照亮周围环境（相当于失去移动光源）。
+- **根因**：此前 Caustica 并无独立的动态手持光源 NEE；过去“手持发光”完全是漫反射/粗糙次级射线随机击中第三人称 `MASK_SECONDARY` 模型手中 `~0.25m` 无 MIS 发光小方块产生的副产物（同时也是全屏严重 Firefly 的根源）。Stage 3-v5 通过 `PAYLOAD_ENTITY_EMITTER` 抑制该随机采集后，噪声消失但移动照明也一并消失。
+- **修复（Stage 3-v6）**：保留 Stage 3-v5 `PAYLOAD_ENTITY_EMITTER` 防 Firefly 抑制及主视角/水镜锐利反射 100% 亮度不变，新增真正的**解析球光源 NEE 动态手持光源**：
+  1. [RtHandLight.java](../src/main/java/dev/comfyfluffy/caustica/rt/entity/RtHandLight.java)（受 `lights.handheld-light` / `caustica.rt.handheldLight` 控制，默认开启）：同时读取主手与副手（兼容第一人称与第三人称 F5），基于 `RtMaterialRegistry.Snapshot` + `BlockStateModel` 按 `(BlockState, materialEpoch)` 缓存真实线性发光颜色/强度/作用距离（`6 + 16 × L/15` m，强度 `strength × 0.55 × (L/15)^1.5`），内置岩浆桶/烈焰棒/下界之星/末影水晶/萤石粉/发光浆果/荧光墨囊等非方块发光物品颜色表，并使用 `level.clip(...)` 防止光源穿入墙面/门板。
+  2. [world_common.slang](../shaders/world/world_common.slang) 在 `WorldPush` 尾部追加 `handLightPos`（偏移 `944`）与 `handLightColor`（偏移 `960`），`WorldPushData.BYTE_SIZE` 由 `944` 扩至 `976`（零填充）。
+  3. [trace.slang](../shaders/world/trace.slang)、[shadow_query.slang](../shaders/world/shadow_query.slang)、[RtAccel.java](../src/main/java/dev/comfyfluffy/caustica/rt/accel/RtAccel.java) 与 [RtEntities.java](../src/main/java/dev/comfyfluffy/caustica/rt/entity/RtEntities.java)：新增专用阴影可见性位 `0x40`（`CULL_HAND_SHADOW` / `SHADOW_CULL_HAND` / `MASK_HAND_SHADOW`），挂载于地形、非自身实体与方块实体，排除玩家自身第三人称躯体、第一人称视图模型、粒子、雨丝与 DH 远景 LOD——兼顾真实方块/玻璃/水体/生物阴影与零自遮挡、零穿墙漏光。
+  4. [world_direct.comp.slang](../shaders/world/world_direct.comp.slang) 与 [world.rgen.slang](../shaders/world/world.rgen.slang)：在 Pass B1（Bounce 0）与 Pass B2（Bounce ≤ 1 及粒子双面漫反射）执行带软阴影球抖动（`r = 0.08m`）与平滑距离窗衰减（`win^2 / (d^2 + 0.06)`）的确定性解析 NEE（含漫反射、GGX 高光与薄层 SSS），且**不写入 `directDiffuseIrrad` / SHaRC**，确保奔跑时无发光拖影残余。
+
+## 已修复：手持光源方块（海晶灯等）引发全屏严重 Firefly 及空手残余 Firefly（2026-12-18）
+
+- **现象**：用户实机测试 Stage 3-v4（`caustica-0.5-mc26.3-stage3v4-rgb9e5fix-f32sharc-20261218-212252.jar`）确认彩虹色块与 `0.5m` 方格彻底消失，但反馈主手拿着海晶灯等发光方块时夜晚场景出现明显白点 Firefly，即便空手仍有少量残余 Firefly。
+- **根因定位（7 处机制叠加）**：
+  1. **主手光源导致严重 Firefly 的主因**：[RtEntities.java](../src/main/java/dev/comfyfluffy/caustica/rt/entity/RtEntities.java#L774-L775) 为实现水中倒影/投影将第一人称玩家的第三人称模型以 `MASK_SECONDARY (0x01)` 放入 TLAS。当主手持有海晶灯/萤石等带 LabPBR `_s` 自发光的方块时，该 `~0.25m` 实体立方体贴近相机且正对视野内全部墙面/地面的余弦半球峰值方向，但所有实体均不在 `RtLightCollector` RIS 光源表中（`PAYLOAD_EMITTER_IN_LIST == 0`），致使每 `1/500–1/5000` 条漫反射与粗糙高光次级射线直接采集无 MIS 的 `5.0–20.0` 线性尖峰（夜间 `+3.5 EV` 放大 `11.3×`）并污染 SHaRC。
+  2. **漫反射穿透玻璃/水体二次计数焦散 Firefly**：[world.rgen.slang](../shaders/world/world.rgen.slang#L471) 在 `MATERIAL_WATER || MATERIAL_DIELECTRIC` 分支无条件置位 `LOOP_SHOW_CELESTIAL`，但阴影射线（[shadow_query.slang](../shaders/world/shadow_query.slang) / [world_shadow.rahit.slang](../shaders/world/world_shadow.rahit.slang)）已穿透玻璃与水体完成了 Sun/Moon NEE 与 RIS NEE，导致漫反射光线穿过窗户击中室内灯具或天窗太阳圆盘时二次计数且失去 MIS。
+  3. **Visibility-RR 门限过宽致室外夜间关闭 MIS 且无钳位 `8×` 尖峰**：[sharc.slang](../shaders/world/sharc.slang#L296-L301) 原 `< 0.08`（`8%`）门限在室外有大量被墙遮挡的室内灯时频繁触发 `risVisProb < 1.0`，同时令 `emitterMisActive = false` 关闭 Veach MIS 并放大幸存 RIS 样本达 `8×`（Pass B1 无钳位）。
+  4. **掠射角固定 `F0` 波瓣概率放大 `1/ps` 达 `6–10×`**：[math.slang](../shaders/world/math.slang#L62-L66) `bsdfLobeProbability` 仅用 `F0 = 0.04` 而非视角相关 `fresnelSchlick(NoV, F0)`，在掠射角路面/墙面上令 `F / ps` 飙升至 `6–10×`。
+  5. **缺少漫反射→光滑路径正则化**：次级漫反射击中低粗糙度表面产生经典 `D→S→L` 焦散 Firefly，且次级天空 Miss 未对粗糙/漫反射分支钳位。
+  6. **夜晚星空未门控**：[world.rmiss.slang](../shaders/world/world.rmiss.slang#L214) `stars()`（亮度 `0.2`，为夜空背景 `100×`）无条件注入全部漫反射与粗糙高光天空 Miss。
+  7. **昼夜未区分间接钳位上限**：静态 `MAX_INDIRECT_CONTRIB_LUM = 20.0` 在夜间 `+3.5 EV` 下对应 `226.0` 显示线性亮度，对稀疏非 RIS 地形自发光无单独上限。
+- **修复（Stage 3-v5）**：
+  1. [world_common.slang](../shaders/world/world_common.slang) / [world.rchit.slang](../shaders/world/world.rchit.slang) / [world.rgen.slang](../shaders/world/world.rgen.slang)：新增 `PAYLOAD_ENTITY_EMITTER`（bit 30，零额外字节，排除闪电）；保留主射线（手持外观）及水/镜/玻璃锐利反射（`showCelestial && rayConeSpread <= 0.015`）100% 全亮度，对漫反射与粗糙高光次级反弹（`rayConeSpread >= 0.05`）平滑衰减至 `0`。
+  2. [world.rgen.slang](../shaders/world/world.rgen.slang)：在玻璃/水体界面保留原 `LOOP_SHOW_CELESTIAL`（不再对漫反射射线强行开启），消除穿窗二次计数焦散；在 `bounce > 0 && !showCelestial` 施加路径空间正则化（`rough = max(rough, 0.35); exactSpecular = false`）；实施昼夜自适应间接钳位 `lerp(4.5, 20.0, day)`（锐利镜面/水面反射首弹保持 `20.0`）、稀疏非 RIS 地形自发光 `lerp(1.5, 6.0, day)` 及粗糙/漫反射次级天空 Miss 与 SHaRC 沉积钳位。
+  3. [sharc.slang](../shaders/world/sharc.slang) / [world_direct.comp.slang](../shaders/world/world_direct.comp.slang)：收紧 Visibility-RR 门限至 `< 0.015`（保持纯黑室内 100% 裁剪收益并恢复室外 `emitterMisActive`），对 `sunVisProb < 1.0` / `risVisProb < 1.0` 的 `1/p` 放大部分施加昼夜限幅。
+  4. [math.slang](../shaders/world/math.slang)：新增视角相关 Fresnel `bsdfLobeProbability(diffAlb, F0, ndv, exactSpecular)`（完全无偏，令全视角两波瓣权重均 `<= ~1.8×`），在 Pass B1 与 Pass B2 同步启用。
+  5. [world.rmiss.slang](../shaders/world/world.rmiss.slang)：将 `stars()` 移入 `if (showCelestial)` 且门控 `rayConeSpread < 0.04`，保留夜空与水面/镜面清晰星点同时消除漫反射/粗糙高光星点噪点。
+
+## 已修复：`radiance_pack.slang` `packRgb9e5` 负数浮点转无符号整数 UB 致夜晚/暗部纯红绿蓝紫青彩虹斑块（2026-12-18）
+
+- **现象**：用户实机测试 Stage 3-v3（`caustica-0.5-mc26.3-stage3v3-bilinear-sharc-gi-20261217-233731.jar`）反馈室内白墙、天花板与夜晚室外白墙满屏出现红/绿/蓝/品红/青/黄彩虹色斑块（同时此前 v1 楼梯下也已存在微弱黄/灰格色偏）。
+- **根因（SPIR-V 实证锁定）**：[radiance_pack.slang](../shaders/world/radiance_pack.slang#L8) 原实现为 `uint(floor(log2(maxChannel))) + 16u`。当任意亮度 `< 1.0` 时，`floor(log2(maxChannel))` 为负数（`-16..-1`），反汇编实测 Slang 生成了 `OpConvertFToU %uint`（SPIR-V 未定义行为，NVIDIA GPU 硬件将其钳位为 `0u`），致使 `exponent` 恒卡死在 **`16`**（步长 `1/256 ≈ 0.00390625`）。夜晚中性灰 `(0.0019, 0.0020, 0.0019)` 在 `1/256` 步长下三通道各自圆整为 `0` 或 `1`（变成纯荧光绿/品红/青等 6 个 RGB 极值点），并在 `sharc_resolve` 帧间 EMA 中锁死成不动点（离线 100 帧复现色度偏差 **`100%`**）；经双线性插值后即呈现满墙彩虹斑块。同时该 Bug 还影响了全引擎暗部的 `packed.throughput`、`prevSharcDirectBits` 与 `currentExtinction`。
+- **修复（Stage 3-v4）**：
+  1. [radiance_pack.slang](../shaders/world/radiance_pack.slang) 改为先在有符号整型中加偏置再转无符号：`uint(max(int(floor(log2(maxChannel))) + 16, 0))`，`spirv-dis` 实测生成 `OpConvertFToS` + `SMax`，全动态范围 `[2⁻¹⁶..65408]` 相对误差降至 `0.096%`。
+  2. 将 `indResolvedBuf` 从 `uint`（`rgb9e5`，2 MiB）升格为全精度 IEEE-754 `float3`（`uint4`，8 MiB，`.w` 自带 `count | (frame << 16)`，与主 `resolvedBuf` 同格式）：24-bit 尾数彻底杜绝任何微光 EMA 量化粘滞，且 [sharc.slang](../shaders/world/sharc.slang) 双线性查表每个采样点只需读 1 条 `uint4` 缓存行（替代原来读 `resolved` + `indResolved` 2 条缓存行并省去全部 `pack/unpack` 算术）。
+
+## 已修复：Stage 3-v2 屏幕空间邻域克隆原始 1-spp 射线致全屏飞舞白点与稳定性下降（2026-12-17）
+
+- **现象**：用户实机测试 Stage 3-v2（`caustica-0.5-mc26.3-stage3v2-bilateral-cb-gi-20261217-230434.jar`）后反馈 `0.5m` 方格消失，但白天与夜晚平滑路面/人行道出现大量 1-px 飞舞白色噪点，且整屏稳定性变差；`stage=indirect` 也仅降至 `7.07 ms`（劣于 v1 的 `5.95 ms`）。
+- **根因**：`world_gi_fill.comp.slang` 将未降噪的 1-spp 原始 MC 射线结果跨相邻像素复用，尤其在低粗糙度路面（`ps ≈ 0.45`，近半邻域选高光）常只剩 1 个有效漫反射邻域，把单像素萤火虫全幅值克隆为 3–5 像素亮点簇，击穿 DLSS-RR 的单像素异常值剔除器并破坏每像素独立噪点假设。
+- **修复（Stage 3-v3）**：移除 `world_gi_fill.comp.slang` 及 Pass B2 `surf1.zw` 写回，回归零萤火虫克隆的纯间接 SHaRC 缓存，并在 [sharc.slang](../shaders/world/sharc.slang) 实现 **4 点切平面双线性插值**（`sharcReadIndirectIrradBilinear`，5 级 LOD 跨体素边界 $C^0$ 跳变 `< 4.4e-5`，实心墙/台阶外空体素权重归零防漏光），同时将热身阈值由 `8` 提至 `24`、[sharc_resolve.comp.slang](../shaders/world/sharc_resolve.comp.slang) 衰减由 `0.95` 调至 `0.985` 以压平相邻体素色差。
+
+## 已修复：Stage 3-v1 主命中查询未插值 SHaRC 体素致室内 `0.5m` 明显方格与不均匀色块（2026-12-17）
+
+- **现象**：用户实机测试 Stage 3-v1（`caustica-0.5-mc26.3-stage3-checkerboard-gi-b1b2timing-20261217-223429.jar`）后反馈性能有明显提升（`indirect` 从 `8.04 ms` 降至 `5.95 ms`），但室内墙面、地面与楼梯底出现肉眼明显的 `0.5 × 0.5` 格方格边界与黄/灰不均匀色块。
+- **根因**：Stage 3-v1 在 Bounce 0（主命中）直接按无抖动最近邻坐标 `floor(hitPos * 2.0)` 查 `0.5m` 世界空间 SHaRC 缓存。不同于 Bounce ≥ 1 经半球余弦积分自然平滑，主命中查表会让同一 `0.5m` 体素内全部像素拿到完全相同的常数辐照度，在每个 `0.5m` 边界产生硬阶跃（马赫带效应）并将楼梯附近暖木/冷墙间接光量化为离散色块，且因静止体素值帧间恒定被 DLSS-RR 当作真实纹理锁死。
+- **修复（Stage 3-v2）**：弃用主命中 SHaRC 查询，改为零额外显存的**屏幕空间 1 像素双边棋盘格重建**：Pass B1 仅在 `ps < 0.5` 且 `±1 px` 存在同平面邻域时跳过 Pass B2；Pass B2 将已追踪漫反射像素的去反照率纯间接辐照度写入 `primaryHitBuffer[pixelIndex].surf1.zw`；新增轻量计算着色器 [world_gi_fill.comp.slang](../shaders/world/world_gi_fill.comp.slang) 从 4 个紧邻 `±1 px` 同平面正交邻居按世界空间点到平面距离（`planeDist < max(0.06, 0.003*dist)`）与法线夹角（`dot > 0.65`）双边重建（附 4 个骑士步次级邻域与 `<0.1%` 孤立像素兜底），彻底消除 `0.5m` 体素接缝并保留 1 像素楼梯/墙角接触阴影。
+
+## 调查中：小概率单帧抽帧卡顿感（`[Reflex pacing] maxSleepMs = 50–85 ms`）（2026-12-17）
+
+- **现象**：用户实机测试 Stage 2（`caustica-0.5-mc26.3-stage2-wavefront-direct-rq-debloat-20261217-213148.jar`）反馈整体帧率提升近 20% 且画面稳定，但偶发小概率“抽帧一顿”的感觉。
+- **日志线索（`E:\Minecraft\.minecraft\versions\26.3-Fabric 0.19.5\logs\latest.log`）**：
+  - GPU 各阶段在平稳时段（`21:38–21:41`）无突刺（`Spikes = 0`，`rr max = 7.57 ms`、`primary max = 4.22 ms`、`indirect p50 = 8.53 ms`）。
+  - 但同期日志持续出现 **`[Reflex pacing] calls=36..45 avgSleepMs=1.4..6.4 maxSleepMs=50.3..84.8`**（几乎每数秒一次单帧 `vkLatencySleepNV` 睡眠高达 `55–85 ms`），此时运行配置为 `DLSS-FG + FIFO + Reflex Boost (minIntervalUs=0)`。
+- **待查方向**：确认该 `maxSleepMs` 尖峰是 `Reflex Boost` + `DLSS-FG FIFO` 步调交互导致的既有现象还是 Stage 2 新引入（可在游戏内切 `Reflex = 关闭/开启` 快速对照），同时排查 `busySkipped/metadataSkipped` 与 Pass B1/B2 同步屏障。
+
+## 已修复：`ngxshim_create_dlssd` 切回 `Auto (0)` 时共享 `g_capabilityParams` 预设粘滞（2026-12-16）
+
+- **现象（代码审计拦截）**：在视频设置暴露 `DLSS-RR 模型预设` 热切换时发现，若玩家先选择显式预设（如 `Preset D = 4`），再切回 `Auto (0)`，实机将一直粘滞在旧预设而无法恢复 DLL 默认模型。
+- **根因**：[ngx_shim.cpp](../native/ngx_shim/ngx_shim.cpp#L364-L380) 中 `ngxshim_create_dlssd` 复用全局共享参数块 `g_capabilityParams`，但仅在 `if (renderPreset != 0)` 时写入 `NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_*`，导致 `renderPreset == 0` 跳过重置。
+- **修复**：改为每次重建 DLSS-RR 实例时无条件将 `preset = renderPreset > 0 ? renderPreset : 0u`（`NVSDK_NGX_RayReconstruction_Hint_Render_Preset_Default`）写入全部 6 个质量档位预设键，并重新编译发布版 `ngxshim.dll`（86,528 B）。
+
+## 调查中：夜晚画面逐渐变亮（2026-12-14）
+
+- **现象**：用户实机测试 P1-A（`caustica-0.5-mc26.3-p1a-sharc-smooth-stoch-20261214-222556.jar`）后反馈“夜晚越来越亮”。
+- **已识别风险点与先期防护（已在 P1-B 合入）**：
+  1. **低流量体素遗忘滞后**：P1-A 将 `MAX_ACCUM_SAMPLES` 升至 `2048` 且无年龄衰减，日落转夜后远景/边缘体素（每帧仅 `1–4` 次次级命中）衰减速率低至 `~0.1%/帧`，会长时间残留白天日光。已在 P1-B 将 `MAX_ACCUM_SAMPLES` 收敛至 `512`、对 `age > 0` 加入 `0.95^age` 衰减，并在 [RtRadianceCache.java](../src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtRadianceCache.java) 日夜切换点自动清空缓存。
+  2. **高反照率无限次反弹过放大**：SHaRC 帧间递推等价于无限次反弹（`1/(1-ρ)`），在 `albedo > 0.9` 的浅色/白色方块上理论上限高于 8 反弹路径追踪。已在 [world.rgen.slang](../shaders/world/world.rgen.slang) `sharcDeposit` 中将传播反照率封顶为 `0.88`。
+  3. **待实机确认**：仍需通过夜晚 P0-2 `sharc_on` vs `sharc_off` + `exposure` 实测数据确认是否还存在其他夜晚提亮来源（例如自动曝光上限 `RtNightLighting` `maxEv - 0.5 = 3.5` 在 SHaRC 消除暗部全黑像素后的交互效应）。
+
+## 已修复：`SharcConfig` SPIR-V `std430` 对齐错位致 `VK_ERROR_DEVICE_LOST` 与 SHaRC 仅 5 槽失效（2026-12-14）
+
+- **现象**：部署 `caustica-0.5-mc26.3-p0-indoor-diag-20261214-204047.jar` 后进入世界即发生 `VK_ERROR_DEVICE_LOST: Failed to wait for semaphore`（`Vulkan fault address[1]: address=0x49300000000`）。
+- **根因**：[world_common.slang](../shaders/world/world_common.slang) 原 `SharcConfig` 在 3 个 `uint64_t`（24 B）后直接放置 `int4 worldOrigin`，SPIR-V `std430` 将其 16 字节对齐至偏移 `32`（`ArrayStride = 80`），而 [RtRadianceCache.java](../src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtRadianceCache.java) 仅分配并写入 64 B。结果：(1) `sharcDiagStatsAddr` 越界读取偏移 `64..71` 的未初始化显存垃圾指针 `0x49300000000` 并执行原子加导致 GPU 页错误；(2) `params.x`（`capacityMask`）此前一直错读为 `MIN_QUERY_SAMPLES = 4`，致使 512K 哈希表实际只用到 5 个槽位。
+- **同步修复**：(1) 重排 `SharcConfig` 让全部 64-bit 指针连续置于头部（16 字节对齐，零隐藏 padding），并用 `spirv-dis` 实测核对成员偏移与 `ArrayStride`；(2) 修复 [RtComposite.java](../src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java) 中 P0-2 抓图 `finishPendingCaptureAfterSubmit()` 在延迟提交 `encoder.execute(cmd)` 同帧即销毁 staging buffer 的生命周期错误，移至下一帧 `composite()` 开头在上一帧提交后安全读回释放。
+
+## 已修复：SHaRC 微光定点量化下溢（`1024×`）导致暗室变暗与偏橙（2026-12-14）
+
+- **现象**：P0-1/P0-2 `dim_window_room` 中 `sharc_smooth` 虽将 Pass B 腰斩（`43.12 -> 20.36 ms`）且消除运动彩色暗纹，但墙面亮度由 `0.0029` 降至 `0.0010` 且色温偏橙。
+- **根因**：[sharc.slang](../shaders/world/sharc.slang) `SHARC_RADIANCE_SCALE = 1024.0` 的 `round()` 将微弱蓝/绿通道（`< 0.00049`）截断为 `0`，仅保留稍亮的红通道；同时 `sharcUpdatePath` 在 `bounce >= 2` 也被提前终止，阻断深反弹能量灌入。
+- **修复**：在 P1-A 中提升至 `32768.0` + 无偏随机舍入（单通道限幅 `32.0` 防溢出），并让 `12.5%` 训练路径贯穿全部反弹持续写入缓存。
+
+## 已修复：微光室内移动/转视角出现大面积彩色油污暗纹与染色玻璃边缘亮纹（2026-12-14）
+
+- **现象**：低照度室内转动视角或移动时，墙面与地面出现大片红/橙/蓝/绿彩色暗纹与模糊，越暗越明显；染色玻璃等透明方块边缘亦存在不稳定亮纹。
+- **实证定位（P0-2）**：抓取 `dim_window_room` 静止与运动帧的 `pre_rr` / `post_rr` / Guide Buffers 证明，关闭 SHaRC 时 `pre_rr` 有 **`99.5%–99.6%` 像素为纯黑 `0.0000`**，仅 `0.4%` 侥幸击中门窗产生 `10–62` 高饱和孤点；运动失去时间历史后，DLSS-RR 空间插值被迫在稀疏高饱和孤点间抹出彩色油污斑块。原 SHaRC 因 `rough >= 0.35` 拒绝了室内 `90–96%` 光滑 LabPBR 墙面（`rough_p50 = 0.075`）。
+- **修复**：P1-A 放开所有非金属非纯镜面的漫反射反弹 SHaRC 覆盖后，单帧 `pre_rr` 纯黑率由 `99.5%` 骤降至 `17.5%`，运动彩色暗纹几乎完全消失，实机反馈同时治愈了染色玻璃边缘不稳定亮纹。
+
+## 已修复：DLSS 4.5 升级后帧生成失效（2026-12-13）
+
+- **现象**：全量升级 DLSS 4.5（`310.9.16.0`）后开启帧生成帧率无提升、操作延迟升高且画面轻微撕裂。
+- **根因与修复**：`nvngx_dlssg.dll` `310.9.16.0` 在当前提交链路上存在兼容回归，且 [RtFramePresenter.java](../src/main/java/dev/comfyfluffy/caustica/rt/RtFramePresenter.java) 存在交换链后缓冲尺寸对齐问题。在 [build.gradle](../build.gradle) 改为混合打包 `nvngx_dlssd.dll` `310.9.16.0` + `nvngx_dlssg.dll` `310.7.0.0` 并修正尺寸后，实机确认 FG 顺滑恢复。
+
+## 已修复：发光方块高强度闪烁与高光亮斑搅动（2026-12-13）
+
+- **现象**：夜晚及室内转动视角时，所有发光方块周围出现刺眼的高强度闪烁与亮暗光斑搅动。
+- **根因与修复**：局部光源采样缺少 NEE↔BSDF MIS、帧级预采样池引入跨像素强相关、旧 LightGrid `1/d²` 权重使远区灯具稀释本房光源（本区仅 `11.8%`）。引入 Veach Power-Heuristic MIS、`1/d⁴` LightGrid（本区权重升至 `56.3%`）、默认关闭 `presample-pool` 及 `MAX_INDIRECT_CONTRIB_LUM = 20.0` 后，实机确认闪烁与光斑彻底修复。
+
+## 已修复：开启远景光追后 `DhSurfaceCapture.resolveShaders()` `StackOverflowError` 致光追消失与近景短暂缺块（2026-12-07）
+
+- **现象**：部署 `caustica-0.5-mc26.3-dh-itrp-opt-test-20261206-173223.jar` 后，在游戏内开启 `DISTANT_RAY_TRACING` 时全体光追效果立即消失并回退原生渲染，且加载距离内的前景区块有时无法显示。
+- **实证定位**：
+  - `E:\Minecraft\.minecraft\versions\26.3-Fabric 0.19.5\logs\latest.log`（L2045–L2049）与 `2026-12-06-7.log.gz` 在 `[DH surface] ... mode=mrt+lit` 后立刻抛出 `java.lang.StackOverflowError`（`DhSurfaceCapture.resolveShaders(DhSurfaceCapture.java:345)`），触发 `RT composite failed; reverting to vanilla path`。原因系 [DhSurfaceCapture.java](../src/main/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceCapture.java#L336-L357) 在判断 `if (!packed && !fastMat)` 前无条件递归调用 `resolveShaders(true, false, useRtOnly, false)` 求解 `base`。
+  - 原生近景区块缺失由同一故障链路引发：`VanillaRenderController` 在此前帧保持 `LevelRenderer.render()` 取消，原版区块网格尚未完成编译与 GPU 上传（如 `latest.log` 在重入世界后才出现 `Chunk Sections Command Buffer 2 -> ... -> 2048` 扩容）；突发异常回退后，DH `overdrawPrevention` + `ditherDhFade` 在近景边界将 LOD 淡出，导致截图 `2026-12-06_18.00.35.png` 前景出现地面空洞。此外 `DistantHorizonsCompat.capture()` 原 `catch` 块未覆盖 `Error` 以清理 `ownsRenderFrame`，且 `CausticaClient` 调用 `resetFailureLatch()` 时未同步复位 `VanillaRenderController`。
+- **修复与验证**：将 `!packed && !fastMat` 基础分支提前终止递归；在 `DistantHorizonsCompat.capture()` 捕获 `Error` 时释放 `ownsRenderFrame` 并重抛；在 `VanillaRenderController` 增加 `resetFailureLatch()` 供 `InvalidateRenderStateCallback` 同步清理；在 [DhSurfaceShadersTest.java](../src/test/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceShadersTest.java) 补充覆盖全部 16 种布尔组合的防递归测试。已重新构建部署 `caustica-0.5-mc26.3-dh-itrp-opt-test-20261207-214736.jar`，待实机复测确认。
+
+## `scripts/test_lod_rt_shader.py` 第 71 行 `WorldPush` 尾字段断言过时（已知测试脚本滞后）
+
+- 2026-12-06 基线验证实测 `python scripts/test_lod_rt_shader.py` 在第 71 行断言失败（预期末尾 4 字段为 `["lodTableAddr","lodCoverageAddr","lodCoverageOrigin","lodCoverageDims"]`），原因系既往提交（`af9a5f1`、`558be35`、`751b7db`）已在 `WorldPush` 末尾依次追加 `lightGlobalPoolAddr`、`primaryHitAddr`、`lightCellPoolAddr`（见 [WorldPush / world_common.slang](../shaders/world/world_common.slang)），而该独立回归脚本未同步更新，JUnit 与运行期反射本身正常。
+
+## Pass B 同 SPIR-V 双态性能跳变
+
+- 2026-12-06 Nsight 实测发现 Pass B（`world.rgen`）在同一份 SPIR-V 与固定 GPU 时钟（`gpc 1919.8 MHz` / `sys 1691.7 MHz` / `dram 8162.8 MHz`）下会出现离散双态（Mode A vs Mode B）：`26.3-p1-quad-single-test-20261202-225133` 两次重采的 Pass B `shaderHash` 逐字相同（`fd983ce18ccc2675`），第 1 次落入 **Mode B**（Pass B `10.553 ms`、整帧 `22.474 ms`、`No Instructions 3.92%`、`GCC 5.01%`、`reg_alloc 27.69%`、`world.rgen` `419,096` 样本），同包第 2 次落入 **Mode A**（Pass B `8.108 ms`、整帧 `19.247 ms`、`No Instructions 2.73%`、`GCC 3.01%`、`reg_alloc 25.52%`、`world.rgen` `244,421` 样本）。`11-30` 至 `12-06` 期间 `PassAB`/`UBO`/`Unroll`/`P1-ovlp`/`P0-E` 的 `10.55–12.77 ms` 样本均符合 Mode B 特征，因此单次抓帧停留在 `11 ms` 档不能直接判作源码回退，需结合 SPIR-V live-state 实测与多次抓帧形态归属共同判断。详情见 [2026-12-06 Pass B / RIS / SER 性能演进记录](performance/2026-12-06-passb-ris-ser-optimization.md)。
 
 ## 玻璃 TIR Guide 漏过近侧面
 

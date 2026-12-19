@@ -8,6 +8,12 @@ public struct NativeSurfaceTexel {public float4 albedo;public float4 metadata;pu
 public struct NativeSurfaceHit {public float4 albedo;public float3 outward;public uint material;public float distance;public uint lightLevels;};
 public interface INativeSurfaceReader {
     NativeSurfaceTexel load(int2 pixel,bool opaque);
+    /// Load only native surface metadata so camera queries can reject sky/invalid candidates early.
+    float4 loadMetadata(int2 pixel,bool opaque) { return load(pixel,opaque).metadata; }
+    /// Load only native surface depth after metadata validation passes.
+    float loadDepth(int2 pixel,bool opaque) { return load(pixel,opaque).depth; }
+    /// Load only native surface albedo after geometry and near-coverage checks pass.
+    float4 loadAlbedo(int2 pixel,bool opaque) { return load(pixel,opaque).albedo; }
     bool nearCovered(float3 cameraRelativeHit,float3 outward);
 };
 public interface INativeOpticalReader : INativeSurfaceReader {
@@ -20,14 +26,23 @@ public float nativeSurfaceRayLimit(NativeSurfaceParams p,float3 cameraRelativeOr
     return max(previousLimit,p.controls.z+length(cameraRelativeOrigin));
 }
 
+// Validate native metadata and ray-face orientation before reading depth or albedo.
+bool nativeSurfacePlaneMeta(float4 metadata,float3 rd,out uint face,out uint material,out float3 normal,out float denom) {
+    face=0u;material=0u;normal=float3(0.0);denom=0.0;
+    if(metadata.z<.5||!all(isfinite(metadata)))return false;
+    face=uint(round(metadata.x*255));material=uint(round(metadata.y*255));
+    if(face>5||material>15||material==14)return false;
+    normal=lodFaceNormal(face);denom=dot(normal,rd);
+    return !(abs(denom)<1e-6||(material!=12&&denom>0));
+}
+
 public bool nativeSurfacePlane(NativeSurfaceParams p,NativeSurfaceTexel texel,int2 pixel,float3 ro,float3 rd,float tmin,float tmax,out NativeSurfaceHit hit,out float2 uv) {
     hit={};uv=float2(-1);
-    if(texel.metadata.z<.5||!all(isfinite(texel.albedo))||!all(isfinite(texel.metadata))||!(texel.depth>0)||texel.depth>1||!isfinite(texel.depth))return false;
-    uint face=uint(round(texel.metadata.x*255)),material=uint(round(texel.metadata.y*255));
-    if(face>5||material>15||material==14)return false;
+    if(!all(isfinite(texel.albedo)))return false;
+    uint face,material;float3 normal;float denom;
+    if(!nativeSurfacePlaneMeta(texel.metadata,rd,face,material,normal,denom))return false;
+    if(!(texel.depth>0)||texel.depth>1||!isfinite(texel.depth))return false;
     float3 point;if(!distantUnproject(p.inverseDh,(float2(pixel)+.5)/p.sizes.xy,texel.depth,point))return false;
-    float3 normal=lodFaceNormal(face);float denom=dot(normal,rd);
-    if(abs(denom)<1e-6||(material!=12&&denom>0))return false;
     float distance=dot(normal,point-ro)/denom;
     if(!isfinite(distance)||distance<tmin||distance>tmax)return false;
     float unused;if(!distantProject(p.dh,ro+rd*distance,uv,unused))return false;
@@ -41,13 +56,24 @@ public bool nativeCameraSurface<T:INativeSurfaceReader>(T reader,NativeSurfacePa
     int2 center=int2(sourceUv*p.sizes.xy);bool found=false;float nearest=tmax;
     [unroll] for(int y=-1;y<=1;y++)[unroll] for(int x=-1;x<=1;x++) {
         int2 pixel=center+int2(x,y);if(any(pixel<0)||any(pixel>=int2(p.sizes.xy)))continue;
-        NativeSurfaceHit candidate = {}; float2 uv = float2(-1.0);
-        if(!nativeSurfacePlane(p,reader.load(pixel,false),pixel,ro,rd,tmin,nearest,candidate,uv))continue;
+        float4 meta=reader.loadMetadata(pixel,false);
+        float depth=reader.loadDepth(pixel,false);
+        if(!(depth>0)||depth>1||!isfinite(depth))continue;
+        uint face,material;float3 normal;float denom;
+        if(!nativeSurfacePlaneMeta(meta,rd,face,material,normal,denom))continue;
+        float3 point;if(!distantUnproject(p.inverseDh,(float2(pixel)+.5)/p.sizes.xy,depth,point))continue;
+        float distance=dot(normal,point-ro)/denom;
+        if(!isfinite(distance)||distance<tmin||distance>nearest)continue;
+        float2 uv;float unused;if(!distantProject(p.dh,ro+rd*distance,uv,unused))continue;
         if(any(abs(uv*p.sizes.xy-(float2(pixel)+.5))>.5+p.controls.x))continue;
         // A ready near section owns its partial models and empty space too. Comparing only
         // distances lets a coarse native box sit in front of a pot/stair or fill its opening.
-        if(reader.nearCovered(ro+rd*candidate.distance,candidate.outward))continue;
-        result=candidate;nearest=candidate.distance;found=true;
+        if(reader.nearCovered(ro+rd*distance,normal))continue;
+        float4 albedo=reader.loadAlbedo(pixel,false);
+        if(!all(isfinite(albedo)))continue;
+        result.albedo=albedo;result.outward=normal;result.material=material;
+        result.distance=distance;result.lightLevels=nativeMetadataLight(meta);
+        nearest=distance;found=true;
     }
     return found;
 }

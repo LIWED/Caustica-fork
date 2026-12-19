@@ -58,6 +58,51 @@ public float3 directSurfaceBrdfCosine(float3 n, float3 v, float3 wi, float3 diff
     return result + (D * G) * fresnelSchlick(vdh, F0) / (4.0 * ndv);
 }
 
+// Specular lobe selection probability shared by continuation sampling and MIS PDF evaluation.
+// View-dependent overload uses Schlick Fresnel at NoV so grazing dielectrics equalize specular and
+// diffuse continuation weights (<= ~1.8x instead of 6-10x), eliminating grazing-angle fireflies
+// without introducing any bias.
+public float bsdfLobeProbability(float3 diffAlb, float3 F0, float ndv, bool exactSpecular) {
+    if (exactSpecular && luminance(diffAlb) <= 1.0e-6) return 1.0;
+    float specWeight = luminance(fresnelSchlick(clamp(ndv, 0.0, 1.0), F0));
+    return clamp(specWeight / (specWeight + luminance(diffAlb) + 1.0e-4), 0.1, 0.9);
+}
+
+public float bsdfLobeProbability(float3 diffAlb, float3 F0, bool exactSpecular) {
+    return exactSpecular && luminance(diffAlb) <= 1.0e-6
+            ? 1.0
+            : clamp(luminance(F0) / (luminance(F0) + luminance(diffAlb) + 1.0e-4), 0.1, 0.9);
+}
+
+// Solid-angle PDF of the mixed cosine-diffuse + GGX VNDF continuation sampler for direction wi.
+// Exact delta specular lobes have zero continuous density and contribute only the diffuse term.
+public float surfaceBsdfPdf(float3 n, float3 v, float3 wi, float alpha, float ps, bool exactSpecular) {
+    float ndl = dot(n, wi);
+    if (ndl <= 0.0) return 0.0;
+    float pdf = (1.0 - ps) * (ndl * INV_PI);
+    if (!exactSpecular) {
+        float3 halfVector = wi + v;
+        float halfLen2 = dot(halfVector, halfVector);
+        if (halfLen2 > 0.0) {
+            float3 h = halfVector * rsqrt(halfLen2);
+            float ndh = max(0.0, dot(n, h));
+            float ndv = max(1.0e-4, dot(n, v));
+            pdf += ps * (ggxD(ndh, alpha) * ggxG1(ndv, alpha)) / (4.0 * ndv);
+        }
+    }
+    return pdf;
+}
+
+// Scale-safe Veach power heuristic (beta = 2): w_A = pdfA^2 / (pdfA^2 + pdfB^2).
+public float misPowerWeight(float pdfA, float pdfB) {
+    float m = max(pdfA, pdfB);
+    if (m <= 0.0) return 0.0;
+    float a = pdfA / m;
+    float b = pdfB / m;
+    float a2 = a * a;
+    return a2 / (a2 + b * b);
+}
+
 // Henyey–Greenstein phase function (with 4π normalisation so it integrates to 1 over the sphere).
 // g=0 → isotropic; g>0 → forward-scatter peak at cosT=1 (light and view aligned through a thin slab).
 public static const float SSS_G        = 0.6; // forward-scatter anisotropy; leaves/grass are quite directional

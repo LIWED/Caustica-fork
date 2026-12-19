@@ -29,8 +29,9 @@ SDK = Path(os.environ.get("VULKAN_SDK", ""))
 if not (SDK / "Bin/slangc.exe").is_file():
     SDK = Path("F:/mygit/test/Caustica_n/Caustica-fork/.toolchain/VulkanSDK/1.4.350.0")
 sources = {name: (ROOT / "shaders/world" / name).read_text(encoding="utf-8")
-           for name in ("lod.slang", "lod_math.slang", "math.slang", "world_common.slang",
-                        "world.rchit.slang", "world.rahit.slang", "trace.slang", "trace_ser.slang")}
+           for name in ("lod.slang", "lod_math.slang", "math.slang", "world_common.slang", "anyhit_common.slang",
+                        "world.rchit.slang", "world.rahit.slang", "world_shadow.rahit.slang",
+                        "trace.slang", "trace_ser.slang")}
 
 if arguments.verify_mutants:
     assert not mutation, "Choose a single mutant or verify all mutants"
@@ -105,18 +106,23 @@ ch = body(sources["world.rchit.slang"], "if(isLodInstance(InstanceID()))")
 ah_start = sources["world.rahit.slang"].index("    uint instanceKind =")
 ah_end = sources["world.rahit.slang"].index("    if (instanceKind != 0u)", ah_start)
 ah = sources["world.rahit.slang"][ah_start:ah_end]
+shadow_ah_start = sources["world_shadow.rahit.slang"].index("    uint instanceKind =")
+shadow_ah_end = sources["world_shadow.rahit.slang"].index("    if (instanceKind != 0u)", shadow_ah_start)
+shadow_ah = sources["world_shadow.rahit.slang"][shadow_ah_start:shadow_ah_end]
 substitutions = {"WorldPush push=ConstPtr<WorldPush>(pc.worldPushAddr)[0]": "WorldPush push=fixturePush",
                  "InstanceID()": "fixtureId", "PrimitiveIndex()": "fixturePrimitiveIndex",
                  "RayTCurrent()": "fixtureT", "WorldRayDirection()": "fixtureDirection",
                  "WorldRayOrigin()": "fixtureRayOrigin", "RayFlags()": "fixtureRayFlags",
                  "IgnoreHit()": "fixtureIgnored=true"}
 for original, fixture in substitutions.items():
-    ch, ah = ch.replace(original, fixture), ah.replace(original, fixture)
+    ch, ah, shadow_ah = ch.replace(original, fixture), ah.replace(original, fixture), shadow_ah.replace(original, fixture)
 packed = body(sources["world.rchit.slang"], "void payloadSetPacked(")
 dielectric = body(sources["world.rchit.slang"], "void payloadSetDielectric(")
-water_tint = re.search(r"static const float WATER_SHADOW_TINT\s*=.*?;", sources["world.rahit.slang"]).group()
+water_tint = re.search(r"(?:public\s+)?static const float WATER_SHADOW_TINT\s*=.*?;", sources["anyhit_common.slang"]).group()
+water_tint = water_tint.replace("public ", "", 1)
 mask = body(sources["trace.slang"], "public uint worldTraceMask(")
 payload = body(sources["world_common.slang"], "public struct Payload") + ";"
+shadow_payload = body(sources["world_common.slang"], "public struct ShadowPayload") + ";"
 constants = "\n".join(declaration(name) for name in (
     "IDX_MASK", "PAYLOAD_LOD", "PAYLOAD_RAIN_QUERY", "ENTITY_BIT", "PARTICLE_BIT", "MATERIAL_OPAQUE", "MATERIAL_WATER",
     "MATERIAL_DIELECTRIC", "PAYLOAD_EMISSION_SOURCE_SHIFT", "PAYLOAD_PARALLAX_SHADOW_SHIFT",
@@ -127,7 +133,7 @@ RWStructuredBuffer<float4> results;
 StructuredBuffer<uint4> cases;
 StructuredBuffer<uint> coverageWords;
 public struct WorldPush { uint64_t lodTableAddr; uint64_t lodCoverageAddr; float4 lodCoverageOrigin; int4 lodCoverageDims; };
-""" + payload + "\n" + constants + "\n" + "\n".join(helpers) + """
+""" + payload + "\n" + shadow_payload + "\n" + constants + "\n" + "\n".join(helpers) + """
 static WorldPush fixturePush;
 static LodGeometry fixtureGeometry;
 static LodPrimitive fixturePrimitive;
@@ -146,6 +152,9 @@ void actualClosest(inout Payload payload, float2 attribs) {
 }
 void actualAny(inout Payload payload, float3 bary, uint pid) {
 """ + ah + """
+}
+void actualShadowAny(inout ShadowPayload payload, float3 bary, uint pid) {
+""" + shadow_ah + """
 }
 [shader("compute")]
 [numthreads(1,1,1)]
@@ -168,12 +177,29 @@ void lodTests(uint3 tid:SV_DispatchThreadID) {
     results[i*7+1]=float4(float3(closest.normal),asfloat(closest.flags));
     results[i*7+2]=float4(rm,es);
     results[i*7+3]=float4(it,float(closest.f0.x),float(closest.motionPrev.x));
-    Payload shadow=(Payload)0;shadow.albedo=half3(asfloat(h.xyz));shadow.hitT=asfloat(h.w);shadow.flags=b.w;
-    fixtureIgnored=false;actualAny(shadow,bary,j.x);
-    results[i*7+4]=float4(float3(shadow.albedo),shadow.hitT);
+    fixtureIgnored=false;
     float3 outward=lodFaceNormal(a.w&7u);
-    results[i*7+5]=float4(float(fixtureIgnored),float(lodCoverageIndex(hit,outward,asfloat(f.xyz),int3(e.xyz))),
-        float(lodNearCovered(fixturePush,hit,outward)),float(shadow.flags));
+    bool isRain=(b.w&(1u<<24u))!=0u;
+    bool isShadow=(g.y&RAY_FLAG_SKIP_CLOSEST_HIT_SHADER)!=0u;
+    if(!isRain && isShadow){
+        ShadowPayload shadow=(ShadowPayload)0;
+        shadow.transmittance=half3(asfloat(h.xyz));
+        shadow.missed=0.0h;
+        shadow.waterHitT=asfloat(h.w);
+        actualShadowAny(shadow,bary,j.x);
+        results[i*7+4]=float4(float3(shadow.transmittance),shadow.waterHitT);
+        results[i*7+5]=float4(float(fixtureIgnored),float(lodCoverageIndex(hit,outward,asfloat(f.xyz),int3(e.xyz))),
+            float(lodNearCovered(fixturePush,hit,outward)),1.0);
+    }else{
+        Payload radOrRain=(Payload)0;
+        radOrRain.albedo=half3(asfloat(h.xyz));
+        radOrRain.hitT=asfloat(h.w);
+        radOrRain.flags=b.w;
+        actualAny(radOrRain,bary,j.x);
+        results[i*7+4]=float4(float3(radOrRain.albedo),radOrRain.hitT);
+        results[i*7+5]=float4(float(fixtureIgnored),float(lodCoverageIndex(hit,outward,asfloat(f.xyz),int3(e.xyz))),
+            float(lodNearCovered(fixturePush,hit,outward)),float(radOrRain.flags));
+    }
     results[i*7+6]=float4(worldTraceMask(1u),worldTraceMask(2u),worldTraceMask(4u),worldTraceMask(5u));
 }
 """
@@ -194,13 +220,13 @@ elif mutation=="water-opaque":
     assert "lodMaterial(prim.surface)==12u" in harness
     harness=harness.replace("lodMaterial(prim.surface)==12u","false",1)
 elif mutation=="water-farthest":
-    assert "min(payload.hitT,fixtureT)" in harness
-    harness=harness.replace("min(payload.hitT,fixtureT)","max(payload.hitT,fixtureT)",1)
+    assert "min(payload.waterHitT,fixtureT)" in harness
+    harness=harness.replace("min(payload.waterHitT,fixtureT)","max(payload.waterHitT,fixtureT)",1)
 elif mutation=="mask-without-lod":
     assert "mask|CULL_LOD" in harness
     harness=harness.replace("mask|CULL_LOD","mask",1)
 elif mutation=="backface-accepted":
-    guard=body(harness,"if((fixtureRayFlags&RAY_FLAG_SKIP_CLOSEST_HIT_SHADER)==0u && lodMaterial(prim.surface)!=12u")
+    guard=body(harness,"if(lodMaterial(prim.surface)!=12u")
     assert "dot(outward,fixtureDirection)>0.0" in guard and "fixtureIgnored=true;return;" in guard
     harness=harness.replace(guard,"",1)
 shader.write_text(harness, encoding="utf-8")

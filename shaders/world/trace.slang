@@ -10,6 +10,9 @@ import native_surface;
 import native_surface_math;
 import lod_surface_payload;
 import rain_streak;
+#ifndef CAUSTICA_LIGHTING_PROBE
+import shadow_query;
+#endif
 
 public static const uint CULL_SECONDARY = 0x01u;
 public static const uint CULL_PRIMARY = 0x02u;
@@ -17,6 +20,7 @@ public static const uint CULL_FIRST_PERSON = 0x04u;
 public static const uint CULL_LOD = 0x08u;
 public static const uint CULL_LOD_PREDECESSOR = 0x10u;
 public static const uint CULL_RAIN = 0x20u;
+public static const uint CULL_HAND_SHADOW = 0x40u;
 public uint worldTraceMask(uint mask, bool includeDistant = true) {
     if (!includeDistant) return mask;
     if ((mask & CULL_SECONDARY) != 0u) return mask | CULL_LOD | CULL_LOD_PREDECESSOR;
@@ -28,6 +32,7 @@ public static const uint SBT_SHADOW = TERRAIN_BUCKETS;
 public static const uint SBT_STRIDE_BUCKET = 1u;
 public static const uint MISS_RADIANCE = 0u;
 public static const uint MISS_GUIDE = 1u;
+public static const uint MISS_SHADOW = 2u;
 
 public RayDesc makeRay(float3 origin, float tmin, float3 dir, float tmax) {
     RayDesc r;
@@ -102,14 +107,12 @@ public Payload makeRadiancePayload(uint flags, uint rayCone) {
 public void traceRadiance(uint cullMask, float3 ro, float tmin, float3 rd, float tmax,
                     bool showCelestial, float rayConeWidth, float rayConeSpread,
                     bool includeDistant = true, bool cameraCloud = false) {
-#ifdef CAUSTICA_VOLUME_CLOUDS
     uint flags = showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u;
+    if ((cullMask & CULL_SECONDARY) != 0u && !showCelestial) flags |= PAYLOAD_SKIP_PARALLAX;
+#ifdef CAUSTICA_VOLUME_CLOUDS
     if (cameraCloud || (cullMask & CULL_PRIMARY) != 0u) flags |= PAYLOAD_CAMERA_CLOUD;
-    payload = makeRadiancePayload(flags, packHalf2(float2(rayConeWidth, rayConeSpread)));
-#else
-    payload = makeRadiancePayload(showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u,
-            packHalf2(float2(rayConeWidth, rayConeSpread)));
 #endif
+    payload = makeRadiancePayload(flags, packHalf2(float2(rayConeWidth, rayConeSpread)));
     TraceRay(topLevelAS, RAY_FLAG_NONE, worldTraceMask(cullMask, includeDistant),
             SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_RADIANCE,
             makeRay(ro, tmin, rd, tmax), payload);
@@ -194,61 +197,74 @@ public void traceCameraRadiance(float3 ro, float tmin, float3 rd, float tmax,
         traceRadiance(CULL_PRIMARY, ro, tmin, rd, tmax, showCelestial, rayConeWidth, rayConeSpread);
 }
 
-public Payload makeShadowPayload() {
-    Payload shadowPayload;
-    shadowPayload.albedo = half3(1.0h, 1.0h, 1.0h);
-    shadowPayload.hitT = -1.0; // water-crossing sentinel, filled by the water any-hit
-    shadowPayload.normal = half3(0.0h, 0.0h, 0.0h);
-    shadowPayload.motionPrev = half3(0.0h, 0.0h, 0.0h);
-    shadowPayload.f0 = half3(0.0h, 0.0h, 0.0h);
-    // world_guide.rmiss clears this sentinel. An accepted opaque hit skips closest-hit and therefore
-    // leaves it set, while ignored translucent/water hits continue until either a later opaque hit or miss.
-    shadowPayload.flags = 1u;
-    shadowPayload.roughMetal = 0u;
-    shadowPayload.emissionSss = 0u;
-    shadowPayload.iorTransmission = 0u;
-    shadowPayload.rayCone = 0u;
+public ShadowPayload makeShadowPayload() {
+    ShadowPayload shadowPayload;
+    shadowPayload.transmittance = half3(1.0h, 1.0h, 1.0h);
+    // shadow.rmiss sets missed = 1.0h. An accepted opaque hit ends search without invoking miss and
+    // therefore leaves it 0.0h, while ignored translucent/water hits continue until block or miss.
+    shadowPayload.missed = 0.0h;
+    shadowPayload.waterHitT = -1.0; // water-crossing sentinel, filled by world_shadow.rahit
+#ifdef CAUSTICA_LIGHTING_PROBE
+    shadowPayload.blockerId = SHADOW_PROBE_UNTESTED;
+    shadowPayload.blockerDistance = -1.0;
+#endif
     return shadowPayload;
 }
 
 public VisibilityResult visibility(float3 origin, float3 dir, float tmax,
                                    bool waterReceiver = false, bool recordBlocker = false) {
-    // Vulkan requires an identical payload structure for every stage reachable by this trace. The shadow
-    // path uses only albedo as accumulated transmittance and hitT as the nearest-water crossing.
-    Payload shadowPayload = makeShadowPayload();
-    if (recordBlocker) shadowPayload.roughMetal = SHADOW_PROBE_UNTESTED;
-    // Shadow SBT records run any-hit only for cutout/translucent/water. Cutout alpha-tests; translucent
-    // and water tint shadowPayload.albedo and pass through. Solid blocks terminate traversal. There is no
-    // closest shader worth executing. The lightweight guide miss clears the flags sentinel so this path
-    // needs only ordinary TraceRay and no invocation-reorder capability.
+#ifdef CAUSTICA_LIGHTING_PROBE
+    ShadowPayload shadowPayload = makeShadowPayload();
+    // Shadow SBT records set ClosestHit unused and run world_shadow.rahit only for cutout/translucent/
+    // water/entity-anyhit/LOD. Dedicated shadow.rmiss (MISS_SHADOW) marks miss without full Payload.
     TraceRay(topLevelAS,
             RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
-            worldTraceMask(CULL_SECONDARY), SBT_SHADOW, SBT_STRIDE_BUCKET, MISS_GUIDE,
+            worldTraceMask(CULL_SECONDARY), SBT_SHADOW, SBT_STRIDE_BUCKET, MISS_SHADOW,
             makeRay(origin, RAY_TMIN, dir, tmax), shadowPayload);
     VisibilityResult result;
-    result.transmittance = shadowPayload.flags == 0u
-            ? shadowPayload.albedo : float3(0.0, 0.0, 0.0);
-    result.waterHitT = shadowPayload.hitT;
+    bool missed = shadowPayload.missed != 0.0h;
+    result.transmittance = missed ? float3(shadowPayload.transmittance) : float3(0.0, 0.0, 0.0);
+    result.waterHitT = shadowPayload.waterHitT;
     result.blockerId = SHADOW_PROBE_UNTESTED;
     result.blockerDistance = -1.0;
     if (recordBlocker) {
-        if (shadowPayload.flags == 0u) {
+        if (missed) {
             result.blockerId = 0u;
-        } else if (shadowPayload.roughMetal == SHADOW_PROBE_UNTESTED) {
+        } else if (shadowPayload.blockerId == SHADOW_PROBE_UNTESTED) {
             result.blockerId = SHADOW_PROBE_UNTAGGED_BLOCKER;
         } else {
-            result.blockerId = shadowPayload.roughMetal;
-            result.blockerDistance = asfloat(shadowPayload.emissionSss);
+            result.blockerId = shadowPayload.blockerId;
+            result.blockerDistance = shadowPayload.blockerDistance;
         }
     }
-    if(waterReceiver&&result.waterHitT<0.0&&max(result.transmittance.x,max(result.transmittance.y,result.transmittance.z))>0.0) {
+#else
+    // Inline VK_KHR_ray_query eliminates RT continuation splits and register save/restore overhead
+    // around every shadow ray while preserving world_shadow.rahit semantics (including OMM).
+    VisibilityResult result = visibilityInline(origin, dir, tmax, DispatchRaysIndex().xy, true, 0u);
+#endif
+#ifndef CAUSTICA_NEAR_ONLY
+    if(waterReceiver & (result.waterHitT < 0.0) & (max(result.transmittance.x,max(result.transmittance.y,result.transmittance.z)) > 0.0)) {
         NativeSurfaceHit boundary;
         if(nativeWaterBoundaryCandidate(origin,dir,RAY_TMIN,tmax,boundary)&&dot(boundary.outward,dir)>0.0) {
             result.waterHitT=boundary.distance;
             result.transmittance*=lerp(float3(1),lodSurfaceAlbedo(boundary.albedo.rgb,12u),WATER_INTERFACE_SHADOW_TINT);
         }
     }
+#endif
     return result;
+}
+
+public float3 visibilityHandLight(float3 origin, float3 dir, float tmax) {
+#ifdef CAUSTICA_LIGHTING_PROBE
+    ShadowPayload shadowPayload = makeShadowPayload();
+    TraceRay(topLevelAS,
+            RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER,
+            CULL_HAND_SHADOW, SBT_SHADOW, SBT_STRIDE_BUCKET, MISS_SHADOW,
+            makeRay(origin, RAY_TMIN, dir, tmax), shadowPayload);
+    return shadowPayload.missed != 0.0h ? float3(shadowPayload.transmittance) : float3(0.0, 0.0, 0.0);
+#else
+    return visibilityInline(origin, dir, tmax, DispatchRaysIndex().xy, false, CULL_HAND_SHADOW).transmittance;
+#endif
 }
 
 // `valid` is false when the point projects behind the previous camera, where the perspective divide

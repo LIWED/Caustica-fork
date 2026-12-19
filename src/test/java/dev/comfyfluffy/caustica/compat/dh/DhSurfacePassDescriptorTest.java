@@ -54,4 +54,19 @@ class DhSurfacePassDescriptorTest {
         assertTrue(descriptor.colorAttachments().get(1).clearValue().isEmpty());assertTrue(descriptor.colorAttachments().get(2).clearValue().isEmpty());
         assertEquals(.75,descriptor.depthAttachment().clearValue().orElseThrow());
     }
+
+    @Test void rtOnlyDescriptorHasTwoUnblendedAttachmentsAndExactArea() {
+        var albedo = new View(1920, 1080, 0);
+        var depth = new View(1920, 1080, 0);
+        var meta = new View(1920, 1080, 0);
+        Optional<Vector4fc> zero = Optional.of(new Vector4f());
+        var descriptor = DhSurfacePassDescriptor.createRtOnly(() -> "rt-only", albedo, zero, depth, OptionalDouble.empty(), meta, zero);
+        assertEquals(2, descriptor.colorAttachments().size());
+        assertSame(albedo, descriptor.colorAttachments().get(0).textureView());
+        assertSame(meta, descriptor.colorAttachments().get(1).textureView());
+        assertSame(zero, descriptor.colorAttachments().get(0).clearValue());
+        assertSame(zero, descriptor.colorAttachments().get(1).clearValue());
+        assertEquals(1920, descriptor.renderArea().width());
+        assertEquals(1080, descriptor.renderArea().height());
+    }
 }

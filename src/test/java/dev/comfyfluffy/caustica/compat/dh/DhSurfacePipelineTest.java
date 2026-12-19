@@ -58,4 +58,23 @@ class DhSurfacePipelineTest {
         assertFalse(DistantHorizonsCompat.packedOpaqueForFrame("compare", 23));
         assertTrue(DistantHorizonsCompat.packedOpaqueForFrame("compare", 24));
     }
+
+    @Test void rtOnlyPipelineClearsBlendEvenForTransparentPassAndDropsUnusedUniforms() {
+        var blended = new ColorTargetState(java.util.Optional.of(BlendFunction.TRANSLUCENT),
+                com.mojang.renderpearl.api.GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_ALL);
+        var original = RenderPipeline.builder().withLocation(Identifier.parse("distanthorizons:transparent_terrain"))
+                .withVertexShader(Identifier.parse("distanthorizons:terrain/blaze/vert"))
+                .withFragmentShader(Identifier.parse("distanthorizons:terrain/blaze/frag"))
+                .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN, true))
+                .withColorTargetState(blended).withCull(true)
+                .withPrimitiveTopology(PrimitiveTopology.TRIANGLES).withVertexBinding(0, DefaultVertexFormat.POSITION_COLOR).build();
+
+        var rtOnly = DhSurfacePipeline.build(original, true, false, true);
+        assertEquals(2, rtOnly.getColorTargetStates().size());
+        assertTrue(rtOnly.getColorTargetStates().get(0).blendFunction().isEmpty(), "Water albedo must not alpha-blend");
+        assertTrue(rtOnly.getColorTargetStates().get(1).blendFunction().isEmpty());
+        var rtUniforms = BindGroupLayout.flattenUniforms(rtOnly.getBindGroupLayouts()).stream().map(BindGroupLayout.UniformDescription::name).toList();
+        assertFalse(rtUniforms.contains("uLightMap"));
+        assertTrue(rtUniforms.contains("uBlockAtlas"));
+    }
 }

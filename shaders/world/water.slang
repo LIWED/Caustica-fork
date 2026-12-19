@@ -80,6 +80,7 @@ public void waterWaveSpectrum<let WITH_DT : int>(float2 p, float t, float footpr
     t *= WAVE_SPEED;
     grad = float2(0.0, 0.0);
     gradDt = float2(0.0, 0.0);
+    [loop]
     for (int i = 0; i < componentLimit; i++) {
         float lambda = wavelength[i];
         float lodWeight = waterWaveLodWeight(lambda, footprint);
@@ -227,6 +228,7 @@ public float3 waterRefractionNormal(float3 geometricNormal, float2 boundedGrad) 
     return waterNormalFromGrad(geometricNormal, boundedGrad);
 }
 
+[noinline]
 public float3 waterRefractionNormal(float3 geometricNormal, float2 worldXZ,
         float t, float footprint, float strength) {
     if (strength <= 0.0) return geometricNormal;
@@ -238,6 +240,7 @@ public float3 waterRefractionNormal(float3 geometricNormal, float2 worldXZ,
 // keep their flat geometric normal. `worldXZ` must be a world-stable coordinate (rebased hit + the pushed
 // anchor) so the ripples stay pinned in the world. `nGeo` is already oriented toward the viewer, so the
 // down-viewed underside (n.y < 0) takes the mirrored slope (-up).
+[noinline]
 public float3 applyWaterWaves(float3 nGeo, float2 worldXZ, float t, float footprint, float strength) {
     if (strength <= 0.0) return nGeo;
     if (abs(nGeo.y) < 0.5) return nGeo;
@@ -282,6 +285,7 @@ public void waterSurfaceGradTemporalWithRain(float2 p, float currentT, float pre
             + waterRainGrad(p, previousT, footprint, rain, exposure), 1.0, WATER_SURFACE_MAX_SLOPE);
 }
 
+[noinline]
 public float3 applyWaterWaves(float3 nGeo, float2 worldXZ, float t, float footprint,
                             float strength, float rain, float exposure) {
     if (rain <= 0.0 || exposure <= 0.0) return applyWaterWaves(nGeo, worldXZ, t, footprint, strength);
@@ -351,6 +355,7 @@ public void waterCausticDetailSpectrum(float2 p, float t, float footprint, out f
 
     t *= WAVE_SPEED;
     grad = float2(0.0, 0.0);
+    [loop]
     for (int i = 0; i < CAUSTIC_DETAIL_COMPONENT_COUNT; i++) {
         float lambda = wavelength[i];
         float lodWeight = waterWaveLodWeight(lambda, footprint);
@@ -407,6 +412,7 @@ public float2 causticLanding(float2 xz, float t, float3 inc, float h, float lodF
     return xz + rdw.xz * (h / max(-rdw.y, 0.05));
 }
 
+[noinline]
 public float waterCaustic(float3 receiverPos, float3 stableLightDir, float depth, float strength) {
     float solarCausticWeight = clamp(worldPush.sunDir.w, 0.0, 1.0);
     if (strength <= 0.0 || solarCausticWeight <= 0.0) return 1.0;
@@ -421,9 +427,18 @@ public float waterCaustic(float3 receiverPos, float3 stableLightDir, float depth
     float2 base = receiverPos.xz + stableLightDir.xz * stableLightDistance + worldPush.waterAnchor.xy;
     float depthBlur = smoothstep(0.0, CAUSTIC_FADE_START, h);
     float lodFootprint = lerp(CAUSTIC_LOD_NEAR, CAUSTIC_LOD_FAR, depthBlur);
-    float2 p0 = causticLanding(base, t, inc, h, lodFootprint, strength);
-    float2 px = causticLanding(base + float2(CAUSTIC_JACOBIAN_EPS, 0.0), t, inc, h, lodFootprint, strength);
-    float2 pz = causticLanding(base + float2(0.0, CAUSTIC_JACOBIAN_EPS), t, inc, h, lodFootprint, strength);
+    float2 p0 = float2(0.0, 0.0);
+    float2 px = float2(0.0, 0.0);
+    float2 pz = float2(0.0, 0.0);
+    [loop]
+    for (int k = 0; k < 3; ++k) {
+        float2 offset = k == 0 ? float2(0.0, 0.0)
+                : (k == 1 ? float2(CAUSTIC_JACOBIAN_EPS, 0.0) : float2(0.0, CAUSTIC_JACOBIAN_EPS));
+        float2 landing = causticLanding(base + offset, t, inc, h, lodFootprint, strength);
+        if (k == 0) p0 = landing;
+        else if (k == 1) px = landing;
+        else pz = landing;
+    }
     float det = abs((px.x - p0.x) * (pz.y - p0.y) - (px.y - p0.y) * (pz.x - p0.x));
     // Flat water ⇒ all landings displace identically ⇒ det = eps² ⇒ focus = 1 (energy-neutral); the
     // clamp bounds the fold-line spikes whose energy the surrounding darkening already paid for.
