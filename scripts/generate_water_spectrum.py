@@ -26,7 +26,7 @@ def generate():
         frames.append(np.fft.ifft2(spectrum * axis).real.transpose(1, 2, 0))
     field = np.stack(frames)
     field /= np.sqrt(np.mean(field[..., 0]**2 + field[..., 1]**2))
-    # Normalization is shared with water_spectrum.slang.
+    # Normalization is shared with water_packets.slang.
     gain = np.array([4.0, 4.0, 0.10, 4.0])
     assert np.mean(np.abs(field) > gain) < 0.001
     return np.clip(np.rint(field * (127 / gain)) + 128, 0, 255).astype(np.uint8)

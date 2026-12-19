@@ -1,1 +1,2 @@
 docs/licenses/NVIDIA-DLSS-LICENSE.txt -text whitespace=-trailing-space,-blank-at-eof
+src/main/resources/caustica/rt/waves.bin binary
