@@ -18,7 +18,23 @@ void main() {
     vec2 f = fract(uv);
     // Reject silhouettes before gathering neighbouring water samples.
     ivec2 closest = clamp(ivec2(floor(uv + 0.5)), ivec2(0), hi);
-    if (imageLoad(glints, closest).a == 0.0) return;
+    float mask = imageLoad(glints, closest).a;
+    if (mask == 0.0) return;
+    // Underwater alpha carries negative path length. Integrate one period
+    // of the depth sequence, rejecting the far side of object silhouettes.
+    if (mask < 0.0) {
+        vec4 sum = vec4(0);
+        for (int j = -1; j <= 2; ++j) {
+            for (int i = -1; i <= 2; ++i) {
+                vec4 tap = imageLoad(glints, clamp(origin + ivec2(i,j), ivec2(0), hi));
+                float d = (tap.a - mask) / max(0.12, -0.12 * mask);
+                sum += vec4(tap.rgb, 1.0) / (1.0 + d*d);
+            }
+        }
+        vec4 base = imageLoad(scene, p);
+        imageStore(scene, p, vec4(base.rgb + sum.rgb / sum.a, base.a));
+        return;
+    }
     ivec2 a = clamp(origin, ivec2(0), hi);
     ivec2 b = clamp(origin + 1, ivec2(0), hi);
     vec3 upper = mix(imageLoad(glints, a).rgb, imageLoad(glints, ivec2(b.x, a.y)).rgb, f.x);

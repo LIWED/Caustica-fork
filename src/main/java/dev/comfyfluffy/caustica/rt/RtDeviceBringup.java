@@ -203,7 +203,9 @@ public final class RtDeviceBringup {
     }
 
     public static boolean serExtEnabled() {
-        return serBackend == SerBackend.EXT;
+        // The non-reordered raygen is also a diagnostic fallback for
+        // resolution-specific shading corruption on SER-capable devices.
+        return serBackend == SerBackend.EXT && !Boolean.getBoolean("caustica.rt.disableSer");
     }
 
     /** True if {@code VK_EXT_opacity_micromap} was enabled on the device (gate on + device support). */

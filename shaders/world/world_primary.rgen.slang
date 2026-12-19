@@ -19,6 +19,7 @@ import math;
 import medium;
 import segment;
 import water;
+import water_packets;
 import trace;
 import water_volume;
 import air_volume;
@@ -65,6 +66,17 @@ public PathSegment tracePrimary(PathSegment seg,
         int bounce = seg.bounce;
         // The first miss supplies fixed sky guides. Pass B evaluates its radiance.
         traceCameraGuide(ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
+        if (payload.hitT > 0.0 && payloadMaterial() == MATERIAL_WATER && payloadDielectricEntering()
+                && (worldPush.flags & 17u) == 16u && payload.normal.y > 0.999
+                && (payload.flags & PAYLOAD_NATIVE_SURFACE) == 0u && rd.y < -0.015) {
+            float2 flat = (ro + rd * payload.hitT).xz + worldPush.waterAnchor.xy;
+            float verticalMotion;
+            float delta = waterMeshOffset(flat, rd, payload.hitT, worldPush.waterParams.w, worldPush.waterTuning.x,
+                    worldPush.waterAnchor.z, verticalMotion);
+            payload.motionPrev.y = half(verticalMotion);
+            payload.hitT += delta;
+            gv_waterDisplacement = rd.y * delta;
+        }
         cameraDistance = payload.hitT < 0.0 ? 10000.0 : payload.hitT;
         if (bounce == 0) {
             capturePrimaryLodSource(payload.flags);
@@ -220,6 +232,12 @@ public PathSegment tracePrimary(PathSegment seg,
                            RAY_CONE_MIN_WIDTH);
 
         bool isWater = material == MATERIAL_WATER;
+        // Start each continuation on its own side of the flat acceleration
+        // proxy. The displaced XZ, shading point, ray length and depth stay intact.
+        float3 reflectedOrigin = hitPos;
+        float3 transmittedOrigin = hitPos;
+        reflectedOrigin.y -= min(0.0, gv_waterDisplacement);
+        transmittedOrigin.y -= max(0.0, gv_waterDisplacement);
         bool entering = payloadDielectricEntering();
         float3 geometricNormal = n;
         float3 previousNormal = n;
@@ -243,6 +261,8 @@ public PathSegment tracePrimary(PathSegment seg,
                         worldPush.weather.x, payloadRainExposure(payload.flags));
                 previousNormal = n;
             }
+            n = waterReflectionNormal(rd, geometricNormal, n);
+            previousNormal = waterReflectionNormal(rd, geometricNormal, previousNormal);
             float2 currentRefractionGrad;
             float2 previousRefractionGrad;
             waterRefractionGradTemporal(waterDomain, worldPush.waterParams.w,
@@ -270,6 +290,9 @@ public PathSegment tracePrimary(PathSegment seg,
             previousTransmittedDir = transmittedDir;
         }
         float F = fresnelDielectric(clamp(dot(-rd, n), 0.0, 1.0), etaI, etaT);
+        gv_flatWaterReflection = isWater && !entering && medium.current.water && !firstPerson
+                && waterWaveStrength == 0.0 && worldPush.weather.x <= 0.0
+                && geometricNormal.y < -0.999 && dot(transmittedDir, transmittedDir) == 0.0;
         if (dot(transmittedDir, transmittedDir) <= 0.0) {
             F = 1.0;
         }
@@ -287,9 +310,9 @@ public PathSegment tracePrimary(PathSegment seg,
             gv_normal = n;
             gv_rough = 0.0;
             gv_albedo = float3(0.0, 0.0, 0.0);
-            setPrimaryGuideProjection(hitPos - worldPush.camOffset,isWater ? float3(0.0, 0.0, 0.0) : payload.motionPrev);
+            setPrimaryGuideProjection(hitPos - worldPush.camOffset, float3(payload.motionPrev));
             gv_spec = makeSpecSurface(gv_physicalProjection.position, n, previousNormal, geometricNormal,
-                                      isWater ? float3(0.0, 0.0, 0.0) : float3(payload.motionPrev),
+                                      float3(payload.motionPrev),
                                       gv_rough, float3(F, F, F));
             // Total internal reflection does not provide a transmitted guide.
             // Give RR the diffuse contribution of suspended particles while
@@ -327,7 +350,7 @@ public PathSegment tracePrimary(PathSegment seg,
 #else
                 bool directGlass = false;
 #endif
-                resolveTransmissionGuide(hitPos, transmittedDir, previousTransmittedDir, geometricNormal,mappedFace,
+                resolveTransmissionGuide(transmittedOrigin, transmittedDir, previousTransmittedDir, geometricNormal,mappedFace,
                         guideMedium, transmitBias, rayConeWidth, rayConeSpread,
                         float3(1.0, 1.0, 1.0), firstPerson, nativeWaterEntry ? rd : float3(0.0),
                         directGlass, rd);
@@ -347,7 +370,7 @@ public PathSegment tracePrimary(PathSegment seg,
             }
             float3 deferredDir = normalize(transmittedDir);
             PathSegment deferred = makePathSegment(
-                    dielectricOrigin(hitPos, geometricNormal,mappedFace,deferredDir,transmitBias),
+                    dielectricOrigin(transmittedOrigin, geometricNormal,mappedFace,deferredDir,transmitBias),
                     deferredDir, throughput * (1.0 - F), transmittedMedium,
                     rayConeWidth, rayConeSpread, seed, bounce + 1,
                     true, firstPerson);
@@ -357,7 +380,7 @@ public PathSegment tracePrimary(PathSegment seg,
             nextRecord = splitRecord;
             float3 reflectedDir = mappedGlassQueueDirection(reflect(rd,n),mappedFace,1.0);
             PathSegment reflected = makePathSegment(
-                    dielectricOrigin(hitPos, geometricNormal,mappedFace,reflectedDir,SURF_BIAS),
+                    dielectricOrigin(reflectedOrigin, geometricNormal,mappedFace,reflectedDir,SURF_BIAS),
                     reflectedDir, throughput * F, medium,
                     rayConeWidth, rayConeSpread, seed ^ 0xa511e9b3u, bounce + 1,
                     true, firstPerson);
@@ -369,7 +392,7 @@ public PathSegment tracePrimary(PathSegment seg,
         if (!hasTransmission || F >= 1.0) {
             float3 reflectedDir = mappedGlassQueueDirection(reflect(rd,n),mappedFace,1.0);
             continuation = makePathSegment(
-                    dielectricOrigin(hitPos, geometricNormal,mappedFace,reflectedDir,SURF_BIAS),
+                    dielectricOrigin(reflectedOrigin, geometricNormal,mappedFace,reflectedDir,SURF_BIAS),
                     reflectedDir, throughput * F, medium,
                     rayConeWidth, rayConeSpread, seed, bounce + 1,
                     true, firstPerson);
@@ -381,7 +404,7 @@ public PathSegment tracePrimary(PathSegment seg,
                 mediumPop(medium);
             }
             continuation = makePathSegment(
-                    dielectricOrigin(hitPos, geometricNormal,mappedFace,deferredDir,transmitBias),
+                    dielectricOrigin(transmittedOrigin, geometricNormal,mappedFace,deferredDir,transmitBias),
                     deferredDir, throughput * (1.0 - F), medium,
                     rayConeWidth, rayConeSpread, seed, bounce + 1,
                     true, firstPerson);
@@ -393,7 +416,7 @@ public PathSegment tracePrimary(PathSegment seg,
 // Visibility uses the actual water intersection after guide serialization.
 float3 surfaceGlitter(float3 hit, float weight) {
     float3 light = worldPush.lightDir.xyz;
-    float3 start = hit + float3(0.0, SURF_BIAS, 0.0);
+    float3 start = hit + float3(0.0, SURF_BIAS - min(0.0, gv_waterDisplacement), 0.0);
     float transmission = cloudSunTransmittance(worldPush, start, light);
     float3 power = max(worldPush.lightRadiance.xyz, 0.0);
     float3 energy = power * (weight * transmission * lerp(390.0, 19.0, worldPush.sunDir.w));
@@ -466,13 +489,16 @@ void main() {
         float3 base = cameraMedium.current.extinction;
         float3 ext = waterEffectiveExtinction(base, true, worldPush.waterTuning.y);
         float3 light = worldPush.lightDir.xyz;
-        prefixRadiance += integrateWaterSingleScatter(origin, dir, cameraDistance, base, ext,
+        // A stationary, stratified 4x4 pattern gives 16 distinct depths per
+        // interval. Filter just these samples after RR, never the reflection.
+        uint k = (dispatchIndex.x & 3u) + 4u * (dispatchIndex.y & 3u);
+        float stratum = (float((k * 7u) & 15u) + 0.5) / 16.0;
+        float3 scatter = integrateWaterSingleScatter(origin, dir, cameraDistance, base, ext,
                 exp(-ext * cameraDistance), worldPush.lightRadiance.xyz,
-                light * rsqrt(max(dot(light, light), 1.0e-8)), worldPush.waterAnchor.w);
-    }
-    // Fast, subpixel highlights are deterministic. Keep them out of the
-    // denoiser history for the reflected scene and the transmitted floor.
-    if ((worldPush.flags & 16u) != 0u && worldPush.waterTuning.x > 0.0 && worldPush.skyTuning.y > 0.0) {
+                light * rsqrt(max(dot(light, light), 1.0e-8)), worldPush.waterAnchor.w, stratum);
+        waterHighlights[pix] = float4(scatter, -max(cameraDistance, 0.001));
+    } else if ((worldPush.flags & 17u) == 16u && worldPush.waterTuning.x > 0.0 && worldPush.skyTuning.y > 0.0) {
+        // Fast subpixel glints stay out of the reflected scene's history.
         float3 glint = float3(0);
         if (waterGlintWeight > 0.000005)
             glint = surfaceGlitter(origin + dir * cameraDistance, waterGlintWeight);

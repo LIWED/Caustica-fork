@@ -3,7 +3,6 @@ import air_density;
 import air_layers;
 import twilight;
 import water_glint;
-import water_packets;
 import air_field;
 
 struct AirTestWorld {
@@ -58,11 +57,57 @@ VisibilityResult visibility(float3 origin, float3 dir, float distance, bool wate
 }
 
 // PRODUCTION_MATH
+RWStructuredBuffer<float4> results;
+StructuredBuffer<uint> spectrum;
+float4 waveCpuTexel(int3 p) {
+    uint index = (p.x & 127) + ((p.y & 127) << 7) + ((p.z & 63) << 14);
+    uint v = spectrum[index];
+    return float4(v & 255, (v>>8)&255, (v>>16)&255, v>>24) / 255.0;
+}
+float4 waveTexel(float3 uv) {
+    float3 q = frac(uv) * float3(128,128,64) - 0.5;
+    int3 p = int3(floor(q));
+    float3 f = frac(q);
+    float4 value = 0;
+    for(int i=0; i<8; i++){
+        int3 corner=int3(i&1,(i>>1)&1,i>>2);
+        float3 weight=lerp(1.0-f,f,float3(corner));
+        value += waveCpuTexel(p+corner)*weight.x*weight.y*weight.z;
+    }
+    return value;
+}
+// PRODUCTION_PACKETS
 // PRODUCTION_WATER_SURFACE
 // PRODUCTION_WATER_VOLUME
 // PRODUCTION_AIR_VOLUME
 
-RWStructuredBuffer<float4> results;
+[shader("compute")]
+[numthreads(1,1,1)]
+void waterMeshProfiles(uint3 tid : SV_DispatchThreadID) {
+    uint i = tid.x;
+    float2 p = float2(i%64, i/64)*0.5;
+    float3 d = normalize(float3(0.75,-0.35,0.4));
+    float motion;
+    float depth = waterMeshOffset(p,d,10,13,1,12.97,motion);
+    float2 point = p + depth*d.xz;
+    float2 q = floor(2*point)*0.5;
+    float2 uv = frac(2*point);
+    float h00=waterVertexHeight(q,13,1), h11=waterVertexHeight(q+0.5,13,1);
+    float h10=waterVertexHeight(q+float2(0.5,0),13,1), h01=waterVertexHeight(q+float2(0,0.5),13,1);
+    float height = uv.x+uv.y<1 ? h00*(1-uv.x-uv.y)+uv.x*h10+uv.y*h01 :
+        h11*(uv.x+uv.y-1)+(1-uv.x)*h01+(1-uv.y)*h10;
+    results[i] = float4(depth,depth*d.y-height,
+        waterMeshOffset(p,float3(0,-1,0),10,13,1)+waterVertexHeight(p,13,1),
+        waterMeshOffset(p,d,10,13,0));
+    float prevHeight = -waterMeshOffset(point,float3(0,-1,0),10,12.97,1);
+    float3 grazing = normalize(float3(1,-0.025,0));
+    float3 face = float3(0,1,0);
+    float3 slope = normalize(float3(waterPacketSlope(p,13,0.02).x,1,0));
+    float3 air = waterReflectionNormal(grazing,face,slope);
+    float3 submerged = waterReflectionNormal(-grazing,-face,-slope);
+    results[4096+i] = float4(depth*d.y-motion-prevHeight,reflect(grazing,air).y,
+                             -reflect(-grazing,submerged).y,motion);
+}
 
 [shader("compute")]
 [numthreads(1,1,1)]
@@ -80,7 +125,7 @@ void waterPacketProfiles(uint3 tid : SV_DispatchThreadID) {
     waterSurfaceGradTemporal(p,t,t-0.2,0.02,1.0,stalledNow,stalledPrev);
     results[2*i+1] = float4(length(now - surface), length(prev - waterSurfaceGrad(p,t-0.016,0.02,1.0)),
         length(stalledPrev - waterSurfaceGrad(p,t-0.2,0.02,1.0)),
-        length(waterPacketSlope(p+float2(4096,-4096),t,0.02,base)-waterPacketSlope(p,t,0.02,base)));
+        length(waterPacketSlope(p+float2(4096,-4096),t,0.02)-waterPacketSlope(p,t,0.02)));
 }
 
 // Sample the same patch with fixed light and camera. Vary the resolved

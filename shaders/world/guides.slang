@@ -21,6 +21,8 @@ import segment;
 public static float3 gv_normal = float3(0.0, 0.0, 0.0);
 public static float3 gv_albedo = float3(0.0, 0.0, 0.0);
 public static float gv_rough = 0.0;
+public static bool gv_flatWaterReflection = false;
+public static float gv_waterDisplacement = 0.0;
 public struct PhysicalGuideProjection {
     // Ordinary RR projection before virtual replacement. Transmission can
     // store a real destination beyond the primary intersection.
@@ -135,6 +137,8 @@ public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
     // Pass A stops radiance traversal at the first split, so reflection motion keeps one dedicated,
     // deterministic guide probe.
     float3 probeOrigin = offsetSurfaceOrigin(surfacePos, surface.biasNormal, specDir, SURF_BIAS);
+    // Leave the coarse water boundary on the same side as the reflected path.
+    probeOrigin.y -= min(0.0, gv_waterDisplacement);
 #ifdef CAUSTICA_PSR
     if (gv_psrEligible) {
         // Match Pass B's delta continuation (same shading-normal bias, tmin and
@@ -161,6 +165,25 @@ public float2 resolveSpecularGuides(SpecSurface surface, float3 primaryDir,
         // Closest-hit writes motionPrev for every material. Terrain/water are zero; dynamic opaque and
         // dielectric entities carry their per-vertex/object displacement.
         float3 reflectedMotionPrev = payload.motionPrev;
+        // A flat exit above the critical angle has a single virtual image.
+        // Reproject the reflected floor, not the featureless water boundary.
+        if (gv_flatWaterReflection && reflectedMaterial == MATERIAL_OPAQUE
+                && payloadEmission() <= 0.0 && all(isfinite(reflectedMotionPrev))) {
+            float3 virtualHit = surface.camRel + reflect(reflectedHit - surface.camRel, n);
+            gv_physicalProjection.position = virtualHit;
+            gv_physicalProjection.objectMotion = reflect(reflectedMotionPrev, n);
+            gv_physicalProjection.reprojectEndpoint = false;
+            gv_normal = reflect(float3(payload.normal), n);
+            gv_rough = payloadRoughness();
+            float3 ext = waterEffectiveExtinction(waterExtinction(worldPush.waterParams.xyz),
+                    true, worldPush.waterTuning.y);
+            float3 tr = exp(-ext * length(virtualHit));
+            gv_albedo = float3(payload.albedo) * (1.0 - payloadMetalness()) * tr;
+            specAlbedo = float3(payload.f0) * tr;
+            return reflectionHitMotion(worldPush.curViewProj, worldPush.prevViewProj,
+                    surface.camRel, n, previousN, surface.motionPrev, reflectedHit,
+                    reflectedMotionPrev, worldPush.camDelta, size);
+        }
         // Keep the physical fallback tuple. Only Pass B can commit a replacement.
         if (surface.roughness <= MIRROR_ALPHA_MAX
                 && (reflectedMaterial == MATERIAL_OPAQUE
@@ -1031,6 +1054,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                     interfacePos.xz + worldPush.waterAnchor.xy,
                     worldPush.waterParams.w, waterFootprint, waterWaveStrength,
                     worldPush.weather.x, payloadRainExposure(payload.flags));
+            interfaceNormal = waterReflectionNormal(direction, geometricNormal, interfaceNormal);
         }
 
         float transmission = clamp(payloadTransmission(), 0.0, 1.0);

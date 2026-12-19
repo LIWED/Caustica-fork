@@ -1569,8 +1569,10 @@ public final class RtComposite {
                     gMotion.view, waterGlints.view);
             // Use the exact same frame snapshot as the primary shader. A disabled
             // frame leaves the glint image untouched and never samples it.
-            if (debugView == 0 && (framePush.flags() & 16) != 0
-                    && framePush.waterTuning().x() > 0f && framePush.skyTuning().y() > 0f) {
+            boolean waterLight = (framePush.flags() & 1) != 0
+                    ? (framePush.flags() & 32) != 0 && framePush.waterAnchor().w() > 0f
+                    : (framePush.flags() & 16) != 0 && framePush.waterTuning().x() > 0f && framePush.skyTuning().y() > 0f;
+            if (debugView == 0 && waterLight) {
                 displayPipeline.compositeWaterGlints(cmd, displayW, displayH, jitterX, jitterY);
                 VulkanCommandEncoder.memoryBarrier(cmd, stack);
             }

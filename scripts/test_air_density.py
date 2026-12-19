@@ -116,6 +116,9 @@ volume_source = re.sub(r'^import .*?;\s*$', '', volume_source, flags=re.M)
 volume_source = volume_source.replace('ConstPtr<uint>(address)[index]', '0u')
 volume_test = (ROOT / 'src/test/slang/air_volume_test.slang').read_text(encoding='utf-8')
 surface = (ROOT / 'shaders/world/water.slang').read_text(encoding='utf-8')
+reflect_normal = re.search(r'public float3 waterReflectionNormal\(.*?\n\}', surface, re.S).group(0)
+packets = (ROOT / 'shaders/world/water_packets.slang').read_text(encoding='utf-8')
+packets = packets[packets.index('float4 waterBand('):]
 surface = surface[surface.index('public static const float WATER_WAVE_STRENGTH'):
                   surface.index('public float2 waterRefractionGrad(')]
 water_source = (ROOT / 'shaders/world/water_volume.slang').read_text(encoding='utf-8')
@@ -124,7 +127,8 @@ medium = (ROOT / 'shaders/world/medium.slang').read_text(encoding='utf-8')
 water_source = re.search(r'public float waterTyndallPhase\(.*?\n\}', medium, re.S).group(0) + '\n' + water_source
 harness = OUT / 'air-volume-test.slang'
 harness.write_text(volume_test.replace('// PRODUCTION_MATH', math_functions)
-                   .replace('// PRODUCTION_WATER_SURFACE', surface)
+                   .replace('// PRODUCTION_PACKETS', packets)
+                   .replace('// PRODUCTION_WATER_SURFACE', surface + '\n' + reflect_normal)
                    .replace('// PRODUCTION_WATER_VOLUME', water_source)
                    .replace('// PRODUCTION_AIR_VOLUME', volume_source), encoding='utf-8')
 cpp = OUT / 'air-volume-test.cpp'
@@ -136,7 +140,8 @@ subprocess.run(['D:/program/mingw64/bin/g++.exe', '-std=c++17', '-O2', '-shared'
 
 
 class VolumeGlobals(ctypes.Structure):
-    _fields_ = [('results', ctypes.POINTER(Float4)), ('result_count', ctypes.c_size_t)]
+    _fields_ = [('results', ctypes.POINTER(Float4)), ('result_count', ctypes.c_size_t),
+                ('spectrum', ctypes.POINTER(ctypes.c_uint32)), ('texels', ctypes.c_size_t)]
 
 
 gate_count = 33
@@ -300,6 +305,9 @@ assert sum(abs(s.w - s.x) for s in patches) > 0.01 * patch_count, "live wave pha
 print("4096 water glint samples passed for normal, time, anchor, footprint and flat water")
 
 waves = volume_library.waterPacketProfiles
+atlas = (ROOT / 'src/main/resources/caustica/rt/waves.bin').read_bytes()
+texels = (ctypes.c_uint32 * (128 * 128 * 64)).from_buffer_copy(atlas)
+glint_globals.spectrum, glint_globals.texels = texels, len(texels)
 waves.argtypes = gates.argtypes
 waves.restype = None
 waves(ctypes.byref(glint_dispatch), None, ctypes.byref(glint_globals))
@@ -311,3 +319,13 @@ for sample, errors in zip(glints[::2], glints[1::2]):
     assert errors.x < 0.0001 and errors.y < 0.0025, "current and previous shading/guide normals"
     assert errors.z < 0.0001 and errors.w < 0.0001, "phase reset and anchored packet field"
 print(f"Water slopes RMS: original {base_rms:.4f}, packets {surface_rms:.4f}, distant {far_rms:.4f}")
+mesh = volume_library.waterMeshProfiles
+mesh.argtypes, mesh.restype = gates.argtypes, None
+mesh(ctypes.byref(glint_dispatch), None, ctypes.byref(glint_globals))
+depths = glints[:patch_count]
+assert min(s.x for s in depths) < -0.05 and max(s.x for s in depths) > 0.05
+assert all(abs(s.y) < 0.0001 and abs(s.z) < 0.0001 and s.w == 0 for s in depths)
+motion = glints[patch_count:]
+assert all(abs(s.x) < 0.0001 and s.y > 0 and s.z > 0 for s in motion)
+assert max(abs(s.w) for s in motion) > 0.001
+print("4096 displaced mesh intersections, vertical motion, grazing reflection and zero waves passed")

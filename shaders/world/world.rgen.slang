@@ -303,6 +303,7 @@ public float3 tracePath(PathSegment seg, uint2 pix, uint sampleIndex, bool airVo
                 n = applyWaterWaves(geometricNormal, waterDomain,
                         worldPush.waterParams.w, waterFootprint, worldWaterWaveStrength(),
                         worldPush.weather.x, payloadRainExposure(payload.flags));
+                n = waterReflectionNormal(rd, geometricNormal, n);
             }
 
             // The medium this face opens into, and the one it returns to on the way out — which is what

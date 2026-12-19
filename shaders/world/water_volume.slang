@@ -44,7 +44,7 @@ public float3 integrateWaterSingleScatter(float3 rayOrigin, float3 rayDir, float
                                           float3 baseExtinction, float3 effectiveExtinction,
                                           float3 segmentTransmittance,
                                           float3 lightRadiance, float3 lightDir,
-                                          float waterFogStrength) {
+                                          float waterFogStrength, float stratum = 0.5) {
     float strength = clamp(waterFogStrength, 0.0, 2.0);
     float3 light = clamp(lightRadiance / 21.0, 0.0, 4.0);
     float daylight = saturate(dot(light, float3(0.2126, 0.7152, 0.0722)));
@@ -77,9 +77,9 @@ public float3 integrateWaterSingleScatter(float3 rayOrigin, float3 rayDir, float
     float rate = max(effectiveExtinction.y * absorption, 1e-4);
     float mass = 1.0 - exp(-rate * stepLength);
     [loop] for (uint i = 0; i < samples; ++i) {
-        // The total-internal-reflection image has no reliable temporal
-        // history for stochastic light samples. Use a fixed optical median.
-        float offset = -log(max(1.0 - 0.5 * mass, 1e-6)) / rate;
+        // Adjacent pixels integrate different optical depths. Repeating a
+        // fixed median projects a copy of every leaf into each interval.
+        float offset = -log(max(1.0 - stratum * mass, 1e-6)) / rate;
         float3 point = rayOrigin + rayDir * (float(i) * stepLength + min(offset, stepLength));
         VisibilityResult shadow = visibility(point, lightDir, 10000.0, true);
         float3 incident = waterSunTransmission(effectiveExtinction * absorption, shadow.waterHitT, 1.0);

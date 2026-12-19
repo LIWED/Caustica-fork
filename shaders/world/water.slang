@@ -1,9 +1,8 @@
-// Water surface: the wave spectrum (with its analytic time derivative), the normal perturbation it
-// drives, and the caustic term that differentiates the same field. Depends on core.
+// Water surface: spectral mesh and shading, low-pass refraction and caustics.
 
 
-// Animated surface waves — a non-harmonic directional spectrum, gradient-only (the surface stays
-// geometrically flat; only the normal tilts). Three things make it read as water rather than glass:
+// Base spectrum retained for refraction and caustics. The visible mesh and
+// reflection normals use the filtered Fourier bands in water_packets.
 //  * Sharp-crested profile: each component is h = a·exp(S·(sin φ − 1)) — peaked crests, wide flat
 //    troughs (pure sines look like rolling jelly). Still C∞ smooth with an exact analytic gradient.
 //  * Real deep-water dispersion ω = √(g·k): long swell strides past (λ=14 m → ~4.7 m/s) while short
@@ -159,36 +158,18 @@ public float2 waterBoundRoleGrad(float2 grad, float roleScale, float maxSlope) {
     return slope > maxSlope ? scaledGrad * (maxSlope / slope) : scaledGrad;
 }
 
+// Visible surface uses the animated height/slope field. Keep the separate
+// low-frequency transmission and caustic profiles below.
 public float2 waterSurfaceGrad(float2 p, float t, float footprint, float strength) {
     if (strength <= 0.0) return float2(0.0);
-    float2 grad, gradDt;
-    waterWaveSpectrum<0>(p, t, footprint, WAVE_COMPONENT_COUNT, grad, gradDt);
-    grad = waterPacketSlope(p, t, footprint, grad);
-    float amplitudeResponse = clamp(strength, 0.0, 2.0);
-    return waterBoundRoleGrad(
-            grad, amplitudeResponse * WATER_SURFACE_GAIN, WATER_SURFACE_MAX_SLOPE);
+    return waterBoundRoleGrad(waterPacketSlope(p,t,footprint),
+            clamp(strength, 0.0, 2.0), WATER_SURFACE_MAX_SLOPE);
 }
 
 public void waterSurfaceGradTemporal(float2 p, float currentT, float previousT,
         float footprint, float strength, out float2 currentGrad, out float2 previousGrad) {
-    if (strength <= 0.0) {
-        currentGrad = previousGrad = float2(0.0);
-        return;
-    }
-    float2 rawCurrentGrad, rawGradDt;
-    waterWaveSpectrum<1>(p, currentT, footprint, WAVE_COMPONENT_COUNT,
-            rawCurrentGrad, rawGradDt);
-    float amplitudeResponse = clamp(strength, 0.0, 2.0);
-    currentGrad = waterBoundRoleGrad(waterPacketSlope(p, currentT, footprint, rawCurrentGrad),
-            amplitudeResponse * WATER_SURFACE_GAIN, WATER_SURFACE_MAX_SLOPE);
-    float frameDelta = currentT - previousT;
-    if (abs(frameDelta) <= WATER_TEMPORAL_LINEAR_LIMIT) {
-        float2 rawPreviousGrad = rawCurrentGrad - frameDelta * WAVE_SPEED * rawGradDt;
-        previousGrad = waterBoundRoleGrad(waterPacketSlope(p, previousT, footprint, rawPreviousGrad),
-                amplitudeResponse * WATER_SURFACE_GAIN, WATER_SURFACE_MAX_SLOPE);
-    } else {
-        previousGrad = waterSurfaceGrad(p, previousT, footprint, strength);
-    }
+    currentGrad = waterSurfaceGrad(p,currentT,footprint,strength);
+    previousGrad = currentT == previousT ? currentGrad : waterSurfaceGrad(p,previousT,footprint,strength);
 }
 
 public float2 waterRefractionGrad(float2 p, float t, float footprint, float strength) {
@@ -228,6 +209,18 @@ public float3 waterNormalFromGrad(float3 geometricNormal, float2 boundedGrad) {
     float orientation = geometricNormal.y >= 0.0 ? 1.0 : -1.0;
     return normalize(geometricNormal + orientation
             * float3(-boundedGrad.x, 0.0, -boundedGrad.y));
+}
+
+// A crest facing away from a grazing ray must not send a reflected path
+// across the coarse fluid boundary while keeping the same medium stack.
+public float3 waterReflectionNormal(float3 incident, float3 face, float3 n) {
+    float3 r = reflect(incident, n);
+    float above = dot(r, face);
+    if (above > 0.0 && dot(incident, n) < 0.0) return n;
+    if (dot(incident, n) >= 0.0) return face;
+    float3 tangent = r - above * face;
+    float3 safe = normalize(tangent + 0.001 * face);
+    return normalize(safe - incident);
 }
 
 public float3 waterRefractionNormal(float3 geometricNormal, float2 boundedGrad) {
