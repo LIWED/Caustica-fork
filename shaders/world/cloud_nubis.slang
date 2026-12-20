@@ -15,6 +15,8 @@ public static const float CLOUD_FAR = 16384.0;
 public struct VolumeCloudResult {
     public float transmittance;
     public float3 radiance;
+    // Opacity-weighted camera distance and low-deck fraction for reprojection.
+    public float2 moments;
 };
 
 float cloudBase(WorldPush push, int layer) {
@@ -85,24 +87,31 @@ float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float l
     float body = lerp(mass.r, mass.g, layer == 0 ? 0.55 : 0.24);
     float threshold = 0.76 - col.coverage * 0.68;
     threshold += (layer == 0 ? 0.15 : 0.05) * localHeight * localHeight;
-    float base = saturate((body - threshold) * 5.4) * profile;
+    // Narrow the transition around the same half-density contour. Applying
+    // contrast to the 3D field preserves parallax and avoids a screen halo.
+    float shape = body - threshold;
+    float base = (layer == 0 ? smoothstep(0.020, 0.166, shape)
+                             : saturate(shape * 5.4)) * profile;
     if (base <= 0.0 || !detail) return base;
 
     // Curl bends the underside and wisps. Only remove density at the edge,
     // so the coarse path is an upper bound even when a light probe skips detail.
-    float2 warp = (mass.ba - 0.5) * lerp(0.14, 0.045, localHeight);
+    float2 warp = (mass.ba - 0.5) * lerp(0.067, 0.032, localHeight);
     float3 edgeUv = domain + float3(warp.x, 0.0, warp.y);
     float4 edge = volumeCloudNoise.SampleLevel(edgeUv * 7.13 + float3(0.27, 0.13, 0.53), 0.0);
     float erosion = saturate(1.40 - edge.g * 1.32 - edge.r * 0.50);
     // Small tufts on the visible rim only. Keep the average erosion similar
     // as the finest octave fades away, so the clouds do not grow with distance.
     if (fineWeight > 0.0 && base < 0.95) {
-        float3 tuftUv = edgeUv * 23.7 + float3(edge.b, edge.r, edge.a) * 0.23;
+        // Limit domain folding. Strongly advecting this octave by both
+        // coarser octaves turns fluffy edges into radial spikes below a cloud.
+        float3 tuftUv = (domain + (edgeUv - domain) * 0.38) * 19.7
+                      + float3(edge.b, edge.r, edge.a) * 0.085;
         float tuft = volumeCloudNoise.SampleLevel(tuftUv, 0.0).g;
-        erosion = saturate(erosion + (0.54 - tuft) * 2.3 * fineWeight);
+        erosion = saturate(erosion + (0.54 - tuft) * 1.35 * fineWeight);
     }
-    float rim = 1.0 - smoothstep(0.32, 0.95, base);
-    return max(0.0, base - erosion * rim * profile * (layer == 0 ? 0.48 : 0.32));
+    float rim = 1.0 - smoothstep(0.40, 0.98, base);
+    return max(0.0, base - erosion * rim * profile * (layer == 0 ? 0.63 : 0.32));
 }
 
 float cloudDensity(WorldPush push, float3 p, int layer, bool detail) {
@@ -115,17 +124,22 @@ float cloudHg(float mu, float g) {
     return (1.0 - g * g) / (d * sqrt(d));
 }
 
-float cloudLightDepth(WorldPush push, float3 p, int layer, int probes) {
+float2 cloudLightDepth(WorldPush push, float3 p, int layer, int probes) {
     float3 direction = push.lightDir.xyz;
     float opticalDepth = 0.0;
+    float localDepth = 0.0;
     float previous = 0.0;
     for (int i = 0; i < probes; ++i) {
-        float distance = (layer == 0 ? 32.0 : 20.0) * exp2(float(i));
-        float density = cloudDensity(push, p + direction * distance, layer, i < 2);
+        // Integrate close to the visible lobe first. Widen the intervals
+        // geometrically, sampling their interior rather than the far endpoint.
+        float distance = (layer == 0 ? 12.0 : 8.0) * (exp2(float(i + 1)) - 1.0);
+        float density = cloudDensity(push, p + direction * lerp(previous, distance, 0.55), layer, i < 2);
         opticalDepth += density * cloudExtinction(push, layer) * (distance - previous);
+        if (i == 1) localDepth = opticalDepth;
         previous = distance;
+        if (opticalDepth > 6.0) break;
     }
-    return opticalDepth;
+    return float2(opticalDepth, localDepth);
 }
 
 #ifdef CAUSTICA_OUTLINE_RAYGEN
@@ -169,7 +183,7 @@ float viewCloudDensity(WorldPush push, float3 p, float t, int layer, int quality
 
 VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
                                       float limit, float weatherSky, int quality, int budget, float rayPhase) {
-    VolumeCloudResult result;
+    VolumeCloudResult result = {};
     result.transmittance = 1.0;
     result.radiance = float3(0.0);
     if ((push.flags & (1u << 9u)) == 0u || push.cloudAnchor.z <= 0.0) return result;
@@ -221,16 +235,20 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
             bool chooseFirst = firstIsNear ? chooseNear : !chooseNear;
             p = origin + dir * (chooseFirst ? t : oppositeT);
             localHeight = chooseFirst ? localHeight : oppositeHeight;
-            float depth = cloudLightDepth(push, p, layer, probes);
+            float2 depth = cloudLightDepth(push, p, layer, probes);
+            float localSun = exp(-depth.y * 2.1);
             // A second broad scattering lobe supplies a bounded multiple-scatter
             // approximation; it cannot emit light in an unlit/night cloud.
-            float sunlight = exp(-depth) + 0.22 * exp(-depth * 0.25);
+            float sunlight = exp(-depth.x) * (0.70 + 0.72 * localSun)
+                           + 0.20 * exp(-depth.x * 0.25);
             float h = saturate(localHeight);
             float gloom = 1.0 - 0.35 * push.weather.x - 0.30 * push.weather.y;
             float3 ambient = max(push.weatherColor.xyz, float3(0.0))
-                           * (0.28 + 0.45 * h) * weatherSky * gloom;
+                           * (0.24 + 0.51 * h) * (0.64 + 0.53 * localSun) * weatherSky * gloom;
             float3 direct = max(push.lightRadiance.xyz, float3(0.0)) * (0.032 * phase * sunlight);
             result.radiance += result.transmittance * opacity * (ambient + direct);
+            result.moments += result.transmittance * opacity
+                            * float2(lerp(max(t, oppositeT), min(t, oppositeT), nearWeight), layer == 0 ? 1.0 : 0.0);
             result.transmittance *= 1.0 - opacity;
         }
         if (result.transmittance <= 0.005) break;
@@ -277,7 +295,7 @@ public VolumeCloudResult integrateCloudCoarse(WorldPush push, float3 origin, flo
 // Directional lighting approximation, like a small sky probe. Ordinary reflection/
 // GI misses have no density/light marcher; parallax uses the nearest deck midpoint.
 public VolumeCloudResult sampleCloudEnvironment(WorldPush push, float3 origin, float3 dir) {
-    VolumeCloudResult result;
+    VolumeCloudResult result = {};
     result.radiance = float3(0.0);
     result.transmittance = 1.0;
     float3 lookup = dir;

@@ -1035,6 +1035,7 @@ public final class RtComposite {
         ctx.waitIdle(); // resize is rare; no in-flight frame may use the old image/descriptor
         // Vulkan may recycle a destroyed view's numeric handle. Refresh cached descriptors even if
         // all new handles happen to compare equal, before later UI/blur allocations reuse the memory.
+        cloudVolume.releaseScreenAfterIdle();
         if (displayPipeline != null) displayPipeline.invalidateBindings();
         exposure.invalidateBindings();
         if (hdrCompositePipeline != null) hdrCompositePipeline.invalidateBindings();
@@ -1550,7 +1551,7 @@ public final class RtComposite {
             long cloudSet = 0L;
             if (volumeClouds) {
                 gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
-                cloudSet = cloudVolume.prepare(ctx, cmd, pushBuf.deviceAddress, (int) frameCounter, cloudFrame.reset());
+                cloudSet = cloudVolume.prepare(ctx, cmd, pushBuf.deviceAddress, (int) frameCounter, cloudFrame.reset(), renderW, renderH);
                 gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
             }
             // Upload any entity textures registered this frame into the bindless set before the trace.
@@ -1601,6 +1602,11 @@ public final class RtComposite {
                 gpuTimings.endStage(cmd,gpuStageTokens,3);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // continuation/guide writes visible to pass B
+            if (volumeClouds) {
+                gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_VIEW_STAGE);
+                cloudVolume.reconstruct(cmd, pushBuf.deviceAddress, renderW, renderH, jitterX, jitterY, sky.weather().w());
+                gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_VIEW_STAGE);
+            }
             if (runDirectCompute) {
                 try (RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.traceDirect")) {
                     gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.DIRECT_STAGE);

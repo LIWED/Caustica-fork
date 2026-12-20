@@ -140,3 +140,23 @@ fields = {f["name"]: (f["binding"]["offset"], f["binding"]["size"])
 assert fields == {"worldPushAddr": (0, 8), "frameIndex": (8, 4), "historyValid": (12, 4)}, fields
 assert reflected["entryPoints"][0]["threadGroupSize"] == [8, 8, 1]
 print("PASS: cloud compute push ABI 16 bytes, offsets 0/8/12; workgroup 8x8")
+
+for stage in ("cloud_view", "cloud_resolve"):
+    reflection = OUT / (stage + ".json")
+    subprocess.run([str(SDK / "Bin/slangc.exe"), str(ROOT / "shaders/world" / (stage + ".comp.slang")),
+                    "-target", "spirv", "-profile", "spirv_1_5", "-matrix-layout-column-major",
+                    "-DCLOUD_DESCRIPTOR_SET=0", "-reflection-json", str(reflection),
+                    "-o", str(OUT / (stage + ".spv"))], check=True)
+    reflected = json.loads(reflection.read_text(encoding="utf-8"))
+    params = {p["name"]: p for p in reflected["parameters"]}
+    push = params["screenPc"]["type"]
+    assert push["elementVarLayout"]["binding"]["size"] == 32
+    assert {f["name"]: f["binding"]["offset"] for f in push["elementType"]["fields"]} == {
+        "worldPushAddr": 0, "size": 8, "previousJitter": 16, "elapsed": 24, "valid": 28}
+    bindings = {"cameraCloud": 4, "cloudBlocks": 6, "cloudDistances": 7}
+    bindings.update({"volumeCloudNoise": 0} if stage == "cloud_view" else {"previousCloud": 5})
+    for name, index in bindings.items():
+        binding = params[name]["binding"]
+        assert binding.get("space", 0) == 0 and binding["index"] == index, (name, binding)
+    assert reflected["entryPoints"][0]["threadGroupSize"] == [8, 8, 1]
+    print("PASS:", stage, "32-byte push layout, descriptor slots and 8x8 groups")

@@ -1,0 +1,69 @@
+import world_common;
+import cloud_screen;
+[[vk::binding(5, 0)]] Sampler2D previousCloud;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    int2 p = int2(id.xy);
+    int2 size = int2(screenPc.size);
+    if (any(p >= size)) return;
+    if (cameraCloud[p].a < 0.0) return;
+    WorldPush push = ConstPtr<WorldPush>(screenPc.worldPushAddr)[0];
+    int2 offset = cloudOffset(push.frameIndex);
+    int2 block = p / 2;
+    int2 last = (size - 1) / 2;
+    float4 center = cloudBlocks[block];
+    bool exact = all(p == min(2 * block + offset, size - 1));
+    float4 lo = center, hi = center;
+    float4 sum = 0.0;
+    float total = 0.0;
+    // A compact reconstruction filter. Never mix in an invalid (opaque)
+    // tile, including around a one-pixel opening and the last odd row.
+    [unroll] for (int y = -1; y <= 1; ++y) {
+        [unroll] for (int x = -1; x <= 1; ++x) {
+            int2 q = block + int2(x, y);
+            if (any(q < 0) || any(q > last)) continue;
+            float4 v = cloudBlocks[q];
+            if (v.a < 0.0) continue;
+            float2 d = float2(min(2 * q + offset, size - 1) - p);
+            float w = exp2(-0.84 * dot(d, d));
+            sum += w * v;
+            total += w;
+            lo = min(lo, v);
+            hi = max(hi, v);
+        }
+    }
+    float4 value = sum / max(total, 1e-5);
+    if (screenPc.valid != 0u && lo.a < 0.9999) {
+        float2 moments = cloudDistances[block];
+        float3 nearPoint;
+        float3 dir = cloudRay(push, p, nearPoint);
+        // Wind is added to the noise coordinates, so the earlier position
+        // of the same feature is downwind in the positive sampling direction.
+        float2 wind = lerp(float2(-0.53, -0.77), float2(0.72, -0.42), moments.y);
+        float3 prev = dir;
+        if (moments.x > 0.01) {
+            prev = nearPoint + dir * moments.x + push.camDelta;
+            prev.xz += wind * screenPc.elapsed * push.cloudAnchor.w;
+        }
+        float4 clip = mul(push.prevViewProj, float4(prev, 0.0));
+        if (clip.w > 1e-6) {
+            float2 previousPixel = (clip.xy / clip.w * 0.5 + 0.5) * float2(size) - screenPc.previousJitter;
+            if (all(previousPixel >= 0.5) && all(previousPixel <= float2(size) - 0.5)) {
+                float4 history = previousCloud.SampleLevel(previousPixel / float2(size), 0.0);
+                // Opaque history has a large negative sentinel. Reject it
+                // after filtering to avoid streaks along moving silhouettes.
+                if (history.a >= 0.0 && all(isfinite(history))) {
+                    float delta = abs(history.a - value.a);
+                    float motion = length(previousPixel - (float2(p) + 0.5));
+                    float trust = (1.0 - smoothstep(0.10, 0.43, delta))
+                                * (1.0 - smoothstep(3.0, 44.0, motion));
+                    float4 pad = (hi - lo) * 0.06;
+                    value = lerp(value, clamp(history, lo - pad, hi + pad), (exact ? 0.63 : 0.85) * trust);
+                }
+            }
+        }
+    }
+    cameraCloud[p] = float4(max(value.rgb, 0.0), saturate(value.a));
+}

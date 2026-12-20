@@ -35,8 +35,9 @@ public final class RtGpuFrameTimings {
     static final int CLOUD_ENVIRONMENT_STAGE = 9;
     static final int DH_COMPOSITE_STAGE = 10;
     static final int DIRECT_STAGE = 11;
+    static final int CLOUD_VIEW_STAGE = 12;
     private static final String[] STAGES = {"composite", "dlssg", "tlas", "primary", "indirect", "rr",
-            "exposure", "display", "copy", "cloudEnvironment", "dhComposite", "direct"};
+            "exposure", "display", "copy", "cloudEnvironment", "dhComposite", "direct", "cloudView"};
     public enum DistantStage { CAPTURE, OPAQUE, SSAO, TRANSPARENT, OPAQUE_SNAPSHOT }
     private static final DistantStage[] DISTANT_STAGES = DistantStage.values();
     public interface Scope extends AutoCloseable { @Override void close(); }

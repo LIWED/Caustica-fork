@@ -27,6 +27,7 @@ import water_glint;
 #ifdef CAUSTICA_VOLUME_CLOUDS
 import cloud_nubis;
 import cloud_nubis_math;
+[[vk::binding(4, 2)]] [format("rgba16f")] RWTexture2D<float4> cloudCamera;
 #else
 import cloud_volume;
 #endif
@@ -531,6 +532,12 @@ void main() {
     float cameraDistance;
     PathSegment terminal = tracePrimary(
             current, queue, splitRecord, pixelIndex, nextRecord, waterGlintWeight, cameraDistance, prefixRadiance);
+#ifdef CAUSTICA_VOLUME_CLOUDS
+    // The cloud pass runs before B1 can overwrite the path records. Only
+    // unobstructed camera rays are eligible for screen-space reconstruction.
+    bool sky = terminal.bounce == 0 && payload.hitT < 0.0;
+    cloudCamera[pix] = float4(0, 0, 0, sky ? 1.0 : -128.0);
+#endif
     PackedPathSegment packedTerminal = packPathSegment(terminal, nextRecord);
     packedTerminal.pathFlags |= PATH_AIR_VOLUME_CONSUMED;
     if (terminal.bounce == 0 && payload.hitT >= 0.0 && worldPush.primaryHitAddr != 0) {

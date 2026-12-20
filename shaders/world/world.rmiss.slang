@@ -13,7 +13,7 @@ import world_push;
 import sky_atmosphere;
 #ifdef CAUSTICA_VOLUME_CLOUDS
 import cloud_nubis;
-import cloud_nubis_math;
+[[vk::binding(4, 2)]] [format("rgba16f")] RWTexture2D<float4> cloudCamera;
 #else
 import cloud_volume;
 #endif
@@ -151,10 +151,15 @@ WeatherCloudResult weatherCloud(WorldPush worldPush, float3 rayOrigin, float3 di
     result.radiance = float3(0.0, 0.0, 0.0);
     if ((worldPush.flags & (1u << 9u)) != 0u) {
 #ifdef CAUSTICA_VOLUME_CLOUDS
-        VolumeCloudResult volume = directCamera
-                ? integrateVolumetricCloud(worldPush, rayOrigin, dir, CLOUD_FAR, weatherSky,
-                        volumeCloudRayPhase(DispatchRaysIndex().xy, worldPush.frameIndex, 0u))
-                : sampleCloudEnvironment(worldPush, rayOrigin, dir);
+        if (directCamera) {
+            float4 resolved = cloudCamera[int2(DispatchRaysIndex().xy)];
+            if (resolved.a >= 0.0) {
+                result.radiance = resolved.rgb;
+                result.transmittance = resolved.a;
+                return result;
+            }
+        }
+        VolumeCloudResult volume = sampleCloudEnvironment(worldPush, rayOrigin, dir);
 #else
         VolumeCloudResult volume = integrateVolumetricCloud(
                 worldPush, rayOrigin, dir, CLOUD_FAR, weatherSky);
