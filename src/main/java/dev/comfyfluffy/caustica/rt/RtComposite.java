@@ -316,6 +316,8 @@ public final class RtComposite {
     private RtImage gNormal;
     private RtImage gAlbedo;
     private RtImage waterGlints;
+    private RtImage waterGlintsHistory;
+    private boolean waterShaftHistoryValid;
     private RtImage gDepth;
     private RtImage gMotion;
     private RtImage gSpecAlbedo;
@@ -656,6 +658,7 @@ public final class RtComposite {
                 mvHasPrev = false;
                 fgReset = true;
                 dofHistoryValid = false;
+                waterShaftHistoryValid = false;
                 RtDlssRr.INSTANCE.requestHistoryReset();
                 lodProjectionActive = projectionExtended;
             }
@@ -916,7 +919,7 @@ public final class RtComposite {
         worldPipeline.setExtraStorageImage(5, gSpecMotion.view);
         worldPipeline.setExtraStorageImage(6, gPrimaryProtection.view);
         worldPipeline.setExtraStorageImage(7, gDisocclusionMask.view);
-        worldPipeline.setWaterGlints(waterGlints.view);
+        worldPipeline.setWaterGlints(waterGlints.view, waterGlintsHistory.view);
     }
 
     private void ensureDistantProtection(RtContext ctx) {
@@ -960,6 +963,11 @@ public final class RtComposite {
             waterGlints.destroy();
             waterGlints = null;
         }
+        if (waterGlintsHistory != null) {
+            waterGlintsHistory.destroy();
+            waterGlintsHistory = null;
+        }
+        waterShaftHistoryValid = false;
         if (gAlbedo != null) {
             gAlbedo.destroy();
             gAlbedo = null;
@@ -1106,6 +1114,8 @@ public final class RtComposite {
         gNormal = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "guide normal roughness " + renderW + "x" + renderH);
         waterGlints = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
                 "water highlights " + renderW + "x" + renderH);
+        waterGlintsHistory = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                "water highlights history " + renderW + "x" + renderH);
         gAlbedo = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "guide diffuse albedo " + renderW + "x" + renderH);
         gDepth = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R32_SFLOAT, "guide linear depth " + renderW + "x" + renderH);
         gMotion = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT, "guide motion " + renderW + "x" + renderH);
@@ -1115,7 +1125,7 @@ public final class RtComposite {
         gDisocclusionMask = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R8_UNORM, "RR optical disocclusion mask");
         // Display-res RT image the display mapper reads. Always present (DLSS-RR target, or blit-upscale fallback).
         rrOutput = ctx.createStorageImageDeferred(width, height, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "DLSS-RR output " + width + "x" + height);
-        ctx.initializeStorageImages(output, displayImage, hdrDisplayImage, gNormal, gAlbedo, waterGlints,
+        ctx.initializeStorageImages(output, displayImage, hdrDisplayImage, gNormal, gAlbedo, waterGlints, waterGlintsHistory,
                 gDepth, gMotion, gSpecAlbedo, gSpecMotion, gPrimaryProtection, gDisocclusionMask, rrOutput, dofHistoryImage, dofHistoryOutImage);
         exposure.ensureResources(ctx);
         VulkanDiagnostics.logRtMemory(ctx, "new allocated");
@@ -1123,6 +1133,7 @@ public final class RtComposite {
         mvHasPrev = false; // recreated images -> first MV frame is zero
         waterWaveTimeValid = false;
         dofHistoryValid = false; // fresh buffers hold nothing worth blending against
+        waterShaftHistoryValid = false;
         if (worldPipeline != null) {
             worldPipeline.setStorageImage(output.view);
             bindGuideImages();
@@ -1502,7 +1513,11 @@ public final class RtComposite {
                             CausticaConfig.Rt.Composite.SUNSET_WIDTH.value()),
                     new Float4(CausticaConfig.Rt.Composite.WATER_FOG_QUALITY.value(),
                             CausticaConfig.Rt.Composite.WATER_SHAFT_STRENGTH.value(),
-                            CausticaConfig.Rt.Composite.WATER_FOG_TURQUOISE.value(), 0.0f),
+                            CausticaConfig.Rt.Composite.WATER_FOG_TURQUOISE.value(),
+                            (waterShaftHistoryValid && (flags & 1) != 0 && (flags & 32) != 0
+                                    && waterAnchor.w() > 0f && mvHasPrev && debugView == 0
+                                    && (mvCamDeltaX * mvCamDeltaX + mvCamDeltaY * mvCamDeltaY + mvCamDeltaZ * mvCamDeltaZ) < 16f * 16f)
+                                    ? 1.0f : 0.0f),
                     new Float4(16f * Math.max(1, Minecraft.getInstance().options.getEffectiveRenderDistance()),
                             CausticaConfig.Rt.Composite.WATER_GLITTER.value(),
                             CausticaConfig.Rt.Composite.MOON_GLOW.value(),
@@ -1674,9 +1689,19 @@ public final class RtComposite {
             boolean waterLight = (framePush.flags() & 1) != 0
                     ? (framePush.flags() & 32) != 0 && framePush.waterAnchor().w() > 0f
                     : (framePush.flags() & 16) != 0 && framePush.waterTuning().x() > 0f && framePush.skyTuning().y() > 0f;
+            boolean underwaterShaftFrame = debugView == 0 && (framePush.flags() & 1) != 0
+                    && (framePush.flags() & 32) != 0 && framePush.waterAnchor().w() > 0f;
             if (debugView == 0 && waterLight) {
                 displayPipeline.compositeWaterGlints(cmd, displayW, displayH, jitterX, jitterY);
                 VulkanCommandEncoder.memoryBarrier(cmd, stack);
+            }
+            if (underwaterShaftFrame) {
+                VK10.vkCmdCopyImage(cmd, waterGlints.image, VK10.VK_IMAGE_LAYOUT_GENERAL,
+                        waterGlintsHistory.image, VK10.VK_IMAGE_LAYOUT_GENERAL, copyRegion(stack, renderW, renderH));
+                VulkanCommandEncoder.memoryBarrier(cmd, stack);
+                waterShaftHistoryValid = true;
+            } else {
+                waterShaftHistoryValid = false;
             }
 
             // Auto-exposure meters rrOutput (the post-RR, denoised/converged image), not the raw

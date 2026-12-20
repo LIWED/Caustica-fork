@@ -71,6 +71,7 @@ public final class RtPipeline {
     private static final int WAVE_FIELD_BINDING = 17;
     private final RtWaterSpectrum waves = new RtWaterSpectrum();
     static final int SKY_LUT_BINDING = 18; // precomputed 256x96 atmosphere Sky-View LUT
+    private static final int WATER_GLINT_HISTORY_BINDING = 19; // prior-frame underwater shaft accumulator
     /** Set 1: entity albedo plus three independently indexed canonical material-page arrays. */
     private static final int BINDLESS_BINDINGS = 4;
     private static final int ENTITY_ALBEDO_BINDING = 0;
@@ -242,7 +243,7 @@ public final class RtPipeline {
             }
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(SKY_LUT_BINDING + 1, stack);
+            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(WATER_GLINT_HISTORY_BINDING + 1, stack);
             binds.get(0).binding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK10.VK_SHADER_STAGE_COMPUTE_BIT);
             binds.get(1).binding(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
@@ -272,6 +273,8 @@ public final class RtPipeline {
                     .descriptorCount(1).stageFlags(worldPushStages);
             binds.get(SKY_LUT_BINDING).binding(SKY_LUT_BINDING).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_MISS_BIT_KHR);
+            binds.get(WATER_GLINT_HISTORY_BINDING).binding(WATER_GLINT_HISTORY_BINDING).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+                    .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
             VkDescriptorSetLayoutCreateInfo dslci = VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default().pBindings(binds);
             LongBuffer p = stack.mallocLong(1);
             check(VK10.vkCreateDescriptorSetLayout(vk, dslci, null, p), "vkCreateDescriptorSetLayout");
@@ -281,7 +284,7 @@ public final class RtPipeline {
             VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(4, stack);
             poolSizes.get(0).type(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(RING);
             // output image (binding 1) + the extra guide images share the storage-image type.
-            poolSizes.get(1).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(RING * (1 + GUIDE_COUNT + 4));
+            poolSizes.get(1).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(RING * (1 + GUIDE_COUNT + 5));
             poolSizes.get(2).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(RING * 4);
             poolSizes.get(3).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(RING);
             VkDescriptorPoolCreateInfo dpci = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default().maxSets(RING).pPoolSizes(poolSizes);
@@ -604,8 +607,9 @@ public final class RtPipeline {
         setSharedStorageImage(slot == GUIDE_COUNT - 1 ? DISOCCLUSION_BINDING : FIRST_GUIDE_BINDING + slot, imageView);
     }
 
-    public void setWaterGlints(long imageView) {
+    public void setWaterGlints(long imageView, long historyImageView) {
         setSharedStorageImage(WATER_GLINT_BINDING, imageView);
+        setSharedStorageImage(WATER_GLINT_HISTORY_BINDING, historyImageView);
     }
 
     private void setSharedStorageImage(int binding, long imageView) {

@@ -4,6 +4,13 @@
 
 - [历史水平条带](weather/cloud-banding-2026-10-28.md)与固定采样高度、长区间单点密度有关。后续降分辨率时保留分层扰动与成对密度采样，复测地平线和穿云。地面、空气雾和水下光照会分别查询云影，实际开销待[分项测量](research/cloud-renderers-2026-12-20.md)，本次未修改渲染逻辑。
 
+## P3.8 水面与水下细节修复
+
+- 2026-12-20 **水下光束二轮优化（消除 43 m 尾段、4×4 Bayer 周期点阵与方形滤波印记）**：实机复测确认岸边黑缝与水下 Snell 窗已修复，但远景水下光束（6–40 m）仍可见 4.0 渲染像素周期点阵与层次感。根因是默认 Balanced 仅 2 样本按 `ext.y ≈ 0.15` 指数分段时，第一段仅占 `0–4.6 m`，第二段用单个二值样本硬扛 `4.6–48 m`（43.4 m），叠加 4×4 周期 Bayer 与边界权重未归零的 5×5 方形核形成网格印记。现升级为 `6/12/24` 采样 + `0.45*u + 0.55*u^2` 温和二次拉伸（48 m 下 Balanced 段长 `2.0–6.0 m`）+ Jimenez 跨帧坐标偏移非周期 IGN 蓝噪声 + `alpha = 0.0625..0.24` 3D 重投影时域累积 + `water_glint.comp` 连续双线性参考深度与 `r < 2.8` 对称圆形 `C¹` 归零核。
+- 2026-12-19 **岸边水面交界水平黑缝**：`world_primary.rgen.slang` 的 `waterMeshOffset` 在波谷（`delta > 0`）沿视线将交点推入岸边实心方块内部，且 `reflectedOrigin` 仅垂直退回平水面而水平 `xz` 仍停留在方块内（波峰 `delta < 0` 时 `transmittedOrigin` 垂直回落同理），导致反射与折射起点进入实心方块内发黑。现用纯硬件 `RayQuery<RAY_FLAG_CULL_NON_OPAQUE>` 沿视线及水平近岸方向夹紧 `delta` 并等比缩放 `verticalMotion`，防止进入任何岸边实心块、台阶或船体。
+- 2026-12-19 **水下阴影与体积光束分层/锯齿**：`water_volume.slang` 原按等距分段且仅每段跃变 `viewTransmission`，默认两段在 48 m 下段长 24 m；配合固定 4×4 静态序列、`waterHighlights.a` 写入未截断的 `-cameraDistance` 以及 `water_glint.comp` 忽略 `fract(uv)` 的整数 4×4 盒滤波，将水下斜影切成 16–32 层离散深度片。现改为全段指数光学深度等权分层 + 逐段精确连续 Beer-Lambert 解析积分 + 4×4 Bayer 黄金分割跨帧旋转 + 3D 光学重心重投影时域累积（绑定 19 历史缓存）+ `water_glint.comp` 双线性中心 5×5 高斯跨双边滤波，同时保持每像素 1/2/4 阴影射线预算不变。
+- 2026-12-19 **水下 Snell 窗固定圆弧与漂浮暗斑**：水下出射（`!entering`）时，折射/TIR 沿用旧版低频 `waterRefractionNormal`（RMS ~0.35°），而 Fresnel 使用频谱波法线 `n`（RMS ~3.8°），法线脱节导致窗缘呈僵硬固定圆弧且窗内产生错位暗斑。现于 Pass A、Pass B 与 `guides.slang` 统一水下出射的折射、TIR 与 Fresnel 频谱波法线，并通过 `waterClampExitDirection` 保证大坡度波峰出射方向留在空气侧；空气入水（`entering`）仍保留原有低通折射清晰度。
+
 ## P3.8 分支整合
 
 - 天空查找表和第一界面深度原本都使用绑定 13。深度仍用 13，天空移至 18。合并的 WorldPush 同时携带光照缓存、手持光、空气雾、水下和天体设置，序列化大小 1040 字节。

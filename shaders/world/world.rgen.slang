@@ -571,10 +571,13 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
             float etaI = curIors.x;
             float etaT = entering ? entered.ior : curIors.y;
 
-            float3 refractionNormal = isWater ? waterRefractionNormal(
+            float3 refractionNormal = (isWater && entering) ? waterRefractionNormal(
                     geometricNormal, waterDomain, worldPush.waterParams.w,
                     waterFootprint, worldWaterWaveStrength()) : n;
             float3 transmittedDir = refract(rd, refractionNormal, etaI / etaT);
+            if (isWater && !entering) {
+                transmittedDir = waterClampExitDirection(transmittedDir, geometricNormal);
+            }
             float3 mappedFace = mappedGlassFace(payload);
             if (dot(mappedFace,mappedFace)>0.5) {
                 n = guardMappedGlass(rd,n,mappedFace,etaI/etaT,transmittedDir);

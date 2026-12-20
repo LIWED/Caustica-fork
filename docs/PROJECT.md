@@ -2,6 +2,10 @@
 
 - 2026-12-20 完成 [iTRP、Eclipse、Ray 体积云对照](research/cloud-renderers-2026-12-20.md)。建议优先试低层积云、薄高云与共享云影，保留次级天空缓存和抗条带积分。当前仅调研，性能待同场景实测。
 
+- 2026-12-20 `p38-water-fixes-v2`（`caustica-0.5-mc26.3-p38-water-fixes-v2-20261220-111909.jar`，SHA-256 `49547abd817f6219fdbc73554fedde67afeafc692ea6427cc08d1fcfc8529e6b`）已部署至本地 26.3 实例，`caustica-0.5-mc26.3-p38-water-fixes-20261219-232601.jar` 已禁用保留。实机确认岸边黑缝与水下 Snell 窗已修复；本轮二阶段优化水下体积光束（`6/12/24` 采样 + 温和二次拉伸 + 非周期时域 IGN + 对称圆形归零滤波），消除 43 m 尾段、4×4 网格点阵与层次感。JUnit 332/332、SPIR-V 62/62、Python/Slang 8/8 全通过，待实机复测。
+
+- 2026-12-19 `p38-water-fixes`（`caustica-0.5-mc26.3-p38-water-fixes-20261219-232601.jar`，SHA-256 `39a72894e1833d74551a0a8695a1470485674c768576b91339813f3a2de9d568`）已部署至本地 26.3 实例，`caustica-0.5+mc26.3.p38-stage4rb.jar` 已禁用保留。修复岸边水面波高位移穿入实心块黑缝、水下阴影/光束离散深度分层以及水下 Snell 窗固定圆弧未随水波融合问题。JUnit 332/332、SPIR-V 62/62、Python/Slang 8/8 全部通过，待用户实机验收。
+
 - 2026-12-19 `p38-stage4rb` 已在常用 26.3 实例启用，配置保持不变，旧包已禁用保留。合入 Gemini 性能与光照优化，同时保留频谱水面、暮色、水下全反射、镜面 FG 与玻璃引导。两轮真实帧率中位数分别提升 13.4% 与 3.7%。[整合范围、实测和截图](performance/stage4rb-sync.md)
 
 - 2026-12-19 按用户选择从 `stage4rb-b1inline-sharc-firefly` 切回 `p37-spectrum2`，性能包保留为禁用文件。备份常用实例配置，开启动态水面，水波幅度与碎光均为 100%，水雾保持关闭。[复测](weather/water-spectrum.md)

@@ -38,6 +38,7 @@ import rr_guide_math;
 import rain_surface;
 import first_interface_guide;
 [[vk::binding(16, 0)]] [format("rgba16f")] RWTexture2D<float4> waterHighlights;
+[[vk::binding(19, 0)]] [format("rgba16f")] RWTexture2D<float4> waterHighlightsHistory;
 #ifdef CAUSTICA_FG_MIRROR
 import fg_mirror_motion;
 #endif
@@ -69,10 +70,66 @@ public PathSegment tracePrimary(PathSegment seg,
         if (payload.hitT > 0.0 && payloadMaterial() == MATERIAL_WATER && payloadDielectricEntering()
                 && (worldPush.flags & 17u) == 16u && payload.normal.y > 0.999
                 && (payload.flags & PAYLOAD_NATIVE_SURFACE) == 0u && rd.y < -0.015) {
-            float2 flat = (ro + rd * payload.hitT).xz + worldPush.waterAnchor.xy;
+            float3 flatPos = ro + rd * payload.hitT;
+            float2 flat = flatPos.xz + worldPush.waterAnchor.xy;
             float verticalMotion;
             float delta = waterMeshOffset(flat, rd, payload.hitT, worldPush.waterParams.w, worldPush.waterTuning.x,
                     worldPush.waterAnchor.z, verticalMotion);
+            if (delta != 0.0) {
+                float rawDelta = delta;
+                float horizLen = length(rd.xz);
+                if (delta > 0.0) {
+                    // Prevent trough displacement from advancing hitPos/transmittedOrigin into
+                    // solid shoreline blocks, slabs, steps, or boats.
+                    RayDesc qRay;
+                    qRay.Origin = flatPos;
+                    qRay.Direction = rd;
+                    qRay.TMin = 0.0;
+                    qRay.TMax = delta + 0.015;
+                    RayQuery<RAY_FLAG_CULL_NON_OPAQUE> rq;
+                    rq.TraceRayInline(topLevelAS, RAY_FLAG_CULL_NON_OPAQUE, CULL_PRIMARY, qRay);
+                    rq.Proceed();
+                    if (rq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+                        delta = min(delta, max(0.0, rq.CommittedRayT() - 0.015));
+                    }
+                    // Also prevent reflectedOrigin (which stays at flatPos.y + SURF_BIAS) from
+                    // entering a shoreline wall or low overhang horizontally.
+                    float horizDist = horizLen * delta;
+                    if (horizDist > 1e-4) {
+                        RayDesc hRay;
+                        hRay.Origin = flatPos + float3(0.0, SURF_BIAS, 0.0);
+                        hRay.Direction = float3(rd.x, 0.0, rd.z) / horizLen;
+                        hRay.TMin = 0.0;
+                        hRay.TMax = horizDist + 0.015;
+                        RayQuery<RAY_FLAG_CULL_NON_OPAQUE> hrq;
+                        hrq.TraceRayInline(topLevelAS, RAY_FLAG_CULL_NON_OPAQUE, CULL_PRIMARY, hRay);
+                        hrq.Proceed();
+                        if (hrq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+                            delta = min(delta, max(0.0, hrq.CommittedRayT() - 0.012) / horizLen);
+                        }
+                    }
+                } else {
+                    // Prevent crest displacement from backing transmittedOrigin.xz into a near-shore
+                    // solid block when transmittedOrigin.y drops back down to flatPos.y.
+                    float horizDist = horizLen * (-delta);
+                    if (horizDist > 1e-4) {
+                        RayDesc hRay;
+                        hRay.Origin = flatPos - float3(0.0, SURF_BIAS, 0.0);
+                        hRay.Direction = float3(-rd.x, 0.0, -rd.z) / horizLen;
+                        hRay.TMin = 0.0;
+                        hRay.TMax = horizDist + 0.015;
+                        RayQuery<RAY_FLAG_CULL_NON_OPAQUE> hrq;
+                        hrq.TraceRayInline(topLevelAS, RAY_FLAG_CULL_NON_OPAQUE, CULL_PRIMARY, hRay);
+                        hrq.Proceed();
+                        if (hrq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+                            delta = max(delta, -max(0.0, hrq.CommittedRayT() - 0.012) / horizLen);
+                        }
+                    }
+                }
+                if (delta != rawDelta) {
+                    verticalMotion *= clamp(delta / rawDelta, 0.0, 1.0);
+                }
+            }
             payload.motionPrev.y = half(verticalMotion);
             payload.hitT += delta;
             gv_waterDisplacement = rd.y * delta;
@@ -263,14 +320,23 @@ public PathSegment tracePrimary(PathSegment seg,
             }
             n = waterReflectionNormal(rd, geometricNormal, n);
             previousNormal = waterReflectionNormal(rd, geometricNormal, previousNormal);
-            float2 currentRefractionGrad;
-            float2 previousRefractionGrad;
-            waterRefractionGradTemporal(waterDomain, worldPush.waterParams.w,
-                    worldPush.waterAnchor.z, waterFootprint, waterWaveStrength,
-                    currentRefractionGrad, previousRefractionGrad);
-            refractionNormal = waterRefractionNormal(geometricNormal, currentRefractionGrad);
-            previousRefractionNormal = waterRefractionNormal(
-                    geometricNormal, previousRefractionGrad);
+            if (entering) {
+                float2 currentRefractionGrad;
+                float2 previousRefractionGrad;
+                waterRefractionGradTemporal(waterDomain, worldPush.waterParams.w,
+                        worldPush.waterAnchor.z, waterFootprint, waterWaveStrength,
+                        currentRefractionGrad, previousRefractionGrad);
+                refractionNormal = waterRefractionNormal(geometricNormal, currentRefractionGrad);
+                previousRefractionNormal = waterRefractionNormal(
+                        geometricNormal, previousRefractionGrad);
+            } else {
+                // Underwater exit (Snell's Window): share the spectral wave normal
+                // between refraction, TIR cutoff, and Fresnel so the window rim
+                // ripples organically with the visible waves instead of forming a
+                // rigid circular arc with detached TIR patches.
+                refractionNormal = n;
+                previousRefractionNormal = previousNormal;
+            }
         }
 
         float transmission = clamp(payloadTransmission(), 0.0, 1.0);
@@ -281,6 +347,10 @@ public PathSegment tracePrimary(PathSegment seg,
         float3 transmittedDir = refract(rd, refractionNormal, etaI / etaT);
         float3 previousTransmittedDir = refract(
                 rd, previousRefractionNormal, etaI / etaT);
+        if (isWater && !entering) {
+            transmittedDir = waterClampExitDirection(transmittedDir, geometricNormal);
+            previousTransmittedDir = waterClampExitDirection(previousTransmittedDir, geometricNormal);
+        }
         float3 mappedFace = mappedGlassFace(payload);
         if (dot(mappedFace,mappedFace)>0.5) {
             n = guardMappedGlass(rd,n,mappedFace,etaI/etaT,transmittedDir);
@@ -318,7 +388,7 @@ public PathSegment tracePrimary(PathSegment seg,
             // Give RR the diffuse contribution of suspended particles while
             // retaining the true Fresnel, surface normal and reflection motion.
             if (isWater && !entering && medium.current.water && (worldPush.flags & 32u) != 0u
-                    && dot(transmittedDir, transmittedDir) <= 0.0 && !firstPerson) {
+                    && (dot(transmittedDir, transmittedDir) <= 0.0 || F >= 1.0) && !firstPerson) {
                 float3 extinction = waterEffectiveExtinction(medium.current.extinction, true, worldPush.waterTuning.y);
                 float weight = waterFogGuideWeight(extinction.y, cameraDistance, worldPush.waterAnchor.w);
                 gv_albedo = float3(0.35 * weight);
@@ -330,7 +400,7 @@ public PathSegment tracePrimary(PathSegment seg,
                 if (worldPush.maxBounces<2u) gv_psrReason=PSR_GLASS_BUDGET;
             }
 #endif
-            if (dot(transmittedDir, transmittedDir) > 0.0) {
+            if (dot(transmittedDir, transmittedDir) > 0.0 && F < 1.0) {
                 MediumStack guideMedium = medium;
                 if (entering) {
                     mediumPush(guideMedium, entered);
@@ -489,14 +559,65 @@ void main() {
         float3 base = cameraMedium.current.extinction;
         float3 ext = waterEffectiveExtinction(base, true, worldPush.waterTuning.y);
         float3 light = worldPush.lightDir.xyz;
-        // A stationary, stratified 4x4 pattern gives 16 distinct depths per
-        // interval. Filter just these samples after RR, never the reflection.
-        uint k = (dispatchIndex.x & 3u) + 4u * (dispatchIndex.y & 3u);
-        float stratum = (float((k * 7u) & 15u) + 0.5) / 16.0;
+        // Jimenez Interleaved Gradient Noise with per-frame 2D coordinate shift:
+        // aperiodic blue-noise spatial spectrum (zero 4x4 periodic grid) that
+        // decorrelates cleanly across frames for smooth, continuous shafts.
+        float2 ignPos = float2(dispatchIndex) + 5.588238 * float(frameIndex & 63u);
+        float stratum = frac(52.9829189 * frac(dot(ignPos, float2(0.06711056, 0.00583715))));
         float3 scatter = integrateWaterSingleScatter(origin, dir, cameraDistance, base, ext,
                 exp(-ext * cameraDistance), worldPush.lightRadiance.xyz,
                 light * rsqrt(max(dot(light, light), 1.0e-8)), worldPush.waterAnchor.w, stratum);
-        waterHighlights[pix] = float4(scatter, -max(cameraDistance, 0.001));
+        float uReach = min(max(cameraDistance, 0.001), WATER_VOLUME_MAX_DISTANCE);
+        float3 accum = scatter;
+        if (worldPush.waterScatter.w > 0.5) {
+            // Reproject the optical-depth scattering centroid in 3D world space
+            // so camera rotation and swimming track the volume itself rather than
+            // the water surface's TIR reflection or seabed motion vectors.
+            float rRate = max(ext.y * max(clamp(worldPush.waterTuning.w, 0.0, 2.0), 0.35), 0.035);
+            float rL = rRate * uReach;
+            float tRep = rL > 1e-3 ? (1.0 / rRate - uReach / max(exp(rL) - 1.0, 1e-4)) : (0.5 * uReach);
+            float3 volCamRel = origin + dir * tRep - worldPush.camOffset;
+            float4 curClip = mul(worldPush.curViewProj, float4(volCamRel, 1.0));
+            float4 prevClip = mul(worldPush.prevViewProj, float4(volCamRel + worldPush.camDelta, 1.0));
+            if (curClip.w > 1e-5 && prevClip.w > 1e-5) {
+                float2 motionPx = (prevClip.xy / prevClip.w - curClip.xy / curClip.w) * 0.5 * size;
+                float2 prevPix = float2(pix) + motionPx;
+                if (all(isfinite(prevPix))
+                        && prevPix.x >= -0.5 && prevPix.y >= -0.5
+                        && prevPix.x <= size.x - 0.5 && prevPix.y <= size.y - 0.5) {
+                    int2 p0 = int2(floor(prevPix));
+                    float2 f = prevPix - float2(p0);
+                    int2 hi = int2(dimensions) - 1;
+                    float3 histSum = float3(0.0);
+                    float wSum = 0.0;
+                    float depthScale = max(0.35, 0.22 * uReach);
+                    [unroll] for (int oy = 0; oy <= 1; ++oy) {
+                        [unroll] for (int ox = 0; ox <= 1; ++ox) {
+                            int2 q = clamp(p0 + int2(ox, oy), int2(0), hi);
+                            float4 tap = waterHighlightsHistory[q];
+                            if (tap.a < 0.0 && all(isfinite(tap.rgb))) {
+                                float bw = (ox == 0 ? 1.0 - f.x : f.x) * (oy == 0 ? 1.0 - f.y : f.y);
+                                float d = (-tap.a - uReach) / depthScale;
+                                float dw = exp(-0.5 * d * d);
+                                if (dw > 0.05) {
+                                    float w = bw * dw;
+                                    histSum += tap.rgb * w;
+                                    wSum += w;
+                                }
+                            }
+                        }
+                    }
+                    if (wSum > 0.05) {
+                        float3 prevScatter = histSum / wSum;
+                        float speed = length(motionPx);
+                        float alpha = lerp(0.0625, 0.24, saturate(speed * 0.10));
+                        alpha = max(alpha, 1.0 - 0.9375 * saturate(wSum));
+                        accum = lerp(prevScatter, scatter, alpha);
+                    }
+                }
+            }
+        }
+        waterHighlights[pix] = float4(accum, -uReach);
     } else if ((worldPush.flags & 17u) == 16u && worldPush.waterTuning.x > 0.0 && worldPush.skyTuning.y > 0.0) {
         // Fast subpixel glints stay out of the reflected scene's history.
         float3 glint = float3(0);

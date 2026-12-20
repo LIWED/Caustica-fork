@@ -104,7 +104,7 @@
 	"caustica.options.rt.waterFogStrength": "Water Fog Strength",
 	"caustica.options.rt.waterFogStrength.tooltip": "Adjust underwater scattering and shafts. Direct light attenuates with water depth.",
 	"caustica.options.rt.waterFogQuality": "Water Fog Quality",
-	"caustica.options.rt.waterFogQuality.tooltip": "Trace up to 1, 2 or 4 rays for underwater shafts. Later bounces use absorption and approximate scattering.",
+	"caustica.options.rt.waterFogQuality.tooltip": "Trace up to 6, 12 or 24 rays for underwater shafts. Later bounces use absorption and approximate scattering.",
 	"caustica.options.rt.waterFogQuality.0": "Performance",
 	"caustica.options.rt.waterFogQuality.1": "Balanced",
 	"caustica.options.rt.waterFogQuality.2": "Fine",

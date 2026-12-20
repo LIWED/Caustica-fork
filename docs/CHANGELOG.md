@@ -2,6 +2,10 @@
 
 - 2026-12-20 新增[三个光影包的云层源码分析](research/cloud-renderers-2026-12-20.md)，列出形状噪声、实际层数、采样与重建成本。没有改动运行代码或实例配置。
 
+- 2026-12-20 `p38-water-fixes-v2` 针对实机反馈二轮优化水下体积光束：`water_volume.slang` 升级为 `6/12/24` 采样档位与 `0.45*u + 0.55*u^2` 温和二次拉伸（消除 43 m 单段尾差）并沿用解析 Beer-Lambert 分段积分；`world_primary.rgen.slang` 改用 Jimenez 跨帧 2D 坐标偏移非周期 IGN 蓝噪声替代 4×4 周期 Bayer，静止时域混合降至 `0.0625`；`water_glint.comp` 改用连续双线性参考深度与 `[-2..3]` 对称圆形四次归零核（`r < 2.8`），同步更新 `test_air_density.py` 与中英文提示。回归通过 JUnit 332/332、SPIR-V 62/62、Python/Slang 8/8。
+
+- 2026-12-19 `p38-water-fixes` 修复三项水面与水下视觉细节：① Pass A 对 `waterMeshOffset` 增加纯硬件不透明 `RayQuery` 夹紧，消除岸边水面交界水平黑缝；② `water_volume.slang` 升级为连续指数光学深度分层解析积分，配合 4×4 Bayer 黄金分割旋转、3D 重投影时域累积（`WATER_GLINT_HISTORY_BINDING = 19`）与 `water_glint.comp` 双线性中心 5×5 高斯双边滤波，消除水下阴影与体积光束分层锯齿（保留 1/2/4 射线档位）；③ 水下仰视出射（Snell 窗）统一折射、TIR 与 Fresnel 频谱波法线并增加 `waterClampExitDirection` 防穿面保护，使圆弧自然随水波起伏融合。回归通过 JUnit 332/332、SPIR-V 62/62、Python/Slang 8/8。
+
 - 2026-12-19 `p38-stage4rb` 从本地快照 `997536a` 合入性能分支。接入直接光计算、RayQuery 阴影、SHaRC 间接光、手持光、异常亮点抑制、天空查找表、DH 优化和 RR 预设切换。保留本分支的水雾质量档、日月、频谱水面、FG 与 PSR 路径。重编 NGX 接口库并核对两份供应商 DLL。[复测](performance/stage4rb-sync.md)
 
 - 2026-12-19 将 `waves.bin` 标为二进制。复核生成器、Git 对象、Windows 检出和已部署 JAR 中的 4 MiB 波场数据一致。未改动运行代码。

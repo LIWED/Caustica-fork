@@ -20,19 +20,47 @@ void main() {
     ivec2 closest = clamp(ivec2(floor(uv + 0.5)), ivec2(0), hi);
     float mask = imageLoad(glints, closest).a;
     if (mask == 0.0) return;
-    // Underwater alpha carries negative path length. Integrate one period
-    // of the depth sequence, rejecting the far side of object silhouettes.
+    // Underwater alpha carries negative clamped scattering reach. Apply a
+    // symmetric circular C1-smooth cross-bilateral filter (r < 2.8 render px)
+    // centered on fractional uv with a continuously interpolated reference
+    // depth, avoiding square kernel footprints, nearest-pixel stair-steps,
+    // and foreground silhouette bleed.
     if (mask < 0.0) {
-        vec4 sum = vec4(0);
-        for (int j = -1; j <= 2; ++j) {
-            for (int i = -1; i <= 2; ++i) {
-                vec4 tap = imageLoad(glints, clamp(origin + ivec2(i,j), ivec2(0), hi));
-                float d = (tap.a - mask) / max(0.12, -0.12 * mask);
-                sum += vec4(tap.rgb, 1.0) / (1.0 + d*d);
+        float depthTol = max(0.35, -0.25 * mask);
+        float refNum = 0.0;
+        float refDen = 0.0;
+        for (int oy = 0; oy <= 1; ++oy) {
+            for (int ox = 0; ox <= 1; ++ox) {
+                float dTap = imageLoad(glints, clamp(origin + ivec2(ox, oy), ivec2(0), hi)).a;
+                if (dTap < 0.0 && abs(dTap - mask) <= depthTol) {
+                    float bw = (ox == 0 ? 1.0 - f.x : f.x) * (oy == 0 ? 1.0 - f.y : f.y);
+                    refNum += dTap * bw;
+                    refDen += bw;
+                }
             }
         }
-        vec4 base = imageLoad(scene, p);
-        imageStore(scene, p, vec4(base.rgb + sum.rgb / sum.a, base.a));
+        float refDepth = refDen > 1e-4 ? (refNum / refDen) : mask;
+        vec4 sum = vec4(0.0);
+        float depthScale = max(0.28, -0.20 * refDepth);
+        const float r2Max = 7.84; // 2.8^2
+        for (int j = -2; j <= 3; ++j) {
+            for (int i = -2; i <= 3; ++i) {
+                vec2 delta = vec2(float(i), float(j)) - f;
+                float r2 = dot(delta, delta);
+                if (r2 >= r2Max) continue;
+                vec4 tap = imageLoad(glints, clamp(origin + ivec2(i, j), ivec2(0), hi));
+                if (tap.a >= 0.0) continue;
+                float taper = 1.0 - r2 * (1.0 / r2Max);
+                float sw = taper * taper;
+                float d = (tap.a - refDepth) / depthScale;
+                float w = sw * exp(-0.5 * d * d);
+                sum += vec4(tap.rgb * w, w);
+            }
+        }
+        if (sum.a > 1e-5) {
+            vec4 base = imageLoad(scene, p);
+            imageStore(scene, p, vec4(min(base.rgb + sum.rgb / sum.a, vec3(65504.0)), base.a));
+        }
         return;
     }
     ivec2 a = clamp(origin, ivec2(0), hi);

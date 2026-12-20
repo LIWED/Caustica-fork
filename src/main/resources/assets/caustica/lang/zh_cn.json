@@ -104,7 +104,7 @@
 	"caustica.options.rt.waterFogStrength": "水雾强度",
 	"caustica.options.rt.waterFogStrength.tooltip": "调节水下散射和光束，直接光随水深衰减。",
 	"caustica.options.rt.waterFogQuality": "水雾质量",
-	"caustica.options.rt.waterFogQuality.tooltip": "水下视线的光束采样上限分别为 1、2、4 条。间接反弹只计算吸收和散射近似。",
+	"caustica.options.rt.waterFogQuality.tooltip": "水下视线的光束采样上限分别为 6、12、24 条。间接反弹只计算吸收和散射近似。",
 	"caustica.options.rt.waterFogQuality.0": "性能",
 	"caustica.options.rt.waterFogQuality.1": "均衡",
 	"caustica.options.rt.waterFogQuality.2": "精细",

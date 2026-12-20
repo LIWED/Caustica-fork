@@ -1061,13 +1061,27 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
         Medium entered = makeDielectricMedium(isWater, max(payloadIor(), 1.0),
                                               payload.albedo, transmission);
         float etaT = entering ? entered.ior : medium.outer.ior;
-        float3 refractionNormal = isWater ? waterRefractionNormal(
+        float3 refractionNormal = (isWater && entering) ? waterRefractionNormal(
                 geometricNormal, interfacePos.xz + worldPush.waterAnchor.xy,
                 worldPush.waterParams.w, waterFootprint, waterWaveStrength) : interfaceNormal;
-        float3 previousRefractionNormal = isWater ? waterRefractionNormal(
-                geometricNormal, previousInterfacePos.xz + worldPush.waterAnchor.xy,
-                worldPush.waterAnchor.z, previousWaterFootprint, waterWaveStrength) : interfaceNormal;
+        float3 previousRefractionNormal = interfaceNormal;
+        if (isWater) {
+            if (entering) {
+                previousRefractionNormal = waterRefractionNormal(
+                        geometricNormal, previousInterfacePos.xz + worldPush.waterAnchor.xy,
+                        worldPush.waterAnchor.z, previousWaterFootprint, waterWaveStrength);
+            } else {
+                previousRefractionNormal = waterReflectionNormal(previousDirection, geometricNormal,
+                        applyWaterWaves(geometricNormal,
+                                previousInterfacePos.xz + worldPush.waterAnchor.xy,
+                                worldPush.waterAnchor.z, previousWaterFootprint, waterWaveStrength,
+                                worldPush.weather.x, payloadRainExposure(payload.flags)));
+            }
+        }
         float3 nextDirection = refract(direction, refractionNormal, medium.current.ior / etaT);
+        if (isWater && !entering) {
+            nextDirection = waterClampExitDirection(nextDirection, geometricNormal);
+        }
         if (dot(mappedFace,mappedFace)>0.5) {
             interfaceNormal = guardMappedGlass(direction,interfaceNormal,mappedFace,
                     medium.current.ior/etaT,nextDirection);
