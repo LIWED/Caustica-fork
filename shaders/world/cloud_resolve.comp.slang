@@ -1,5 +1,6 @@
 import world_common;
 import cloud_screen;
+import cloud_nubis_math;
 [[vk::binding(5, 0)]] Sampler2D previousCloud;
 
 [shader("compute")]
@@ -41,7 +42,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         float3 dir = cloudRay(push, p, nearPoint);
         // Wind is added to the noise coordinates, so the earlier position
         // of the same feature is downwind in the positive sampling direction.
-        float2 wind = lerp(float2(-0.53, -0.77), float2(0.72, -0.42), moments.y);
+        float2 wind = cloudWind(moments.y);
         float3 prev = dir;
         if (moments.x > 0.01) {
             prev = nearPoint + dir * moments.x + push.camDelta;

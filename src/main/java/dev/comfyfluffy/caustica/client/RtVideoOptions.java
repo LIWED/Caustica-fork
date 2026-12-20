@@ -523,8 +523,8 @@ public final class RtVideoOptions {
             "caustica.options.rt.cloudLayers",
             OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.cloudLayers.tooltip")),
             (caption, value) -> Options.genericValueLabel(caption, Component.literal(Integer.toString(value))),
-            new OptionInstance.IntRange(1, 2),
-            Math.clamp(setting.value(), 1, 2),
+            new OptionInstance.IntRange(1, 3),
+            Math.clamp(setting.value(), 1, 3),
             setting::set);
     }
 

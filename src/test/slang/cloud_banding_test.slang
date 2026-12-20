@@ -15,7 +15,7 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     WorldPush push = {};
     push.flags = (1u << 9u) | (1u << 10u) | (100u << 24u);
     push.cloudAnchor = float4(0.0, 0.0, config[2].x, 1.0);
-    push.cloudTuning = float4(2.0, 24.0, 0.0, 0.0);
+    push.cloudTuning = float4(3.0, 24.0, 0.0, 0.0);
     push.weatherColor = float4(0.2, 0.3, 0.5, 192.0);
     push.lightDir = float4(normalize(float3(0.7, 0.4, 0.2)), 0.0);
     push.lightRadiance = float4(20.0, 18.0, 15.0, 0.0);

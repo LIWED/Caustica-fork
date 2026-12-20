@@ -661,7 +661,7 @@ public final class CausticaConfig {
             public static final IntSetting CLOUD_QUALITY =
                     clampedInt("caustica.rt.cloudQuality", "composite.cloud-quality", 1, 0, 2);
             public static final IntSetting CLOUD_LAYERS =
-                    clampedInt("caustica.rt.cloudLayers", "composite.cloud-layers", 2, 1, 2);
+                    clampedInt("caustica.rt.cloudLayers", "composite.cloud-layers", 2, 1, 3);
             public static final IntSetting CLOUD_SAMPLES =
                     clampedInt("caustica.rt.cloudSamples", "composite.cloud-samples", 24, 8, 64);
             public static final FloatSetting CLOUD_COVERAGE =

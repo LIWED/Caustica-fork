@@ -8,6 +8,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class RtCloudConfigTest {
     @Test
+    void optionalCirrusRoundTripsWithoutChangingTheExistingDefault() {
+        var layers = CausticaConfig.Rt.Composite.CLOUD_LAYERS;
+        int saved = layers.value();
+        try {
+            assertEquals(2, layers.defaultValue().intValue());
+            for (int n = 1; n <= 3; n++) {
+                layers.set(n);
+                CommentedConfig target = CommentedConfig.inMemory();
+                layers.writeToFile(target);
+                assertEquals(n, target.getInt("composite.cloud-layers"));
+            }
+        } finally {
+            layers.set(saved);
+        }
+    }
+
+    @Test
     void defaultPreservesPlanarAndHistoricalMasterKey() {
         var mode = CausticaConfig.Rt.Composite.CLOUD_MODE;
         assertEquals("planar", mode.defaultValue());

@@ -15,7 +15,7 @@ public static const float CLOUD_FAR = 16384.0;
 public struct VolumeCloudResult {
     public float transmittance;
     public float3 radiance;
-    // Opacity-weighted camera distance and low-deck fraction for reprojection.
+    // Opacity-weighted camera distance and wind coordinate for reprojection.
     public float2 moments;
 };
 
@@ -28,7 +28,7 @@ float cloudHeight(WorldPush push, int layer) {
 float cloudExtinction(WorldPush push, int layer) {
     float strength = float((push.flags >> 24u) & 255u) * 0.01;
     // More geometric depth should not turn every clear-weather cloud black.
-    return strength * (layer == 0 ? 0.030 : 0.007);
+    return strength * (layer == 0 ? 0.030 : (layer == 1 ? 0.007 : 0.0045));
 }
 // Keep the weather footprint independent of altitude, including for the
 // local bounds used to decide whether a reflection may reuse the sky cache.
@@ -39,25 +39,42 @@ struct CloudColumn {
 };
 
 CloudColumn cloudColumn(WorldPush push, float3 p, int layer) {
-    float2 wind = layer == 0 ? float2(0.72, -0.42) : float2(-0.53, -0.77);
+    float2 wind = cloudWind(cloudWindCoordinate(layer));
     float2 world = p.xz + push.cloudAnchor.xy + wind * push.weather.w * push.cloudAnchor.w;
-    // Rotate the decks independently. Stretch the upper deck along its wind.
+    CloudColumn col;
+    if (layer == 2) {
+        // Broad, curling bands aligned with the high-altitude wind. The
+        // transverse displacement changes slowly along each bundle.
+        float2 uv = float2(dot(world, float2(0.834, 0.552)), dot(world, float2(-0.552, 0.834)));
+        float4 band = volumeCloudNoise.SampleLevel(float3(uv.x / 5340.0, 0.81, uv.y / 2950.0), 0.0);
+        col.bounds = volumeCloudColumn(band, layer);
+        col.xz = uv / float2(2950.0, 1470.0) + (band.ba - 0.5) * float2(0.16, 0.21);
+        col.xz.y += 0.09 * (band.r - 0.5);
+        col.coverage = smoothstep(0.12, 0.84, push.cloudAnchor.z) *
+                       smoothstep(0.36, 0.78, band.r + 0.21 * (push.cloudAnchor.z - 0.75));
+        return col;
+    }
+    // Rotate the decks independently.
     float2 q = layer == 0
         ? float2(0.8 * world.x + 0.6 * world.y, 0.8 * world.y - 0.6 * world.x) / 1230.0
-        : float2(dot(world, float2(0.57, 0.82)), dot(world, float2(-0.82, 0.57))) / float2(2680.0, 1310.0);
+        : float2(dot(world, float2(0.57, 0.82)), dot(world, float2(-0.82, 0.57))) / float2(1820.0, 1330.0);
     float4 weather = volumeCloudNoise.SampleLevel(float3(q.x * 0.317, 0.31, q.y * 0.317), 0.0);
     q += (weather.ba - 0.5) * 0.13;
     float4 cells = volumeCloudNoise.SampleLevel(float3(q.x, 0.61, q.y), 0.0);
     float cluster = 0.40 * weather.r + 0.25 * cells.r + 0.35 * cells.g;
     float rain = saturate(push.weather.x + push.weather.y * 0.45);
     float amount = push.cloudAnchor.z * (layer == 0 ? 0.46 : 0.32);
-    CloudColumn col;
-    col.coverage = saturate(amount + rain * 0.44 + (cluster - 0.51) * 1.40)
+    float lift = smoothstep(0.28, 0.74, 0.62 * weather.g + 0.38 * cells.r);
+    col.coverage = saturate(amount + rain * 0.34 + (cluster - 0.51) * 1.55 + (lift - 0.5) * 0.13)
                  * smoothstep(0.0, 0.45, push.cloudAnchor.z);
     // Neighbouring towers share a condensation level. Only their tops follow
     // the local cells. High clouds spread horizontally with gentler relief.
-    float convection = smoothstep(0.37, 0.80, cluster + 0.08 * rain);
-    col.bounds = volumeCloudColumn(float4(convection, weather.r, cells.g, 0.0), layer);
+    // Smooth regional updrafts carry the cloud top. Limit the influence of
+    // individual cell peaks so the tallest towers have rounded shoulders.
+    float updraft = lerp(cluster, 0.55 * weather.r + 0.45 * cells.r, 0.62);
+    float convection = smoothstep(0.26, 0.81, updraft + (lift - 0.5) * 0.15 + 0.05 * rain);
+    col.bounds = volumeCloudColumn(float4(convection, 0.76 * weather.r + 0.24 * cells.b,
+                                          cells.g, cells.r), layer);
     col.xz = q;
     return col;
 }
@@ -78,13 +95,40 @@ float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float l
     float profile = volumeCloudProfile(localHeight);
     if (profile <= 0.0 || col.coverage <= 0.0) return 0.0;
 
-    float2 shear = layer == 0 ? float2(0.026, -0.013) : float2(0.032, 0.018);
-    float2 xz = col.xz + shear * h;
-    float3 domain = float3(xz.x, h * (layer == 0 ? 0.28 : 0.10), xz.y);
+    if (layer == 2) {
+        // Falling ice shears away from the crest. The broad head and the
+        // trailing fibres are sampled in the same bent volume.
+        float tail = 1.0 - localHeight;
+        float2 brush = col.xz + float2(0.034, 0.017 * tail) * tail;
+        float4 plume = volumeCloudNoise.SampleLevel(float3(brush.x, h * 0.076, brush.y), 0.0);
+        float ice = smoothstep(0.28, 0.73, lerp(plume.r, plume.g, 0.24)) * col.coverage
+                  * profile * (0.43 + 0.57 * localHeight);
+        if (!detail || ice <= 0.0) return ice;
+        float2 streak = brush * float2(3.9, 5.1) + (plume.ba - 0.5) * 0.22;
+        float fibre = volumeCloudNoise.SampleLevel(float3(streak.x, h * 0.11, streak.y), 0.0).g;
+        return ice * (0.59 + 0.41 * smoothstep(0.24, 0.78, fibre));
+    }
+
+    float2 shear = layer == 0 ? float2(0.041, -0.018) : float2(0.026, 0.014);
+    float2 xz = col.xz + shear * h * (0.55 + h);
+    float3 domain = float3(xz.x, h * (layer == 0 ? 0.27 : 0.095), xz.y);
     float4 mass = volumeCloudNoise.SampleLevel(domain * 2.17, 0.0);
     // Broad gradient noise connects smaller Worley lobes. Carve shoulders
     // progressively higher on the tower while preserving a broad, flat base.
-    float body = lerp(mass.r, mass.g, layer == 0 ? 0.55 : 0.24);
+    float body = lerp(mass.r, mass.g, layer == 0 ? 0.48 : 0.25);
+    if (layer == 0) {
+        // Tall cells keep a connected core and break into smaller lobes
+        // toward the top. Short cells spread into a flatter, wind-swept bank.
+        float rise = smoothstep(0.22, 0.68, col.bounds.y);
+        body += rise * (0.055 - 0.09 * abs(localHeight - 0.56));
+        if (localHeight > 0.34) {
+            float turret = volumeCloudNoise.SampleLevel(domain * 3.83 + float3(0.21, 0.63, 0.12), 0.0).g;
+            body += (turret - 0.52) * smoothstep(0.34, 0.75, localHeight) * (0.24 + 0.35 * rise);
+        }
+    } else {
+        float grain = volumeCloudNoise.SampleLevel(domain * float3(6.3, 3.1, 4.5), 0.0).g;
+        body += (grain - 0.54) * 0.39;
+    }
     float threshold = 0.76 - col.coverage * 0.68;
     threshold += (layer == 0 ? 0.15 : 0.05) * localHeight * localHeight;
     // Narrow the transition around the same half-density contour. Applying
@@ -146,20 +190,20 @@ float2 cloudLightDepth(WorldPush push, float3 p, int layer, int probes) {
 [noinline]
 #endif
 float cloudSunTransmittanceSlow(WorldPush push, float3 worldPos) {
-    int layers = clamp(int(push.cloudTuning.x), 1, 2);
+    int layers = clamp(int(push.cloudTuning.x), 1, 3);
     float depth = 0.0;
     for (int layer = 0; layer < layers; ++layer) {
         float height = cloudHeight(push, layer);
         float enterT, exitT;
         if (!volumeCloudInterval(worldPos.y, push.lightDir.y, cloudBase(push, layer),
                                   height, CLOUD_FAR, enterT, exitT)) continue;
-        // Stable canonical sun/moon direction. Three coarse taps per layer;
-        // never a full cloud lighting march for every surface/NEE vertex.
+        // One sample suffices for the thin, weakly absorbing ice veil.
+        int taps = layer == 2 ? 1 : 3;
         float span = min(exitT - enterT, height / 0.20);
-        for (int i = 0; i < 3; ++i) {
-            float t = enterT + (float(i) + 0.5) * (exitT - enterT) / 3.0;
+        for (int i = 0; i < taps; ++i) {
+            float t = enterT + (float(i) + 0.5) * (exitT - enterT) / float(taps);
             depth += cloudDensity(push, worldPos + push.lightDir.xyz * t, layer, false)
-                   * cloudExtinction(push, layer) * span / 3.0;
+                   * cloudExtinction(push, layer) * span / float(taps);
         }
     }
     return exp(-depth);
@@ -187,7 +231,7 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
     result.transmittance = 1.0;
     result.radiance = float3(0.0);
     if ((push.flags & (1u << 9u)) == 0u || push.cloudAnchor.z <= 0.0) return result;
-    int layers = clamp(int(push.cloudTuning.x), 1, 2);
+    int layers = clamp(int(push.cloudTuning.x), 1, 3);
     int probes = quality == 0 ? 2 : (quality == 1 ? 3 : 5);
     float phase = 0.82 * cloudHg(dot(dir, push.lightDir.xyz), 0.60)
                 + 0.18 * cloudHg(dot(dir, push.lightDir.xyz), -0.22);
@@ -199,9 +243,9 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
         // Equal path lengths avoid undersampling the far end of a thin deck.
         // Only medium/high grazing rays refine long intervals. The coarse
         // secondary fallback and low preset keep their original hard caps.
-        int count = layers == 1 ? budget : (layer == 0 ? (budget * 3) / 4 : budget / 4);
+        int count = cloudLayerSteps(budget, layers, layer);
         float span = exitT - enterT;
-        if (quality > 0) count = clamp(int(span / 125.0), count, (layer == 0 ? 3 : 5) * count);
+        if (quality > 0) count = clamp(int(span / 125.0), count, (layer == 1 ? 5 : 3) * count);
         for (int i = 0; i < count && result.transmittance > 0.005; ++i) {
             float u0 = float(i) / float(count);
             float u1 = float(i + 1) / float(count);
@@ -235,7 +279,16 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
             bool chooseFirst = firstIsNear ? chooseNear : !chooseNear;
             p = origin + dir * (chooseFirst ? t : oppositeT);
             localHeight = chooseFirst ? localHeight : oppositeHeight;
-            float2 depth = cloudLightDepth(push, p, layer, probes);
+            float2 depth;
+            if (layer == 2) {
+                // Approximate the short light path through a translucent
+                // cirrus tuft without paying for another shadow march.
+                float iceDepth = density * cloudExtinction(push, layer) * cloudHeight(push, layer)
+                               * (1.0 - localHeight) / max(0.18, push.lightDir.y);
+                depth = float2(iceDepth, iceDepth * 0.4);
+            } else {
+                depth = cloudLightDepth(push, p, layer, probes);
+            }
             float localSun = exp(-depth.y * 2.1);
             // A second broad scattering lobe supplies a bounded multiple-scatter
             // approximation; it cannot emit light in an unlit/night cloud.
@@ -248,7 +301,7 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
             float3 direct = max(push.lightRadiance.xyz, float3(0.0)) * (0.032 * phase * sunlight);
             result.radiance += result.transmittance * opacity * (ambient + direct);
             result.moments += result.transmittance * opacity
-                            * float2(lerp(max(t, oppositeT), min(t, oppositeT), nearWeight), layer == 0 ? 1.0 : 0.0);
+                            * float2(lerp(max(t, oppositeT), min(t, oppositeT), nearWeight), cloudWindCoordinate(layer));
             result.transmittance *= 1.0 - opacity;
         }
         if (result.transmittance <= 0.005) break;
@@ -301,7 +354,7 @@ public VolumeCloudResult sampleCloudEnvironment(WorldPush push, float3 origin, f
     float3 lookup = dir;
     float nearest = CLOUD_FAR + 1.0;
     float midpoint = 0.0;
-    for (int layer = 0; layer < clamp(int(push.cloudTuning.x), 1, 2); ++layer) {
+    for (int layer = 0; layer < clamp(int(push.cloudTuning.x), 1, 3); ++layer) {
         float nearT, farT;
         if (volumeCloudInterval(origin.y, dir.y, cloudBase(push, layer), cloudHeight(push, layer),
                                 CLOUD_FAR, nearT, farT) && nearT < nearest) {

@@ -6,7 +6,7 @@ RWStructuredBuffer<float4> samples;
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void cloudShapeTests(uint3 tid : SV_DispatchThreadID) {
-    uint base = tid.x * 7u;
+    uint base = tid.x * 10u;
     float4 config = samples[base]; // reference, rain, thunder, profile height
     float4 shape = samples[base + 1u];
     float2 low = volumeCloudLayerBounds(config.x, 0, config.y, config.z);
@@ -31,4 +31,13 @@ void cloudShapeTests(uint3 tid : SV_DispatchThreadID) {
         if (volumeCloudProfile(h) >= 0.5) substantial += low.y * lowColumn.y / 256.0;
     }
     samples[base + 6u] = float4(substantial, 0, 0, 0);
+    float2 ice = volumeCloudLayerBounds(config.x, 2, config.y, config.z);
+    samples[base + 7u] = float4(ice, volumeCloudColumn(shape, 2));
+    int budget = 8 + int(tid.x % 57u);
+    int layers = 1 + int((tid.x / 57u) % 3u);
+    samples[base + 8u] = float4(cloudLayerSteps(budget, layers, 0),
+            cloudLayerSteps(budget, layers, 1), cloudLayerSteps(budget, layers, 2), budget);
+    float2 rebasedIce = volumeCloudLayerBounds(config.x - 512.0, 2, config.y, config.z);
+    samples[base + 9u] = float4(rebasedIce.x + 512.0 - ice.x, rebasedIce.y - ice.y,
+            cloudWind(cloudWindCoordinate(2)));
 }

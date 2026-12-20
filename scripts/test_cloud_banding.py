@@ -67,6 +67,21 @@ public VolumeCloudResult cloudBandingReference(WorldPush push, float3 origin,
 }
 
 public float4 probeCloudField(WorldPush push, float2 xz, int layer) {
+    if (layer == 3) {
+        // Vertical survey of actual low cloud, independent of the bounding
+        // envelope. Exclude empty columns when reporting the percentiles.
+        float bottom = 1e5, top = -1e5, weight = 0.0;
+        push.cloudAnchor.z = 0.83;
+        for (int i = 0; i < 96; ++i) {
+            float y = cloudBase(push, 0) + (float(i) + 0.5) * cloudHeight(push, 0) / 96.0;
+            float density = cloudDensity(push, float3(xz.x, y, xz.y), 0, true);
+            if (density < 0.15) continue;
+            bottom = min(bottom, y);
+            top = max(top, y);
+            weight += density;
+        }
+        return weight > 0.0 ? float4(bottom, top, weight, 1.0) : float4(0.0);
+    }
     float3 p = float3(xz.x, cloudBase(push, layer) + 0.32 * cloudHeight(push, layer), xz.y);
     float coarse = cloudDensity(push, p, layer, false);
     float fine = cloudDensity(push, p, layer, true);
@@ -136,7 +151,7 @@ def save_image(name, values):
     np.save(OUT / (name + ".npy"), values)
 
 
-for layer in (0, 1):
+for layer in (0, 1, 2):
     # Negative budgets select a density slice instead of a camera ray.
     field = render(0, 0, -1 - layer)
     coarse, fine, rebased, disabled = np.moveaxis(field, -1, 0)
@@ -147,6 +162,13 @@ for layer in (0, 1):
     assert 0.01 < occupied < 0.95, ("flat field", layer, occupied)
     assert np.mean(coarse - fine) > 0.001, "edge erosion has no measurable effect"
     print(f"Layer {layer} occupied {occupied:.3f}, average erosion {np.mean(coarse - fine):.4f}")
+
+survey = render(0, 0, -4)
+nonempty = survey[survey[:, :, 3] > 0]
+assert 0 < len(nonempty) < WIDTH * HEIGHT
+assert np.all(nonempty[:, 1] >= nonempty[:, 0])
+heights = np.percentile(nonempty[:, :2], (10, 50, 90), axis=0)
+print("Low cloud base/top p10, p50, p90 at 83% coverage:", heights.tolist(), flush=True)
 
 metrics = []
 for altitude in (180, 420, 640):
@@ -175,6 +197,7 @@ for altitude in (180, 420, 640):
             print(json.dumps(metric), flush=True)
 
 report = {"legacy_midpoint_probe": args.legacy, "source_sha256": source_digests,
+          "low_cloud_survey": {"coverage": 0.83, "occupied": len(nonempty), "base_top_p10_p50_p90": heights.tolist()},
           "noise_sha256": hashlib.sha256(noise_bytes).hexdigest(),
           "width": WIDTH, "height": HEIGHT, "coverage": 0.74,
           "view_budget": 24, "reference_budget": args.reference_steps,

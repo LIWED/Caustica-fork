@@ -24,9 +24,12 @@ public float2 volumeCloudLayerBounds(float referenceHeight, int layer, float rai
     rain = saturate(rain);
     thunder = saturate(thunder);
     float bottom = referenceHeight - 72.0 - rain * 24.0;
-    float height = 336.0 + rain * 144.0 + thunder * 96.0;
-    return layer == 0 ? float2(bottom, height)
-                      : float2(bottom + height + 64.0, 128.0 + rain * 32.0);
+    float height = 408.0 + rain * 96.0 + thunder * 80.0;
+    float middle = bottom + height + 28.0;
+    float middleHeight = 160.0 + rain * 32.0;
+    if (layer == 0) return float2(bottom, height);
+    if (layer == 1) return float2(middle, middleHeight);
+    return float2(middle + middleHeight + 60.0, 112.0);
 }
 
 // Reuse channels of the height-independent weather tap: no additional density
@@ -36,14 +39,35 @@ public float2 volumeCloudColumn(float4 shape, int layer) {
     float bottom;
     float depth;
     if (layer == 0) {
-        bottom = lerp(0.035, 0.27, smoothstep(0.10, 0.90, shape.g));
-        float convection = smoothstep(0.20, 0.85, dot(shape.rb, float2(0.65, 0.35)));
-        depth = lerp(0.48, 0.94, convection) * (1.0 - bottom - 0.035);
+        // A broad lifting front sets the condensation level. A second,
+        // smaller cell controls the rise of individual towers within it.
+        bottom = 0.035 + 0.30 * smoothstep(0.25, 0.78, shape.g) + 0.055 * shape.a;
+        float convection = smoothstep(0.20, 0.84, dot(shape.rb, float2(0.72, 0.28)));
+        depth = lerp(0.22, 0.97, convection) * (1.0 - bottom - 0.025);
+    } else if (layer == 1) {
+        bottom = 0.04 + 0.39 * smoothstep(0.18, 0.82, shape.g);
+        depth = (0.32 + 0.56 * shape.b) * (1.0 - bottom - 0.04);
     } else {
-        bottom = lerp(0.04, 0.30, shape.g);
-        depth = lerp(0.42, 0.86, shape.b) * (1.0 - bottom - 0.04);
+        bottom = 0.03 + 0.31 * shape.g;
+        depth = (0.56 + 0.39 * shape.r) * (1.0 - bottom - 0.03);
     }
     return float2(bottom, depth);
+}
+
+// Distribute a single budget, including the eight-segment reflection fallback.
+public int cloudLayerSteps(int budget, int layers, int layer) {
+    int middle = layers >= 2 ? budget / 4 : 0;
+    int high = layers >= 3 ? max(1, budget / 8) : 0;
+    return layer == 0 ? budget - middle - high : (layer == 1 ? middle : high);
+}
+
+// A single scalar suffices to reproject any mixture of the three winds.
+public float cloudWindCoordinate(int layer) {
+    return layer == 0 ? 1.0 : (layer == 1 ? 0.0 : -0.88);
+}
+
+public float2 cloudWind(float coordinate) {
+    return lerp(float2(-0.53, -0.77), float2(0.72, -0.42), coordinate);
 }
 
 public int volumeCloudBudget(int quality, float requested) {
