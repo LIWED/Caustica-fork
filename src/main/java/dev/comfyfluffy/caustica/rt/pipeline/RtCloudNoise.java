@@ -1,6 +1,7 @@
 package dev.comfyfluffy.caustica.rt.pipeline;
 
-/** Original, periodic RGBA cloud field. No external noise textures or generator code are used. */
+/** Periodic RGBA8 field shared by both cloud decks. R is broad gradient noise,
+ * G is a Worley octave pair and BA is the XZ curl of a scalar potential. */
 final class RtCloudNoise {
     static final int SIZE = 64;
 
@@ -23,18 +24,41 @@ final class RtCloudNoise {
     }
 
     static float sample(float u, float v, float w, int channel) {
+        float d = 1f / SIZE;
         float n = switch (channel) {
-            case 0 -> 0.60f * value(u, v, w, 4, 113) + 0.28f * value(u, v, w, 8, 719)
-                    + 0.12f * value(u, v, w, 16, 1619);
-            case 1 -> cellular(u, v, w, 8);
-            case 2 -> 0.7f * value(u, v, w, 16, 2857) + 0.3f * value(u, v, w, 32, 2999);
-            case 3 -> value(u, v, w, 32, 4093);
+            case 0 -> 0.5f + 0.62f * perlin(u, v, w, 4, 113) + 0.27f * perlin(u, v, w, 8, 719);
+            case 1 -> 0.72f * cellular(u, v, w, 8) + 0.28f * cellular(u, v, w, 16);
+            // Central differences commute across tile boundaries. The cubic potential
+            // has slope <= 1.5 per cell, so the signed channels fit without clipping.
+            case 2 -> 0.5f + 1.25f * (potential(u, v, w + d) - potential(u, v, w - d));
+            case 3 -> 0.5f + 1.25f * (potential(u - d, v, w) - potential(u + d, v, w));
             default -> throw new IllegalArgumentException("Cloud noise channel must be 0..3");
         };
         return Math.clamp(n, 0, 1);
     }
 
-    private static float value(float u, float v, float w, int period, int seed) {
+    private static float perlin(float u, float v, float w, int period, int seed) {
+        float x = u * period, y = v * period, z = w * period;
+        int ix = (int) Math.floor(x), iy = (int) Math.floor(y), iz = (int) Math.floor(z);
+        x -= ix;
+        y -= iy;
+        z -= iz;
+        float fx = fade(x), fy = fade(y), fz = fade(z);
+        float result = 0;
+        for (int dz = 0; dz <= 1; dz++) for (int dy = 0; dy <= 1; dy++) for (int dx = 0; dx <= 1; dx++) {
+            int g = (int) (hash(ix + dx, iy + dy, iz + dz, period, seed) * 12) % 12;
+            float a = g < 8 ? x - dx : y - dy;
+            float b = g < 4 ? y - dy : z - dz;
+            float dot = ((g & 1) == 0 ? a : -a) + ((g & 2) == 0 ? b : -b);
+            result += dot * (dx == 0 ? 1 - fx : fx) * (dy == 0 ? 1 - fy : fy) * (dz == 0 ? 1 - fz : fz);
+        }
+        return result;
+    }
+
+    private static float fade(float x) { return x * x * x * (x * (6 * x - 15) + 10); }
+
+    private static float potential(float u, float v, float w) {
+        int period = 8, seed = 2857;
         float x = u * period, y = v * period, z = w * period;
         int ix = (int) Math.floor(x), iy = (int) Math.floor(y), iz = (int) Math.floor(z);
         float fx = smooth(x - ix), fy = smooth(y - iy), fz = smooth(z - iz);

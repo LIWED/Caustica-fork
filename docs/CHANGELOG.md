@@ -1,5 +1,7 @@
 # 更新日志
 
+- 2026-12-20 `p39-cumulus3` 在上午水面修复 v2 上重做体积云形状和噪声。分开控制低层云团、高层薄云、轮廓与近景云絮。纹理仍为 1 MiB。更新中英文云采样提示，增加旋流和密度场回归测试。[实现及复测](weather/cloud-shape-p39.md)
+
 - 2026-12-20 新增[三个光影包的云层源码分析](research/cloud-renderers-2026-12-20.md)，列出形状噪声、实际层数、采样与重建成本。没有改动运行代码或实例配置。
 
 - 2026-12-20 `p38-water-fixes-v2` 针对实机反馈二轮优化水下体积光束：`water_volume.slang` 升级为 `6/12/24` 采样档位与 `0.45*u + 0.55*u^2` 温和二次拉伸（消除 43 m 单段尾差）并沿用解析 Beer-Lambert 分段积分；`world_primary.rgen.slang` 改用 Jimenez 跨帧 2D 坐标偏移非周期 IGN 蓝噪声替代 4×4 周期 Bayer，静止时域混合降至 `0.0625`；`water_glint.comp` 改用连续双线性参考深度与 `[-2..3]` 对称圆形四次归零核（`r < 2.8`），同步更新 `test_air_density.py` 与中英文提示。回归通过 JUnit 332/332、SPIR-V 62/62、Python/Slang 8/8。

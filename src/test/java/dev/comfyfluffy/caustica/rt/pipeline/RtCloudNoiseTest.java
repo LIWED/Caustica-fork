@@ -6,6 +6,20 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RtCloudNoiseTest {
     @Test
+    void horizontalCurlHasNoSourcesOrSinksAcrossWraps() {
+        float d = 1f / RtCloudNoise.SIZE;
+        double energy = 0;
+        for (int i = 0; i < 512; i++) {
+            float x = (i * 43 % 67) * d, y = (i * 17 % 61) * d, z = (i * 13 % 71) * d;
+            float dx = RtCloudNoise.sample(x + d, y, z, 2) - RtCloudNoise.sample(x - d, y, z, 2);
+            float dz = RtCloudNoise.sample(x, y, z + d, 3) - RtCloudNoise.sample(x, y, z - d, 3);
+            assertEquals(0f, dx + dz, 2e-6f);
+            energy += dx * dx + dz * dz;
+        }
+        assertTrue(energy > 0.1);
+    }
+
+    @Test
     void fieldRepeatsAcrossPositiveAndNegativeTextureWraps() {
         for (int c = 0; c < 4; c++) {
             for (int i = 0; i < 80; i++) {

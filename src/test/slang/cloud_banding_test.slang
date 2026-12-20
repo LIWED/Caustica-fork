@@ -1,5 +1,5 @@
 // Full production cloud integral; only the reference budget bypasses the UI cap.
-// The test driver appends cloudBandingReference() to a temporary module copy.
+// The test driver exposes reference integration and density probes in a temporary module copy.
 import world_common;
 import cloud_nubis;
 import cloud_nubis_math;
@@ -21,6 +21,11 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     push.lightRadiance = float4(20.0, 18.0, 15.0, 0.0);
     push.camOffset = camera;
     push.frameIndex = uint(config[1].w);
+    if (dimensions.w < 0.0) {
+        float2 xz = (float2(tid.xy) - dimensions.xy * 0.5) * 16.0;
+        results[tid.y * uint(dimensions.x) + tid.x] = probeCloudField(push, xz, -1 - int(dimensions.w));
+        return;
+    }
     float2 uv = (float2(tid.xy) + 0.5) / dimensions.xy;
     float3 direction = normalize(float3((uv.x - 0.5) * 1.8,
                                         (0.5 - uv.y) * dimensions.z, 1.0));

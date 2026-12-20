@@ -65,6 +65,18 @@ public VolumeCloudResult cloudBandingReference(WorldPush push, float3 origin,
         float3 direction, int budget, float phase) {
     return integrateCloudSteps(push, origin, direction, 16384.0, 1.0, 1, budget, phase);
 }
+
+public float4 probeCloudField(WorldPush push, float2 xz, int layer) {
+    float3 p = float3(xz.x, cloudBase(push, layer) + 0.32 * cloudHeight(push, layer), xz.y);
+    float coarse = cloudDensity(push, p, layer, false);
+    float fine = cloudDensity(push, p, layer, true);
+    float2 offset = float2(4096.0, -2048.0);
+    push.cloudAnchor.xy += offset;
+    p.xz -= offset;
+    float rebased = cloudDensity(push, p, layer, true);
+    push.cloudAnchor.z = 0.0;
+    return float4(coarse, fine, rebased, cloudDensity(push, p, layer, true));
+}
 """
 cloud_path.write_text(cloud, encoding="utf-8")
 
@@ -123,6 +135,18 @@ def save_image(name, values):
     Image.fromarray((display * 255).astype(np.uint8)).save(OUT / (name + ".png"))
     np.save(OUT / (name + ".npy"), values)
 
+
+for layer in (0, 1):
+    # Negative budgets select a density slice instead of a camera ray.
+    field = render(0, 0, -1 - layer)
+    coarse, fine, rebased, disabled = np.moveaxis(field, -1, 0)
+    assert np.all((fine <= coarse) & (coarse <= 1)), "erosion added density"
+    assert np.max(np.abs(fine - rebased)) < 1e-5, "terrain origin moved cloud contours"
+    assert not disabled.any(), "clouds persisted at zero coverage"
+    occupied = np.mean(fine > 0.01)
+    assert 0.01 < occupied < 0.95, ("flat field", layer, occupied)
+    assert np.mean(coarse - fine) > 0.001, "edge erosion has no measurable effect"
+    print(f"Layer {layer} occupied {occupied:.3f}, average erosion {np.mean(coarse - fine):.4f}")
 
 metrics = []
 for altitude in (180, 420, 640):
