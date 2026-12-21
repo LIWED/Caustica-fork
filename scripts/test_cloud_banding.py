@@ -53,9 +53,11 @@ cloud_path = MODULES / "cloud_nubis.slang"
 cloud = cloud_path.read_text(encoding="utf-8")
 if args.legacy:
     mutated, substitutions = re.subn(
-        r"float t = lerp\(a, b, volumeCloudStratumPhase\(rayPhase, i, layer\)\);",
-        "float t = (a + b) * 0.5;", cloud)
-    assert substitutions == 1, "the legacy probe must change exactly one production sample point"
+        r"float phaseInCell = volumeCloudStratumPhase\(rayPhase, i, layer\);\s*"
+        r"float nearT = lerp\(a, b, 0.5 \* phaseInCell\);\s*"
+        r"float farT = lerp\(a, b, 0.5 \* \(phaseInCell \+ 1.0\)\);",
+        "float nearT = (a + b) * 0.5; float farT = nearT;", cloud)
+    assert substitutions == 1, "the legacy probe must change exactly one production sample pair"
     (OUT / "legacy-mutation.patch").write_text("".join(difflib.unified_diff(
         cloud.splitlines(True), mutated.splitlines(True), fromfile="production", tofile="legacy-probe")), encoding="utf-8")
     cloud = mutated
@@ -170,11 +172,18 @@ assert np.all(nonempty[:, 1] >= nonempty[:, 0])
 heights = np.percentile(nonempty[:, :2], (10, 50, 90), axis=0)
 print("Low cloud base/top p10, p50, p90 at 83% coverage:", heights.tolist(), flush=True)
 
+seam_delta = render(0, 0, -5)
+seam_p99 = float(np.percentile(np.max(seam_delta, axis=2), 99))
+print(f"Step boundary 2 cm perturbation, p99 maximum RGBA delta: {seam_p99:.6f}", flush=True)
+assert seam_p99 < 0.005, "step-count transition displaced the full cloud integral"
+
 metrics = []
 for altitude in (180, 420, 640):
     reference = render(altitude, 0, args.reference_steps)
     save_image(f"reference-{altitude}-{args.reference_steps}", reference)
     accumulated = np.zeros((HEIGHT, WIDTH, 4), dtype=np.float64)
+    summed_luma = np.zeros((HEIGHT, WIDTH), dtype=np.float64)
+    squared_luma = np.zeros_like(summed_luma)
     checkpoints = {1, min(16, args.frames), args.frames}
     # The generated shader has no mutable global state: every call receives its
     # own GlobalParams/texture adapter/output. ctypes releases the GIL during the
@@ -183,13 +192,18 @@ for altitude in (180, 420, 640):
         rendered = pool.map(lambda frame: render(altitude, frame, 0), range(args.frames))
         for frame, values in enumerate(rendered):
             accumulated += values
+            luma = values[:, :, :3] @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float64)
+            summed_luma += luma
+            squared_luma += luma * luma
             if frame + 1 not in checkpoints:
                 continue
             mean = (accumulated / (frame + 1)).astype(np.float32)
             save_image(f"cloud-{altitude}-{frame + 1}frames", mean)
             error = mean[:, :, 3] - reference[:, :, 3]
             rows = error.mean(axis=1)
+            variance = squared_luma / (frame + 1) - (summed_luma / (frame + 1)) ** 2
             metric = {"altitude": altitude, "frames": frame + 1,
+                      "mean_temporal_sigma": float(np.sqrt(np.maximum(variance, 0)).mean()),
                       "rmseT": float(np.sqrt((error ** 2).mean())),
                       "row_second_difference": float(np.std(np.diff(rows, n=2))),
                       "row_coherence_fraction": float(np.var(rows) / (np.var(error) + 1e-12))}
@@ -197,6 +211,7 @@ for altitude in (180, 420, 640):
             print(json.dumps(metric), flush=True)
 
 report = {"legacy_midpoint_probe": args.legacy, "source_sha256": source_digests,
+          "step_boundary_p99": seam_p99,
           "low_cloud_survey": {"coverage": 0.83, "occupied": len(nonempty), "base_top_p10_p50_p90": heights.tolist()},
           "noise_sha256": hashlib.sha256(noise_bytes).hexdigest(),
           "width": WIDTH, "height": HEIGHT, "coverage": 0.74,
@@ -208,4 +223,10 @@ report = {"legacy_midpoint_probe": args.legacy, "source_sha256": source_digests,
 (OUT / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 worst = max(metric["row_second_difference"] for metric in metrics if metric["frames"] == args.frames)
 assert worst < 0.01, f"coherent horizontal cloud quadrature bands exceed 0.01: {worst:.8f}"
+if args.frames >= 8:
+    # A long mean can hide flicker. Also guard against a constant output that
+    # suppresses temporal variance by losing the reference cloud silhouette.
+    final = [m for m in metrics if m["frames"] == args.frames]
+    assert max(m["mean_temporal_sigma"] for m in final) < .060, "excessive cloud radiance flicker"
+    assert max(m["rmseT"] for m in final) < .035, "cloud opacity diverged from the dense reference"
 print(f"PASS: full production cloud integral, actual noise and 3 camera heights; worst row curvature {worst:.8f}")

@@ -19,6 +19,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     float4 lo = center, hi = center;
     float4 sum = 0.0;
     float total = 0.0;
+    float4 neighbourhood = 0.0;
+    float4 squared = 0.0;
+    float validCount = 0.0;
     // A compact reconstruction filter. Never mix in an invalid (opaque)
     // tile, including around a one-pixel opening and the last odd row.
     [unroll] for (int y = -1; y <= 1; ++y) {
@@ -33,9 +36,23 @@ void main(uint3 id : SV_DispatchThreadID) {
             total += w;
             lo = min(lo, v);
             hi = max(hi, v);
+            neighbourhood += v;
+            squared += v * v;
+            validCount += 1.0;
         }
     }
     float4 value = sum / max(total, 1e-5);
+    // A lone bright sample in a 3x3 footprint has a deviation of sqrt(8)
+    // sigmas. Bound it before temporal rejection, without widening the
+    // reconstruction filter across genuine, well-supported silhouettes.
+    float4 mean = neighbourhood / max(validCount, 1.0);
+    float4 sigma = sqrt(max(squared / max(validCount, 1.0) - mean * mean, 0.0));
+    if (validCount >= 6.0) {
+        float4 radius = 1.5 * sigma + 0.001;
+        value = clamp(value, mean - radius, mean + radius);
+        lo = max(lo, mean - radius);
+        hi = min(hi, mean + radius);
+    }
     if (screenPc.valid != 0u && lo.a < 0.9999) {
         float2 moments = cloudDistances[block];
         float3 nearPoint;
@@ -56,12 +73,14 @@ void main(uint3 id : SV_DispatchThreadID) {
                 // Opaque history has a large negative sentinel. Reject it
                 // after filtering to avoid streaks along moving silhouettes.
                 if (history.a >= 0.0 && all(isfinite(history))) {
-                    float delta = abs(history.a - value.a);
+                    // Jitter changes which half of a thin cloud is visible.
+                    // Account for local scatter before discarding history.
+                    float delta = max(0.0, abs(history.a - value.a) - min(0.19, sigma.a));
                     float motion = length(previousPixel - (float2(p) + 0.5));
                     float trust = (1.0 - smoothstep(0.10, 0.43, delta))
                                 * (1.0 - smoothstep(3.0, 44.0, motion));
                     float4 pad = (hi - lo) * 0.06;
-                    value = lerp(value, clamp(history, lo - pad, hi + pad), (exact ? 0.63 : 0.85) * trust);
+                    value = lerp(value, clamp(history, lo - pad, hi + pad), (exact ? 0.78 : 0.88) * trust);
                 }
             }
         }

@@ -240,45 +240,45 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
         float enterT, exitT;
         if (!volumeCloudInterval(origin.y, dir.y, cloudBase(push, layer), cloudHeight(push, layer),
                                   min(limit, CLOUD_VIEW_RANGE), enterT, exitT)) continue;
-        // Equal path lengths avoid undersampling the far end of a thin deck.
-        // Only medium/high grazing rays refine long intervals. The coarse
-        // secondary fallback and low preset keep their original hard caps.
-        int count = cloudLayerSteps(budget, layers, layer);
+        // A rounded count used to move every interval at once along a
+        // constant-elevation arc. Grow only the last interval as the ray
+        // gets longer. The existing intervals now move continuously.
+        int baseCount = cloudLayerSteps(budget, layers, layer);
         float span = exitT - enterT;
-        if (quality > 0) count = clamp(int(span / 125.0), count, (layer == 1 ? 5 : 3) * count);
+        float segments = float(baseCount);
+        if (quality > 0)
+            segments = clamp(span / 125.0, segments, segments * (layer == 1 ? 5.0 : 3.0));
+        int count = int(ceil(segments));
+        // Keep some linear spacing even inside a cloud. Concentrate the
+        // rest on the visible front of long, grazing paths.
+        float warp = 0.60 * smoothstep(400.0, 2200.0, span);
         for (int i = 0; i < count && result.transmittance > 0.005; ++i) {
-            float u0 = float(i) / float(count);
-            float u1 = float(i + 1) / float(count);
-            float a = enterT + span * u0;
-            float b = enterT + span * u1;
-            float t = lerp(a, b, volumeCloudStratumPhase(rayPhase, i, layer));
-            float3 p = origin + dir * t;
-            float localHeight;
-            float firstDensity = viewCloudDensity(push, p, t, layer, quality, localHeight);
-            float oppositeT = a + b - t;
-            float oppositeHeight;
-            float oppositeDensity = viewCloudDensity(push, origin + dir * oppositeT, oppositeT,
-                    layer, quality, oppositeHeight);
+            float u0 = float(i) / segments;
+            float u1 = min(1.0, float(i + 1) / segments);
+            float a = enterT + span * lerp(u0, u0 * u0, warp);
+            float b = enterT + span * lerp(u1, u1 * u1, warp);
+            // Stratify the existing two samples in separate halves. Mirroring
+            // around the midpoint let both collapse onto the same point.
+            float phaseInCell = volumeCloudStratumPhase(rayPhase, i, layer);
+            float nearT = lerp(a, b, 0.5 * phaseInCell);
+            float farT = lerp(a, b, 0.5 * (phaseInCell + 1.0));
+            float nearHeight, farHeight;
+            float nearDensity = viewCloudDensity(push, origin + dir * nearT, nearT, layer, quality, nearHeight);
+            float farDensity = viewCloudDensity(push, origin + dir * farT, farT, layer, quality, farHeight);
             // Average the paired density estimates BEFORE the nonlinear Beer
             // attenuation. Averaging single-sample transmittance over frames
             // leaves a systematic bright bias in long, grazing-view strata.
-            float density = (firstDensity + oppositeDensity) * 0.5;
+            float density = (nearDensity + farDensity) * 0.5;
             if (density <= 0.001) continue;
             float opacity = volumeCloudOpacity(density, cloudExtinction(push, layer), b - a);
-            // Estimate the two half-strata's source using ONE lighting chain at
-            // an actual contributing sample. An interpolated centre can lie in
-            // empty air; always shading the first point fails when only its
-            // opposite sample contains cloud. Near opacity includes occlusion
-            // of the farther half, so opaque front cloud retains priority.
-            bool firstIsNear = t <= oppositeT;
-            float nearDensity = firstIsNear ? firstDensity : oppositeDensity;
+            // Use the extinction centroid for both the lighting probes and
+            // reprojection. When only one half contains cloud it gets all the
+            // weight. This avoids randomly switching light paths each frame.
             float nearOpacity = volumeCloudOpacity(nearDensity, cloudExtinction(push, layer), (b - a) * 0.5);
             float nearWeight = saturate(nearOpacity / max(opacity, 1.0e-6));
-            float lightChoice = volumeCloudRayPhase(uint2(asuint(rayPhase), uint(i)), 0u, uint(layer) ^ 0xa63b29d1u);
-            bool chooseNear = lightChoice < nearWeight;
-            bool chooseFirst = firstIsNear ? chooseNear : !chooseNear;
-            p = origin + dir * (chooseFirst ? t : oppositeT);
-            localHeight = chooseFirst ? localHeight : oppositeHeight;
+            float t = lerp(farT, nearT, nearWeight);
+            float3 p = origin + dir * t;
+            float localHeight = lerp(farHeight, nearHeight, nearWeight);
             float2 depth;
             if (layer == 2) {
                 // Approximate the short light path through a translucent
@@ -301,7 +301,7 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
             float3 direct = max(push.lightRadiance.xyz, float3(0.0)) * (0.032 * phase * sunlight);
             result.radiance += result.transmittance * opacity * (ambient + direct);
             result.moments += result.transmittance * opacity
-                            * float2(lerp(max(t, oppositeT), min(t, oppositeT), nearWeight), cloudWindCoordinate(layer));
+                            * float2(t, cloudWindCoordinate(layer));
             result.transmittance *= 1.0 - opacity;
         }
         if (result.transmittance <= 0.005) break;

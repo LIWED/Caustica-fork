@@ -21,6 +21,19 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     push.lightRadiance = float4(20.0, 18.0, 15.0, 0.0);
     push.camOffset = camera;
     push.frameIndex = uint(config[1].w);
+    if (dimensions.w == -5.0) {
+        // A 2 cm change of the far clip must not move all the samples on
+        // a grazing ray. Exercise real step-count boundaries inside low cloud.
+        float3 eye = float3((float(tid.x) - 128.0) * 16.0, 255.0, float(tid.y) * 16.0);
+        float limit = 125.0 * float(16u + tid.y % 24u);
+        float phase = volumeCloudRayPhase(tid.xy, 0u, 0u);
+        float3 dir = float3(0.0, 0.0, 1.0);
+        VolumeCloudResult a = integrateVolumetricCloud(push, eye, dir, limit - 0.01, 1.0, phase);
+        VolumeCloudResult b = integrateVolumetricCloud(push, eye, dir, limit + 0.01, 1.0, phase);
+        results[tid.y * uint(dimensions.x) + tid.x] =
+            abs(float4(a.radiance - b.radiance, a.transmittance - b.transmittance));
+        return;
+    }
     if (dimensions.w < 0.0) {
         float2 xz = (float2(tid.xy) - dimensions.xy * 0.5) * 16.0;
         results[tid.y * uint(dimensions.x) + tid.x] = probeCloudField(push, xz, -1 - int(dimensions.w));

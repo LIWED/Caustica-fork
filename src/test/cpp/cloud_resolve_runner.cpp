@@ -61,6 +61,14 @@ int main() {
             run();
             assert(history.reads==0);
             for (auto c:output.pixels) assert(std::abs(c.w-0.45f)<1e-5f);
+            if (w==17 && h==13) {
+                // A single bad block must not flash at the exact phase.
+                auto& hot=blocks.pixels[3*a+4];
+                hot.x=4.6f;
+                run();
+                for (auto c:output.pixels) assert(c.x<3.0f);
+                hot.x=0.6f;
+            }
             if (w<8 || h<6) continue;
             pc.valid_0=1;
             blocks.pixels[0].w=-1;
