@@ -34,16 +34,15 @@ public float2 volumeCloudLayerBounds(float referenceHeight, int layer, float rai
 
 // Reuse channels of the height-independent weather tap: no additional density
 // lookup is needed for an uneven cloud base, billowing top and varying depth.
-public float2 volumeCloudColumn(float4 shape, int layer) {
+public float2 volumeCloudColumn(float4 shape, int layer, float rain = 0.0) {
     shape = saturate(shape);
     float bottom;
     float depth;
     if (layer == 0) {
-        // A broad lifting front sets the condensation level. A second,
-        // smaller cell controls the rise of individual towers within it.
-        bottom = 0.035 + 0.30 * smoothstep(0.25, 0.78, shape.g) + 0.055 * shape.a;
-        float convection = smoothstep(0.20, 0.84, dot(shape.rb, float2(0.72, 0.28)));
-        depth = lerp(0.22, 0.97, convection) * (1.0 - bottom - 0.025);
+        // Low weather inputs: band weight, regional lift, gap variation, convection.
+        bottom = 0.03 + (0.445 - 0.12 * saturate(rain)) * smoothstep(0.24, 0.77, shape.g)
+                      + 0.018 * shape.b;
+        depth = (0.17 + 0.26 * smoothstep(0.25, 0.73, shape.r) + 0.53 * shape.a) * (0.98 - bottom);
     } else if (layer == 1) {
         bottom = 0.04 + 0.39 * smoothstep(0.18, 0.82, shape.g);
         depth = (0.32 + 0.56 * shape.b) * (1.0 - bottom - 0.04);

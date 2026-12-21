@@ -10,6 +10,7 @@ import cloud_nubis_math;
 #endif
 [[vk::binding(0, CLOUD_DESCRIPTOR_SET)]] Sampler3D volumeCloudNoise;
 [[vk::binding(1, CLOUD_DESCRIPTOR_SET)]] Sampler2D volumeCloudEnvironment;
+[[vk::binding(8, CLOUD_DESCRIPTOR_SET)]] Sampler2D cloudWeatherMap;
 
 public static const float CLOUD_FAR = 16384.0;
 public struct VolumeCloudResult {
@@ -38,10 +39,67 @@ struct CloudColumn {
     float coverage;
 };
 
+// A texel is fixed in the advected low-cloud field, not relative to the
+// camera. Moving the window a texel preserves the overlapping samples.
+public static const int WEATHER_SIZE = 512;
+static const float WEATHER_STEP = 24.0;
+
+float2 lowCloudGridCenter(WorldPush push) {
+    float2 camera = push.camOffset.xz + push.cloudAnchor.xy;
+    float2 wind = cloudWind(cloudWindCoordinate(0)) * push.weather.w * push.cloudAnchor.w;
+    return floor((camera + wind) / WEATHER_STEP);
+}
+
+// R: coverage, G: convection, B: local base, A: thickness. All elevations
+// are fractions of the conservative low-cloud envelope, including in storms.
+float4 lowCloudWeather(WorldPush push, float2 world) {
+    float2 uv = float2(dot(world, float2(0.82, -0.57)), dot(world, float2(0.57, 0.82)));
+    float4 lift = volumeCloudNoise.SampleLevel(float3(uv.x / 8280.0, 0.713, uv.y / 6320.0), 0.0);
+    float2 bend = uv + (lift.ba - 0.5) * float2(1710.0, 1390.0);
+    float4 band = volumeCloudNoise.SampleLevel(float3(bend.x / 5220.0, 0.355, bend.y / 2360.0), 0.0);
+    float4 gap = volumeCloudNoise.SampleLevel(float3(bend.x / 1640.0, 0.124, bend.y / 1220.0), 0.0);
+    float front = 0.68 * band.r + 0.32 * gap.r;
+    float rain = saturate(push.weather.x + 0.45 * push.weather.y);
+    // Reduce saturation at the centre of a moist band. Smaller pockets
+    // can still cut windows into the bank, even at high coverage.
+    float coverage = saturate(push.cloudAnchor.z * 0.45 + (front - 0.5) * 1.45
+                              + (gap.g - 0.54) * 0.20 + rain * 0.29)
+                   * smoothstep(0.0, 0.45, push.cloudAnchor.z);
+    float convection = smoothstep(0.39, 0.78, 0.58 * gap.r + 0.42 * band.g + 0.06 * rain);
+    float2 bounds = volumeCloudColumn(float4(front, lift.r, gap.r, convection), 0, rain);
+    return float4(coverage, convection, bounds);
+}
+
+public float4 cloudWeatherTexel(WorldPush push, int2 pixel) {
+    float2 grid = lowCloudGridCenter(push) + float2(pixel) + 0.5 - 0.5 * float(WEATHER_SIZE);
+    return lowCloudWeather(push, grid * WEATHER_STEP);
+}
+
+float4 sampleLowWeather(WorldPush push, float2 world) {
+    float2 offset = world / WEATHER_STEP - lowCloudGridCenter(push);
+    float edge = max(abs(offset.x), abs(offset.y));
+    float halfSize = 0.5 * float(WEATHER_SIZE);
+    // Direct sky rays stop at 5400 blocks. Distant solar and reflection
+    // paths can go farther. Blend to the identical procedural field before
+    // the sampler can ever wrap across the window.
+    if (edge >= halfSize - 1.0) return lowCloudWeather(push, world);
+    float4 cached = cloudWeatherMap.SampleLevel(offset / float(WEATHER_SIZE) + 0.5, 0.0);
+    if (edge <= halfSize - 16.0) return cached;
+    return lerp(cached, lowCloudWeather(push, world), smoothstep(halfSize - 16.0, halfSize - 1.0, edge));
+}
+
 CloudColumn cloudColumn(WorldPush push, float3 p, int layer) {
     float2 wind = cloudWind(cloudWindCoordinate(layer));
     float2 world = p.xz + push.cloudAnchor.xy + wind * push.weather.w * push.cloudAnchor.w;
     CloudColumn col;
+    if (layer == 0) {
+        float4 weather = sampleLowWeather(push, world);
+        col.coverage = weather.r;
+        col.bounds = weather.ba;
+        float2 q = float2(0.8 * world.x + 0.6 * world.y, 0.8 * world.y - 0.6 * world.x) / 1230.0;
+        col.xz = q + (weather.gb - float2(0.5, 0.25)) * float2(0.031, 0.055);
+        return col;
+    }
     if (layer == 2) {
         // Broad, curling bands aligned with the high-altitude wind. The
         // transverse displacement changes slowly along each bundle.
@@ -54,26 +112,18 @@ CloudColumn cloudColumn(WorldPush push, float3 p, int layer) {
                        smoothstep(0.36, 0.78, band.r + 0.21 * (push.cloudAnchor.z - 0.75));
         return col;
     }
-    // Rotate the decks independently.
-    float2 q = layer == 0
-        ? float2(0.8 * world.x + 0.6 * world.y, 0.8 * world.y - 0.6 * world.x) / 1230.0
-        : float2(dot(world, float2(0.57, 0.82)), dot(world, float2(-0.82, 0.57))) / float2(1820.0, 1330.0);
+    // The middle deck moves independently across the openings.
+    float2 q = float2(dot(world, float2(0.57, 0.82)), dot(world, float2(-0.82, 0.57))) / float2(1820.0, 1330.0);
     float4 weather = volumeCloudNoise.SampleLevel(float3(q.x * 0.317, 0.31, q.y * 0.317), 0.0);
     q += (weather.ba - 0.5) * 0.13;
     float4 cells = volumeCloudNoise.SampleLevel(float3(q.x, 0.61, q.y), 0.0);
     float cluster = 0.40 * weather.r + 0.25 * cells.r + 0.35 * cells.g;
     float rain = saturate(push.weather.x + push.weather.y * 0.45);
-    float amount = push.cloudAnchor.z * (layer == 0 ? 0.46 : 0.32);
+    float amount = push.cloudAnchor.z * 0.32;
     float lift = smoothstep(0.28, 0.74, 0.62 * weather.g + 0.38 * cells.r);
     col.coverage = saturate(amount + rain * 0.34 + (cluster - 0.51) * 1.55 + (lift - 0.5) * 0.13)
                  * smoothstep(0.0, 0.45, push.cloudAnchor.z);
-    // Neighbouring towers share a condensation level. Only their tops follow
-    // the local cells. High clouds spread horizontally with gentler relief.
-    // Smooth regional updrafts carry the cloud top. Limit the influence of
-    // individual cell peaks so the tallest towers have rounded shoulders.
-    float updraft = lerp(cluster, 0.55 * weather.r + 0.45 * cells.r, 0.62);
-    float convection = smoothstep(0.26, 0.81, updraft + (lift - 0.5) * 0.15 + 0.05 * rain);
-    col.bounds = volumeCloudColumn(float4(convection, 0.76 * weather.r + 0.24 * cells.b,
+    col.bounds = volumeCloudColumn(float4(0.0, 0.76 * weather.r + 0.24 * cells.b,
                                           cells.g, cells.r), layer);
     col.xz = q;
     return col;
@@ -125,6 +175,11 @@ float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float l
             float turret = volumeCloudNoise.SampleLevel(domain * 3.83 + float3(0.21, 0.63, 0.12), 0.0).g;
             body += (turret - 0.52) * smoothstep(0.34, 0.75, localHeight) * (0.24 + 0.35 * rise);
         }
+        // Retain a common base beneath neighbouring lobes, letting the
+        // regional coverage carve holes all the way through the bank.
+        float shelf = smoothstep(0.0, 0.24, localHeight)
+                    * (1.0 - smoothstep(0.40, 0.85, localHeight));
+        body = lerp(body, 0.56, 0.35 * shelf);
     } else {
         float grain = volumeCloudNoise.SampleLevel(domain * float3(6.3, 3.1, 4.5), 0.0).g;
         body += (grain - 0.54) * 0.39;

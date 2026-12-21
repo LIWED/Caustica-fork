@@ -44,8 +44,8 @@ def smooth(lo, hi, v):
 def column(shape, layer):
     r, g, b, a = map(clamp, shape)
     if layer == 0:
-        bottom = .035 + .30 * smooth(.25, .78, g) + .055 * a
-        depth = (.22 + .75 * smooth(.2, .84, .72 * r + .28 * b)) * (1 - bottom - .025)
+        bottom = .03 + .445 * smooth(.24, .77, g) + .018 * b
+        depth = (.17 + .26 * smooth(.25, .73, r) + .53 * a) * (.98 - bottom)
     elif layer == 1:
         bottom = .04 + .39 * smooth(.18, .82, g)
         depth = (.32 + .56 * b) * (1 - bottom - .04)

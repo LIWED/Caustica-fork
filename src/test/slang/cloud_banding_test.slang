@@ -21,6 +21,30 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     push.lightRadiance = float4(20.0, 18.0, 15.0, 0.0);
     push.camOffset = camera;
     push.frameIndex = uint(config[1].w);
+    if (dimensions.w == -7.0 || dimensions.w == -8.0) {
+        // Same clear-weather regions and geometry as the P42 offline study.
+        float2 regions[4] = {float2(-27807,36594), float2(0,0), float2(17280,-9536), float2(-4312,7304)};
+        push.camOffset.xz = float2(0.0);
+        push.cloudAnchor.xy = regions[push.frameIndex];
+        float2 xz = (float2(tid.xy) - dimensions.xy * 0.5) * 12.0;
+        if (dimensions.w == -7.0)
+            results[tid.y * uint(dimensions.x) + tid.x] = cloudWeatherTexel(push, int2(tid.xy));
+        else
+            results[tid.y * uint(dimensions.x) + tid.x] = probeCloudField(push, xz, 4);
+        return;
+    }
+    if (dimensions.w == -9.0) {
+        push.camOffset.x += config[1].w;
+        float2 world = (float2(tid.xy) - dimensions.xy * 0.5) * 52.0;
+        results[tid.y * uint(dimensions.x) + tid.x] = probeCloudField(push, world, 5);
+        return;
+    }
+    if (dimensions.w == -6.0) {
+        push.weather.x = camera.y;
+        push.camOffset.x += config[1].w;
+        results[tid.y * uint(dimensions.x) + tid.x] = cloudWeatherTexel(push, int2(tid.xy));
+        return;
+    }
     if (dimensions.w == -5.0) {
         // A 2 cm change of the far clip must not move all the samples on
         // a grazing ray. Exercise real step-count boundaries inside low cloud.

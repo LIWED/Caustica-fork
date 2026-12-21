@@ -28,6 +28,8 @@ parser.add_argument("--frames", type=int, default=32)
 parser.add_argument("--workers", type=int, default=4,
                     help="independent CPU frames; this is not a GPU timing test")
 parser.add_argument("--out", type=Path)
+parser.add_argument("--survey-banks", action="store_true",
+                    help="measure connected low clouds over the four P42 study regions")
 args = parser.parse_args()
 assert 1 <= args.frames <= 256
 assert 1 <= args.workers <= 32
@@ -69,13 +71,15 @@ public VolumeCloudResult cloudBandingReference(WorldPush push, float3 origin,
 }
 
 public float4 probeCloudField(WorldPush push, float2 xz, int layer) {
-    if (layer == 3) {
+    if (layer == 5) return sampleLowWeather(push, xz);
+    if (layer == 3 || layer == 4) {
         // Vertical survey of actual low cloud, independent of the bounding
         // envelope. Exclude empty columns when reporting the percentiles.
         float bottom = 1e5, top = -1e5, weight = 0.0;
         push.cloudAnchor.z = 0.83;
-        for (int i = 0; i < 96; ++i) {
-            float y = cloudBase(push, 0) + (float(i) + 0.5) * cloudHeight(push, 0) / 96.0;
+        int count = layer == 3 ? 96 : 80;
+        for (int i = 0; i < count; ++i) {
+            float y = cloudBase(push, 0) + (float(i) + 0.5) * cloudHeight(push, 0) / float(count);
             float density = cloudDensity(push, float3(xz.x, y, xz.y), 0, true);
             if (density < 0.15) continue;
             bottom = min(bottom, y);
@@ -89,6 +93,7 @@ public float4 probeCloudField(WorldPush push, float2 xz, int layer) {
     float fine = cloudDensity(push, p, layer, true);
     float2 offset = float2(4096.0, -2048.0);
     push.cloudAnchor.xy += offset;
+    push.camOffset.xz -= offset;
     p.xz -= offset;
     float rebased = cloudDensity(push, p, layer, true);
     push.cloudAnchor.z = 0.0;
@@ -130,15 +135,40 @@ library = ctypes.CDLL(str(library_path))
 entry = library.runCloudImage
 entry.argtypes = [ctypes.POINTER(ctypes.c_ubyte), ctypes.POINTER(ctypes.c_float),
                   ctypes.c_int, ctypes.c_int, ctypes.c_float, ctypes.c_int,
-                  ctypes.c_int, ctypes.c_float, ctypes.c_float]
+                  ctypes.c_int, ctypes.c_float, ctypes.c_float, ctypes.POINTER(ctypes.c_float)]
 entry.restype = None
 WIDTH, HEIGHT = 256, 144
 
 
-def render(altitude, frame, budget):
-    values = np.empty((HEIGHT, WIDTH, 4), dtype=np.float32)
+def weather_map(coverage, shift=0, rain=0, region=None):
+    rgba = np.empty((512, 512, 4), dtype=np.float32)
+    entry(noise, rgba.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+          512, 512, rain, shift if region is None else region,
+          -6 if region is None else -7, coverage, 0, None)
+    assert np.isfinite(rgba).all() and np.all((rgba >= 0) & (rgba <= 1))
+    assert np.max(rgba[:, :, 2] + rgba[:, :, 3]) < 1
+    return rgba.astype(np.float16).astype(np.float32)
+
+
+weather = weather_map(.74)
+survey_weather = weather_map(.83)
+shifted_weather = weather_map(.74, shift=24)
+assert np.array_equal(weather[:, 1:], shifted_weather[:, :-1])
+assert np.array_equal(weather, weather_map(.74, shift=1))
+assert not weather_map(0, rain=1)[:, :, 0].any()
+wet = weather_map(.74, rain=1)
+assert np.all(wet[:, :, 0] >= weather[:, :, 0]) and np.all(wet[:, :, 2] <= weather[:, :, 2])
+assert np.all(survey_weather[:, :, 0] >= weather[:, :, 0])
+print("PASS: weather map grid shift, coverage and wet cloud bounds", flush=True)
+
+
+def render(altitude, frame, budget, texture=None, width=WIDTH, height=HEIGHT):
+    values = np.empty((height, width, 4), dtype=np.float32)
+    if texture is None:
+        texture = survey_weather if budget == -4 else weather
     entry(noise, values.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
-          WIDTH, HEIGHT, altitude, frame, budget, 0.74, 0.40)
+          width, height, altitude, frame, budget, 0.83 if budget in (-4, -8) else 0.74, 0.40,
+          texture.ctypes.data_as(ctypes.POINTER(ctypes.c_float)))
     assert np.isfinite(values).all(), "nonfinite cloud integral"
     assert np.all((values[:, :, 3] >= 0) & (values[:, :, 3] <= 1)), "unbounded transmittance"
     assert np.all(values[:, :, :3] >= 0), "negative radiance"
@@ -152,6 +182,24 @@ def save_image(name, values):
     Image.fromarray((display * 255).astype(np.uint8)).save(OUT / (name + ".png"))
     np.save(OUT / (name + ".npy"), values)
 
+
+edge_error = np.abs(render(0, 0, -9) - render(0, 24, -9, shifted_weather))
+assert edge_error[:, 22:-22].max() < 1e-5, "weather moved when the camera crossed a texel"
+assert edge_error.max() < .03, "weather window visible at distant fallback"
+print("Weather window shift, max delta including far edges:", edge_error.max())
+
+if args.survey_banks:
+    from experiments.cloud_morphology import stats
+
+    def bank_stats(region):
+        field = render(0, region, -8, weather_map(.83, region=region), 320, 224)
+        np.save(OUT / f"region-{region}.npy", field)
+        return stats(field)
+
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        rows = np.array(list(pool.map(bank_stats, range(4))))
+    print("Occupied %, run length, components, largest %, base and top spread:", rows.round(2))
+    print("Regional means:", rows.mean(axis=0).round(2), flush=True)
 
 for layer in (0, 1, 2):
     # Negative budgets select a density slice instead of a camera ray.
