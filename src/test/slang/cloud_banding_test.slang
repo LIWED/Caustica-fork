@@ -16,11 +16,50 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     push.flags = (1u << 9u) | (1u << 10u) | (100u << 24u);
     push.cloudAnchor = float4(0.0, 0.0, config[2].x, 1.0);
     push.cloudTuning = float4(3.0, 24.0, 0.0, 0.0);
+    push.cloudShape = float4(10240, 0, 1, 1);
+    push.cloudStyle = float4(1, 1, 1, 1);
     push.weatherColor = float4(0.2, 0.3, 0.5, 192.0);
     push.lightDir = float4(normalize(float3(0.7, 0.4, 0.2)), 0.0);
     push.lightRadiance = float4(20.0, 18.0, 15.0, 0.0);
     push.camOffset = camera;
     push.frameIndex = uint(config[1].w);
+    if (dimensions.w == -13.0) {
+        // Inside an opaque bank, clipping the far tail behind it should not
+        // change the lighting of the already-occluded front of the path.
+        float3 eye = float3((float(tid.x) - 48.0) * 27.0, 280.0, float(tid.y) * 29.0);
+        float phase = volumeCloudRayPhase(tid.xy, 0u, 0u);
+        float3 dir = float3(0.0, 0.0, 1.0);
+        VolumeCloudResult a = integrateVolumetricCloud(push, eye, dir, 1600.0, 1.0, phase);
+        VolumeCloudResult b = integrateVolumetricCloud(push, eye, dir, 8000.0, 1.0, phase);
+        results[tid.y * uint(dimensions.x) + tid.x] =
+            float4(abs(a.radiance - b.radiance), a.transmittance);
+        return;
+    }
+    if (dimensions.w == -12.0) {
+        float2 xz = (float2(tid.xy) - dimensions.xy * 0.5) * 16.0;
+        results[tid.y * uint(dimensions.x) + tid.x] = probeCloudField(push, xz, 6);
+        return;
+    }
+    if (dimensions.w == -11.0) {
+        // Leave the terrain entirely out of this test. A shallow ray first
+        // reaches the lowest possible cloud after the 512-block clip.
+        float2 uv = (float2(tid.xy) + 0.5) / dimensions.xy;
+        float azimuth = uv.x * 6.2831853;
+        float3 dir = normalize(float3(cos(azimuth), lerp(0.016, 0.055, uv.y), sin(azimuth)));
+        push.cloudShape.x = dimensions.z; // driver repurposes vertical span as reach
+        float clip = push.frameIndex == 1u ? 512.0 : 16384.0;
+        VolumeCloudResult v = integrateVolumetricCloud(push, camera, dir, clip, 1.0,
+                volumeCloudRayPhase(tid.xy, 0u, 0u));
+        results[tid.y * uint(dimensions.x) + tid.x] = float4(v.radiance, v.transmittance);
+        return;
+    }
+    if (dimensions.w == -10.0) {
+        push.cloudShape.y = float(push.frameIndex % 5u);
+        if (push.frameIndex == 5u) push.cloudShape.z = 0.0;
+        if (push.frameIndex == 6u) push.cloudStyle.y = 0.0;
+        results[tid.y * uint(dimensions.x) + tid.x] = cloudWeatherTexel(push, int2(tid.xy));
+        return;
+    }
     if (dimensions.w == -7.0 || dimensions.w == -8.0) {
         // Same clear-weather regions and geometry as the P42 offline study.
         float2 regions[4] = {float2(-27807,36594), float2(0,0), float2(17280,-9536), float2(-4312,7304)};

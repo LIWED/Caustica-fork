@@ -53,11 +53,17 @@ final class RtLightPresamplerTest {
                 expectedPoolAddr, expectedPrimaryHitAddr, expectedCellPoolAddr, expectedSharcAddr,
                 expectedHandPos, expectedHandColor,
                 new Float4(1.65f, .86f, .62f, 192f), new Float4(1f, 1.6f, .72f, 0f),
-                new Float4(2f, 1f, .42f, 0f), new Float4(192f, 1f, 1f, 1f));
+                new Float4(2f, 1f, .42f, 0f), new Float4(192f, 1f, 1f, 1f),
+                new Float4(10240f, 3f, 1.1f, 0.85f), new Float4(.6f, 1.25f, .75f, .9f));
 
         ByteBuffer buf = ByteBuffer.allocateDirect(WorldPushData.BYTE_SIZE).order(ByteOrder.nativeOrder());
         data.write(buf);
-        assertEquals(1040, WorldPushData.BYTE_SIZE);
+        assertEquals(1072, WorldPushData.BYTE_SIZE);
+        assertEquals(10240f, buf.getFloat(1040));
+        assertEquals(3f, buf.getFloat(1044));
+        assertEquals(.85f, buf.getFloat(1052));
+        assertEquals(.6f, buf.getFloat(1056));
+        assertEquals(.9f, buf.getFloat(1068));
         assertEquals(192f, buf.getFloat(1024));
         assertEquals(.42f, buf.getFloat(1016));
         assertEquals(1.65f, buf.getFloat(976));

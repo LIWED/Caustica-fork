@@ -61,6 +61,9 @@ public final class CausticaConfig {
             Rt.Reflex.ENABLED, Rt.Exposure.MODE, Rt.FrameStats.ENABLED,
             Rt.Composite.PLANAR_CLOUDS, Rt.Composite.CLOUD_MODE, Rt.Composite.CLOUD_QUALITY,
             Rt.Composite.CLOUD_COVERAGE, Rt.Composite.CLOUD_DENSITY, Rt.Composite.CLOUD_SPEED,
+            Rt.Composite.CLOUD_DISTANCE, Rt.Composite.CLOUD_TYPE, Rt.Composite.CLOUD_HEIGHT_OFFSET,
+            Rt.Composite.CLOUD_TOWERS, Rt.Composite.CLOUD_FRACTUS, Rt.Composite.CLOUD_SHEAR,
+            Rt.Composite.CLOUD_RELIEF, Rt.Composite.CLOUD_MIDDLE, Rt.Composite.CLOUD_CIRRUS,
             Rt.Hdr.ENABLED, Ngx.PATH,
         };
     }
@@ -670,6 +673,24 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.cloudDensity", "composite.cloud-density", 1.0f, 0.0f, 2.0f);
             public static final FloatSetting CLOUD_SPEED =
                     clampedFloat("caustica.rt.cloudSpeed", "composite.cloud-speed", 1.0f, 0.0f, 2.0f);
+            public static final IntSetting CLOUD_DISTANCE =
+                    clampedInt("caustica.rt.cloudDistance", "composite.cloud-distance", 10240, 512, 16384);
+            public static final IntSetting CLOUD_HEIGHT_OFFSET =
+                    clampedInt("caustica.rt.cloudHeightOffset", "composite.cloud-height-offset", 0, -64, 512);
+            public static final IntSetting CLOUD_TYPE =
+                    clampedInt("caustica.rt.cloudType", "composite.cloud-type", 0, 0, 4);
+            public static final FloatSetting CLOUD_TOWERS =
+                    clampedFloat("caustica.rt.cloudTowers", "composite.cloud-towers", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_FRACTUS =
+                    clampedFloat("caustica.rt.cloudFractus", "composite.cloud-fractus", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_SHEAR =
+                    clampedFloat("caustica.rt.cloudShear", "composite.cloud-shear", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_RELIEF =
+                    clampedFloat("caustica.rt.cloudRelief", "composite.cloud-relief", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_MIDDLE =
+                    clampedFloat("caustica.rt.cloudMiddle", "composite.cloud-middle", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_CIRRUS =
+                    clampedFloat("caustica.rt.cloudCirrus", "composite.cloud-cirrus", 1f, 0f, 2f);
             public static final FloatSetting SUN_ANGULAR_RADIUS =
                     radians("caustica.rt.sunAngularRadius", "composite.sun-angular-radius-deg", 0.6f);
             public static final FloatSetting MOON_ANGULAR_RADIUS =

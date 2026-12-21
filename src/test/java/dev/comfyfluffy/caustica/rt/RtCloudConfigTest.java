@@ -8,6 +8,58 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class RtCloudConfigTest {
     @Test
+    void viewDistanceAndFamilyPersistIndependently() {
+        var distance = CausticaConfig.Rt.Composite.CLOUD_DISTANCE;
+        var type = CausticaConfig.Rt.Composite.CLOUD_TYPE;
+        var altitude = CausticaConfig.Rt.Composite.CLOUD_HEIGHT_OFFSET;
+        int oldDistance = distance.value(), oldType = type.value(), oldAltitude = altitude.value();
+        try {
+            assertEquals(10240, distance.defaultValue().intValue());
+            assertEquals(0, type.defaultValue().intValue());
+            distance.set(1);
+            assertEquals(512, distance.value());
+            distance.set(Integer.MAX_VALUE);
+            altitude.set(-32);
+            for (int family = 0; family <= 4; family++) {
+                type.set(family);
+                CommentedConfig config = CommentedConfig.inMemory();
+                distance.writeToFile(config);
+                type.writeToFile(config);
+                altitude.writeToFile(config);
+                assertEquals(family, config.getInt("composite.cloud-type"));
+                assertEquals(16384, config.getInt("composite.cloud-distance"));
+                assertEquals(-32, config.getInt("composite.cloud-height-offset"));
+            }
+        } finally {
+            distance.set(oldDistance);
+            type.set(oldType);
+            altitude.set(oldAltitude);
+        }
+    }
+
+    @Test
+    void cloudControlsCanBeDisabledAndRestored() {
+        CausticaConfig.ensureRegistered();
+        for (var option : java.util.List.of(CausticaConfig.Rt.Composite.CLOUD_TOWERS,
+                CausticaConfig.Rt.Composite.CLOUD_FRACTUS, CausticaConfig.Rt.Composite.CLOUD_SHEAR,
+                CausticaConfig.Rt.Composite.CLOUD_RELIEF, CausticaConfig.Rt.Composite.CLOUD_MIDDLE,
+                CausticaConfig.Rt.Composite.CLOUD_CIRRUS)) {
+            float old = option.value();
+            try {
+                assertTrue(CausticaConfig.settings().contains(option));
+                option.set(-1f);
+                assertEquals(0f, option.value());
+                option.set(3f);
+                assertEquals(2f, option.value());
+                option.set(null);
+                assertEquals(1f, option.value());
+            } finally {
+                option.set(old);
+            }
+        }
+    }
+
+    @Test
     void optionalCirrusRoundTripsWithoutChangingTheExistingDefault() {
         var layers = CausticaConfig.Rt.Composite.CLOUD_LAYERS;
         int saved = layers.value();

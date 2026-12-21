@@ -91,8 +91,18 @@ public final class RtVideoOptions {
                 volumetricAbsorption(),
             }),
             new Section("caustica.options.rt.group.clouds", new OptionInstance<?>[] {
-                planarClouds(), cloudMode(), cloudQuality(), cloudLayers(), cloudSamples(), cloudCoverage(),
+                planarClouds(), cloudMode(), cloudQuality(), cloudLayers(),
+                fogBlocks("cloudDistance", CausticaConfig.Rt.Composite.CLOUD_DISTANCE, 512, 16384),
+                fogBlocks("cloudHeightOffset", CausticaConfig.Rt.Composite.CLOUD_HEIGHT_OFFSET, -64, 512),
+                cloudSamples(), cloudCoverage(),
                 cloudDensity(), cloudSpeed(),
+                cloudType(),
+                cloudPercent("caustica.options.rt.cloudRelief", CausticaConfig.Rt.Composite.CLOUD_RELIEF),
+                cloudPercent("caustica.options.rt.cloudTowers", CausticaConfig.Rt.Composite.CLOUD_TOWERS),
+                cloudPercent("caustica.options.rt.cloudFractus", CausticaConfig.Rt.Composite.CLOUD_FRACTUS),
+                cloudPercent("caustica.options.rt.cloudShear", CausticaConfig.Rt.Composite.CLOUD_SHEAR),
+                cloudPercent("caustica.options.rt.cloudMiddle", CausticaConfig.Rt.Composite.CLOUD_MIDDLE),
+                cloudPercent("caustica.options.rt.cloudCirrus", CausticaConfig.Rt.Composite.CLOUD_CIRRUS),
             }),
             new Section("caustica.options.rt.group.debug", new OptionInstance<?>[] {
                 debugView(),
@@ -499,6 +509,16 @@ public final class RtVideoOptions {
             new OptionInstance.Enum<>(List.of("planar", "volume"), Codec.STRING),
             setting.get(),
             setting::set);
+    }
+
+    private static OptionInstance<Integer> cloudType() {
+        IntSetting setting = CausticaConfig.Rt.Composite.CLOUD_TYPE;
+        String key = "caustica.options.rt.cloudType";
+        return new OptionInstance<>(key,
+            OptionInstance.cachedConstantTooltip(Component.translatable(key + ".tooltip")),
+            (caption, type) -> Options.genericValueLabel(caption, Component.translatable(key + "." + type)),
+            new OptionInstance.Enum<>(List.of(0, 1, 2, 3, 4), Codec.INT),
+            setting.value(), setting::set);
     }
 
     private static OptionInstance<Integer> cloudQuality() {

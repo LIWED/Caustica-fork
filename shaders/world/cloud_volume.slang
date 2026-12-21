@@ -11,7 +11,6 @@ public struct VolumeCloudResult {
 // Two finite-height sheets, in rebased world blocks. These are original Caustica
 // tuning values, not shader-pack constants. All samples are deterministic.
 public static const float CLOUD_FAR = 32768.0;
-static const float CLOUD_FADE_START = 27852.8;
 static const float CLOUD_LOW_OFFSET = -8.0;
 static const float CLOUD_HIGH_OFFSET = 212.0;
 static const float CLOUD_LOW_SCALE = 0.0032;
@@ -190,9 +189,9 @@ bool cloudSlabIntersect(float3 origin, float3 dir, float baseHeight, float thick
     return true;
 }
 
-float cloudDistanceFade(float t) {
-    if (t <= CLOUD_FADE_START) return 1.0;
-    float x = clamp((CLOUD_FAR - t) / (CLOUD_FAR - CLOUD_FADE_START), 0.0, 1.0);
+float cloudDistanceFade(float t, float reach) {
+    if (t <= reach * 0.85) return 1.0;
+    float x = saturate((reach - t) / (reach * 0.15));
     return (1.0 - exp(-2.5 * x * x)) / (1.0 - exp(-2.5));
 }
 float cloudPhase(float mu) {
@@ -300,6 +299,7 @@ public VolumeCloudResult integrateVolumetricCloud(WorldPush push, float3 origin,
     int steps = quality == 0 ? 4 : (push.cloudTuning.y >= 40.0 ? 10
               : (push.cloudTuning.y >= 20.0 ? 8 : 6));
     bool belowDeck = dir.y < 0.0;
+    float reach = clamp(push.cloudShape.x, 512.0, CLOUD_FAR);
     // Per-ray and per-frame start offset. Both axes are needed: a per-frame-only offset would leave
     // every pixel marching in lockstep (banding no filter can remove), and a per-ray-only offset would
     // freeze the banding in place instead of letting time average it away.
@@ -311,7 +311,7 @@ public VolumeCloudResult integrateVolumetricCloud(WorldPush push, float3 origin,
         float baseHeight = cloudPlaneHeight(push, layer);
         float thickness = cloudLayerThickness(push, layer);
         float enterT, exitT;
-        if (!cloudSlabIntersect(origin, dir, baseHeight, thickness, limit, enterT, exitT)) continue;
+        if (!cloudSlabIntersect(origin, dir, baseHeight, thickness, min(limit, reach), enterT, exitT)) continue;
         // Cirrus is a thin sheet and does not need the cumulus deck's step count.
         int count = layer == 0 ? steps : max(2, steps - 2);
         // Split the deck's optical depth across the steps: N steps of depth/N transmit the same total
@@ -348,7 +348,7 @@ public VolumeCloudResult integrateVolumetricCloud(WorldPush push, float3 origin,
             // erasing the deck exactly where it fills the screen.
             float grazing = lerp(0.85, 1.0, smoothstep(0.0, 0.10, abs(dir.y)));
             float opticalDepth = CLOUD_EXTINCTION * stepDepth * density * strength * grazing;
-            float opacity = (1.0 - exp(-opticalDepth)) * cloudDistanceFade(t);
+            float opacity = (1.0 - exp(-opticalDepth)) * cloudDistanceFade(t, reach);
             // Looking up at the deck sees its underside, which is in its own shadow and much darker
             // than the sky it hides. That matters far beyond looks: every ambient ray a ground point
             // casts ends here, so this factor is what actually dims the world under a cloud — the

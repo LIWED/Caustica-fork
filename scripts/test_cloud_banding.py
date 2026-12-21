@@ -71,6 +71,22 @@ public VolumeCloudResult cloudBandingReference(WorldPush push, float3 origin,
 }
 
 public float4 probeCloudField(WorldPush push, float2 xz, int layer) {
+    if (layer == 6) {
+        float3 p = float3(xz.x, 0, xz.y);
+        float2 bounds = cloudColumn(push, p, 0).bounds;
+        float bottom = cloudBase(push, 0);
+        float height = cloudHeight(push, 0);
+        p.y = bottom + height * (bounds.x - 0.075);
+        float wisps = cloudDensity(push, p, 0, true);
+        push.cloudShape.w = 0;
+        float clear = cloudDensity(push, p, 0, true);
+        p.y = bottom + height * (bounds.x + bounds.y * 0.68);
+        push.cloudStyle.x = 0;
+        float still = cloudDensity(push, p, 0, true);
+        push.cloudStyle.x = 2;
+        float sheared = cloudDensity(push, p, 0, true);
+        return float4(wisps, clear, still, sheared);
+    }
     if (layer == 5) return sampleLowWeather(push, xz);
     if (layer == 3 || layer == 4) {
         // Vertical survey of actual low cloud, independent of the bounding
@@ -140,11 +156,14 @@ entry.restype = None
 WIDTH, HEIGHT = 256, 144
 
 
-def weather_map(coverage, shift=0, rain=0, region=None):
+def weather_map(coverage, shift=0, rain=0, region=None, family=None):
     rgba = np.empty((512, 512, 4), dtype=np.float32)
+    index = shift if region is None else region
+    mode = -6 if region is None else -7
+    if family is not None:
+        index, mode = family, -10
     entry(noise, rgba.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
-          512, 512, rain, shift if region is None else region,
-          -6 if region is None else -7, coverage, 0, None)
+          512, 512, rain, index, mode, coverage, 0, None)
     assert np.isfinite(rgba).all() and np.all((rgba >= 0) & (rgba <= 1))
     assert np.max(rgba[:, :, 2] + rgba[:, :, 3]) < 1
     return rgba.astype(np.float16).astype(np.float32)
@@ -161,13 +180,22 @@ assert np.all(wet[:, :, 0] >= weather[:, :, 0]) and np.all(wet[:, :, 2] <= weath
 assert np.all(survey_weather[:, :, 0] >= weather[:, :, 0])
 print("PASS: weather map grid shift, coverage and wet cloud bounds", flush=True)
 
+families = [weather_map(.74, family=i) for i in range(5)]
+assert np.array_equal(families[0], weather)
+for i, family in enumerate(families):
+    assert all(np.abs(family - other).mean() > .01 for other in families[:i])
+assert families[3][:, :, 3].mean() > families[1][:, :, 3].mean() > families[4][:, :, 3].mean()
+assert not weather_map(.74, family=5)[:, :, 1].any(), "tower cutoff"
+assert weather_map(.74, family=6)[:, :, 2].std() < weather[:, :, 2].std() * .1
+print("PASS: distinct families, tower cutoff and regional relief", flush=True)
 
-def render(altitude, frame, budget, texture=None, width=WIDTH, height=HEIGHT):
+
+def render(altitude, frame, budget, texture=None, width=WIDTH, height=HEIGHT, vertical=.40):
     values = np.empty((height, width, 4), dtype=np.float32)
     if texture is None:
         texture = survey_weather if budget == -4 else weather
     entry(noise, values.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
-          width, height, altitude, frame, budget, 0.83 if budget in (-4, -8) else 0.74, 0.40,
+          width, height, altitude, frame, budget, 0.83 if budget in (-4, -8) else 0.74, vertical,
           texture.ctypes.data_as(ctypes.POINTER(ctypes.c_float)))
     assert np.isfinite(values).all(), "nonfinite cloud integral"
     assert np.all((values[:, :, 3] >= 0) & (values[:, :, 3] <= 1)), "unbounded transmittance"
@@ -183,10 +211,31 @@ def save_image(name, values):
     np.save(OUT / (name + ".npy"), values)
 
 
+def horizon(reach, clipped=0):
+    return render(88, clipped, -11, width=96, height=32, vertical=reach)[:, :, 3]
+
+
+assert np.all(horizon(512) == 1) and np.all(horizon(16384, 1) == 1)
+near, default, far = (horizon(reach) for reach in (5400, 10240, 16384))
+assert near.mean() > default.mean() > far.mean()
+assert np.mean((near > .99) & (default < .9)) > .01, "distant cloud horizon missing"
+print("Horizon mean transmittance:", near.mean(), default.mean(), far.mean(), flush=True)
+
+immersed = render(280, 0, -13, width=96, height=48)
+opaque_delta = immersed[immersed[:, :, 3] < .005, :3]
+assert len(opaque_delta) > 100
+print("Opaque bank far-clip change, median radiance delta:", np.median(opaque_delta), flush=True)
+assert np.median(opaque_delta) < .001, "far clip moved the visible part of the cloud"
+
 edge_error = np.abs(render(0, 0, -9) - render(0, 24, -9, shifted_weather))
 assert edge_error[:, 22:-22].max() < 1e-5, "weather moved when the camera crossed a texel"
 assert edge_error.max() < .03, "weather window visible at distant fallback"
 print("Weather window shift, max delta including far edges:", edge_error.max())
+
+wisps, disabled, still, sheared = np.moveaxis(render(0, 0, -12), -1, 0)
+assert not disabled.any() and np.mean(wisps > .01) > .01, "fractus switch ineffective"
+assert np.mean(abs(still - sheared)) > .01, "wind shear did not change upper lobes"
+print("PASS: detached fractus and shear at cloud shoulders", flush=True)
 
 if args.survey_banks:
     from experiments.cloud_morphology import stats

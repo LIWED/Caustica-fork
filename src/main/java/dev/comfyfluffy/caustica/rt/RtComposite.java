@@ -1400,12 +1400,19 @@ public final class RtComposite {
                             fogField.z() - terrain.blockZ, 0);
             Int4 fogFieldDims = fogField == null ? new Int4(0, 0, 0, 0)
                     : new Int4(fogField.sizeX(), fogField.sizeY(), fogField.sizeZ(), 0);
+            Float4 cloudShape = new Float4(CausticaConfig.Rt.Composite.CLOUD_DISTANCE.value(),
+                    CausticaConfig.Rt.Composite.CLOUD_TYPE.value(), CausticaConfig.Rt.Composite.CLOUD_TOWERS.value(),
+                    CausticaConfig.Rt.Composite.CLOUD_FRACTUS.value());
+            Float4 cloudStyle = new Float4(CausticaConfig.Rt.Composite.CLOUD_SHEAR.value(),
+                    CausticaConfig.Rt.Composite.CLOUD_RELIEF.value(), CausticaConfig.Rt.Composite.CLOUD_MIDDLE.value(),
+                    CausticaConfig.Rt.Composite.CLOUD_CIRRUS.value());
             dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.Frame cloudFrame;
             if (volumeClouds) {
                 int cloudSettings = java.util.Objects.hash(CausticaConfig.Rt.Composite.CLOUD_LAYERS.value(),
                         CausticaConfig.Rt.Composite.CLOUD_SAMPLES.value(), CausticaConfig.Rt.Composite.CLOUD_QUALITY.value(),
                         CausticaConfig.Rt.Composite.CLOUD_COVERAGE.value(), CausticaConfig.Rt.Composite.CLOUD_DENSITY.value(),
-                        CausticaConfig.Rt.Composite.CLOUD_SPEED.value(), sky.weatherColor().w() + terrain.blockY);
+                        CausticaConfig.Rt.Composite.CLOUD_SPEED.value(), sky.weatherColor().w() + terrain.blockY,
+                        cloudShape, cloudStyle);
                 cloudFrame = cloudHistory.update(new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.State(
                         level, cloudSettings, camX, camY, camZ, sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(),
                         sky.weather().x(), sky.weather().y(), sky.weather().z(), sky.weather().w()), frameCounter, System.nanoTime());
@@ -1522,7 +1529,8 @@ public final class RtComposite {
                     new Float4(16f * Math.max(1, Minecraft.getInstance().options.getEffectiveRenderDistance()),
                             CausticaConfig.Rt.Composite.WATER_GLITTER.value(),
                             CausticaConfig.Rt.Composite.MOON_GLOW.value(),
-                            CausticaConfig.Rt.Composite.STAR_TWINKLE.value())
+                            CausticaConfig.Rt.Composite.STAR_TWINKLE.value()),
+                    cloudShape, cloudStyle
             );
             framePush.write(push);
             gpuTimings.frameContext(terrain.lightCount(),framePush.risCandidates(),framePush.spp(),framePush.maxBounces(),flags&0xf0);
@@ -1899,7 +1907,7 @@ public final class RtComposite {
                 Mth.lerp(weatherBlend, fogColor.x(), cloudColor.x()),
                 Mth.lerp(weatherBlend, fogColor.y(), cloudColor.y()),
                 Mth.lerp(weatherBlend, fogColor.z(), cloudColor.z()),
-                cloudHeight - terrain.blockY);
+                cloudHeight - terrain.blockY + CausticaConfig.Rt.Composite.CLOUD_HEIGHT_OFFSET.value());
         float sunAngle = probe.getValue(EnvironmentAttributes.SUN_ANGLE, partial) * (float) (Math.PI / 180.0);
         float moonAngle = probe.getValue(EnvironmentAttributes.MOON_ANGLE, partial) * (float) (Math.PI / 180.0);
         float sunNoon = Mth.cos(sunAngle);
