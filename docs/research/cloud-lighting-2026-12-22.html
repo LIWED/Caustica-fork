@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云中光照对比 · Caustica P44</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:5vh 5vw;max-width:1270px;background:#101925;color:#edf4ff;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+h1{font-size:clamp(22px,3.5vw,40px);margin:.1em 0}
+p,small{color:#adc0d5}
+small{letter-spacing:.1em}
+nav,header{display:flex;gap:.6em;flex-wrap:wrap;align-items:center;justify-content:space-between}
+nav{justify-content:start;margin:1.5em 0}
+button,select{background:#1f3046;color:inherit;border:1px solid #485f79;border-radius:8px;padding:.55em .95em;font:inherit;cursor:pointer}
+button[aria-pressed=true]{background:#b1dbff;color:#112235}
+figure{margin:.75em 0;position:relative;aspect-ratio:16/7;overflow:hidden;--split:50%;border-radius:8px}
+.layer{position:absolute;inset:0;background-image:url(cloud-lighting-2026-12-22.png);background-size:400% 400%}
+#left{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+figure:after{content:"";position:absolute;top:0;bottom:0;left:var(--split);border-left:2px solid #fff;pointer-events:none}
+input{width:100%;accent-color:#a8d7ff;margin:0}
+label{display:flex;align-items:center;gap:.5em}
+</style>
+<small>CAUSTICA　/　P44　·　离线光照实验</small>
+<h1>同一片云，光从哪里来？</h1>
+<p>选定时刻，拖动分界线对比左右两种光照。每组云形、视角和曝光一致。</p>
+<nav aria-label="时刻"></nav>
+<header><label>左<select id="a"></select></label><label>右<select id="b"></select></label></header>
+<figure aria-label="同一云层在两种光照下的对比">
+<div class="layer" id="right"></div><div class="layer" id="left"></div>
+</figure>
+<input type="range" aria-label="左右对比分界线" min="0" max="100" value="50">
+<p>前两列可单独检验厚云补光。第三列将云层受光与地表调色分开，同时调整晴空蓝色。第四列压低厚云芯的补光，增强向阳薄边。对比第三、四列可以观察云底起伏。</p>
+<small>Slang CPU · 每格 384 × 168 · 8 帧均值 · 各时刻曝光不同 · 未模拟游戏后处理或帧生成</small>
+<script>
+const get = id => document.getElementById(id);
+const names = ['P44 基线', '只补漫射', '分开调色及蓝天', '分区受光'];
+let row = 0;
+function update(){
+  for (const [id, layer] of [['a','left'],['b','right']])
+    get(layer).style.backgroundPosition = (get(id).selectedIndex*100/3)+'% '+(row*100/3)+'%';
+  document.querySelectorAll('button').forEach((button,i)=>button.setAttribute('aria-pressed',i===row));
+}
+for(const id of ['a','b']){
+  names.forEach(name=>get(id).add(new Option(name)));
+  get(id).onchange=update;
+}
+get('b').selectedIndex=3;
+['正午','日出后','落日前','近地平线'].forEach((name,i)=>{
+  const btn=document.createElement('button');
+  btn.textContent=name;
+  btn.onclick=()=>{row=i;update()};
+  document.querySelector('nav').append(btn);
+});
+document.querySelector('input').oninput=e=>document.querySelector('figure').style.setProperty('--split',e.target.value+'%');
+update();
+</script>
+</html>
