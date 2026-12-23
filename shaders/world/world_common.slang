@@ -105,6 +105,10 @@ public struct WorldPush {
     public float4 skyTuning; // near terrain radius, water glitter, moon halo, stellar scintillation
     public float4 cloudShape; // view distance in blocks, low-cloud family, tower strength, fractus
     public float4 cloudStyle; // wind shear, regional base relief, middle density, cirrus density
+    public float4 cloudLighting; // diffuse, silver, warmth, sky blue
+    public float4 cloudLowLight; // linear irradiance, w = 1 sun / 0 moon
+    public float4 cloudMidLight;
+    public float4 cloudHighLight;
 };
 
 // 32-byte hot area-light record. Radiance uses packed R11G11B10 and the grid-relative owner section

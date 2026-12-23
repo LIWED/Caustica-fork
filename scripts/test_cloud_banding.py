@@ -47,7 +47,7 @@ source_digests = {}
 for relative in ("src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudNoise.java",
                  "src/test/slang/cloud_banding_test.slang", "src/test/cpp/cloud_banding_runner.cpp"):
     source_digests[relative] = hashlib.sha256((ROOT / relative).read_bytes()).hexdigest()
-for name in ("world_common.slang", "cloud_nubis_math.slang", "cloud_nubis.slang"):
+for name in ("world_common.slang", "cloud_nubis_math.slang", "twilight.slang", "cloud_nubis.slang"):
     source = ROOT / "shaders/world" / name
     source_digests[name] = hashlib.sha256(source.read_bytes()).hexdigest()
     shutil.copy2(source, MODULES / name)
@@ -268,6 +268,14 @@ assert 0 < len(nonempty) < WIDTH * HEIGHT
 assert np.all(nonempty[:, 1] >= nonempty[:, 0])
 heights = np.percentile(nonempty[:, :2], (10, 50, 90), axis=0)
 print("Low cloud base/top p10, p50, p90 at 83% coverage:", heights.tolist(), flush=True)
+
+lit, no_diffuse, no_silver, unlit = [render(90, i, -14, width=96, height=64) for i in range(4)]
+for variant in (no_diffuse, no_silver, unlit):
+    assert np.array_equal(lit[..., 3], variant[..., 3]), "cloud lighting changed opacity"
+    assert np.all(lit[..., :3] >= variant[..., :3] - 1e-6)
+    assert np.max(lit[..., :3] - variant[..., :3]) > 0.001, "inactive cloud light control"
+assert not unlit[..., :3].any(), "clouds emitted light in darkness"
+print("PASS: diffuse and silver response, identical opacity, zero emission without light", flush=True)
 
 seam_delta = render(0, 0, -5)
 seam_p99 = float(np.percentile(np.max(seam_delta, axis=2), 99))

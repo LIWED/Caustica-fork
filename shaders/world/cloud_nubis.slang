@@ -4,6 +4,7 @@
 module cloud_nubis;
 import world_common;
 import cloud_nubis_math;
+import twilight;
 
 #ifndef CLOUD_DESCRIPTOR_SET
 #define CLOUD_DESCRIPTOR_SET 2
@@ -273,8 +274,11 @@ float cloudHg(float mu, float g) {
     return (1.0 - g * g) / (d * sqrt(d));
 }
 
-float2 cloudLightDepth(WorldPush push, float3 p, int layer, int probes) {
-    float3 direction = push.lightDir.xyz;
+// Return total and near extinction plus a scalar diffuse source. Reuse the
+// light samples: scattering builds up away from the boundary, while escape
+// favours nearby deposits. This term carries no view phase.
+float3 cloudLightDepth(WorldPush push, float3 p, int layer, int probes, float3 direction) {
+    float deposit = 0.0;
     float opticalDepth = 0.0;
     float localDepth = 0.0;
     float previous = 0.0;
@@ -283,12 +287,16 @@ float2 cloudLightDepth(WorldPush push, float3 p, int layer, int probes) {
         // geometrically, sampling their interior rather than the far endpoint.
         float distance = (layer == 0 ? 12.0 : 8.0) * (exp2(float(i + 1)) - 1.0);
         float density = cloudDensity(push, p + direction * lerp(previous, distance, 0.55), layer, i < 2);
-        opticalDepth += density * cloudExtinction(push, layer) * (distance - previous);
+        float delta = density * cloudExtinction(push, layer) * (distance - previous);
+        float center = opticalDepth + 0.5 * delta;
+        float distanceWeight = rcp(1.0 + (previous + distance) * 0.007);
+        deposit += delta * distanceWeight * center / (0.26 + center) * rcp(1.0 + 0.16 * center);
+        opticalDepth += delta;
         if (i == 1) localDepth = opticalDepth;
         previous = distance;
         if (opticalDepth > 6.0) break;
     }
-    return float2(opticalDepth, localDepth);
+    return float3(opticalDepth, localDepth, deposit);
 }
 
 #ifdef CAUSTICA_OUTLINE_RAYGEN
@@ -354,14 +362,34 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
     if ((push.flags & (1u << 9u)) == 0u || push.cloudAnchor.z <= 0.0) return result;
     int layers = clamp(int(push.cloudTuning.x), 1, 3);
     int probes = quality == 0 ? 2 : (quality == 1 ? 3 : 5);
-    float phase = 0.82 * cloudHg(dot(dir, push.lightDir.xyz), 0.60)
-                + 0.18 * cloudHg(dot(dir, push.lightDir.xyz), -0.22);
+    float rain = saturate(push.weather.x + 0.45 * push.weather.y);
+    float dusk = twilightWeights(push.sunDir.xyz, push.weather.x, push.fogFeatures.y).y;
+    // Apply the evening exposure once for every path, including terrain hits.
+    float exposure = eveningSkyTransmission(push.sunDir.xyz, push.weather.x) *
+                     exp2(-4.68 * saturate(dusk));
+    float3 skyFill = max(push.weatherColor.xyz, float3(0.0)) * weatherSky
+                    * (1.0 - 0.35 * push.weather.x - 0.30 * push.weather.y);
     for (int order = 0; order < layers; ++order) {
         int layer = dir.y < 0.0 ? layers - 1 - order : order;
         if (cloudExtinction(push, layer) <= 0.0) continue;
         float enterT, exitT;
         if (!volumeCloudInterval(origin.y, dir.y, cloudBase(push, layer), cloudHeight(push, layer),
                                   min(limit, cloudRange(push)), enterT, exitT)) continue;
+        float4 light = layer == 0 ? push.cloudLowLight : (layer == 1 ? push.cloudMidLight : push.cloudHighLight);
+        float3 lightDir = light.w > 0.5 ? push.sunDir.xyz : push.moonDir.xyz;
+        float mu = clamp(dot(dir, lightDir), -1.0, 1.0);
+        float phase = 0.82 * cloudHg(mu, 0.60) + 0.18 * cloudHg(mu, -0.22);
+        float silver = push.cloudLighting.y * exp2(-24.0 * (1.0 - mu));
+        float lowSun = light.w * (1.0 - smoothstep(0.03, 0.26, lightDir.y));
+        float3 irradiance = max(light.xyz, float3(0.0)) * (1.0 - 0.78 * rain);
+        float3 bounce = irradiance * (0.0045 * saturate(lightDir.y));
+        float phaseGain = (0.74 + 1.25 * lowSun) * (1.0 - smoothstep(0.40, 0.97, mu));
+        // A horizontal bank catches more flux with the sun overhead. Keep
+        // this wide lobe off the solar core and out of dark rain clouds.
+        float overhead = saturate(lightDir.y) * saturate(lightDir.y);
+        float clearLight = light.w * (1.0 - rain) * (1.0 - smoothstep(0.64, 0.99, mu));
+        float bankLight = clearLight * (0.072 * overhead * overhead + 0.028 * lowSun);
+        float lightActive = smoothstep(0.0, 0.005, dot(irradiance, float3(0.2126, 0.7152, 0.0722)));
         // A rounded count used to move every interval at once along a
         // constant-elevation arc. Grow only the last interval as the ray
         // gets longer. The existing intervals now move continuously.
@@ -412,26 +440,36 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
             float t = lerp(farT, nearT, nearWeight);
             float3 p = origin + dir * t;
             float localHeight = lerp(farHeight, nearHeight, nearWeight);
-            float2 depth;
+            float3 depth;
             if (layer == 2) {
                 // Approximate the short light path through a translucent
                 // cirrus tuft without paying for another shadow march.
                 float iceDepth = density * cloudExtinction(push, layer) * cloudHeight(push, layer)
-                               * (1.0 - localHeight) / max(0.18, push.lightDir.y);
-                depth = float2(iceDepth, iceDepth * 0.4);
+                               * (1.0 - localHeight) / max(0.18, lightDir.y);
+                depth = float3(iceDepth, iceDepth * 0.4, 0.0);
             } else {
-                depth = cloudLightDepth(push, p, layer, probes);
+                depth = cloudLightDepth(push, p, layer, probes, lightDir);
             }
             float localSun = exp(-depth.y * 2.1);
-            // A second broad scattering lobe supplies a bounded multiple-scatter
-            // approximation; it cannot emit light in an unlit/night cloud.
-            float sunlight = exp(-depth.x) * (0.70 + 0.72 * localSun)
-                           + 0.20 * exp(-depth.x * 0.25);
             float h = saturate(localHeight);
-            float gloom = 1.0 - 0.35 * push.weather.x - 0.30 * push.weather.y;
-            float3 ambient = max(push.weatherColor.xyz, float3(0.0))
-                           * (0.24 + 0.51 * h) * (0.64 + 0.53 * localSun) * weatherSky * gloom;
-            float3 direct = max(push.lightRadiance.xyz, float3(0.0)) * (0.032 * phase * sunlight);
+            float lit = exp(-depth.x);
+            // Suppress the extra side-light gain near the forward peak.
+            // Distant strata cover many lobes. Narrow peaks amplify phase jitter
+            // on a grazing path, so retain the broad source further out.
+            float resolved = 1.0 - 0.68 * smoothstep(550.0, 2500.0, t);
+            float side = phaseGain * resolved * (layer == 0 ? 1.0 : 0.48);
+            float beam = phase * lit * (0.70 + 0.72 * localSun)
+                       * (1.0 + side * lit + 0.43 * silver * localSun * resolved);
+            float broad = (0.68 + 0.32 * phase) * 0.20 * exp(-depth.x * 0.25);
+            float diffuse = depth.z / (0.32 + depth.z) * rcp(1.0 + 0.32 * depth.x + 0.48 * depth.y);
+            diffuse *= (0.52 + 0.48 * smoothstep(0.01, 0.48, h)) * smoothstep(0.0, 0.19, density);
+            diffuse *= push.cloudLighting.x * (layer == 0 ? 0.058 : 0.027) * (1.0 - 0.38 * lowSun);
+            float flank = bankLight * lit * (0.32 + 0.68 * localSun) * (0.50 + 0.50 * resolved);
+            float3 direct = irradiance * (0.032 * (beam + broad) + diffuse + flank);
+            // Avoid switching the ambient occluder abruptly at moon takeover.
+            float skyVisibility = lerp(0.80, 0.62 + 0.48 * localSun, lightActive);
+            float3 ambient = skyFill * (0.20 + 0.52 * h) * skyVisibility
+                           + bounce * (1.0 - h) * (0.25 + 0.75 * lit);
             result.radiance += result.transmittance * opacity * (ambient + direct);
             result.moments += result.transmittance * opacity
                             * float2(t, cloudWindCoordinate(layer));
@@ -439,6 +477,7 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
         }
         if (result.transmittance <= 0.005) break;
     }
+    result.radiance *= exposure;
     return result;
 }
 

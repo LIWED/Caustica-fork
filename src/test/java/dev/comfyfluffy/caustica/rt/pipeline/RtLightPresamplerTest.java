@@ -54,11 +54,15 @@ final class RtLightPresamplerTest {
                 expectedHandPos, expectedHandColor,
                 new Float4(1.65f, .86f, .62f, 192f), new Float4(1f, 1.6f, .72f, 0f),
                 new Float4(2f, 1f, .42f, 0f), new Float4(192f, 1f, 1f, 1f),
-                new Float4(10240f, 3f, 1.1f, 0.85f), new Float4(.6f, 1.25f, .75f, .9f));
+                new Float4(10240f, 3f, 1.1f, 0.85f), new Float4(.6f, 1.25f, .75f, .9f),
+                new Float4(1f, 1.1f, 1.2f, 1.3f), f4, f4, new Float4(8f, 4f, 2f, 1f));
 
         ByteBuffer buf = ByteBuffer.allocateDirect(WorldPushData.BYTE_SIZE).order(ByteOrder.nativeOrder());
         data.write(buf);
-        assertEquals(1072, WorldPushData.BYTE_SIZE);
+        assertEquals(1136, WorldPushData.BYTE_SIZE);
+        assertEquals(1.3f, buf.getFloat(1084));
+        assertEquals(8f, buf.getFloat(1120));
+        assertEquals(1f, buf.getFloat(1132));
         assertEquals(10240f, buf.getFloat(1040));
         assertEquals(3f, buf.getFloat(1044));
         assertEquals(.85f, buf.getFloat(1052));

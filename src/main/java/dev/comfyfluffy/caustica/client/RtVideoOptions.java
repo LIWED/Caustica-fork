@@ -103,6 +103,10 @@ public final class RtVideoOptions {
                 cloudPercent("caustica.options.rt.cloudShear", CausticaConfig.Rt.Composite.CLOUD_SHEAR),
                 cloudPercent("caustica.options.rt.cloudMiddle", CausticaConfig.Rt.Composite.CLOUD_MIDDLE),
                 cloudPercent("caustica.options.rt.cloudCirrus", CausticaConfig.Rt.Composite.CLOUD_CIRRUS),
+                cloudPercent("caustica.options.rt.cloudDiffuse", CausticaConfig.Rt.Composite.CLOUD_DIFFUSE),
+                cloudPercent("caustica.options.rt.cloudSilver", CausticaConfig.Rt.Composite.CLOUD_SILVER),
+                cloudPercent("caustica.options.rt.cloudWarmth", CausticaConfig.Rt.Composite.CLOUD_WARMTH),
+                cloudPercent("caustica.options.rt.skyBlue", CausticaConfig.Rt.Composite.SKY_BLUE),
             }),
             new Section("caustica.options.rt.group.debug", new OptionInstance<?>[] {
                 debugView(),

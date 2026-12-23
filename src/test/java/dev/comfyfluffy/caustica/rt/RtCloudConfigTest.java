@@ -43,7 +43,11 @@ final class RtCloudConfigTest {
         for (var option : java.util.List.of(CausticaConfig.Rt.Composite.CLOUD_TOWERS,
                 CausticaConfig.Rt.Composite.CLOUD_FRACTUS, CausticaConfig.Rt.Composite.CLOUD_SHEAR,
                 CausticaConfig.Rt.Composite.CLOUD_RELIEF, CausticaConfig.Rt.Composite.CLOUD_MIDDLE,
-                CausticaConfig.Rt.Composite.CLOUD_CIRRUS)) {
+                CausticaConfig.Rt.Composite.CLOUD_CIRRUS,
+                CausticaConfig.Rt.Composite.CLOUD_DIFFUSE,
+                CausticaConfig.Rt.Composite.CLOUD_SILVER,
+                CausticaConfig.Rt.Composite.CLOUD_WARMTH,
+                CausticaConfig.Rt.Composite.SKY_BLUE)) {
             float old = option.value();
             try {
                 assertTrue(CausticaConfig.settings().contains(option));

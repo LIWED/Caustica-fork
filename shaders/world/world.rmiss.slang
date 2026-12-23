@@ -204,6 +204,14 @@ void main(inout Payload payload) {
     // Luminance-preserving vibrance on the in-scatter only (see SKY_SATURATION).
     float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
     col = max(lerp(float3(lum, lum, lum), col, SKY_SATURATION), float3(0.0, 0.0, 0.0));
+    // Shift clear daylight from cyan toward blue, preserving luminance.
+    // Protect the solar aureole, horizon, overcast sky and night.
+    float blue = worldPush.cloudLighting.w * smoothstep(0.02, 0.55, sd.y)
+               * smoothstep(0.035, 0.40, dir.y) * (1.0 - smoothstep(0.68, 0.98, VdotS))
+               * (1.0 - saturate(worldPush.weather.x + worldPush.weather.y));
+    float3 tint = col * exp2(float3(-1.04, -0.18, 0.70) * blue);
+    col = tint * (dot(col, float3(0.2126, 0.7152, 0.0722)) /
+                  max(1e-8, dot(tint, float3(0.2126, 0.7152, 0.0722))));
     col = sunsetHaloTint(col, dir, sd, worldPush.fogFeatures.y);
     float up = clamp(dir.y, 0.0, 1.0);
     float3 nightAmbient = lerp(NIGHT_HORIZON, NIGHT_ZENITH, up);
@@ -240,8 +248,14 @@ void main(inout Payload payload) {
     float discTransmittance = cloud.transmittance * cloud.transmittance;
     discTransmittance *= discTransmittance;
     float2 twilight = twilightWeights(sd, worldPush.weather.x, worldPush.fogFeatures.y);
+#ifdef CAUSTICA_VOLUME_CLOUDS
+    // Cloud radiance already carries the exposure used on finite cloud segments.
+    col = duskAmbient(col, twilight.y) * cloud.transmittance
+        * eveningSkyTransmission(sd, worldPush.weather.x) + cloud.radiance;
+#else
     col = duskAmbient(col * cloud.transmittance + cloud.radiance, twilight.y);
     col *= eveningSkyTransmission(sd, worldPush.weather.x);
+#endif
     col += nightAmbient * ((1.0 - day) * downFade * weatherSky * cloud.transmittance);
     if (showCelestial && any(twilight > 0.0)) {
         // Long sunset paths attenuate blue skylight under the red strip.

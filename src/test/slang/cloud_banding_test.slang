@@ -21,8 +21,26 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     push.weatherColor = float4(0.2, 0.3, 0.5, 192.0);
     push.lightDir = float4(normalize(float3(0.7, 0.4, 0.2)), 0.0);
     push.lightRadiance = float4(20.0, 18.0, 15.0, 0.0);
+    push.sunDir = push.lightDir;
+    push.cloudLighting = float4(1);
+    push.cloudLowLight = push.cloudMidLight = push.cloudHighLight = float4(push.lightRadiance.xyz, 1.0);
     push.camOffset = camera;
     push.frameIndex = uint(config[1].w);
+    if (dimensions.w == -14.0) {
+        // Same rays, phase and medium for all source controls.
+        float2 uv = (float2(tid.xy) + 0.5) / dimensions.xy - 0.5;
+        float3 dir = normalize(push.sunDir.xyz + float3(uv.x, uv.y, 0));
+        if (push.frameIndex == 1u) push.cloudLighting.x = 0;
+        if (push.frameIndex == 2u) push.cloudLighting.y = 0;
+        if (push.frameIndex == 3u) {
+            push.cloudLowLight.xyz = push.cloudMidLight.xyz = push.cloudHighLight.xyz = float3(0);
+            push.weatherColor.xyz = float3(0);
+        }
+        VolumeCloudResult v = integrateVolumetricCloud(push, camera, dir, 16384, 1.0,
+                volumeCloudRayPhase(tid.xy, 0u, 0u));
+        results[tid.y * uint(dimensions.x) + tid.x] = float4(v.radiance, v.transmittance);
+        return;
+    }
     if (dimensions.w == -13.0) {
         // Inside an opaque bank, clipping the far tail behind it should not
         // change the lighting of the already-occluded front of the path.

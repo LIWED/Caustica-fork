@@ -1406,13 +1406,17 @@ public final class RtComposite {
             Float4 cloudStyle = new Float4(CausticaConfig.Rt.Composite.CLOUD_SHEAR.value(),
                     CausticaConfig.Rt.Composite.CLOUD_RELIEF.value(), CausticaConfig.Rt.Composite.CLOUD_MIDDLE.value(),
                     CausticaConfig.Rt.Composite.CLOUD_CIRRUS.value());
+            Float4 cloudLighting = new Float4(CausticaConfig.Rt.Composite.CLOUD_DIFFUSE.value(),
+                    CausticaConfig.Rt.Composite.CLOUD_SILVER.value(), CausticaConfig.Rt.Composite.CLOUD_WARMTH.value(),
+                    CausticaConfig.Rt.Composite.SKY_BLUE.value());
+            float cloudBaseY = sky.weatherColor().w() + terrain.blockY;
             dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.Frame cloudFrame;
             if (volumeClouds) {
                 int cloudSettings = java.util.Objects.hash(CausticaConfig.Rt.Composite.CLOUD_LAYERS.value(),
                         CausticaConfig.Rt.Composite.CLOUD_SAMPLES.value(), CausticaConfig.Rt.Composite.CLOUD_QUALITY.value(),
                         CausticaConfig.Rt.Composite.CLOUD_COVERAGE.value(), CausticaConfig.Rt.Composite.CLOUD_DENSITY.value(),
                         CausticaConfig.Rt.Composite.CLOUD_SPEED.value(), sky.weatherColor().w() + terrain.blockY,
-                        cloudShape, cloudStyle);
+                        cloudShape, cloudStyle, cloudLighting, CausticaConfig.Rt.Composite.SUNSET_HALO.value());
                 cloudFrame = cloudHistory.update(new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.State(
                         level, cloudSettings, camX, camY, camZ, sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(),
                         sky.weather().x(), sky.weather().y(), sky.weather().z(), sky.weather().w()), frameCounter, System.nanoTime());
@@ -1530,7 +1534,10 @@ public final class RtComposite {
                             CausticaConfig.Rt.Composite.WATER_GLITTER.value(),
                             CausticaConfig.Rt.Composite.MOON_GLOW.value(),
                             CausticaConfig.Rt.Composite.STAR_TWINKLE.value()),
-                    cloudShape, cloudStyle
+                    cloudShape, cloudStyle, cloudLighting,
+                    RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 0, cloudLighting.z()),
+                    RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 1, cloudLighting.z()),
+                    RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 2, cloudLighting.z())
             );
             framePush.write(push);
             gpuTimings.frameContext(terrain.lightCount(),framePush.risCandidates(),framePush.spp(),framePush.maxBounces(),flags&0xf0);
@@ -2049,27 +2056,7 @@ public final class RtComposite {
      * no explicit planet-shadow test needed.
      */
     private static void atmosphereTransmittance(float dx, float dy, float dz, float[] out) {
-        final double planetR = 6371000.0, atmosR = 6471000.0;
-        final double[] rayBeta = {5.5e-6, 13.0e-6, 22.4e-6};
-        final double mieBeta = 21.0e-6 * 1.1;
-        final double[] ozoneBeta = {0.650e-6, 1.881e-6, 0.085e-6};
-        final double oy = planetR + 2000.0;
-        // Larger root of ray vs atmosphere sphere, origin (0, oy, 0).
-        double b = oy * dy;
-        double tEnd = -b + Math.sqrt(Math.max(b * b - (oy * oy - atmosR * atmosR), 0.0));
-        double seg = tEnd / 8.0;
-        double odR = 0.0, odM = 0.0, odO = 0.0;
-        for (int i = 0; i < 8; i++) {
-            double t = seg * (i + 0.5);
-            double px = dx * t, py = oy + dy * t, pz = dz * t;
-            double h = Math.sqrt(px * px + py * py + pz * pz) - planetR;
-            odR += Math.exp(-h / 8000.0) * seg;
-            odM += Math.exp(-h / 1200.0) * seg;
-            odO += Math.max(0.0, 1.0 - Math.abs(h - 25000.0) / 15000.0) * seg;
-        }
-        for (int i = 0; i < 3; i++) {
-            out[i] = (float) Math.exp(-(rayBeta[i] * odR + mieBeta * odM + ozoneBeta[i] * odO));
-        }
+        RtCloudLighting.transmittance(dx, dy, dz, 2000.0, out);
     }
 
     public void destroy() {

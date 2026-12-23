@@ -64,6 +64,7 @@ public final class CausticaConfig {
             Rt.Composite.CLOUD_DISTANCE, Rt.Composite.CLOUD_TYPE, Rt.Composite.CLOUD_HEIGHT_OFFSET,
             Rt.Composite.CLOUD_TOWERS, Rt.Composite.CLOUD_FRACTUS, Rt.Composite.CLOUD_SHEAR,
             Rt.Composite.CLOUD_RELIEF, Rt.Composite.CLOUD_MIDDLE, Rt.Composite.CLOUD_CIRRUS,
+            Rt.Composite.CLOUD_DIFFUSE, Rt.Composite.CLOUD_SILVER, Rt.Composite.CLOUD_WARMTH, Rt.Composite.SKY_BLUE,
             Rt.Hdr.ENABLED, Ngx.PATH,
         };
     }
@@ -691,6 +692,14 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.cloudMiddle", "composite.cloud-middle", 1f, 0f, 2f);
             public static final FloatSetting CLOUD_CIRRUS =
                     clampedFloat("caustica.rt.cloudCirrus", "composite.cloud-cirrus", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_DIFFUSE =
+                    clampedFloat("caustica.rt.cloudDiffuse", "composite.cloud-diffuse", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_SILVER =
+                    clampedFloat("caustica.rt.cloudSilver", "composite.cloud-silver", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_WARMTH =
+                    clampedFloat("caustica.rt.cloudWarmth", "composite.cloud-warmth", 1f, 0f, 2f);
+            public static final FloatSetting SKY_BLUE =
+                    clampedFloat("caustica.rt.skyBlue", "composite.sky-blue", 1f, 0f, 2f);
             public static final FloatSetting SUN_ANGULAR_RADIUS =
                     radians("caustica.rt.sunAngularRadius", "composite.sun-angular-radius-deg", 0.6f);
             public static final FloatSetting MOON_ANGULAR_RADIUS =
