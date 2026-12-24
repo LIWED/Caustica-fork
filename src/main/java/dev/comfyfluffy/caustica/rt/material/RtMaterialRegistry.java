@@ -44,7 +44,9 @@ public final class RtMaterialRegistry {
     public static final int FEATURE_SPEC = 1;
     public static final int FEATURE_NORMAL = 2;
     public static final int FEATURE_HEURISTIC_EMISSION = 4;
+    public static final int FEATURE_SSS_THIN = 8;
     public static final int FEATURE_STOCHASTIC_ALPHA = 16;
+    public static final int FEATURE_SSS_AUTHORED = 32;
     // HDR radiance of a full (level-15-equivalent) emitter, modulated by albedo — the single knob
     // (formerly duplicated as a literal in world.rgen.slang and RtLightCollector). Baked into every
     // emissive RtMaterialDesc.emissionStrength at compile time (compileDesc/compileEntityDesc), times
@@ -82,10 +84,13 @@ public final class RtMaterialRegistry {
     private final Map<EntitySpriteKey, Integer> entitySpriteIds = new HashMap<>();
     private final Map<Integer, Integer> stochasticAlphaIds = new HashMap<>();
     private int entityFallbackId;
+    private int entitySkinSssId;
+    private int entitySlimeSssId;
+    private int entityFabricSssId;
     private int nextDynamicId;
     private int tableCapacity;
 
-    private record EntityTemplate(RtMaterialDesc desc, RtBlockMaterials.Entry entry) {
+    private record EntityTemplate(RtMaterialDesc desc, RtBlockMaterials.Entry entry, RtSssMaterials.Profile sssProfile) {
     }
 
     /** Stable within one atlas epoch even if capture presents a different sprite wrapper instance. */
@@ -114,12 +119,12 @@ public final class RtMaterialRegistry {
         sprites.parallelStream().forEach(sprite -> spriteStats.put(sprite, computeSpriteStats(sprite)));
 
         int profileVariants = SPRITE_PROFILES.length * MODEL_VARIANTS * EMISSION_VARIANTS;
-        List<MaterialHeaderData> headers = new ArrayList<>(3 + profileVariants
+        List<MaterialHeaderData> headers = new ArrayList<>(6 + profileVariants
                 + sprites.size() * profileVariants);
         List<RtMaterialDesc> descriptions = new ArrayList<>(headers.size());
         List<RtEmissionGrid> grids = new ArrayList<>(headers.size());
         add(headers, descriptions, grids, compileDesc(MODEL_OPAQUE, 0, RtMaterials.Profile.DEFAULT,
-                false, true, RtMaterialDesc.EmissionSummary.NONE), transparentWhiteAverage(), fallbackEntry, null);
+                false, true, RtMaterialDesc.EmissionSummary.NONE), transparentWhiteAverage(), fallbackEntry, null, RtSssMaterials.NONE);
         int[] fallbackVariants = new int[profileVariants];
         for (RtMaterials.Profile profile : SPRITE_PROFILES) {
             for (boolean glass : new boolean[]{false, true}) {
@@ -132,22 +137,31 @@ public final class RtMaterialRegistry {
                     fallbackVariants[variant] = headers.size();
                     add(headers, descriptions, grids, compileDesc(glass ? MODEL_DIELECTRIC : MODEL_OPAQUE, 0,
                                     profile, emitting, true, RtMaterialDesc.EmissionSummary.NONE),
-                            transparentWhiteAverage(), fallbackEntry, null);
+                            transparentWhiteAverage(), fallbackEntry, null, RtSssMaterials.NONE);
                 }
             }
         }
         int waterId = headers.size();
         add(headers, descriptions, grids, compileDesc(MODEL_WATER, 0, RtMaterials.Profile.WATER,
-                false, true, RtMaterialDesc.EmissionSummary.NONE), whiteAverage(), fallbackEntry, null);
+                false, true, RtMaterialDesc.EmissionSummary.NONE), whiteAverage(), fallbackEntry, null, RtSssMaterials.NONE);
         int lavaId = headers.size();
         // Lava's fluid mesher assigns this singleton id (no sprite resolve), so its light color comes from
         // the lava_still albedo grid — a mean-color area light instead of the old branch's white lava.
         add(headers, descriptions, grids, compileDesc(MODEL_OPAQUE, 0, RtMaterials.Profile.LAVA,
                 true, true, uniformWhiteSummary()), whiteAverage(), fallbackEntry,
-                albedoGridFor(sprites, spriteStats, "block/lava_still"));
+                albedoGridFor(sprites, spriteStats, "block/lava_still"), RtSssMaterials.NONE);
         int nextEntityFallbackId = headers.size();
         add(headers, descriptions, grids, compileEntityDesc(0, true, RtMaterialDesc.EmissionSummary.NONE),
-                transparentWhiteAverage(), fallbackEntry, null);
+                transparentWhiteAverage(), fallbackEntry, null, RtSssMaterials.NONE);
+        int nextEntitySkinSssId = headers.size();
+        add(headers, descriptions, grids, compileEntityDesc(0, true, RtMaterialDesc.EmissionSummary.NONE),
+                transparentWhiteAverage(), fallbackEntry, null, RtSssMaterials.SKIN);
+        int nextEntitySlimeSssId = headers.size();
+        add(headers, descriptions, grids, compileEntityDesc(0, true, RtMaterialDesc.EmissionSummary.NONE),
+                transparentWhiteAverage(), fallbackEntry, null, RtSssMaterials.SLIME);
+        int nextEntityFabricSssId = headers.size();
+        add(headers, descriptions, grids, compileEntityDesc(FEATURE_SSS_THIN, true, RtMaterialDesc.EmissionSummary.NONE),
+                transparentWhiteAverage(), fallbackEntry, null, RtSssMaterials.THIN_FABRIC);
 
         IdentityHashMap<TextureAtlasSprite, int[]> ids = new IdentityHashMap<>();
         List<MutableCompiledOverride> compiledOverrides = new ArrayList<>();
@@ -156,8 +170,10 @@ public final class RtMaterialRegistry {
         }
         for (TextureAtlasSprite sprite : sprites) {
             RtBlockMaterials.Entry entry = entriesBySprite.get(sprite);
-            int baseFeatures = entry.features()
-                    & (FEATURE_SPEC | FEATURE_NORMAL | FEATURE_HEURISTIC_EMISSION);
+            RtSssMaterials.Profile sssProfile = RtSssMaterials.classifyBlockSprite(sprite.contents().name());
+            int baseFeatures = (entry.features()
+                    & (FEATURE_SPEC | FEATURE_NORMAL | FEATURE_HEURISTIC_EMISSION | FEATURE_SSS_AUTHORED))
+                    | (sssProfile.thin() ? FEATURE_SSS_THIN : 0);
             SpriteStats stats = spriteStats.getOrDefault(sprite, SpriteStats.NEUTRAL);
 
             // The first sprite-wide (block == null) rule owns this sprite for every state, so its variants
@@ -187,7 +203,7 @@ public final class RtMaterialRegistry {
                             desc = spriteWide.rule.apply(desc);
                         }
                         variants[index(profile, glass, emitting)] = headers.size();
-                        add(headers, descriptions, grids, desc, stats.average(), entry, stats.albedoGrid());
+                        add(headers, descriptions, grids, desc, stats.average(), entry, stats.albedoGrid(), sssProfile);
                     }
                 }
             }
@@ -206,7 +222,7 @@ public final class RtMaterialRegistry {
                                     dielectricIor);
                             RtMaterialDesc desc = compiled.rule.apply(base);
                             overrideVariants[index(profile, glass, emitting)] = headers.size();
-                            add(headers, descriptions, grids, desc, stats.average(), entry, stats.albedoGrid());
+                            add(headers, descriptions, grids, desc, stats.average(), entry, stats.albedoGrid(), sssProfile);
                         }
                     }
                 }
@@ -219,7 +235,9 @@ public final class RtMaterialRegistry {
         Set<RtMaterialOverrides.Rule> entityMatchedOverrides = new HashSet<>();
         for (Identifier name : entityResources) {
             RtBlockMaterials.Entry entry = entriesByResource.get(name);
-            int features = entry.features() & (FEATURE_SPEC | FEATURE_NORMAL);
+            RtSssMaterials.Profile sssProfile = RtSssMaterials.classifyEntityTexture(name);
+            int features = (entry.features() & (FEATURE_SPEC | FEATURE_NORMAL | FEATURE_SSS_AUTHORED))
+                    | (sssProfile.thin() ? FEATURE_SSS_THIN : 0);
             RtMaterialDesc desc = compileEntityDesc(features, false, entry.emissionSummary());
             for (RtMaterialOverrides.Rule rule : overrides.rules()) {
                 if (!rule.matchesEntity(name)) continue;
@@ -228,9 +246,9 @@ public final class RtMaterialRegistry {
                 break;
             }
             int id = headers.size();
-            add(headers, descriptions, grids, desc, transparentWhiteAverage(), entry, null);
+            add(headers, descriptions, grids, desc, transparentWhiteAverage(), entry, null, sssProfile);
             nextEntityTextureIds.put(name, id);
-            nextEntityTemplates.put(name, new EntityTemplate(desc, entry));
+            nextEntityTemplates.put(name, new EntityTemplate(desc, entry, sssProfile));
         }
 
         // Full entity textures have fixed [0,1] UVs and receive IDs above. Atlas sprites need a second,
@@ -281,6 +299,9 @@ public final class RtMaterialRegistry {
         entitySpriteIds.clear();
         stochasticAlphaIds.clear();
         entityFallbackId = nextEntityFallbackId;
+        entitySkinSssId = nextEntitySkinSssId;
+        entitySlimeSssId = nextEntitySlimeSssId;
+        entityFabricSssId = nextEntityFabricSssId;
         nextDynamicId = headers.size();
         tableCapacity = recordCapacity;
         table = nextTable;
@@ -359,11 +380,24 @@ public final class RtMaterialRegistry {
         return id;
     }
 
-    /** Resolve a full entity texture resource to its pack-compiled material ID. */
+    /** Resolve a full entity texture resource to its pack-compiled material ID (or physical SSS fallback). */
     public int resolveEntityTexture(Identifier textureLocation, boolean stochasticAlpha) {
-        int id = textureLocation != null
-                ? entityTextureIds.getOrDefault(RtBlockMaterials.logicalTextureName(textureLocation), entityFallbackId)
-                : entityFallbackId;
+        int id = entityFallbackId;
+        if (textureLocation != null) {
+            Integer authored = entityTextureIds.get(RtBlockMaterials.logicalTextureName(textureLocation));
+            if (authored != null) {
+                id = authored;
+            } else {
+                RtSssMaterials.Profile fallbackSss = RtSssMaterials.classifyEntityTexture(textureLocation);
+                if (fallbackSss == RtSssMaterials.SKIN) {
+                    id = entitySkinSssId;
+                } else if (fallbackSss == RtSssMaterials.SLIME) {
+                    id = entitySlimeSssId;
+                } else if (fallbackSss == RtSssMaterials.THIN_FABRIC) {
+                    id = entityFabricSssId;
+                }
+            }
+        }
         return stochasticAlpha ? withStochasticAlpha(id) : id;
     }
 
@@ -385,7 +419,8 @@ public final class RtMaterialRegistry {
         MaterialHeaderData header = header(template.desc(), transparentWhiteAverage(), template.entry(),
                 sprite.getU0(), sprite.getV0(),
                 RtBlockMaterials.inverseExtent(sprite.getU1() - sprite.getU0()),
-                RtBlockMaterials.inverseExtent(sprite.getV1() - sprite.getV0()));
+                RtBlockMaterials.inverseExtent(sprite.getV1() - sprite.getV0()),
+                template.sssProfile());
         long offset = Math.multiplyExact((long) id, MaterialHeaderData.BYTE_SIZE);
         ByteBuffer target = MemoryUtil.memByteBuffer(table.mapped + offset, MaterialHeaderData.BYTE_SIZE)
                 .order(ByteOrder.nativeOrder());
@@ -403,6 +438,9 @@ public final class RtMaterialRegistry {
         entitySpriteIds.clear();
         stochasticAlphaIds.clear();
         entityFallbackId = 0;
+        entitySkinSssId = 0;
+        entitySlimeSssId = 0;
+        entityFabricSssId = 0;
         nextDynamicId = 0;
         tableCapacity = 0;
         if (table != null) {
@@ -479,9 +517,10 @@ public final class RtMaterialRegistry {
 
     private static void add(List<MaterialHeaderData> headers, List<RtMaterialDesc> descriptions,
                             List<RtEmissionGrid> grids, RtMaterialDesc desc, float[] average,
-                            RtBlockMaterials.Entry entry, RtEmissionGrid uniformGrid) {
+                            RtBlockMaterials.Entry entry, RtEmissionGrid uniformGrid,
+                            RtSssMaterials.Profile sssProfile) {
         headers.add(header(desc, average, entry, entry.albedoU(), entry.albedoV(),
-                entry.albedoInvDu(), entry.albedoInvDv()));
+                entry.albedoInvDu(), entry.albedoInvDv(), sssProfile));
         descriptions.add(desc);
         grids.add(gridFor(desc, entry, uniformGrid));
     }
@@ -515,14 +554,16 @@ public final class RtMaterialRegistry {
 
     private static MaterialHeaderData header(RtMaterialDesc desc, float[] average,
                                              RtBlockMaterials.Entry entry, float albedoU, float albedoV,
-                                             float albedoInvDu, float albedoInvDv) {
+                                             float albedoInvDu, float albedoInvDv,
+                                             RtSssMaterials.Profile sssProfile) {
         int packedFeatures = desc.features() | (entry.maxLod() << MAX_LOD_SHIFT);
         // Packed unconditionally (0 for non-emissive materials): the shader multiplies surface.emission
         // by this every time, regardless of source, so EMISSIVE_STRENGTH never needs its own copy there.
         int strength = Math.round(Math.min(MAX_EMISSION_STRENGTH, desc.emissionStrength())
                 * (EMISSION_STRENGTH_MASK / MAX_EMISSION_STRENGTH));
         packedFeatures |= strength << EMISSION_STRENGTH_SHIFT;
-        return new MaterialHeaderData(desc.model(), packedFeatures, entry.pageIndex(), 0,
+        int sssMeta = sssProfile != null ? sssProfile.packMeta() : 0;
+        return new MaterialHeaderData(desc.model(), packedFeatures, entry.pageIndex(), sssMeta,
                 new Float4(entry.materialU(), entry.materialV(), entry.materialDu(), entry.materialDv()),
                 new Float4(albedoU, albedoV, albedoInvDu, albedoInvDv),
                 new Float4(desc.roughness(), desc.metalness(), desc.ior(), desc.transmission()),

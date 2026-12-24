@@ -32,6 +32,7 @@ import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
 import net.minecraft.client.renderer.block.FluidRenderer;
@@ -188,6 +189,7 @@ final class RtTerrainMesher {
         int sox = scx << 4, soy = scy << 4, soz = scz << 4;
         capture.cur = mesh;
         capture.view = region;
+        capture.modelSet = modelSet;
         fluidCapture.cur = mesh;
         fluidCapture.view = region;
         fluidCapture.pos = m;
@@ -210,7 +212,7 @@ final class RtTerrainMesher {
                         // Water is the dielectric fluid; lava stays an opaque emitter. Tagged per-prim
                         // so the path tracer can branch (see emitQuad).
                         fluidCapture.water = fluid.is(FluidTags.WATER);
-                        RtFluidMesher.tesselate(region, m, fluidCapture, fluidRenderer.fluidModels, state, fluid);
+                        RtFluidMesher.tesselate(region, m, fluidCapture, fluidRenderer.fluidModels, state, fluid, modelSet);
                     }
                     if (state.getRenderShape() != RenderShape.MODEL) {
                         continue;
@@ -404,10 +406,12 @@ final class RtTerrainMesher {
         // path tracer receives unlit albedo rather than vanilla AO + directional shading.
         BlockColors blockColors;
         BlockAndTintGetter view;
+        BlockStateModelSet modelSet;
         BlockState state;
         BlockPos pos;
         float originX, originY, originZ;
         private final BlockPos.MutableBlockPos cullPos = new BlockPos.MutableBlockPos();
+        private final BlockPos.MutableBlockPos outsidePos = new BlockPos.MutableBlockPos();
         private final java.util.function.Predicate<Direction> cullTest = this::isCulled;
 
         // Coplanar-resolution: vanilla emits coincident quads that tie on depth in the BVH and flicker —
@@ -445,9 +449,48 @@ final class RtTerrainMesher {
             ChunkSectionLayer layer = quad.chunkLayer();
             q.cutout = layer != ChunkSectionLayer.SOLID;
             q.translucent = layer == ChunkSectionLayer.TRANSLUCENT;
+            q.outsideMediumFlags = 0;
+            q.outsideWaterAux0 = 0;
+            if (q.translucent) {
+                float cx = 0.25f * (q.x[0] + q.x[1] + q.x[2] + q.x[3]) - originX;
+                float cy = 0.25f * (q.y[0] + q.y[1] + q.y[2] + q.y[3]) - originY;
+                float cz = 0.25f * (q.z[0] + q.z[1] + q.z[2] + q.z[3]) - originZ;
+                int dx = (int) Math.floor(cx + nx * 0.05f);
+                int dy = (int) Math.floor(cy + ny * 0.05f);
+                int dz = (int) Math.floor(cz + nz * 0.05f);
+                outsidePos.set(pos.getX() + dx, pos.getY() + dy, pos.getZ() + dz);
+                BlockState outsideState = view.getBlockState(outsidePos);
+                FluidState outsideFluid = outsideState.getFluidState();
+                if (outsideFluid.is(FluidTags.WATER)) {
+                    boolean sameCell = dx == 0 && dy == 0 && dz == 0;
+                    float waterHeight = RtFluidMesher.waterHeight(view, outsidePos, outsideState, outsideFluid, modelSet);
+                    Direction faceDir = Direction.getApproximateNearest(nx, ny, nz);
+                    float checkHeight = faceDir == Direction.UP ? 1.0f : waterHeight;
+                    boolean culled = sameCell || RtFluidMesher.occludesFluidFace(
+                            view, pos, state, faceDir.getOpposite(), checkHeight, modelSet);
+                    if (culled) {
+                        q.outsideMediumFlags = 4; // TerrainPrim.flags bit 2: TERRAIN_PRIM_OUTSIDE_WATER
+                        float effectiveHeight = (!sameCell && (faceDir == Direction.UP || faceDir == Direction.DOWN))
+                                ? 1.0f : waterHeight;
+                        int heightByte = Math.round(Math.max(0.0f, Math.min(1.0f, effectiveHeight)) * 255.0f);
+                        int rgb = BiomeColors.getAverageWaterColor(view, outsidePos) & 0x00FFFFFF;
+                        q.outsideWaterAux0 = (heightByte << 24) | rgb;
+                    } else {
+                        q.outsideMediumFlags = 8; // TerrainPrim.flags bit 3: TERRAIN_PRIM_OUTSIDE_AIR
+                    }
+                } else if (!RtFluidMesher.isTranslucentBlock(outsideState, modelSet)) {
+                    q.outsideMediumFlags = 8; // TerrainPrim.flags bit 3: TERRAIN_PRIM_OUTSIDE_AIR
+                }
+            }
             // Connected-texture overlays may use CUTOUT even on a solid block. Keep plants and
             // translucent materials out of the wet-film path, but let such overlays match the base.
-            q.rainBiome = ny > -0.25f && !q.translucent && (!q.cutout || state.canOcclude())
+            boolean submergedSelf = false;
+            FluidState selfFluid = state.getFluidState();
+            if (!selfFluid.isEmpty()) {
+                float maxLocalY = Math.max(Math.max(q.y[0], q.y[1]), Math.max(q.y[2], q.y[3])) - originY;
+                submergedSelf = ny <= 0.85f || maxLocalY <= selfFluid.getOwnHeight() + 1.0e-3f;
+            }
+            q.rainBiome = !submergedSelf && ny > -0.25f && !q.translucent && (!q.cutout || state.canOcclude())
                     && view instanceof RtSectionSnapshots.Region region && region.rainBiomeAt(pos);
             if (q.rainBiome) {
                 RtSectionSnapshots.Region region = (RtSectionSnapshots.Region) view;
@@ -665,11 +708,11 @@ final class RtTerrainMesher {
                 prim.add(q.tb);
                 prim.add(0f);
                 prim.add(Float.intBitsToFloat(q.materialId)); // TerrainPrim.materialId uint bits
-                prim.add(Float.intBitsToFloat(q.rainBiome ? 2 : 0)); // rain-eligible biome, bit 1
-                int rainLevels = q.rainBiome ? (t == 0
+                prim.add(Float.intBitsToFloat((q.rainBiome ? 2 : 0) | q.outsideMediumFlags));
+                int aux0 = q.translucent ? q.outsideWaterAux0 : (q.rainBiome ? (t == 0
                         ? RtRainExposure.packTriangle(q.rainExposure[0], q.rainExposure[1], q.rainExposure[2])
-                        : RtRainExposure.packTriangle(q.rainExposure[0], q.rainExposure[2], q.rainExposure[3])) : 0;
-                prim.add(Float.intBitsToFloat(rainLevels)); // aux0: three vertex rain-exposure bytes
+                        : RtRainExposure.packTriangle(q.rainExposure[0], q.rainExposure[2], q.rainExposure[3])) : 0);
+                prim.add(Float.intBitsToFloat(aux0)); // aux0: rain-exposure bytes (opaque) or outside-water height+RGB (translucent)
                 prim.add(0f); // aux1
                 g.ommSprites.add(q.sprite);
             }
@@ -686,6 +729,8 @@ final class RtTerrainMesher {
         boolean tinted; // tintIndex >= 0 — the tinted member of a base+overlay pair
         boolean rainBiome;
         final float[] rainExposure = new float[4];
+        int outsideMediumFlags;
+        int outsideWaterAux0;
         float tr, tg, tb, emission;
         int materialId;
         TextureAtlasSprite sprite;

@@ -20,6 +20,7 @@ import medium;
 import segment;
 import water;
 import water_packets;
+import hpwater;
 import trace;
 import water_volume;
 import air_volume;
@@ -69,13 +70,21 @@ public PathSegment tracePrimary(PathSegment seg,
         // The first miss supplies fixed sky guides. Pass B evaluates its radiance.
         traceCameraGuide(ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
         if (payload.hitT > 0.0 && payloadMaterial() == MATERIAL_WATER && payloadDielectricEntering()
-                && (worldPush.flags & 17u) == 16u && payload.normal.y > 0.999
+                && ((worldPush.flags & 17u) == 16u
+                    || ((worldPush.flags & 1u) == 0u && hpWaterActive(worldPush.hpWaterConfigAddr)))
+                && payload.normal.y > 0.999
                 && (payload.flags & PAYLOAD_NATIVE_SURFACE) == 0u && rd.y < -0.015) {
             float3 flatPos = ro + rd * payload.hitT;
             float2 flat = flatPos.xz + worldPush.waterAnchor.xy;
             float verticalMotion;
-            float delta = waterMeshOffset(flat, rd, payload.hitT, worldPush.waterParams.w, worldPush.waterTuning.x,
-                    worldPush.waterAnchor.z, verticalMotion);
+            float ambientWaveStrength = (worldPush.flags & 16u) != 0u ? worldPush.waterTuning.x : 0.0;
+            float waveHeave = worldWaterWaveHeave(worldPush.waterWaveShape);
+            float delta = hpWaterActive(worldPush.hpWaterConfigAddr)
+                    ? hpWaterMeshOffset(hpWaterLoadConfig(worldPush.hpWaterConfigAddr),
+                            flat, worldPush.waterAnchor.xy, rd, payload.hitT, worldPush.waterParams.w,
+                            ambientWaveStrength, worldPush.waterAnchor.z, verticalMotion, waveHeave)
+                    : waterMeshOffset(flat, rd, payload.hitT, worldPush.waterParams.w, worldPush.waterTuning.x,
+                            waveHeave, worldPush.waterAnchor.z, verticalMotion);
             if (delta != 0.0) {
                 float rawDelta = delta;
                 float horizLen = length(rd.xz);
@@ -269,6 +278,16 @@ public PathSegment tracePrimary(PathSegment seg,
                         }
                     }
 #endif
+#ifdef CAUSTICA_FG_MIRROR
+                    if (!gv_psrEligible && !firstPerson && material == MATERIAL_OPAQUE
+                            && metal >= 0.95 && rough <= 0.005
+                            && all(abs(float3(payload.motionPrev)) <= 0.0001)) {
+                        gv_fgDielectric = true;
+                        gv_fgDielectricTir = true;
+                        gv_fgDielectricWater = false;
+                        gv_fgDielectricF = 1.0;
+                    }
+#endif
                 }
             }
 
@@ -303,48 +322,117 @@ public PathSegment tracePrimary(PathSegment seg,
         float waterFootprint = rayConeWidth / max(abs(dot(-rd, geometricNormal)), 0.2);
         float3 refractionNormal = n;
         float3 previousRefractionNormal = n;
+        float waterWaveDensity = worldWaterWaveDensity(worldPush.waterWaveShape);
         if (isWater) {
-            if (bounce == 0 && abs(geometricNormal.y) >= 0.5) {
-                float2 currentGrad;
-                float2 previousGrad;
-                waterSurfaceGradTemporalWithRain(waterDomain, worldPush.waterParams.w,
-                        worldPush.waterAnchor.z, waterFootprint, waterWaveStrength,
-                        worldPush.weather.x, payloadRainExposure(payload.flags),
-                        currentGrad, previousGrad);
-                n = waterNormalFromGrad(geometricNormal, currentGrad);
-                previousNormal = waterNormalFromGrad(geometricNormal, previousGrad);
+            bool useHpWater = hpWaterActive(worldPush.hpWaterConfigAddr);
+            if (useHpWater) {
+                HpWaterConfig hpCfg = hpWaterLoadConfig(worldPush.hpWaterConfigAddr);
+                float rainExp = payloadRainExposure(payload.flags);
+                if (bounce == 0 && abs(geometricNormal.y) >= 0.5) {
+                    float2 curGrad = hpWaterViewSurfaceGrad(hpCfg, waterDomain, hitPos.xz,
+                            rd, geometricNormal, rayConeWidth, worldPush.waterParams.w,
+                            waterWaveStrength, worldPush.weather.x, rainExp, false, waterWaveDensity);
+                    float2 prevGrad = hpWaterViewSurfaceGrad(hpCfg, waterDomain, hitPos.xz,
+                            rd, geometricNormal, rayConeWidth, worldPush.waterAnchor.z,
+                            waterWaveStrength, worldPush.weather.x, rainExp, true, waterWaveDensity);
+                    n = waterNormalFromGrad(geometricNormal, curGrad);
+                    previousNormal = waterNormalFromGrad(geometricNormal, prevGrad);
+                } else {
+                    float2 curGrad = hpWaterViewSurfaceGrad(hpCfg, waterDomain, hitPos.xz,
+                            rd, geometricNormal, rayConeWidth, worldPush.waterParams.w,
+                            waterWaveStrength, worldPush.weather.x, rainExp, false, waterWaveDensity);
+                    n = waterNormalFromGrad(geometricNormal, curGrad);
+                    previousNormal = n;
+                }
+                n = waterReflectionNormal(rd, geometricNormal, n);
+                previousNormal = waterReflectionNormal(rd, geometricNormal, previousNormal);
+                if (entering) {
+                    float2 curRef = hpWaterRefractionGrad(hpCfg, waterDomain, hitPos.xz, worldPush.waterParams.w,
+                            waterFootprint, waterWaveStrength, false, waterWaveDensity);
+                    float2 prevRef = hpWaterRefractionGrad(hpCfg, waterDomain, hitPos.xz, worldPush.waterAnchor.z,
+                            waterFootprint, waterWaveStrength, true, waterWaveDensity);
+                    refractionNormal = waterRefractionNormal(geometricNormal, curRef);
+                    previousRefractionNormal = waterRefractionNormal(geometricNormal, prevRef);
+                } else {
+                    refractionNormal = n;
+                    previousRefractionNormal = previousNormal;
+                }
             } else {
-                n = applyWaterWaves(geometricNormal, waterDomain,
-                        worldPush.waterParams.w, waterFootprint, waterWaveStrength,
-                        worldPush.weather.x, payloadRainExposure(payload.flags));
-                previousNormal = n;
-            }
-            n = waterReflectionNormal(rd, geometricNormal, n);
-            previousNormal = waterReflectionNormal(rd, geometricNormal, previousNormal);
-            if (entering) {
-                float2 currentRefractionGrad;
-                float2 previousRefractionGrad;
-                waterRefractionGradTemporal(waterDomain, worldPush.waterParams.w,
-                        worldPush.waterAnchor.z, waterFootprint, waterWaveStrength,
-                        currentRefractionGrad, previousRefractionGrad);
-                refractionNormal = waterRefractionNormal(geometricNormal, currentRefractionGrad);
-                previousRefractionNormal = waterRefractionNormal(
-                        geometricNormal, previousRefractionGrad);
-            } else {
-                // Underwater exit (Snell's Window): share the spectral wave normal
-                // between refraction, TIR cutoff, and Fresnel so the window rim
-                // ripples organically with the visible waves instead of forming a
-                // rigid circular arc with detached TIR patches.
-                refractionNormal = n;
-                previousRefractionNormal = previousNormal;
+                float rainExp = payloadRainExposure(payload.flags);
+                if (bounce == 0 && abs(geometricNormal.y) >= 0.5) {
+                    float2 currentGrad;
+                    float2 previousGrad;
+                    if (abs(waterWaveDensity - 1.0) <= 0.001) {
+                        waterSurfaceGradTemporalWithRain(waterDomain, worldPush.waterParams.w,
+                                worldPush.waterAnchor.z, waterFootprint, waterWaveStrength,
+                                worldPush.weather.x, rainExp,
+                                currentGrad, previousGrad);
+                    } else {
+                        float2 curWave = waterWaveStrength > 0.0
+                                ? waterBoundRoleGrad(waterPacketSlope(waterDomain, worldPush.waterParams.w,
+                                        waterFootprint, waterWaveDensity), waterWaveStrength, WATER_SURFACE_MAX_SLOPE)
+                                : float2(0.0);
+                        float2 prevWave = waterWaveStrength > 0.0
+                                ? waterBoundRoleGrad(waterPacketSlope(waterDomain, worldPush.waterAnchor.z,
+                                        waterFootprint, waterWaveDensity), waterWaveStrength, WATER_SURFACE_MAX_SLOPE)
+                                : float2(0.0);
+                        if (worldPush.weather.x > 0.0 && rainExp > 0.0) {
+                            curWave = waterBoundRoleGrad(curWave + waterRainGrad(waterDomain, worldPush.waterParams.w,
+                                    waterFootprint, worldPush.weather.x, rainExp), 1.0, WATER_SURFACE_MAX_SLOPE);
+                            prevWave = waterBoundRoleGrad(prevWave + waterRainGrad(waterDomain, worldPush.waterAnchor.z,
+                                    waterFootprint, worldPush.weather.x, rainExp), 1.0, WATER_SURFACE_MAX_SLOPE);
+                        }
+                        currentGrad = curWave;
+                        previousGrad = prevWave;
+                    }
+                    n = waterNormalFromGrad(geometricNormal, currentGrad);
+                    previousNormal = waterNormalFromGrad(geometricNormal, previousGrad);
+                } else {
+                    if (abs(waterWaveDensity - 1.0) <= 0.001) {
+                        n = applyWaterWaves(geometricNormal, waterDomain,
+                                worldPush.waterParams.w, waterFootprint, waterWaveStrength,
+                                worldPush.weather.x, rainExp);
+                    } else if (abs(geometricNormal.y) >= 0.5) {
+                        float2 curWave = waterWaveStrength > 0.0
+                                ? waterBoundRoleGrad(waterPacketSlope(waterDomain, worldPush.waterParams.w,
+                                        waterFootprint, waterWaveDensity), waterWaveStrength, WATER_SURFACE_MAX_SLOPE)
+                                : float2(0.0);
+                        if (worldPush.weather.x > 0.0 && rainExp > 0.0) {
+                            curWave = waterBoundRoleGrad(curWave + waterRainGrad(waterDomain, worldPush.waterParams.w,
+                                    waterFootprint, worldPush.weather.x, rainExp), 1.0, WATER_SURFACE_MAX_SLOPE);
+                        }
+                        n = waterNormalFromGrad(geometricNormal, curWave);
+                    }
+                    previousNormal = n;
+                }
+                n = waterReflectionNormal(rd, geometricNormal, n);
+                previousNormal = waterReflectionNormal(rd, geometricNormal, previousNormal);
+                if (entering) {
+                    float2 currentRefractionGrad;
+                    float2 previousRefractionGrad;
+                    waterRefractionGradTemporal(waterDomain, worldPush.waterParams.w,
+                            worldPush.waterAnchor.z, waterFootprint, waterWaveStrength,
+                            currentRefractionGrad, previousRefractionGrad);
+                    refractionNormal = waterRefractionNormal(geometricNormal, currentRefractionGrad);
+                    previousRefractionNormal = waterRefractionNormal(
+                            geometricNormal, previousRefractionGrad);
+                } else {
+                    // Underwater exit (Snell's Window): share the spectral wave normal
+                    // between refraction, TIR cutoff, and Fresnel so the window rim
+                    // ripples organically with the visible waves instead of forming a
+                    // rigid circular arc with detached TIR patches.
+                    refractionNormal = n;
+                    previousRefractionNormal = previousNormal;
+                }
             }
         }
 
         float transmission = clamp(payloadTransmission(), 0.0, 1.0);
         Medium entered = makeDielectricMedium(isWater, max(payloadIor(), 1.0),
                                               payload.albedo, transmission);
+        Medium exitMedium = dielectricOutsideMedium(medium.outer, payload.flags, float3(payload.f0), isWater);
         float etaI = medium.current.ior;
-        float etaT = entering ? entered.ior : medium.outer.ior;
+        float etaT = entering ? entered.ior : exitMedium.ior;
         float3 transmittedDir = refract(rd, refractionNormal, etaI / etaT);
         float3 previousTransmittedDir = refract(
                 rd, previousRefractionNormal, etaI / etaT);
@@ -363,21 +451,42 @@ public PathSegment tracePrimary(PathSegment seg,
         float F = fresnelDielectric(clamp(dot(-rd, n), 0.0, 1.0), etaI, etaT);
         gv_flatWaterReflection = isWater && !entering && medium.current.water && !firstPerson
                 && waterWaveStrength == 0.0 && worldPush.weather.x <= 0.0
+                && !hpWaterActive(worldPush.hpWaterConfigAddr)
                 && geometricNormal.y < -0.999 && dot(transmittedDir, transmittedDir) == 0.0;
         if (dot(transmittedDir, transmittedDir) <= 0.0) {
             F = 1.0;
         }
-        // Use the exact reflection normal, including rain and distance filtering.
-        // Flat water retains the traced disc without any additional glints.
+        // Two-layer physical water glitter (smooth micro-capillary sheen + sparse HDR pinpoint stars
+        // that bloom softly in RtBloom). Flat water retains the traced disc without synthetic glints.
         if (isWater && entering && mediumIsAir(medium.current) && geometricNormal.y > 0.95
-                && waterWaveStrength > 0.0 && worldPush.skyTuning.y > 0.0) {
-            float response = waterGlintResponse(n, -rd, worldPush.lightDir.xyz, waterDomain,
-                    worldPush.waterParams.w, waterWaveStrength, waterFootprint, worldPush.lightDir.w);
+                && (waterWaveStrength > 0.0 || hpWaterActive(worldPush.hpWaterConfigAddr))
+                && worldPush.skyTuning.y > 0.0) {
+            float response = waterSparkleResponse(n, -rd, worldPush.lightDir.xyz, waterDomain,
+                    worldPush.waterParams.w, waterWaveStrength, waterWaveDensity,
+                    rayConeWidth, worldPush.sunDir.w);
             waterGlintWeight = response * F * throughput.x * worldPush.skyTuning.y;
+        }
+        if (isWater && entering && mediumIsAir(medium.current) && geometricNormal.y > 0.5
+                && hpWaterActive(worldPush.hpWaterConfigAddr) && (worldPush.flags & 32u) != 0u) {
+            prefixRadiance += throughput * (1.0 - F) * hpWaterWaveCrestGlow(
+                    n, -rd, normalize(worldPush.lightDir.xyz), worldPush.lightRadiance.xyz,
+                    max(gv_waterDisplacement, 0.0), worldPush.waterScatter.z, worldPush.waterAnchor.w,
+                    worldPush.sunDir.w);
         }
         float transmitBias = isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS;
 
         if (bounce == 0) {
+#ifdef CAUSTICA_FG_MIRROR
+            if (!firstPerson && all(abs(float3(payload.motionPrev)) <= 0.0001)) {
+                gv_fgDielectric = true;
+                gv_fgDielectricWater = isWater;
+                gv_fgDielectricF = F;
+                gv_fgDielectricTir = (dot(transmittedDir, transmittedDir) <= 0.0 || F >= 1.0);
+                if (!isWater) {
+                    gv_fgGlassPlaneKey = fgMirrorPlaneKey(hitPos, geometricNormal, float3(0));
+                }
+            }
+#endif
             gv_normal = n;
             gv_rough = 0.0;
             gv_albedo = float3(0.0, 0.0, 0.0);
@@ -397,7 +506,7 @@ public PathSegment tracePrimary(PathSegment seg,
 #ifdef CAUSTICA_PSR
             if ((uint(worldPush.fogFeatures.w) & 64u)!=0u && !isWater) {
                 gv_psrReason=(!entering || firstPerson || !mediumIsAir(medium.current))
-                        ? PSR_GLASS_ENTRY : (F>0.25 ? PSR_GLASS_MIXED : PSR_GLASS_EXIT);
+                        ? PSR_GLASS_ENTRY : (!psrDirectGlassEligible(F) ? PSR_GLASS_MIXED : PSR_GLASS_EXIT);
                 if (worldPush.maxBounces<2u) gv_psrReason=PSR_GLASS_BUDGET;
             }
 #endif
@@ -406,7 +515,7 @@ public PathSegment tracePrimary(PathSegment seg,
                 if (entering) {
                     mediumPush(guideMedium, entered);
                 } else {
-                    mediumPop(guideMedium);
+                    mediumExit(guideMedium, payload.flags, float3(payload.f0), isWater);
                 }
                 bool nativeWaterEntry = isWater && entering && !firstPerson && mediumIsAir(medium.current)
                         && geometricNormal.y > 0.5 && (payload.flags & PAYLOAD_NATIVE_SURFACE) != 0u;
@@ -417,7 +526,7 @@ public PathSegment tracePrimary(PathSegment seg,
                         && isfinite(etaT) && etaT>=1.0 && etaT<=3.0
                         && all(isfinite(float3(payload.motionPrev)))
                         && all(abs(float3(payload.motionPrev))<=0.0001)
-                        && F<=0.25 && F>=0.0;
+                        && psrDirectGlassEligible(F);
 #else
                 bool directGlass = false;
 #endif
@@ -425,6 +534,39 @@ public PathSegment tracePrimary(PathSegment seg,
                         guideMedium, transmitBias, rayConeWidth, rayConeSpread,
                         float3(1.0, 1.0, 1.0), firstPerson, nativeWaterEntry ? rd : float3(0.0),
                         directGlass, rd);
+                // HPWater soft tropical shoreline foam, shallow surf ripples, and wake spray:
+                // reuses the underwater hit already resolved above (zero extra rays on open water).
+                if (isWater && entering && mediumIsAir(medium.current) && geometricNormal.y > 0.5
+                        && hpWaterActive(worldPush.hpWaterConfigAddr) && !firstPerson) {
+                    HpWaterConfig foamCfg = hpWaterLoadConfig(worldPush.hpWaterConfigAddr);
+                    float3 underHit = gv_physicalProjection.position + worldPush.camOffset;
+                    float underDist = length(underHit - hitPos);
+                    if (underDist < 1e-4 || underDist > 100.0) underDist = 16.0;
+                    float underDepth = max(hitPos.y - underHit.y, 0.0);
+                    float foamAlpha = hpWaterShoreFoam(foamCfg, waterDomain, hitPos.xz,
+                            underDepth, underDist, waterWaveStrength, worldPush.waterParams.w);
+                    if (foamAlpha > 0.005) {
+                        float3 foamLightDir = normalize(worldPush.lightDir.xyz);
+                        float3 foamStart = hitPos + float3(0.0, SURF_BIAS - min(0.0, gv_waterDisplacement), 0.0);
+                        float foamSunVis = 0.0;
+                        float foamNdl = saturate(dot(n, foamLightDir));
+                        if (foamNdl > 0.0) {
+                            float cloudT = cloudSunTransmittance(worldPush, foamStart, foamLightDir);
+                            if (cloudT > 0.001) {
+                                VisibilityResult sunVis = visibility(foamStart, foamLightDir, 10000.0);
+                                foamSunVis = cloudT * dot(saturate(sunVis.transmittance), float3(0.3333, 0.3333, 0.3334));
+                            }
+                        }
+                        float3 directIrrad = (INV_PI * foamNdl * foamSunVis) * max(worldPush.lightRadiance.xyz, 0.0);
+                        float3 skyAmb = lerp(float3(0.015, 0.022, 0.038), float3(0.32, 0.42, 0.54), saturate(worldPush.sunDir.w))
+                                * (1.0 - 0.45 * saturate(worldPush.weather.x));
+                        float3 foamRad = float3(0.88, 0.94, 0.96) * (directIrrad + skyAmb);
+                        prefixRadiance += throughput * foamRad * foamAlpha;
+                        throughput *= (1.0 - foamAlpha);
+                        gv_albedo = lerp(gv_albedo, float3(0.88, 0.94, 0.96), foamAlpha);
+                        gv_rough = lerp(gv_rough, 0.65, foamAlpha);
+                    }
+                }
             }
         }
 
@@ -437,7 +579,7 @@ public PathSegment tracePrimary(PathSegment seg,
             if (entering) {
                 mediumPush(transmittedMedium, entered);
             } else {
-                mediumPop(transmittedMedium);
+                mediumExit(transmittedMedium, payload.flags, float3(payload.f0), isWater);
             }
             float3 deferredDir = normalize(transmittedDir);
             PathSegment deferred = makePathSegment(
@@ -472,7 +614,7 @@ public PathSegment tracePrimary(PathSegment seg,
             if (entering) {
                 mediumPush(medium, entered);
             } else {
-                mediumPop(medium);
+                mediumExit(medium, payload.flags, float3(payload.f0), isWater);
             }
             continuation = makePathSegment(
                     dielectricOrigin(transmittedOrigin, geometricNormal,mappedFace,deferredDir,transmitBias),
@@ -555,11 +697,36 @@ void main() {
 #ifdef CAUSTICA_FG_MIRROR
     else if (worldPush.primaryHitAddr != 0) {
         DevicePtr<PackedPrimaryHit>(worldPush.primaryHitAddr)[pixelIndex].surf1.z = 0u;
+        DevicePtr<PackedPrimaryHit>(worldPush.primaryHitAddr)[pixelIndex].surf1.w = gv_fgGlassPlaneKey;
+    }
+    bool fgSplitDielectric = gv_fgDielectric && !gv_fgDielectricTir
+            && nextRecord != PATH_NO_NEXT && worldPush.primaryHitAddr != 0
+            && (worldPush.flags & FIRST_INTERFACE_GUIDES_FLAG) != 0u;
+    if (fgSplitDielectric) {
+        packedTerminal.pathFlags |= PATH_FG_DIELECTRIC;
     }
 #endif
     queue[pixelIndex] = packedTerminal;
 
     writeGuides(pix, dir, jndc, size, rayConeSpread);
+#ifdef CAUSTICA_FG_MIRROR
+    if (fgSplitDielectric) {
+        PackedPrimaryHit fgMeta = {};
+        uint fgFlags = (gv_fgReflValid ? 1u : 0u)
+                | (gv_fgDielectricWater ? 2u : 0u)
+                | (gv_fgTransValid ? 4u : 0u)
+                | (gv_fgTransExplicit ? 8u : 0u)
+                | (gv_fgGlassReflDominant ? 16u : 0u)
+                | (gv_fgBehindMirrorKey != 0u ? 32u : 0u)
+                | (uint(clamp(gv_fgDielectricF, 0.0, 1.0) * 65535.0) << 16u);
+        fgMeta.meta = uint4(asuint(gv_fgReflDepth), asuint(gv_fgReflMotion.x),
+                asuint(gv_fgReflMotion.y), fgFlags);
+        fgMeta.surf0 = uint4(asuint(gv_fgTransDepth), asuint(gv_fgTransMotion.x),
+                asuint(gv_fgTransMotion.y), 0u);
+        fgMeta.surf1 = uint4(0u, gv_fgBehindMirrorKey, 0u, gv_fgGlassPlaneKey);
+        DevicePtr<PackedPrimaryHit>(worldPush.primaryHitAddr)[pixelIndex] = fgMeta;
+    }
+#endif
     // All primary hit attributes and guides have been committed. Shadow
     // payloads cannot affect the cached floor material or its continuation.
     if (cameraMedium.current.water && (worldPush.flags & 32u) != 0u && worldPush.waterAnchor.w > 0.0) {
@@ -625,8 +792,12 @@ void main() {
             }
         }
         waterHighlights[pix] = float4(accum, -uReach);
-    } else if ((worldPush.flags & 17u) == 16u && worldPush.waterTuning.x > 0.0 && worldPush.skyTuning.y > 0.0) {
+    } else if ((((worldPush.flags & 17u) == 16u && worldPush.waterTuning.x > 0.0)
+            || ((worldPush.flags & 1u) == 0u && hpWaterActive(worldPush.hpWaterConfigAddr)))
+            && worldPush.skyTuning.y > 0.0) {
         // Fast subpixel glints stay out of the reflected scene's history.
+        // Condition mirrors RtComposite.waterLight so exiting water with Dynamic Water OFF
+        // always overwrites stale underwater volume scatter instead of ghosting for a frame.
         float3 glint = float3(0);
         if (waterGlintWeight > 0.000005)
             glint = surfaceGlitter(origin + dir * cameraDistance, waterGlintWeight);

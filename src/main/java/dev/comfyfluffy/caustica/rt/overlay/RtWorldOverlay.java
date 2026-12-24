@@ -124,6 +124,7 @@ public final class RtWorldOverlay {
         }
         if (overlayImage == null || overlayImage.width != width || overlayImage.height != height) {
             if (overlayImage != null) {
+                ctx.waitIdle();
                 overlayImage.destroy();
             }
             overlayImage = ctx.createStorageImage(width, height, TARGET_FORMAT,

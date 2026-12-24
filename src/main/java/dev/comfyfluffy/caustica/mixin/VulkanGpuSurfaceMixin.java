@@ -2,6 +2,8 @@ package dev.comfyfluffy.caustica.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.mojang.blaze3d.platform.Monitor;
+import com.mojang.blaze3d.platform.Window;
 import com.mojang.renderpearl.backend.api.CommandEncoderBackend;
 import com.mojang.renderpearl.api.device.GpuSurface;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
@@ -14,10 +16,13 @@ import dev.comfyfluffy.caustica.rt.RtComposite;
 import dev.comfyfluffy.caustica.rt.RtDeviceBringup;
 import dev.comfyfluffy.caustica.rt.RtFramePresenter;
 import dev.comfyfluffy.caustica.rt.RtHdr;
+import dev.comfyfluffy.caustica.rt.RtPresentPacer;
 import dev.comfyfluffy.caustica.rt.RtPresentTrace;
 import dev.comfyfluffy.caustica.rt.RtReflex;
 import it.unimi.dsi.fastutil.longs.LongList;
+import net.minecraft.client.Minecraft;
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.KHRSurface;
 import org.lwjgl.vulkan.KHRSwapchain;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkAllocationCallbacks;
@@ -25,6 +30,7 @@ import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkPresentIdKHR;
 import org.lwjgl.vulkan.VkPresentInfoKHR;
 import org.lwjgl.vulkan.VkQueue;
+import org.lwjgl.vulkan.VkSurfaceCapabilitiesKHR;
 import org.lwjgl.vulkan.VkSurfaceFormatKHR;
 import org.lwjgl.vulkan.VkSwapchainCreateInfoKHR;
 import org.lwjgl.vulkan.VkSwapchainLatencyCreateInfoNV;
@@ -103,6 +109,12 @@ public abstract class VulkanGpuSurfaceMixin {
 
 	@Unique
 	private int caustica$colorSpace = 0;
+	@Unique
+	private long caustica$pacedRealWaitSem;
+	@Unique
+	private long caustica$lastRealAcquireNs;
+	@Unique
+	private long caustica$refreshDurationNs;
 
 	@Inject(method = "<init>(Lcom/mojang/renderpearl/backend/vulkan/VulkanDevice;J)V", at = @At("TAIL"))
 	private void caustica$logHdrCapabilities(VulkanDevice device, long windowHandle, CallbackInfo ci) {
@@ -157,25 +169,92 @@ public abstract class VulkanGpuSurfaceMixin {
 	 * though {@code pCreateInfo} isn't touched again after this point in {@code configure()}. No-op (calls
 	 * through unchanged) when Reflex isn't enabled + device-supported.
 	 */
+	@Inject(method = "destroySwapchain", at = @At("HEAD"))
+	private void caustica$releasePacerBeforeDestroySwapchain(CallbackInfo ci) {
+		this.caustica$pacedRealWaitSem = 0L;
+		RtPresentPacer.INSTANCE.releaseAndWaitPacerQueue();
+	}
+
+	@Inject(method = "destroySwapchain", at = @At("TAIL"))
+	private void caustica$resetPacerSemaphoresAfterDestroySwapchain(CallbackInfo ci) {
+		RtPresentPacer.INSTANCE.destroySwapchainSemaphores();
+	}
+
+	@Inject(method = "close", at = @At("HEAD"))
+	private void caustica$releasePacerBeforeClose(CallbackInfo ci) {
+		this.caustica$pacedRealWaitSem = 0L;
+		RtPresentPacer.INSTANCE.releaseAndWaitPacerQueue();
+	}
+
 	@Redirect(method = "configure",
 			at = @At(value = "INVOKE",
 					target = "Lorg/lwjgl/vulkan/KHRSwapchain;vkCreateSwapchainKHR(Lorg/lwjgl/vulkan/VkDevice;Lorg/lwjgl/vulkan/VkSwapchainCreateInfoKHR;Lorg/lwjgl/vulkan/VkAllocationCallbacks;Ljava/nio/LongBuffer;)I"))
 	private int caustica$createSwapchainWithReflex(VkDevice device, VkSwapchainCreateInfoKHR pCreateInfo,
 			VkAllocationCallbacks pAllocator, LongBuffer pSwapchain) {
-		if (!RtReflex.enabled()) {
-			return KHRSwapchain.vkCreateSwapchainKHR(device, pCreateInfo, pAllocator, pSwapchain);
-		}
+		long originalChain = pCreateInfo.pNext();
 		try (MemoryStack stack = MemoryStack.stackPush()) {
-			VkSwapchainLatencyCreateInfoNV latency = VkSwapchainLatencyCreateInfoNV.calloc(stack).sType$Default();
-			latency.pNext(pCreateInfo.pNext());
-			latency.latencyModeEnable(RtReflex.INSTANCE.useSwapchainLatencyMode());
-			pCreateInfo.pNext(latency.address());
-			int result = KHRSwapchain.vkCreateSwapchainKHR(device, pCreateInfo, pAllocator, pSwapchain);
+			// With 2x+ DLSS-FG (and present pacing), each frame group holds generated + real images in flight
+			// alongside the next frame's acquired images (plus 1 DWM/compositor-owned image on Windows).
+			// Request at least 5 images (clamped to surface maxImageCount) whenever RT is active and FG or
+			// FG Frame Pacing is enabled so graphicsQueue never stalls waiting on acquireSem during overlap.
+			boolean wantsExtraImages = RtDeviceBringup.rtRequested()
+					&& (dev.comfyfluffy.caustica.rt.pipeline.RtDlssFg.enabled()
+							|| CausticaConfig.Rt.Fg.FRAME_PACING.value());
+			if (wantsExtraImages && pCreateInfo.minImageCount() < 5) {
+				VkSurfaceCapabilitiesKHR caps = VkSurfaceCapabilitiesKHR.calloc(stack);
+				if (KHRSurface.vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+						device.getPhysicalDevice(), this.surface, caps) == VK10.VK_SUCCESS) {
+					int desired = Math.max(pCreateInfo.minImageCount(), 5);
+					int maxImages = caps.maxImageCount();
+					if (maxImages > 0) {
+						desired = Math.min(desired, maxImages);
+					}
+					if (desired > pCreateInfo.minImageCount()) {
+						pCreateInfo.minImageCount(desired);
+					}
+				}
+			}
+			boolean reflex = RtReflex.enabled();
+			if (reflex) {
+				VkSwapchainLatencyCreateInfoNV latency = VkSwapchainLatencyCreateInfoNV.calloc(stack).sType$Default();
+				latency.pNext(originalChain);
+				latency.latencyModeEnable(RtReflex.INSTANCE.useSwapchainLatencyMode());
+				pCreateInfo.pNext(latency.address());
+			}
+			int result;
+			try {
+				result = KHRSwapchain.vkCreateSwapchainKHR(device, pCreateInfo, pAllocator, pSwapchain);
+			} finally {
+				pCreateInfo.pNext(originalChain);
+			}
 			if (result == VK10.VK_SUCCESS) {
-				RtReflex.INSTANCE.swapchainRecreated();
+				if (reflex) {
+					RtReflex.INSTANCE.swapchainRecreated();
+				}
+				this.caustica$pacedRealWaitSem = 0L;
+				this.caustica$lastRealAcquireNs = 0L;
+				this.caustica$refreshDurationNs = caustica$queryDisplayRefreshDurationNs();
 			}
 			return result;
 		}
+	}
+
+	@Unique
+	private static long caustica$queryDisplayRefreshDurationNs() {
+		try {
+			Minecraft mc = Minecraft.getInstance();
+			Window window = mc != null ? mc.getWindow() : null;
+			Monitor monitor = window != null ? window.findBestMonitor() : null;
+			if (monitor != null && monitor.currentMode() != null) {
+				float hz = monitor.currentMode().getRefreshRate();
+				if (hz >= 24.0f && hz <= 1000.0f) {
+					return Math.round(1_000_000_000.0 / hz);
+				}
+			}
+		} catch (Throwable ignored) {
+			// Early startup before Window is ready — safe to leave 0 (falls back to 2 ms floor).
+		}
+		return 0L;
 	}
 
 	/**
@@ -195,9 +274,13 @@ public abstract class VulkanGpuSurfaceMixin {
 		// only mode that guarantees every queued present gets its own vblank. Log once per (re)configure so
 		// this is checkable without guessing at the in-game V-Sync setting.
 		if (dev.comfyfluffy.caustica.rt.pipeline.RtDlssFg.enabled()) {
-			CausticaMod.LOGGER.info("DLSS-FG: swapchain present mode = {} (FIFO required for generated frames "
+			double refreshHz = this.caustica$refreshDurationNs > 0L ? 1.0e9 / this.caustica$refreshDurationNs : 0.0;
+			CausticaMod.LOGGER.info("DLSS-FG: swapchain present mode = {}, images = {}, pacerQueue = {}, "
+					+ "pacingConfig = {}, refreshHz = {} (FIFO required for generated frames "
 					+ "to actually display; MAILBOX/IMMEDIATE will silently drop them — enable V-Sync if not FIFO)",
-					config.presentMode());
+					config.presentMode(), this.swapchainImages.size(),
+					RtPresentPacer.INSTANCE.isAvailable(), CausticaConfig.Rt.Fg.FRAME_PACING.value(),
+					String.format("%.1f", refreshHz));
 		}
 	}
 
@@ -211,9 +294,11 @@ public abstract class VulkanGpuSurfaceMixin {
 			at = @At(value = "INVOKE",
 					target = "Lorg/lwjgl/vulkan/KHRSwapchain;vkQueuePresentKHR(Lorg/lwjgl/vulkan/VkQueue;Lorg/lwjgl/vulkan/VkPresentInfoKHR;)I"))
 	private int caustica$presentWithReflex(VkQueue queue, VkPresentInfoKHR presentInfo) {
+		long pacedWaitSem = this.caustica$pacedRealWaitSem;
+		this.caustica$pacedRealWaitSem = 0L;
 		boolean reflexActive = RtReflex.enabled() && this.swapchain == RtReflex.INSTANCE.appliedSwapchain();
 		if (!reflexActive) {
-			return caustica$traceRealPresent(queue, presentInfo, 0L);
+			return caustica$traceRealPresent(queue, presentInfo, 0L, pacedWaitSem);
 		}
 		VkDevice vkDevice = this.device.vkDevice();
 		// Own counter (not currentSimFrameId()): Minecraft can present outside the normal tick loop (e.g.
@@ -225,28 +310,53 @@ public abstract class VulkanGpuSurfaceMixin {
 		RtReflex.INSTANCE.marker(vkDevice, this.swapchain, RtReflex.MARKER_PRESENT_START);
 		int result;
 		if (RtDeviceBringup.presentIdEnabled()) {
+			long oldChain = presentInfo.pNext();
 			try (MemoryStack stack = MemoryStack.stackPush()) {
 				VkPresentIdKHR vkPresentId = VkPresentIdKHR.calloc(stack).sType$Default()
-						.pNext(presentInfo.pNext())
+						.pNext(oldChain)
 						.swapchainCount(1)
 						.pPresentIds(stack.longs(presentId));
 				presentInfo.pNext(vkPresentId.address());
-				result = caustica$traceRealPresent(queue, presentInfo, presentId);
+				try {
+					result = caustica$traceRealPresent(queue, presentInfo, presentId, pacedWaitSem);
+				} finally {
+					presentInfo.pNext(oldChain);
+				}
 			}
 		} else {
-			result = caustica$traceRealPresent(queue, presentInfo, 0L);
+			result = caustica$traceRealPresent(queue, presentInfo, 0L, pacedWaitSem);
 		}
 		RtReflex.INSTANCE.marker(vkDevice, this.swapchain, RtReflex.MARKER_PRESENT_END);
 		return result;
 	}
 
 	@Unique
-	private int caustica$traceRealPresent(VkQueue queue, VkPresentInfoKHR presentInfo, long presentId) {
-		long start = RtPresentTrace.start();
-		int result = KHRSwapchain.vkQueuePresentKHR(queue, presentInfo);
-		if (start != 0) {
-			RtPresentTrace.record(RtPresentTrace.Step.PRESENT_REAL, start, System.nanoTime(), this.swapchain,
+	private int caustica$traceRealPresent(VkQueue queue, VkPresentInfoKHR presentInfo, long presentId, long pacedWaitSem) {
+		long traceStart = RtPresentTrace.start();
+		long start = traceStart != 0L ? traceStart : System.nanoTime();
+		VkQueue effectiveQueue = RtPresentPacer.INSTANCE.resolvePresentQueue(this.device, queue);
+		int result;
+		if (pacedWaitSem != 0L) {
+			LongBuffer origWaits = presentInfo.pWaitSemaphores();
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				presentInfo.pWaitSemaphores(stack.longs(pacedWaitSem));
+				try {
+					result = KHRSwapchain.vkQueuePresentKHR(effectiveQueue, presentInfo);
+				} finally {
+					presentInfo.pWaitSemaphores(origWaits);
+				}
+			}
+		} else {
+			result = KHRSwapchain.vkQueuePresentKHR(effectiveQueue, presentInfo);
+		}
+		long end = System.nanoTime();
+		RtFramePresenter.INSTANCE.recordRealPresentNs(end - start);
+		if (traceStart != 0L) {
+			RtPresentTrace.record(RtPresentTrace.Step.PRESENT_REAL, traceStart, end, this.swapchain,
 					presentId, this.currentImageIndex, 0, result);
+		}
+		if (result == KHRSwapchain.VK_ERROR_OUT_OF_DATE_KHR) {
+			RtPresentPacer.INSTANCE.releaseAllPending();
 		}
 		return result;
 	}
@@ -256,13 +366,15 @@ public abstract class VulkanGpuSurfaceMixin {
 					target = "Lorg/lwjgl/vulkan/KHRSwapchain;vkAcquireNextImageKHR(Lorg/lwjgl/vulkan/VkDevice;JJJJLjava/nio/IntBuffer;)I"))
 	private int caustica$traceRealAcquire(VkDevice vkDevice, long swapchain, long timeout, long semaphore,
 			long fence, IntBuffer image, Operation<Integer> original) {
-		long start = RtPresentTrace.start();
+		long traceStart = RtPresentTrace.start();
+		long start = traceStart != 0L ? traceStart : System.nanoTime();
 		int result = original.call(vkDevice, swapchain, timeout, semaphore, fence, image);
-		if (start != 0) {
-			long end = System.nanoTime();
+		long end = System.nanoTime();
+		this.caustica$lastRealAcquireNs = Math.max(0L, end - start);
+		if (traceStart != 0L) {
 			int index = result == VK10.VK_SUCCESS || result == KHRSwapchain.VK_SUBOPTIMAL_KHR
 					? image.get(image.position()) : -1;
-			RtPresentTrace.record(RtPresentTrace.Step.ACQUIRE_REAL, start, end, swapchain,
+			RtPresentTrace.record(RtPresentTrace.Step.ACQUIRE_REAL, traceStart, end, swapchain,
 					0L, index, 0, result);
 		}
 		return result;
@@ -363,6 +475,17 @@ public abstract class VulkanGpuSurfaceMixin {
 	// presents the real frame, giving display order generated-then-real.
 	@Inject(method = "present", at = @At("HEAD"))
 	private void caustica$flushGeneratedPresents(CallbackInfo ci) {
-		RtFramePresenter.INSTANCE.flushPendingPresents(this.swapchain, this.presentQueue);
+		if (this.caustica$refreshDurationNs == 0L) {
+			this.caustica$refreshDurationNs = caustica$queryDisplayRefreshDurationNs();
+		}
+		long realAcquireNs = this.caustica$lastRealAcquireNs;
+		this.caustica$lastRealAcquireNs = 0L;
+		int realIdx = this.currentImageIndex;
+		long rawRealSem = (realIdx >= 0 && this.presentSemaphores != null && realIdx < this.presentSemaphores.length)
+				? this.presentSemaphores[realIdx] : 0L;
+		VkQueue effectivePresentQueue = RtPresentPacer.INSTANCE.resolvePresentQueue(this.device, this.presentQueue);
+		this.caustica$pacedRealWaitSem = RtFramePresenter.INSTANCE.flushPendingPresents(
+				this.swapchain, effectivePresentQueue, this.swapchainImages.size(),
+				realIdx, rawRealSem, this.caustica$refreshDurationNs, realAcquireNs);
 	}
 }

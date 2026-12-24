@@ -99,7 +99,7 @@ void sharcHashKey(int3 vCoord, uint nBin, uint lod, uint capacityMask,
     outTag = h1 | 1u; // non-zero tag (0 = empty slot)
 }
 
-uint sharcQuerySlotDirect(ConstPtr<uint> keys, int3 vCoord, uint nBin, uint lod, uint mask) {
+public uint sharcQuerySlotDirect(ConstPtr<uint> keys, int3 vCoord, uint nBin, uint lod, uint mask) {
     uint bucket, tag;
     sharcHashKey(vCoord, nBin, lod, mask, bucket, tag);
     for (uint p = 0u; p < SHARC_PROBE_STEPS; ++p) {

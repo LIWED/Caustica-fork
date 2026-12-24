@@ -39,7 +39,7 @@ public final class RtVideoOptions {
         return List.of(
             new Section("caustica.options.rt.group.render", new OptionInstance<?>[] {
                 spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), dlssPreset(),
-                checkerboardDiffuseGi(), fgEnabled(), reflexMode(),
+                checkerboardDiffuseGi(), fgEnabled(), fgFramePacing(), reflexMode(),
                 distantHorizons(), distantRayTracing(), distantLowResolution(),
             }),
             new Section("caustica.options.rt.group.psrCandidates", new OptionInstance<?>[] {
@@ -53,18 +53,29 @@ public final class RtVideoOptions {
                 rrResetEveryFrame(),
             }),
             new Section("caustica.options.rt.group.materials", new OptionInstance<?>[] {
-                parallax(), parallaxDepth(), sunSize(), cutoutCoverage(), opacityMicromap(),
+                parallax(), parallaxDepth(), sss(), sssStrength(), sssQuality(),
+                sunSize(), cutoutCoverage(), opacityMicromap(),
             }),
             new Section("caustica.options.rt.group.display", new OptionInstance<?>[] {
                 exposureMode(), manualEv(), hdrEnabled(), hdrPaperWhite(), hdrPeak(),
             }),
             new Section("caustica.options.rt.group.camera", new OptionInstance<?>[] {
+                bloom(), bloomStrength(), bloomQuality(),
                 motionBlur(), motionBlurStrength(),
                 depthOfField(), depthOfFieldMode(), depthOfFieldFocusDistance(), depthOfFieldStrength(),
                 depthOfFieldQuality(), depthOfFieldForegroundQuality(), zoomFactor(),
             }),
             new Section("caustica.options.rt.group.water", new OptionInstance<?>[] {
-                waterWaves(), waterWaveStrength(), waterFog(), waterFogStrength(), waterTransparency(),
+                waterSystem(), hpWaterCausticMode(),
+                fogFactor("hpWaterRippleStrength", CausticaConfig.Rt.Composite.HPWATER_RIPPLE_STRENGTH, 200),
+                fogFactor("hpWaterCausticStrength", CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_STRENGTH, 200),
+                fogFactor("hpWaterDispersion", CausticaConfig.Rt.Composite.HPWATER_DISPERSION, 200),
+                hpWaterCausticDepth(),
+                fogFactor("hpWaterFoam", CausticaConfig.Rt.Composite.HPWATER_FOAM, 200),
+                waterWaves(), waterWaveStrength(),
+                fogFactor("waterWaveDensity", CausticaConfig.Rt.Composite.WATER_WAVE_DENSITY, 200),
+                fogFactor("waterWaveHeave", CausticaConfig.Rt.Composite.WATER_WAVE_HEAVE, 250),
+                waterFog(), waterFogStrength(), waterTransparency(),
                 fogFactor("waterGlitter", CausticaConfig.Rt.Composite.WATER_GLITTER, 200),
                 fogQuality("waterFogQuality", CausticaConfig.Rt.Composite.WATER_FOG_QUALITY),
                 fogFactor("waterShaftStrength", CausticaConfig.Rt.Composite.WATER_SHAFT_STRENGTH, 300),
@@ -227,6 +238,46 @@ public final class RtVideoOptions {
         return bool("caustica.options.rt.depthOfField", CausticaConfig.Rt.Composite.DEPTH_OF_FIELD);
     }
 
+    private static OptionInstance<Boolean> sss() {
+        return bool("caustica.options.rt.sss", CausticaConfig.Rt.Composite.SSS);
+    }
+
+    private static OptionInstance<Integer> sssStrength() {
+        return fogFactor("sssStrength", CausticaConfig.Rt.Composite.SSS_STRENGTH, 200);
+    }
+
+    private static OptionInstance<Integer> sssQuality() {
+        IntSetting setting = CausticaConfig.Rt.Composite.SSS_QUALITY;
+        return new OptionInstance<>(
+            "caustica.options.rt.sssQuality",
+            OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.sssQuality.tooltip")),
+            (caption, value) -> Options.genericValueLabel(caption,
+                    Component.translatable("caustica.options.rt.sssQuality." + value)),
+            new OptionInstance.IntRange(0, 2),
+            Math.clamp(setting.value(), 0, 2),
+            setting::set);
+    }
+
+    private static OptionInstance<Boolean> bloom() {
+        return bool("caustica.options.rt.bloom", CausticaConfig.Rt.Composite.BLOOM);
+    }
+
+    private static OptionInstance<Integer> bloomStrength() {
+        return fogFactor("bloomStrength", CausticaConfig.Rt.Composite.BLOOM_STRENGTH, 200);
+    }
+
+    private static OptionInstance<Integer> bloomQuality() {
+        IntSetting setting = CausticaConfig.Rt.Composite.BLOOM_QUALITY;
+        return new OptionInstance<>(
+            "caustica.options.rt.bloomQuality",
+            OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.bloomQuality.tooltip")),
+            (caption, value) -> Options.genericValueLabel(caption,
+                    Component.translatable("caustica.options.rt.bloomQuality." + value)),
+            new OptionInstance.IntRange(0, 2),
+            Math.clamp(setting.value(), 0, 2),
+            setting::set);
+    }
+
     private static OptionInstance<Boolean> motionBlur() {
         return bool("caustica.options.rt.motionBlur", CausticaConfig.Rt.Composite.MOTION_BLUR);
     }
@@ -311,6 +362,35 @@ public final class RtVideoOptions {
             new OptionInstance.IntRange(10, 80),
             Math.clamp(Math.round(setting.value() * 10.0f), 10, 80),
             tenths -> setting.set(tenths / 10.0f));
+    }
+
+    private static OptionInstance<Integer> waterSystem() {
+        return binaryMode("waterSystem", CausticaConfig.Rt.Composite.WATER_SYSTEM);
+    }
+
+    private static OptionInstance<Integer> hpWaterCausticMode() {
+        return binaryMode("hpWaterCausticMode", CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_MODE);
+    }
+
+    private static OptionInstance<Integer> hpWaterCausticDepth() {
+        IntSetting setting = CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_DEPTH;
+        return new OptionInstance<>(
+            "caustica.options.rt.hpWaterCausticDepth",
+            OptionInstance.cachedConstantTooltip(Component.translatable("caustica.options.rt.hpWaterCausticDepth.tooltip")),
+            (caption, blocks) -> Options.genericValueLabel(caption,
+                    Component.translatable("caustica.options.rt.hpWaterCausticDepth.value", blocks)),
+            new OptionInstance.IntRange(12, 96),
+            Math.clamp(setting.value(), 12, 96),
+            setting::set);
+    }
+
+    private static OptionInstance<Integer> binaryMode(String name, IntSetting setting) {
+        String key = "caustica.options.rt." + name;
+        return new OptionInstance<>(key,
+            OptionInstance.cachedConstantTooltip(Component.translatable(key + ".tooltip")),
+            (caption, value) -> Options.genericValueLabel(caption, Component.translatable(key + "." + value)),
+            new OptionInstance.Enum<>(List.of(0, 1), Codec.INT),
+            Math.clamp(setting.value(), 0, 1), setting::set);
     }
 
     private static OptionInstance<Boolean> waterWaves() {
@@ -701,6 +781,10 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Boolean> fgEnabled() {
         return bool("caustica.options.rt.frameGeneration", CausticaConfig.Rt.Fg.ENABLED);
+    }
+
+    private static OptionInstance<Boolean> fgFramePacing() {
+        return bool("caustica.options.rt.frameGenerationPacing", CausticaConfig.Rt.Fg.FRAME_PACING);
     }
 
     private static OptionInstance<String> reflexMode() {

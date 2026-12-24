@@ -2,6 +2,7 @@ package dev.comfyfluffy.caustica.rt.pipeline;
 
 import dev.comfyfluffy.caustica.rt.gen.WorldPushData;
 import dev.comfyfluffy.caustica.rt.gen.WorldPushData.BreakEntry;
+import dev.comfyfluffy.caustica.rt.gen.WorldPushData.DynamicLight;
 import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Float2;
 import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Float3;
 import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Float4;
@@ -41,7 +42,12 @@ final class RtLightPresamplerTest {
 
         Float4 expectedHandPos = new Float4(1.25f, -2.5f, 3.75f, 22.0f);
         Float4 expectedHandColor = new Float4(1.5f, 2.25f, 3.0f, 0.08f);
+        DynamicLight expectedDynamic = new DynamicLight(
+                new Float4(4.5f, 1.25f, -6.75f, 18.7f),
+                new Float4(2.0f, 1.6f, 0.9f, 0.10f));
 
+        long expectedHpWaterAddr = 0x55AA_33CC_77EE_9911L;
+        int expectedWaterWaveShape = 0x8000_0000 | 12500 | (15000 << 15);
         WorldPushData data = new WorldPushData(
                 m, f3, 1, m, f3, 1, f2, 0, 8,
                 f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4,
@@ -54,23 +60,36 @@ final class RtLightPresamplerTest {
                 expectedHandPos, expectedHandColor,
                 new Float4(1.65f, .86f, .62f, 192f), new Float4(1f, 1.6f, .72f, 0f),
                 new Float4(2f, 1f, .42f, 0f), new Float4(192f, 1f, 1f, 1f),
+                1, expectedWaterWaveShape, expectedHpWaterAddr, new DynamicLight[]{expectedDynamic},
                 new Float4(10240f, 3f, 1.1f, 0.85f), new Float4(.6f, 1.25f, .75f, .9f),
                 new Float4(1f, 1.1f, 1.2f, 1.3f), f4, f4, new Float4(8f, 4f, 2f, 1f),
                 new Float4(1f, 0.8f, 1.2f, 1.4f));
 
         ByteBuffer buf = ByteBuffer.allocateDirect(WorldPushData.BYTE_SIZE).order(ByteOrder.nativeOrder());
         data.write(buf);
-        assertEquals(1152, WorldPushData.BYTE_SIZE);
-        assertEquals(1f, buf.getFloat(1136));
-        assertEquals(1.4f, buf.getFloat(1148));
-        assertEquals(1.3f, buf.getFloat(1084));
-        assertEquals(8f, buf.getFloat(1120));
-        assertEquals(1f, buf.getFloat(1132));
-        assertEquals(10240f, buf.getFloat(1040));
-        assertEquals(3f, buf.getFloat(1044));
-        assertEquals(.85f, buf.getFloat(1052));
-        assertEquals(.6f, buf.getFloat(1056));
-        assertEquals(.9f, buf.getFloat(1068));
+        assertEquals(1680, WorldPushData.BYTE_SIZE);
+        assertEquals(16, WorldPushData.DYNAMIC_LIGHTS_CAPACITY);
+        assertEquals(1, buf.getInt(1040));
+        assertEquals(expectedWaterWaveShape, buf.getInt(1044));
+        assertEquals(expectedHpWaterAddr, buf.getLong(1048));
+        assertEquals(4.5f, buf.getFloat(1056));
+        assertEquals(1.25f, buf.getFloat(1060));
+        assertEquals(-6.75f, buf.getFloat(1064));
+        assertEquals(18.7f, buf.getFloat(1068));
+        assertEquals(2.0f, buf.getFloat(1072));
+        assertEquals(1.6f, buf.getFloat(1076));
+        assertEquals(0.9f, buf.getFloat(1080));
+        assertEquals(0.10f, buf.getFloat(1084));
+        assertEquals(1f, buf.getFloat(1664));
+        assertEquals(1.4f, buf.getFloat(1676));
+        assertEquals(1.3f, buf.getFloat(1612));
+        assertEquals(8f, buf.getFloat(1648));
+        assertEquals(1f, buf.getFloat(1660));
+        assertEquals(10240f, buf.getFloat(1568));
+        assertEquals(3f, buf.getFloat(1572));
+        assertEquals(.85f, buf.getFloat(1580));
+        assertEquals(.6f, buf.getFloat(1584));
+        assertEquals(.9f, buf.getFloat(1596));
         assertEquals(192f, buf.getFloat(1024));
         assertEquals(.42f, buf.getFloat(1016));
         assertEquals(1.65f, buf.getFloat(976));

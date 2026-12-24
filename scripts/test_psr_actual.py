@@ -29,13 +29,14 @@ def function(source, signature):
 
 actual = (WORLD / "psr_actual.slang").read_text(encoding="utf-8")
 actual = re.sub(r"^import (?!rr_guide_math;).+;\n", "", actual, flags=re.M)
-slab = function(actual, "public bool psrGlassSlabShift(")
+slab = function(actual, "public bool psrGlassSlabShiftEx(")
 actual = actual.replace(slab, slab.replace("{", "{\n    slabCalls++;", 1))
 glass = re.sub(r"^import .+;\n", "", (WORLD / "psr_glass.slang").read_text(encoding="utf-8"), flags=re.M)
 guides = (WORLD / "guides.slang").read_text(encoding="utf-8")
 common = (WORLD / "world_common.slang").read_text(encoding="utf-8")
 direct = "\n".join(function(guides, "public bool " + name + "(") for name in
-                   ("glassProjectionEye", "directGlassGeometry", "directGlassExitValid"))
+                   ("directGlassGeometryEx", "directGlassGeometry",
+                    "directGlassExitValidEx", "directGlassExitValid"))
 direct += "\n" + function(guides, "public struct TransmittedMirrorGuide") + ";\n"
 direct += function(guides, "public uint resolveTransmittedMirrorGuide(")
 direct += "\n" + "\n".join(re.search(r"public static const uint " + name + r"\s*=\s*[^;]+;", guides).group()
@@ -49,10 +50,8 @@ plane = function(guides, "public bool tirPlanePath(")
 direct += "\n" + plane.replace("{", "{\n    planeCalls++;", 1)
 direct += "\n" + "\n".join(re.search(r"public static const uint " + name + r"\s*=\s*[^;]+;", guides).group()
                           for name in ("PSR_WEDGE_SOLVE", "PSR_WEDGE_VISIBILITY"))
-direct += "\n" + function(guides, "public struct WedgePath") + ";\n"
 direct += "\n".join(function(guides, "public bool " + name + "(") for name in
-                   ("wedgeForward", "wedgeResidual", "wedgeInverse", "wedgeSkyInverse",
-                    "wedgeInterfaceMatch", "validateWedgePrevious"))
+                   ("wedgeInterfaceMatch", "validateWedgePrevious"))
 direct += "\n" + function(guides, "public uint resolveWedgeGeometry(")
 direct += "\n" + function(guides, "public bool validateTirPrevious(")
 direct += "\n" + function(guides, "public uint resolveSingleTirGuide(")
@@ -62,15 +61,23 @@ direct += "\n" + function(guides, "public bool keepCurrentTirGuide(")
 fg_mirror = (WORLD / "fg_mirror_motion.slang").read_text(encoding="utf-8")
 direct += "\n" + function(fg_mirror, "public uint fgMirrorPlaneKey(")
 fg_coverage = "\n".join(function(fg_mirror, signature) for signature in
-                        ("public bool fgMirrorPlaneAt(", "public void writeFgMirrorMotion("))
+                        ("public bool fgMirrorPlaneAt(", "public bool fgGlassPlaneAt(",
+                         "public bool fgGlassBehindMirrorAt(", "public bool fgGlassBehindMirrorInterior(",
+                         "public void writeFgGlassMotionWithDepth(",
+                         "public void writeFgMirrorMotionWithDepth(", "public void writeFgMirrorMotion("))
 # Substitute only the GPU resource access. Keep the production bounds and footprint decisions.
 fg_coverage = fg_coverage.replace("ConstPtr<PackedPrimaryHit> hits, ", "")
 fg_coverage = fg_coverage.replace("    ConstPtr<PackedPrimaryHit> hits = ConstPtr<PackedPrimaryHit>(worldPush.primaryHitAddr);\n", "")
 fg_coverage = fg_coverage.replace("fgMirrorPlaneAt(hits, ", "fgMirrorPlaneAt(")
+fg_coverage = fg_coverage.replace("fgGlassPlaneAt(hits, ", "fgGlassPlaneAt(")
+fg_coverage = fg_coverage.replace("fgGlassBehindMirrorAt(hits, ", "fgGlassBehindMirrorAt(")
+fg_coverage = fg_coverage.replace("    PackedPrimaryHit h = hits[pixel.y * size.x + pixel.x];\n    return h.surf1.w == glassPlane && h.surf1.y == behindMirrorPlane;",
+                                  "    return testGlassPlaneKeys[pixel.y * size.x + pixel.x] == glassPlane && testBehindMirrorKeys[pixel.y * size.x + pixel.x] == behindMirrorPlane;")
 fg_coverage = fg_coverage.replace("hits[pixel.y * size.x + pixel.x].surf1.z", "testMirrorPlaneKeys[pixel.y * size.x + pixel.x]")
+fg_coverage = fg_coverage.replace("hits[pixel.y * size.x + pixel.x].surf1.w", "testGlassPlaneKeys[pixel.y * size.x + pixel.x]")
 fg_coverage = fg_coverage.replace("gFirstInterfaceMotion[pixel]", "testPhysicalMotion").replace("gFgMotion[pixel]", "testFgMotion")
 fg_coverage = fg_coverage.replace("gFirstInterfaceDepth[pixel]", "testFgDepth").replace("gDepth[pixel]", "testDepth")
-direct += "\nstatic float testFgDepth, testDepth;\nstatic uint testMirrorPlaneKeys[256];\nstatic float2 testPhysicalMotion;\nstatic float2 testFgMotion;\n" + fg_coverage
+direct += "\nstatic float testFgDepth, testDepth;\nstatic uint testMirrorPlaneKeys[256];\nstatic uint testGlassPlaneKeys[256];\nstatic uint testBehindMirrorKeys[256];\nstatic float2 testPhysicalMotion;\nstatic float2 testFgMotion;\n" + fg_coverage
 direct += "\n" + "\n".join(function(common, signature) for signature in (
     "public float2 octEncode(", "public float3 octDecode(",
     "public uint packUnorm16x2(", "public float2 unpackUnorm16x2("))
@@ -93,7 +100,9 @@ static uint material;
 static float metal, roughness, emission, sss;
 static const uint MATERIAL_OPAQUE = 0u;
 static const uint MATERIAL_DIELECTRIC = 1u;
+static const uint MATERIAL_WATER = 2u;
 static const uint PAYLOAD_FIRST_PERSON = 1u << 25u;
+static const uint PAYLOAD_DIELECTRIC_OUTSIDE_WATER = 1u << 16u;
 static const uint CULL_SECONDARY = 1u;
 static const uint CULL_PRIMARY = 2u;
 static const float RAY_TMIN = 0.001;
@@ -124,6 +133,257 @@ float payloadTransmission(){return mockTransmission;}
 void traceGuide(uint mask,float3 ro,float tmin,float3 rd,float tmax,float width,float spread) {
     mockProbeCount++;
     payload.motionPrev=float3(0); payload.flags=0;
+    if (mockScenario>=70) {
+        if (mockScenario==70) {
+            // Mirror->Glass 2-bounce orthogonal corner TIR:
+            // Probe 1: TOP TIR plane (mockBounce, (0,-1,0))
+            // Probe 2: LEFT TIR plane (mockP0, (1,0,0))
+            // Probe 3: Parallel back exit plane (mockP1, (0,0,1))
+            // Probe 4: Opaque grass endpoint
+            if (mockProbeCount==1) {
+                payload.hitT=dot(mockBounce+worldPush.camOffset-ro,mockBounceNormal)/dot(rd,mockBounceNormal);
+                payload.normal=mockBounceNormal; material=MATERIAL_DIELECTRIC;
+                mockEntering=false; mockIor=1.52;
+            } else if (mockProbeCount==2) {
+                payload.hitT=dot(mockP0+worldPush.camOffset-ro,mockN0)/dot(rd,mockN0);
+                payload.normal=mockN0; material=MATERIAL_DIELECTRIC;
+                mockEntering=false; mockIor=1.52;
+            } else if (mockProbeCount==3) {
+                payload.hitT=dot(mockP1+worldPush.camOffset-ro,mockN1)/dot(rd,mockN1);
+                payload.normal=mockN1; material=MATERIAL_DIELECTRIC;
+                mockEntering=false; mockIor=1.52;
+            } else {
+                payload.hitT=3.0; payload.normal=-rd;
+                payload.albedo=float3(0.4,0.7,0.2); payload.f0=float3(0.04);
+                material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+            }
+            return;
+        }
+        if (mockScenario==71) {
+            // Direct Glass 2-bounce corner TIR inside resolveSingleTirGuide (already past TIR #1):
+            // Probe 1: 2nd TIR plane (mockP0, mockN0)
+            // Probe 2: Parallel exit plane (mockP1, mockN1)
+            // Probe 3: Opaque grass endpoint
+            if (mockProbeCount==1) {
+                payload.hitT=dot(mockP0+worldPush.camOffset-ro,mockN0)/dot(rd,mockN0);
+                payload.normal=mockN0; material=MATERIAL_DIELECTRIC;
+                mockEntering=false; mockIor=1.52;
+            } else if (mockProbeCount==2) {
+                payload.hitT=dot(mockP1+worldPush.camOffset-ro,mockN1)/dot(rd,mockN1);
+                payload.normal=mockN1; material=MATERIAL_DIELECTRIC;
+                mockEntering=false; mockIor=1.52;
+            } else {
+                payload.hitT=2.5; payload.normal=-rd;
+                payload.albedo=float3(0.4,0.7,0.2); payload.f0=float3(0.04);
+                material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+            }
+            return;
+        }
+        if (mockScenario==72 || mockScenario==73) {
+            // Grazing mirror->glass (76 deg, F~0.28):
+            // 72: clear glass -> Probe 1 exit (z=2), Probe 2 opaque wall -> Transmission PSR
+            // 73: tinted glass (transLum < F) -> Probe 1 exit (z=2), Probe 2 reflected wall -> Reflection PSR
+            if (mockProbeCount==1) {
+                payload.hitT=dot(mockP1+worldPush.camOffset-ro,mockN1)/dot(rd,mockN1);
+                payload.normal=mockN1; material=MATERIAL_DIELECTRIC;
+                mockEntering=false; mockIor=1.52;
+            } else {
+                payload.hitT=3.0; payload.normal=-rd;
+                payload.albedo=float3(0.5,0.4,0.3); payload.f0=float3(0.04);
+                material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+            }
+            return;
+        }
+        if (mockScenario==74) {
+            // Mirror->Glass embedded opaque floor directly inside glass (culled exit face, 0 TIR)
+            payload.hitT=0.6; payload.normal=float3(0,0,1);
+            payload.albedo=float3(0.5,0.5,0.5); payload.f0=float3(0.04);
+            material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+            return;
+        }
+        if (mockScenario==75) {
+            // Mirror->Glass embedded opaque floor after 1 internal TIR
+            if (mockProbeCount==1) {
+                payload.hitT=dot(mockBounce+worldPush.camOffset-ro,mockBounceNormal)/dot(rd,mockBounceNormal);
+                payload.normal=mockBounceNormal; material=MATERIAL_DIELECTRIC;
+                mockEntering=false; mockIor=1.52;
+            } else {
+                payload.hitT=0.5; payload.normal=float3(0,1,0);
+                payload.albedo=float3(0.5,0.5,0.5); payload.f0=float3(0.04);
+                material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+            }
+            return;
+        }
+        if (mockScenario==76) {
+            // Long glass wall (thickness = 8.0 > 4.0)
+            if (mockProbeCount==1) {
+                payload.hitT=8.0; payload.normal=float3(0,0,1);
+                material=MATERIAL_DIELECTRIC; mockEntering=false; mockIor=1.52;
+            } else {
+                payload.hitT=2.0; payload.normal=float3(0,0,1);
+                payload.albedo=float3(0.5,0.25,0.1); payload.f0=float3(0.04);
+                material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+            }
+            return;
+        }
+    }
+    if (mockScenario>=60) {
+        // 60: Mirror -> Glass TIR (finite), 61: Mirror -> Glass TIR (sky)
+        // 62: Mirror -> Glass Wedge (finite)
+        // 63: Glass1 -> Mirror -> Glass2 Parallel Slab (finite)
+        // 64: Glass1 -> Mirror -> Glass2 TIR (finite)
+        if (mockScenario==65) {
+            // Mirror1 -> Glass1 -> Mirror2 -> Glass2 -> Opaque (resolvePsrGlass)
+            // Probe 1: inside Glass1 -> exit Glass1 (normal (0,0,1), dist 1)
+            // Probe 2: behind Glass1 -> Mirror2 (normal (0,0,1), dist 2, metal=1, rough=0)
+            // Probe 3: reflected from Mirror2 (+Z) -> Glass2 entry (normal (0,0,-1), dist 1)
+            // Probe 4: inside Glass2 -> exit Glass2 (normal (0,0,-1), dist 1)
+            // Probe 5: behind Glass2 -> Opaque wall (normal (0,0,-1), dist 2)
+            if (mockProbeCount==1) {
+                payload.hitT=1.0; payload.normal=float3(0,0,1);
+                material=MATERIAL_DIELECTRIC; mockEntering=false; mockIor=1.5;
+            } else if (mockProbeCount==2) {
+                payload.hitT=2.0; payload.normal=float3(0,0,1);
+                payload.f0=float3(0.8); payload.albedo=float3(0.8);
+                material=MATERIAL_OPAQUE; metal=1; roughness=0; emission=0; sss=0;
+            } else if (mockProbeCount==3) {
+                payload.hitT=1.0; payload.normal=float3(0,0,-1);
+                payload.albedo=float3(1.0); material=MATERIAL_DIELECTRIC;
+                mockEntering=true; mockIor=1.5; mockTransmission=1.0;
+            } else if (mockProbeCount==4) {
+                payload.hitT=1.0; payload.normal=float3(0,0,-1);
+                material=MATERIAL_DIELECTRIC; mockEntering=false; mockIor=1.5;
+            } else {
+                payload.hitT=2.0; payload.normal=float3(0,0,-1);
+                payload.albedo=float3(0.5,0.25,0.1); payload.f0=float3(0.04);
+                material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+            }
+            return;
+        }
+        if (mockScenario==66) {
+            // Glass1 -> Glass2 -> Glass3 -> Opaque (allowStartGlass=true)
+            // Initial hit is Glass2 entry (z=4, normal (0,0,-1)).
+            // Probe 1: Glass2 exit (dist 1)
+            // Probe 2: Glass3 entry (dist 1)
+            // Probe 3: Glass3 exit (dist 1)
+            // Probe 4: Opaque wall (dist 2)
+            if (mockProbeCount==1 || mockProbeCount==3) {
+                payload.hitT=1.0; payload.normal=float3(0,0,-1);
+                material=MATERIAL_DIELECTRIC; mockEntering=false; mockIor=1.5;
+            } else if (mockProbeCount==2) {
+                payload.hitT=1.0; payload.normal=float3(0,0,-1);
+                payload.albedo=float3(1.0); material=MATERIAL_DIELECTRIC;
+                mockEntering=true; mockIor=1.5; mockTransmission=1.0;
+            } else {
+                payload.hitT=2.0; payload.normal=float3(0,0,-1);
+                payload.albedo=float3(0.5,0.25,0.1); payload.f0=float3(0.04);
+                material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+            }
+            return;
+        }
+        if (mockScenario==67) {
+            // Glass1 -> Glass2 -> Mirror1 -> Glass3 -> Opaque (allowStartGlass=true)
+            // Initial hit is Glass2 entry (z=4, normal (0,0,-1)).
+            // Probe 1: Glass2 exit (dist 1) -> z=5
+            // Probe 2: Mirror1 (dist 2, normal (0,0,-1)) -> z=7
+            // Probe 3: reflected (-Z) -> Glass3 entry (dist 1, normal (0,0,1)) -> z=6
+            // Probe 4: Glass3 exit (dist 1, normal (0,0,1)) -> z=5
+            // Probe 5: Opaque wall (dist 2, normal (0,0,1)) -> z=3
+            if (mockProbeCount==1) {
+                payload.hitT=1.0; payload.normal=float3(0,0,-1);
+                material=MATERIAL_DIELECTRIC; mockEntering=false; mockIor=1.5;
+            } else if (mockProbeCount==2) {
+                payload.hitT=2.0; payload.normal=float3(0,0,-1);
+                payload.f0=float3(0.8); payload.albedo=float3(0.8);
+                material=MATERIAL_OPAQUE; metal=1; roughness=0; emission=0; sss=0;
+            } else if (mockProbeCount==3) {
+                payload.hitT=1.0; payload.normal=float3(0,0,1);
+                payload.albedo=float3(1.0); material=MATERIAL_DIELECTRIC;
+                mockEntering=true; mockIor=1.5; mockTransmission=1.0;
+            } else if (mockProbeCount==4) {
+                payload.hitT=1.0; payload.normal=float3(0,0,1);
+                material=MATERIAL_DIELECTRIC; mockEntering=false; mockIor=1.5;
+            } else {
+                payload.hitT=2.0; payload.normal=float3(0,0,1);
+                payload.albedo=float3(0.5,0.25,0.1); payload.f0=float3(0.04);
+                material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+            }
+            return;
+        }
+        if (mockScenario==60 || mockScenario==61) {
+            if (mockProbeCount==1) {
+                // Inside glass hit TIR side plane (mockBounce, mockBounceNormal)
+                payload.hitT=dot(mockBounce+worldPush.camOffset-ro,mockBounceNormal)/dot(rd,mockBounceNormal);
+                payload.normal=mockBounceNormal; material=MATERIAL_DIELECTRIC;
+                mockEntering=false; mockIor=1.5;
+            } else if (mockProbeCount==2) {
+                // After TIR reflection, hit real exit plane (mockP1, mockN1)
+                payload.hitT=dot(mockP1+worldPush.camOffset-ro,mockN1)/dot(rd,mockN1);
+                payload.normal=mockN1; material=MATERIAL_DIELECTRIC;
+                mockEntering=false; mockIor=1.5;
+            } else {
+                payload.hitT=mockScenario==61 ? -1.0 : 2.0;
+                payload.normal=-rd;
+                payload.albedo=float3(0.5,0.25,0.1); payload.f0=float3(0.04);
+                material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+            }
+            return;
+        }
+        if (mockScenario==62) {
+            if (mockProbeCount==1) {
+                payload.hitT=dot(mockP1+worldPush.camOffset-ro,mockN1)/dot(rd,mockN1);
+                payload.normal=mockN1; material=MATERIAL_DIELECTRIC;
+                mockEntering=false; mockIor=1.5;
+            } else {
+                payload.hitT=2.0; payload.normal=-rd;
+                payload.albedo=float3(0.5,0.25,0.1); payload.f0=float3(0.04);
+                material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+            }
+            return;
+        }
+        if (mockScenario==63) {
+            // Probe 1: reflected from mirror -> hits Glass2 entry (facing +Z, at z=camOffset.z+2)
+            // Probe 2: inside Glass2 -> exits Glass2 back (at z=camOffset.z+1)
+            // Probe 3: behind Glass2 -> hits opaque wall 2m behind
+            if (mockProbeCount==1) {
+                payload.hitT=2.0; payload.normal=float3(0,0,1);
+                payload.albedo=float3(1.0); material=MATERIAL_DIELECTRIC;
+                mockEntering=true; mockIor=1.5; mockTransmission=1.0;
+            } else if (mockProbeCount==2) {
+                payload.hitT=1.0; payload.normal=float3(0,0,1);
+                material=MATERIAL_DIELECTRIC; mockEntering=false; mockIor=1.5;
+            } else {
+                payload.hitT=2.0; payload.normal=float3(0,0,1);
+                payload.albedo=float3(0.5,0.25,0.1); payload.f0=float3(0.04);
+                material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+            }
+            return;
+        }
+        if (mockScenario==64) {
+            // Probe 1: reflected from mirror -> hits Glass2 entry (mockP0, mockN0)
+            // Probe 2: inside Glass2 -> hits TIR side (mockBounce, mockBounceNormal)
+            // Probe 3: after TIR -> hits exit face (mockP1, mockN1)
+            // Probe 4: behind Glass2 -> opaque wall 2m away
+            if (mockProbeCount==1) {
+                payload.hitT=dot(mockP0+worldPush.camOffset-ro,mockN0)/dot(rd,mockN0);
+                payload.normal=mockN0; payload.albedo=float3(1.0);
+                material=MATERIAL_DIELECTRIC; mockEntering=true; mockIor=1.5; mockTransmission=1.0;
+            } else if (mockProbeCount==2) {
+                payload.hitT=dot(mockBounce+worldPush.camOffset-ro,mockBounceNormal)/dot(rd,mockBounceNormal);
+                payload.normal=mockBounceNormal; material=MATERIAL_DIELECTRIC;
+                mockEntering=false; mockIor=1.5;
+            } else if (mockProbeCount==3) {
+                payload.hitT=dot(mockP1+worldPush.camOffset-ro,mockN1)/dot(rd,mockN1);
+                payload.normal=mockN1; material=MATERIAL_DIELECTRIC;
+                mockEntering=false; mockIor=1.5;
+            } else {
+                payload.hitT=2.0; payload.normal=-rd;
+                payload.albedo=float3(0.5,0.25,0.1); payload.f0=float3(0.04);
+                material=MATERIAL_OPAQUE; metal=0; roughness=0.5; emission=0; sss=0;
+            }
+            return;
+        }
+    }
     if (mockScenario>=50) {
         if (mockProbeCount==1) {
             payload.hitT=(worldPush.camOffset.z+4.0-ro.z)/rd.z;
@@ -297,6 +557,311 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
     if(id.x==27) { pc.debugView=9; data[id.x]=actualPsrDebugColor(int2(0),PSR_APPLIED_SKY).xy; return; }
     PsrMirrorChain chain=emptyPsrChain();
     appendPsrMirror(chain,mirror);
+    if(id.x>=205) {
+        // 205: Mirror -> Glass single-bounce TIR (finite)
+        // 206: Mirror -> Glass single-bounce TIR (sky)
+        // 207: Mirror -> Glass 90-degree wedge (finite)
+        // 208: Glass1 -> Mirror -> Glass2 parallel slab (finite)
+        // 209: Glass1 -> Mirror -> Glass2 single-bounce TIR (finite)
+        worldPush.fogFeatures.w = 4u | 32u | 256u | 512u | 1024u;
+        if(id.x==205 || id.x==206) {
+            // Camera at (0,0,0) looks along vDir=normalize(0.5,0,1) at mirror z=4 (normal (0,0,-1)).
+            // Mirror reflects ray to rd=normalize(0.5,0,-1) starting at mirror hit (2,0,4).
+            // Glass block entry at z=3 (normal (0,0,1)), TIR off side x=3 (normal (-1,0,0)), exit at z=2 (normal (0,0,1)).
+            float3 rdRefl=normalize(float3(0.5,0,-1));
+            float3 mHit=float3(2,0,4);
+            float3 entryLocal=mHit+rdRefl*(1.0/(-rdRefl.z)); // z=3
+            float3 inside=normalize(refract(rdRefl,float3(0,0,1),1.0/1.5));
+            mockBounce=entryLocal+inside*0.5;
+            mockBounceNormal=float3(-1,0,0);
+            mockP1=float3(0,0,2); mockN1=float3(0,0,1);
+            mockScenario=id.x==205 ? 60 : 61; mockProbeCount=0;
+            payload.hitT=length(entryLocal-mHit); payload.normal=float3(0,0,1);
+            payload.albedo=float3(1.0); payload.motionPrev=float3(0); payload.flags=0;
+            material=MATERIAL_DIELECTRIC; mockEntering=true; mockIor=1.5; mockTransmission=1.0;
+            uint r=resolvePsrGlass(int2(0),float2(1000,800),chain,mHit+worldPush.camOffset,
+                    rdRefl,0.01,0.001,4u);
+            bool ok=mockProbeCount==3 && all(abs(gMotion)<1e-4)
+                    && (id.x==206 ? (gDepth==0.0 && gAlbedo.x>0.1) : (gDepth>0.0 && gDepth<1.0 && gAlbedo.x>0.1));
+            data[id.x]=float2(r,float(ok)); return;
+        }
+        if(id.x==207) {
+            // Mirror at z=4 reflects camera ray vDir=normalize(0.2,0.1,1) to rdRefl=normalize(0.2,0.1,-1).
+            float3 vDir=normalize(float3(0.2,0.1,1));
+            float3 mHit=vDir*(4.0/vDir.z);
+            float3 rdRefl=normalize(float3(0.2,0.1,-1));
+            float3 entryLocal=mHit+rdRefl*(1.0/(-rdRefl.z)); // z=3
+            float3 n0=float3(0,0,1);
+            float3 n1=normalize(float3(0.3,0,1));
+            float3 inside=normalize(refract(rdRefl,n0,1.0/1.5));
+            mockP1=entryLocal+inside*0.8; mockN1=n1;
+            mockScenario=62; mockProbeCount=0;
+            payload.hitT=length(entryLocal-mHit); payload.normal=n0;
+            payload.albedo=float3(1.0); payload.motionPrev=float3(0); payload.flags=0;
+            material=MATERIAL_DIELECTRIC; mockEntering=true; mockIor=1.5; mockTransmission=1.0;
+            uint r=resolvePsrGlass(int2(0),float2(1000,800),chain,mHit+worldPush.camOffset,
+                    rdRefl,0.01,0.001,4u);
+            bool ok=mockProbeCount==2 && gDepth>0.0 && gDepth<1.0 && gAlbedo.x>0.1 && all(abs(gMotion)<0.02);
+            data[id.x]=float2(r,float(ok)); return;
+        }
+        if(id.x==208) {
+            // Glass1 parallel slab at z=3..4 (axis (0,0,1), thick 1, ior 1.5),
+            // Mirror at z=6 (normal (0,0,-1)), Glass2 parallel slab at z=4..3 (normal (0,0,1)), opaque wall 2m behind.
+            mockScenario=63; mockProbeCount=0;
+            payload.hitT=1.0; payload.normal=float3(0,0,-1); payload.motionPrev=float3(0);
+            payload.flags=0; payload.f0=float3(0.8); material=MATERIAL_OPAQUE;
+            metal=1; roughness=0; emission=0; sss=0;
+            TransmittedMirrorGuide res;
+            uint r=resolveTransmittedMirrorGuide(float3(0,0,3),float3(0,0,1),1.0,1.5,
+                    float3(0.5),float3(100,0,25),float3(0,0,1),0.01,0.001,5u,float2(1000,800),res);
+            // Total unfolded z: 6 (mirror) + 2 (to glass2) + 1 (glass2) + 2 (to wall) = 11.005, minus 2*(1/3) = 10.338
+            bool ok=mockProbeCount==3 && !res.sky && res.diffuse.x>0.1
+                    && abs(res.geometry.position.z - (11.005 - 2.0/3.0)) < 0.02;
+            data[id.x]=float2(r,float(ok)); return;
+        }
+        if(id.x==210) {
+            // Mirror1 (z=4) -> Glass1 (z=3..2) -> Mirror2 (z=0) -> Glass2 (z=1..2) -> Opaque (z=4)
+            mockScenario=65; mockProbeCount=0;
+            payload.hitT=1.0; payload.normal=float3(0,0,1);
+            payload.albedo=float3(1.0); payload.motionPrev=float3(0); payload.flags=0;
+            material=MATERIAL_DIELECTRIC; mockEntering=true; mockIor=1.5; mockTransmission=1.0;
+            uint r=resolvePsrGlass(int2(0),float2(1000,800),chain,float3(100,0,24),
+                    float3(0,0,-1),0.01,0.001,8u);
+            // Total unfolded z: 4 + 1 + 1 + 2 + 1 + 1 + 2 = 12 (approx), minus 2*(1/3) = 11.333 -> depth ~ 1/11.333
+            bool ok=mockProbeCount==5 && gDepth>0.07 && gDepth<0.10 && gAlbedo.x>0.1 && all(abs(gMotion)<1e-4);
+            data[id.x]=float2(r,float(ok)); return;
+        }
+        if(id.x==211) {
+            // Glass1 (z=2..3) -> Glass2 (z=4..5) -> Glass3 (z=6..7) -> Opaque (z=9)
+            mockScenario=66; mockProbeCount=0;
+            payload.hitT=1.0; payload.normal=float3(0,0,-1);
+            payload.albedo=float3(1.0); payload.motionPrev=float3(0); payload.flags=0;
+            material=MATERIAL_DIELECTRIC; mockEntering=true; mockIor=1.5; mockTransmission=1.0;
+            TransmittedMirrorGuide res;
+            uint r=resolveTransmittedMirrorGuide(float3(0,0,2),float3(0,0,1),1.0,1.5,
+                    float3(0.5),float3(100,0,23),float3(0,0,1),0.01,0.001,8u,float2(1000,800),res,true);
+            // Total z = 9, minus 3*(1/3) = 8.0!
+            bool ok=mockProbeCount==4 && !res.sky && res.diffuse.x>0.1
+                    && abs(res.geometry.position.z - 8.0) < 0.02;
+            data[id.x]=float2(r,float(ok)); return;
+        }
+        if(id.x==212) {
+            // Glass1 (z=2..3) -> Glass2 (z=4..5) -> Mirror1 (z=7) -> Glass3 (z=6..5) -> Opaque (z=3)
+            mockScenario=67; mockProbeCount=0;
+            payload.hitT=1.0; payload.normal=float3(0,0,-1);
+            payload.albedo=float3(1.0); payload.motionPrev=float3(0); payload.flags=0;
+            material=MATERIAL_DIELECTRIC; mockEntering=true; mockIor=1.5; mockTransmission=1.0;
+            TransmittedMirrorGuide res;
+            uint r=resolveTransmittedMirrorGuide(float3(0,0,2),float3(0,0,1),1.0,1.5,
+                    float3(0.5),float3(100,0,23),float3(0,0,1),0.01,0.001,8u,float2(1000,800),res,true);
+            // Unfolded z = 7 + 1 + 1 + 2 = 11.005, minus 3*(1/3) = 10.005!
+            bool ok=mockProbeCount==5 && !res.sky && res.diffuse.x>0.1
+                    && abs(res.geometry.position.z - 10.005) < 0.02;
+            data[id.x]=float2(r,float(ok)); return;
+        }
+        if(id.x>=213 && id.x<=217) {
+            for (int i=0; i<256; i++) testGlassPlaneKeys[i]=9u;
+            int2 pixel = int2(8,8);
+            float vDepth = id.x==217 ? -0.5 : 0.125;
+            float2 vMotion = float2(7,1);
+            testPhysicalMotion = float2(3,1);
+            testFgMotion = testPhysicalMotion;
+            testFgDepth = 0.5;
+            worldPush.primaryHitAddr = 1u;
+            if (id.x==214) testGlassPlaneKeys[8*16+9]=11u; // adjacent 90-degree crease or silhouette
+            if (id.x==215) testGlassPlaneKeys[8*16+10]=0u; // 2 px away -> interior stays virtual
+            if (id.x==216) pixel = int2(0,8); // continuous glass cut by viewport edge
+            writeFgGlassMotionWithDepth(pixel, int2(16), vDepth, vMotion);
+            bool expectVirtual = id.x==213 || id.x==215 || id.x==216;
+            float expectedDepth = expectVirtual ? 0.125 : 0.5;
+            data[id.x] = testFgDepth == expectedDepth ? testFgMotion : float2(-7);
+            return;
+        }
+        if(id.x==218) {
+            // Wedge visibility failure (e.g. leaf gap in previous frame) still returns a finite,
+            // projection-valid virtual geometry suitable for DLSS-FG motion/depth continuity.
+            float3 incoming=normalize(float3(0.2,0.1,1)), n0=float3(0,0,-1);
+            float3 n1=normalize(float3(0.3,0,-1));
+            float3 p0=incoming*(3.0/incoming.z);
+            float3 inside=refract(incoming,n0,1.0/1.5);
+            float3 p1=p0+inside;
+            float3 outgoing=normalize(refract(inside,n1,1.5));
+            float3 endpoint=p1+outgoing*5.0;
+            worldPush.camDelta=float3(-0.4,-0.2,0);
+            mockP0=p0; mockN0=n0; mockP1=p1; mockN1=n1; mockEndpoint=endpoint;
+            mockProbeCount=0; mockScenario=33; // previous terminal mismatch (leaf gap / disocclusion)
+            PsrVirtualGeometry geom;
+            uint reason=resolveWedgeGeometry(p0,n0,p1,n1,1.5,incoming,endpoint,float3(0,0,-1),
+                    false,float3(0),float2(1000,800),0.01,0.001,geom);
+            float4 c=mul(worldPush.curViewProj,float4(geom.position,1.0));
+            float4 p=mul(worldPush.prevViewProj,float4(geom.previousPosition+worldPush.camDelta,1.0));
+            float2 mv=(p.xy/p.w-c.xy/c.w)*0.5*float2(1000,800);
+            bool ok=reason==PSR_WEDGE_VISIBILITY && c.w>0.0 && p.w>0.0
+                    && isfinite(c.z/c.w) && c.z/c.w>0.0 && c.z/c.w<1.0
+                    && all(isfinite(mv)) && length(mv)>1.0 && length(mv)<200.0;
+            data[id.x]=float2(reason,float(ok)); return;
+        }
+        if(id.x==209) {
+            // Glass1 parallel slab at z=2..3, ray angled (0.4,0,1) hits Mirror at z=6,
+            // reflects into Glass2 at z=4.5 with single-bounce TIR off x-side, exits at z=3.5, hits wall 2m away.
+            float3 rd0=normalize(float3(0.4,0,1));
+            float3 mHit=float3(2.4,0,6.0);
+            float3 rdRefl=normalize(float3(0.4,0,-1));
+            mockP0=mHit+rdRefl*(1.5/(-rdRefl.z)); mockN0=float3(0,0,1);
+            float3 inside2=normalize(refract(rdRefl,mockN0,1.0/1.5));
+            mockBounce=mockP0+inside2*0.5; mockBounceNormal=float3(-1,0,0);
+            mockP1=float3(0,0,3.5); mockN1=float3(0,0,1);
+            mockScenario=64; mockProbeCount=0;
+            payload.hitT=1.0; payload.normal=float3(0,0,-1); payload.motionPrev=float3(0);
+            payload.flags=0; payload.f0=float3(0.8); material=MATERIAL_OPAQUE;
+            metal=1; roughness=0; emission=0; sss=0;
+            TransmittedMirrorGuide res;
+            uint r=resolveTransmittedMirrorGuide(float3(0.8,0,2),float3(0,0,1),1.0,1.5,
+                    float3(0.5),(mHit-rd0*1.0)+worldPush.camOffset,rd0,0.01,0.001,6u,float2(1000,800),res);
+            bool ok=mockProbeCount==4 && !res.sky && res.diffuse.x>0.1
+                    && res.geometry.position.z>8.0 && res.geometry.position.z<14.0;
+            data[id.x]=float2(r,float(ok)); return;
+        }
+        if(id.x==219) {
+            // Mirror->Glass 2-bounce orthogonal corner TIR (TOP -Y + LEFT +X) -> back exit -> grass.
+            float3 rdRefl=normalize(float3(-0.35,0.35,-1.0));
+            float3 mHit=float3(0,0,4);
+            float3 entryLocal=mHit+rdRefl*(1.0/(-rdRefl.z)); // z=3
+            float3 inside1=normalize(refract(rdRefl,float3(0,0,1),1.0/1.52));
+            mockBounce=entryLocal+inside1*0.35; mockBounceNormal=float3(0,-1,0); // TOP TIR
+            float3 inside2=normalize(reflect(inside1,mockBounceNormal));
+            mockP0=mockBounce+inside2*0.35; mockN0=float3(1,0,0); // LEFT TIR
+            mockP1=float3(0,0,2); mockN1=float3(0,0,1); // back parallel exit
+            mockScenario=70; mockProbeCount=0;
+            payload.hitT=length(entryLocal-mHit); payload.normal=float3(0,0,1);
+            payload.albedo=float3(0.95); payload.motionPrev=float3(0); payload.flags=0;
+            material=MATERIAL_DIELECTRIC; mockEntering=true; mockIor=1.52; mockTransmission=1.0;
+            uint r=resolvePsrGlass(int2(0),float2(1000,800),chain,mHit+worldPush.camOffset,
+                    rdRefl,0.01,0.001,6u);
+            bool ok=mockProbeCount==4 && gDepth>0.0 && gDepth<1.0 && gAlbedo.y>0.1 && all(abs(gMotion)<1e-4);
+            data[id.x]=float2(r,float(ok)); return;
+        }
+        if(id.x==220) {
+            // Direct Glass 2-bounce corner TIR via resolveSingleTirGuide(..., maxTirBounces=4u).
+            float3 incoming=normalize(float3(-0.35,0.35,1.0));
+            float3 entryLocal=incoming*(3.0/incoming.z);
+            float3 inside1=normalize(refract(incoming,float3(0,0,-1),1.0/1.52));
+            float3 tir1=entryLocal+inside1*0.35;
+            float3 tir1N=float3(0,-1,0);
+            float3 inside2=normalize(reflect(inside1,tir1N));
+            mockP0=tir1+inside2*0.35; mockN0=float3(1,0,0);
+            mockP1=float3(0,0,4); mockN1=float3(0,0,-1);
+            mockScenario=71; mockProbeCount=0;
+            float entryF=fresnelDielectric(dot(incoming,float3(0,0,1)),1.0,1.52);
+            TransmittedMirrorGuide res;
+            uint r=resolveSingleTirGuide(entryLocal+worldPush.camOffset,float3(0,0,-1),
+                    tir1+worldPush.camOffset,tir1N,inside1,incoming,1.52,float3(0),float3(0.95),
+                    entryF,0.01,0.001,6u,float2(1000,800),res,4u);
+            bool ok=mockProbeCount==3 && !res.sky && res.diffuse.y>0.1
+                    && length(normalize(res.geometry.position)-incoming)<0.002;
+            data[id.x]=float2(r,float(ok)); return;
+        }
+        if(id.x==221 || id.x==222) {
+            // Grazing mirror->glass at 76 deg (F~0.278, previously rejected by F>0.25 dead zone).
+            // 221: clear glass (albedo 0.95 -> transLum > F) => PSR_APPLIED_GLASS_TRANSMISSION.
+            // 222: tinted glass (albedo 0.25 -> transLum < F) => seamless PSR_APPLIED_GLASS_REFLECTION fallback.
+            float ang=76.0*(3.14159265/180.0);
+            float3 rdRefl=normalize(float3(sin(ang),0.0,-cos(ang)));
+            float3 mHit=float3(0,0,4);
+            float3 entryLocal=mHit+rdRefl*(1.0/(-rdRefl.z)); // z=3
+            mockP1=float3(0,0,2); mockN1=float3(0,0,1);
+            mockScenario=id.x==221 ? 72 : 73; mockProbeCount=0;
+            payload.hitT=length(entryLocal-mHit); payload.normal=float3(0,0,1);
+            payload.albedo=id.x==221 ? float3(0.95) : float3(0.25);
+            payload.motionPrev=float3(0); payload.flags=0;
+            material=MATERIAL_DIELECTRIC; mockEntering=true; mockIor=1.52; mockTransmission=1.0;
+            uint r=resolvePsrGlass(int2(0),float2(1000,800),chain,mHit+worldPush.camOffset,
+                    rdRefl,0.01,0.001,5u);
+            bool ok=mockProbeCount==2 && gDepth>0.0 && gDepth<1.0 && gAlbedo.x>0.02;
+            data[id.x]=float2(r,float(ok)); return;
+        }
+        if(id.x==223) {
+            // Mirror->Glass embedded opaque floor directly inside glass (culled bottom/back face, 0 TIR).
+            // Mirror z=4, Glass entry z=3, opaque floor at z=2.4 (depth=0.6 inside glass).
+            // Unfolded z = 4 + 1 + 0.6 = 5.6; single-interface Snell shift = 0.6*(1 - 1/1.52) = 0.2053
+            // => apparent z = 5.3947 => depth ~ 1/5.3947 = 0.18537!
+            mockScenario=74; mockProbeCount=0;
+            payload.hitT=1.0; payload.normal=float3(0,0,1);
+            payload.albedo=float3(0.9); payload.motionPrev=float3(0); payload.flags=0;
+            material=MATERIAL_DIELECTRIC; mockEntering=true; mockIor=1.52; mockTransmission=1.0;
+            uint r=resolvePsrGlass(int2(0),float2(1000,800),chain,float3(100,0,24),
+                    float3(0,0,-1),0.01,0.001,4u);
+            float expectedZ = 5.0 + 0.6 / 1.52;
+            bool ok=mockProbeCount==1 && abs(gDepth - 1.0/expectedZ) < 1e-3 && gAlbedo.x>0.1;
+            data[id.x]=float2(r,float(ok)); return;
+        }
+        if(id.x==224) {
+            // Mirror->Glass embedded opaque floor after 1 internal TIR bounce.
+            float3 rdRefl=normalize(float3(0.4,0,-1));
+            float3 mHit=float3(0,0,4);
+            float3 entryLocal=mHit+rdRefl*(1.0/(-rdRefl.z)); // z=3
+            float3 inside=normalize(refract(rdRefl,float3(0,0,1),1.0/1.52));
+            mockBounce=entryLocal+inside*0.4; mockBounceNormal=float3(-1,0,0);
+            mockScenario=75; mockProbeCount=0;
+            payload.hitT=length(entryLocal-mHit); payload.normal=float3(0,0,1);
+            payload.albedo=float3(0.9); payload.motionPrev=float3(0); payload.flags=0;
+            material=MATERIAL_DIELECTRIC; mockEntering=true; mockIor=1.52; mockTransmission=1.0;
+            uint r=resolvePsrGlass(int2(0),float2(1000,800),chain,mHit+worldPush.camOffset,
+                    rdRefl,0.01,0.001,5u);
+            bool ok=mockProbeCount==2 && gDepth>0.0 && gDepth<1.0 && gAlbedo.x>0.1;
+            data[id.x]=float2(r,float(ok)); return;
+        }
+        if(id.x==225) {
+            // Direct Glass embedded opaque floor via directGlassGeometryEx(..., allowEmbedded=true).
+            // Eye (0,0,0), entry z=3, embedded opaque point at (0,0,3.6) -> thickness = 0.6.
+            // Exact apparent z = 3 + 0.6/1.52 = 3.39474; with camDelta=(1,0,0), previous z shifts closer!
+            PsrVirtualGeometry geom;
+            bool ok=directGlassGeometryEx(vp,vp,float3(1,0,0),float3(0,0,3),float3(0,0,3.6),
+                    float3(0),float3(0,0,1),0.6,1.52,float3(0,0,-1),float2(1000,800),
+                    PSR_MAX_GLASS_THICKNESS,true,geom);
+            bool match=ok && abs(geom.position.z - (3.0 + 0.6/1.52)) < 1e-4
+                    && geom.previousPosition.z < geom.position.z;
+            data[id.x]=float2(float(ok),float(match)); return;
+        }
+        if(id.x==226) {
+            // Long glass wall (thickness = 8.0 > 4.0) inside Mirror->Glass chain.
+            mockScenario=76; mockProbeCount=0;
+            payload.hitT=1.0; payload.normal=float3(0,0,1);
+            payload.albedo=float3(0.98); payload.motionPrev=float3(0); payload.flags=0;
+            material=MATERIAL_DIELECTRIC; mockEntering=true; mockIor=1.52; mockTransmission=1.0;
+            uint r=resolvePsrGlass(int2(0),float2(1000,800),chain,float3(100,0,24),
+                    float3(0,0,-1),0.01,0.001,4u);
+            // Unfolded z = 4 + 1 + 8 + 2 = 15, shift = 8*(1 - 1/1.52) = 2.7368 => apparent z = 12.2632
+            float expectedZ = 7.0 + 8.0 / 1.52;
+            bool ok=mockProbeCount==2 && abs(gDepth - 1.0/expectedZ) < 1e-3 && gAlbedo.x>0.1;
+            data[id.x]=float2(r,float(ok)); return;
+        }
+        if(id.x==227 || id.x==228) {
+            for (int i=0; i<256; i++) { testGlassPlaneKeys[i]=9u; testBehindMirrorKeys[i]=17u; }
+            worldPush.primaryHitAddr = 1u;
+            if (id.x==228) testBehindMirrorKeys[8*16+10]=0u; // narrow 2-px iron slat/groove breaks flat interior
+            bool interior = fgGlassBehindMirrorInterior(int2(8,8), int2(16), 9u, 17u);
+            data[id.x]=float2(float(interior), 1.0); return;
+        }
+        if(id.x==229) {
+            // TIR hitting non-opaque water/glass still populates finite virtual geometry for FG.
+            float3 incoming=normalize(float3(0.5,0,1));
+            float3 axis=float3(0,0,1), side=float3(-1,0,0);
+            float3 inside=refract(incoming,-axis,1.0/1.5);
+            float3 entry=float3(1.5,0,3);
+            float3 tir=entry+inside*0.6;
+            mockScenario=26; mockProbeCount=0; // probe 2 hits MATERIAL_DIELECTRIC
+            float entryF=fresnelDielectric(dot(incoming,axis),1.0,1.5);
+            TransmittedMirrorGuide res;
+            uint r=resolveSingleTirGuide(entry+worldPush.camOffset,-axis,tir+worldPush.camOffset,
+                    side,inside,incoming,1.5,float3(0),float3(1),entryF,
+                    0.01,0.001,4u,float2(1000,800),res,4u);
+            bool ok=r==PSR_ENDPOINT_NONOPAQUE && !res.sky
+                    && length(res.geometry.position)>1.0
+                    && length(normalize(res.geometry.position)-incoming)<0.005;
+            data[id.x]=float2(r,float(ok)); return;
+        }
+    }
     if(id.x>=189) {
         for (int i=0; i<256; i++) testMirrorPlaneKeys[i]=5u;
         int2 pixel = int2(8,8);
@@ -309,23 +874,30 @@ void psrActualTests(uint3 id : SV_DispatchThreadID) {
         worldPush.primaryHitAddr = id.x==197 ? 0u : 1u;
         if (id.x==190) testMirrorPlaneKeys[8*16+8]=0u; // non-mirror receiver
         if (id.x==191) testMirrorPlaneKeys[8*16+9]=0u; // adjacent foreground
-        if (id.x==192) testMirrorPlaneKeys[8*16+12]=6u; // different mirror at parallax endpoint
-        if (id.x==193) testMirrorPlaneKeys[8*16+6]=0u; // near occluder within the guarded span
+        if (id.x==192) {
+            // Close-range mirror: physical motion explodes (220 px) while reflected image moves gently (7 px).
+            testPhysicalMotion = float2(220,1);
+            testFgMotion = testPhysicalMotion;
+        }
+        if (id.x==193) testMirrorPlaneKeys[8*16+6]=0u; // near occluder within the 2-px border
         if (id.x==194) pixel = int2(0,8);
-        if (id.x==195) reflected = float2(80,1); // excessive offset
+        if (id.x==195) reflected = float2(80,1); // excessive reflected motion
         if (id.x==196) reflected = float2(3.05,1); // negligible offset
         if (id.x==201) reflected = float2(50,1); // fast strafe through a plane covering the viewport
         if (id.x==202) reflected = testPhysicalMotion; // zero relative motion must keep virtual depth
         if (id.x==203) {
             pixel = int2(0,8);
-            testMirrorPlaneKeys[8*16+2] = 0u; // visible blocker at a clipped footprint
+            testMirrorPlaneKeys[8*16+2] = 0u; // visible blocker within 2-px border at viewport edge
         }
         if (id.x==204) {
-            reflected = float2(31,1);
-            testMirrorPlaneKeys[8*16+1] = 0u; // quarter-span blocker
+            // Distant occluder 7 px away must not collapse close-range mirror interior back to physical motion.
+            testPhysicalMotion = float2(140,1);
+            testFgMotion = testPhysicalMotion;
+            reflected = float2(12,1);
+            testMirrorPlaneKeys[8*16+1] = 0u;
         }
         writeFgMirrorMotion(pixel,int2(16),reflected);
-        bool virtualDepth = id.x==189 || id.x==194 || id.x==196 || id.x==201 || id.x==202;
+        bool virtualDepth = id.x==189 || id.x==192 || id.x==194 || id.x==196 || id.x==201 || id.x==202 || id.x==204;
         float expectedDepth = virtualDepth ? 0.125 : id.x==199 ? 0.0 : 0.5;
         data[id.x]=testFgDepth == expectedDepth ? testFgMotion : float2(-7);
         return;
@@ -948,10 +1520,10 @@ cases.extend([
     ("FG accepts a valid single-plane interior", (7,1)),
     ("FG keeps physical motion on a non-mirror receiver", (3,1)),
     ("FG keeps physical motion by adjacent foreground", (3,1)),
-    ("FG rejects parallax that reaches another plane", (3,1)),
-    ("FG rejects foreground within the guarded span", (3,1)),
+    ("FG keeps virtual motion at close range despite large physical parallax", (7,1)),
+    ("FG rejects foreground within the 2-px border", (3,1)),
     ("FG keeps a continuous mirror at the viewport border", (7,1)),
-    ("FG retains physical motion for an excessive offset", (3,1)),
+    ("FG retains physical motion for an excessive reflected motion", (3,1)),
     ("FG keeps paired guides for negligible parallax", (3.05,1)),
     ("FG retains physical motion with no primary cache", (3,1)),
     ("FG retains physical guides on a narrow strip", (3,1)),
@@ -960,7 +1532,32 @@ cases.extend([
     ("FG accepts a fast strafe on a continuous plane", (50,1)),
     ("FG retains virtual depth at rest", (3,1)),
     ("FG rejects foreground beside a clipped viewport edge", (3,1)),
-    ("FG rejects foreground on a long parallax span", (3,1)),
+    ("FG keeps close-range mirror interior despite distant border occluder", (12,1)),
+    ("Mirror->Glass single-bounce TIR finite endpoint", (14,1)),
+    ("Mirror->Glass single-bounce TIR sky", (14,1)),
+    ("Mirror->Glass 90-degree wedge finite endpoint", (14,1)),
+    ("Glass1->Mirror->Glass2 parallel slab finite endpoint", (14,1)),
+    ("Glass1->Mirror->Glass2 single-bounce TIR finite endpoint", (14,1)),
+    ("Mirror1->Glass1->Mirror2->Glass2 interleaved chain", (14,1)),
+    ("Glass1->Glass2->Glass3 three-slab direct transmission", (14,1)),
+    ("Glass1->Glass2->Mirror1->Glass3 multi-glass mirror chain", (14,1)),
+    ("FG glass interior writes paired virtual depth and motion", (7,1)),
+    ("FG glass keeps physical guides on 1-px silhouette or crease", (3,1)),
+    ("FG glass stays virtual 2 px from border for narrow strips", (7,1)),
+    ("FG glass stays continuous at viewport border", (7,1)),
+    ("FG glass rejects invalid virtual depth without partial writes", (3,1)),
+    ("FG wedge visibility miss still provides valid virtual geometry", (26,1)),
+    ("Mirror->Glass 2-bounce orthogonal corner TIR", (14,1)),
+    ("Direct Glass 2-bounce orthogonal corner TIR", (1,1)),
+    ("Mirror->Glass grazing 76 deg clear transmission", (14,1)),
+    ("Mirror->Glass grazing 76 deg tinted reflection fallback", (15,1)),
+    ("Mirror->Glass embedded opaque floor (0 TIR)", (14,1)),
+    ("Mirror->Glass embedded opaque floor (1 TIR)", (14,1)),
+    ("Direct Glass embedded opaque floor exact Snell shift", (1,1)),
+    ("Mirror->Glass long glass wall thickness 8 blocks", (14,1)),
+    ("FG behind-glass flat mirror interior accepted", (1,1)),
+    ("FG behind-glass narrow iron slat rejected to solid surface", (0,1)),
+    ("TIR non-opaque water/glass endpoint retains FG virtual geometry", (5,1)),
 ])
 values = (Float2 * len(cases))(*[Float2(float("nan"), float("nan")) for _ in cases])
 globals_ = Globals(values, len(cases))

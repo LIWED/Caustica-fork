@@ -27,6 +27,7 @@ struct AirTestWorld {
     float4 fogWave2;
     float4 fogFeatures;
     uint64_t fogExposureAddr;
+    uint64_t hpWaterConfigAddr;
     float4 fogExposureOrigin;
     int4 fogExposureDims;
 };
@@ -49,6 +50,8 @@ float cloudSunTransmittance(AirTestWorld world, float3 origin, float3 direction)
 }
 
 static const float WATER_IOR = 1.333;
+bool hpWaterActive(uint64_t addr) { return addr != 0; }
+float3 hpWaterScatterPhase(float cosTheta, float phaseG) { return float3(1.0); }
 static float waterTestDistance;
 VisibilityResult visibility(float3 origin, float3 dir, float distance, bool waterReceiver) {
     VisibilityResult v = visibility(origin, dir, distance);

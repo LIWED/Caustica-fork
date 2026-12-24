@@ -1,0 +1,78 @@
+#version 460
+
+// Energy-conserving Jimenez 2014 (COD: AW) 13-tap overlapping box downsample (Medium/High)
+// and fast 5-tap overlapping downsample (Low). Deliberately omits Karis luma weighting so
+// pinpoint HDR water glints preserve their full halo energy into the mip pyramid, while
+// applying a generous exposure-relative ceiling to guard against numerical fireflies.
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(binding = 0, set = 0) uniform sampler2D srcTex;
+layout(binding = 1, set = 0, rgba16f) uniform writeonly image2D dstImg;
+layout(binding = 2, set = 0, r32f) uniform readonly image2D exposureImg;
+
+layout(push_constant) uniform Push {
+    vec2 invSrcSize;
+    int firstPass;
+    int highQuality;
+} pc;
+
+vec3 fetchSafe(vec2 uv, float maxLum) {
+    vec3 c = textureLod(srcTex, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).rgb;
+    if (any(isnan(c)) || any(isinf(c))) return vec3(0.0);
+    c = max(c, vec3(0.0));
+    if (pc.firstPass != 0) {
+        float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        if (lum > maxLum) {
+            c *= maxLum / lum;
+        }
+    }
+    return c;
+}
+
+void main() {
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dstSize = imageSize(dstImg);
+    if (pix.x >= dstSize.x || pix.y >= dstSize.y) return;
+
+    float maxLum = 65000.0;
+    if (pc.firstPass != 0) {
+        float exposure = max(imageLoad(exposureImg, ivec2(0)).r, 1.0e-3);
+        // Generous 260x paper-white ceiling keeps blazing water glints intact while rejecting numerical spikes.
+        maxLum = min(260.0 / exposure, 65000.0);
+    }
+
+    vec2 uv = (vec2(pix) + 0.5) / vec2(dstSize);
+    vec2 t = pc.invSrcSize;
+
+    vec3 outColor;
+    if (pc.highQuality != 0) {
+        // Jimenez 2014 13-tap filter (weights sum to 1.0 exactly)
+        vec3 a = fetchSafe(uv + t * vec2(-2.0,  2.0), maxLum);
+        vec3 b = fetchSafe(uv + t * vec2( 0.0,  2.0), maxLum);
+        vec3 c = fetchSafe(uv + t * vec2( 2.0,  2.0), maxLum);
+        vec3 d = fetchSafe(uv + t * vec2(-2.0,  0.0), maxLum);
+        vec3 e = fetchSafe(uv,                         maxLum);
+        vec3 f = fetchSafe(uv + t * vec2( 2.0,  0.0), maxLum);
+        vec3 g = fetchSafe(uv + t * vec2(-2.0, -2.0), maxLum);
+        vec3 h = fetchSafe(uv + t * vec2( 0.0, -2.0), maxLum);
+        vec3 i = fetchSafe(uv + t * vec2( 2.0, -2.0), maxLum);
+        vec3 j = fetchSafe(uv + t * vec2(-1.0,  1.0), maxLum);
+        vec3 k = fetchSafe(uv + t * vec2( 1.0,  1.0), maxLum);
+        vec3 l = fetchSafe(uv + t * vec2(-1.0, -1.0), maxLum);
+        vec3 m = fetchSafe(uv + t * vec2( 1.0, -1.0), maxLum);
+        outColor = e * 0.125
+                + (a + c + g + i) * 0.03125
+                + (b + d + f + h) * 0.0625
+                + (j + k + l + m) * 0.125;
+    } else {
+        // Fast 5-tap overlapping bilinear filter for Performance quality
+        vec3 e = fetchSafe(uv,                         maxLum);
+        vec3 j = fetchSafe(uv + t * vec2(-1.0,  1.0), maxLum);
+        vec3 k = fetchSafe(uv + t * vec2( 1.0,  1.0), maxLum);
+        vec3 l = fetchSafe(uv + t * vec2(-1.0, -1.0), maxLum);
+        vec3 m = fetchSafe(uv + t * vec2( 1.0, -1.0), maxLum);
+        outColor = e * 0.5 + (j + k + l + m) * 0.125;
+    }
+
+    imageStore(dstImg, pix, vec4(min(outColor, vec3(65504.0)), 1.0));
+}

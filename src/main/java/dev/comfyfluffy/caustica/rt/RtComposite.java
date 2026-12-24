@@ -218,6 +218,10 @@ public final class RtComposite {
             new dev.comfyfluffy.caustica.rt.pipeline.RtRadianceCache();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtSkyLut skyLut =
             new dev.comfyfluffy.caustica.rt.pipeline.RtSkyLut();
+    private final dev.comfyfluffy.caustica.rt.pipeline.RtHpWater hpWater =
+            new dev.comfyfluffy.caustica.rt.pipeline.RtHpWater();
+    private final dev.comfyfluffy.caustica.rt.pipeline.RtBloom bloom =
+            new dev.comfyfluffy.caustica.rt.pipeline.RtBloom();
     // Set at the HEAD of Minecraft.reloadResourcePacks() (mixin): a resource reload recreates the block
     // atlas + entity textures. We tear down the world pipeline there (drops all descriptor references) and
     // rebuild it once the NEW atlas is in place — detected by the atlas view handle changing away from
@@ -257,6 +261,7 @@ public final class RtComposite {
     private RtImage dofHistoryOutImage;
     private boolean displayHasHdr;
     private boolean displayHasDof;
+    private boolean displayHasBloom;
     // False until a frame has actually written history (reset whenever the images are recreated or the
     // world is rebuilt): the first dispatch after that must not blend against uninitialised contents.
     private boolean dofHistoryValid;
@@ -305,6 +310,9 @@ public final class RtComposite {
     private int fgInterpH = -1;
     private int fgInterpFormat = Integer.MIN_VALUE;
     private boolean fgReset = true;
+    private boolean lastFgHadScreen;
+    private boolean lastFgWindowActive = true;
+    private boolean lastCameraInWater;
     private final RtFgCamera fgCamera = new RtFgCamera();
     private float fgGuideJitterX;
     private float fgGuideJitterY;
@@ -818,6 +826,7 @@ public final class RtComposite {
         lightPresampler.destroy();
         radianceCache.destroy();
         skyLut.destroy();
+        hpWater.destroy();
         RtIndoorDiag.INSTANCE.destroy();
         bindlessTextureCapacity = 0;
         materialBindingsReady = false;
@@ -932,8 +941,8 @@ public final class RtComposite {
 
     private void replaceDistantProtectionAfterIdle(RtContext ctx, int width, int height) {
         gPrimaryProtection.destroy();
-        gPrimaryProtection = ctx.createStorageImageDeferred(width, height, VK10.VK_FORMAT_R32G32B32A32_SFLOAT,
-                "first interface protection " + width + "x" + height);
+        gPrimaryProtection = ctx.createDedicatedStorageImageDeferred(width, height, VK10.VK_FORMAT_R32G32B32A32_SFLOAT,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "first interface protection " + width + "x" + height);
         ctx.initializeStorageImages(gPrimaryProtection);
         bindGuideImages();
     }
@@ -1000,12 +1009,12 @@ public final class RtComposite {
 
     private FirstInterfaceImages ensureFirstInterfaceImages(RtContext ctx) {
         if (firstInterfaceImages != null) return firstInterfaceImages;
-        RtImage depth = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R32_SFLOAT,
-                "physical first interface depth");
+        RtImage depth = ctx.createDedicatedStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R32_SFLOAT,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "physical first interface depth");
         RtImage motion = null;
         try {
-            motion = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT,
-                    "physical first interface motion");
+            motion = ctx.createDedicatedStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT,
+                    RtContext.MEMORY_PRIORITY_CRITICAL, "physical first interface motion");
             firstInterfaceImages = new FirstInterfaceImages(depth, motion);
             return firstInterfaceImages;
         } catch (RuntimeException | Error failure) {
@@ -1020,10 +1029,11 @@ public final class RtComposite {
         int rrQuality = rrEnabled ? RtDlssRr.quality() : Integer.MIN_VALUE;
         boolean hdrEnabled = CausticaConfig.Rt.Hdr.enabled();
         boolean dofEnabled = CausticaConfig.Rt.Composite.DEPTH_OF_FIELD.value() && debugView() == 0;
+        boolean bloomEnabled = CausticaConfig.Rt.Composite.BLOOM.value() && debugView() == 0;
         if (output != null && continuationQueue != null && primaryHitBuffer != null
                 && displayImage != null && hdrDisplayImage != null && rrOutput != null && exposure.ready()
                 && displayW == width && displayH == height
-                && displayHasHdr == hdrEnabled && displayHasDof == dofEnabled
+                && displayHasHdr == hdrEnabled && displayHasDof == dofEnabled && displayHasBloom == bloomEnabled
                 && renderSizeRrEnabled == rrEnabled && renderSizeRrQuality == rrQuality) {
             if (RtDlssFg.INSTANCE.setupBlockedByMemory()
                     && (fgHudlessImage != null || fgHdrHudlessImage != null || fgInterp.length != 0)) {
@@ -1033,11 +1043,15 @@ public final class RtComposite {
             return;
         }
         ctx.waitIdle(); // resize is rare; no in-flight frame may use the old image/descriptor
+        // Device is idle: flush any queued terrain/LOD/entity retirements before allocating new fullscreen
+        // targets and NGX features so WDDM sees maximum free VRAM during maximize transitions.
+        ctx.gpuExecutor().flushDestroysAfterDeviceIdle();
         // Vulkan may recycle a destroyed view's numeric handle. Refresh cached descriptors even if
         // all new handles happen to compare equal, before later UI/blur allocations reuse the memory.
         cloudVolume.releaseScreenAfterIdle();
         if (displayPipeline != null) displayPipeline.invalidateBindings();
         exposure.invalidateBindings();
+        bloom.invalidateBindings();
         if (hdrCompositePipeline != null) hdrCompositePipeline.invalidateBindings();
         // Drop old NGX history before allocating the replacement images. Keeping both live can
         // push a full-resolution mode change over the GPU memory budget.
@@ -1068,12 +1082,14 @@ public final class RtComposite {
             primaryHitBuffer = null;
         }
         destroyGuideImages();
+        bloom.destroyMips();
         VulkanDiagnostics.logRtMemory(ctx, "old released");
 
         displayW = width;
         displayH = height;
         displayHasHdr = hdrEnabled;
         displayHasDof = dofEnabled;
+        displayHasBloom = bloomEnabled;
         // The path tracer + its guide buffers run at render res; DLSS-RR (or a fallback blit) upscales
         // to display res. With RR off there is no reconstruction pass, so trace at 1:1 for a faithful reference.
         // With RR on, ask NGX what render resolution its chosen quality mode actually expects rather
@@ -1085,50 +1101,74 @@ public final class RtComposite {
         renderSizeRrEnabled = rrEnabled;
         renderSizeRrQuality = rrQuality;
 
+        // Pre-create DLSS-RR at the post-release VRAM trough BEFORE allocating ~290 MiB of fullscreen RT
+        // images. NGX allocates internal RR buffers at default driver priority (0.5), whereas our fullscreen
+        // RT targets allocate at CRITICAL (1.0): creating RR first while VRAM is ~290 MiB lower prevents
+        // WDDM from placing a newly created RR feature directly in system RAM on tight 8 GiB GPUs.
+        if (rrEnabled) {
+            ctx.submitSync(c -> RtDlssRr.INSTANCE.ensureFeature(c.address(), renderW, renderH, displayW, displayH));
+        }
+
         // RT traces into an HDR (R16G16B16A16_SFLOAT) target so radiance > 1 survives to the display
         // mapping seam. displayImage stays R8G8B8A8 to match the main target it is copied into
-        // (vkCmdCopyImage requires texel-size-compatible formats).
-        output = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "trace color " + renderW + "x" + renderH);
+        // (vkCmdCopyImage requires texel-size-compatible formats). Resize-volatile fullscreen/render-res
+        // targets use dedicated allocations at CRITICAL priority so destroying them returns 100% of their
+        // VRAM immediately to WDDM and WDDM keeps them resident ahead of cold material pages.
+        output = ctx.createDedicatedStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "trace color " + renderW + "x" + renderH);
         long pixelRecords = Math.multiplyExact((long) renderW, (long) renderH);
         long continuationBytes = Math.multiplyExact(
                 Math.multiplyExact(pixelRecords, 2L), PATH_RECORD_BYTES);
-        continuationQueue = ctx.createBuffer(continuationBytes,
-                VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT, false,
+        continuationQueue = ctx.createDedicatedDeviceBuffer(continuationBytes,
+                VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                RtContext.MEMORY_PRIORITY_CRITICAL,
                 "path continuation queue " + renderW + "x" + renderH + "x2");
         long primaryHitBytes = Math.multiplyExact(pixelRecords, PRIMARY_HIT_RECORD_BYTES);
-        primaryHitBuffer = ctx.createBuffer(primaryHitBytes,
-                VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false,
+        primaryHitBuffer = ctx.createDedicatedDeviceBuffer(primaryHitBytes,
+                VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                RtContext.MEMORY_PRIORITY_CRITICAL,
                 "primary hit handoff " + renderW + "x" + renderH);
-        displayImage = ctx.createStorageImageDeferred(width, height, VK10.VK_FORMAT_R8G8B8A8_UNORM, "RT display image " + width + "x" + height);
+        displayImage = ctx.createDedicatedStorageImageDeferred(width, height, VK10.VK_FORMAT_R8G8B8A8_UNORM,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "RT display image " + width + "x" + height);
         // PQ-encoded ([0,1], ST.2084) HDR display image, written in parallel by display.comp when HDR mode is active.
-        hdrDisplayImage = ctx.createStorageImageDeferred(hdrEnabled ? width : 1, hdrEnabled ? height : 1,
-                VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "RT HDR display");
+        hdrDisplayImage = ctx.createDedicatedStorageImageDeferred(hdrEnabled ? width : 1, hdrEnabled ? height : 1,
+                VK10.VK_FORMAT_R16G16B16A16_SFLOAT, RtContext.MEMORY_PRIORITY_CRITICAL, "RT HDR display");
         // DOF temporal accumulation ping-pong pair (rgb = colour, a = centre depth). HDR format so the
         // blend happens in the same linear space the blur reads from, before tonemapping.
         int historyWidth = dofEnabled ? width : 1;
         int historyHeight = dofEnabled ? height : 1;
-        dofHistoryImage = ctx.createStorageImageDeferred(historyWidth, historyHeight,
-                VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "DOF history A");
-        dofHistoryOutImage = ctx.createStorageImageDeferred(historyWidth, historyHeight,
-                VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "DOF history B");
+        dofHistoryImage = ctx.createDedicatedStorageImageDeferred(historyWidth, historyHeight,
+                VK10.VK_FORMAT_R16G16B16A16_SFLOAT, RtContext.MEMORY_PRIORITY_CRITICAL, "DOF history A");
+        dofHistoryOutImage = ctx.createDedicatedStorageImageDeferred(historyWidth, historyHeight,
+                VK10.VK_FORMAT_R16G16B16A16_SFLOAT, RtContext.MEMORY_PRIORITY_CRITICAL, "DOF history B");
         // Guide buffers match the trace (render) resolution; DLSS-RR consumes them at render res.
-        gNormal = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "guide normal roughness " + renderW + "x" + renderH);
-        waterGlints = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
-                "water highlights " + renderW + "x" + renderH);
-        waterGlintsHistory = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
-                "water highlights history " + renderW + "x" + renderH);
-        gAlbedo = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "guide diffuse albedo " + renderW + "x" + renderH);
-        gDepth = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R32_SFLOAT, "guide linear depth " + renderW + "x" + renderH);
-        gMotion = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT, "guide motion " + renderW + "x" + renderH);
-        gSpecAlbedo = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "guide specular albedo " + renderW + "x" + renderH);
-        gSpecMotion = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT, "guide specular motion " + renderW + "x" + renderH);
-        gPrimaryProtection = ctx.createStorageImageDeferred(1, 1, VK10.VK_FORMAT_R32G32B32A32_SFLOAT, "inactive first interface descriptor");
-        gDisocclusionMask = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R8_UNORM, "RR optical disocclusion mask");
+        gNormal = ctx.createDedicatedStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "guide normal roughness " + renderW + "x" + renderH);
+        waterGlints = ctx.createDedicatedStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "water highlights " + renderW + "x" + renderH);
+        waterGlintsHistory = ctx.createDedicatedStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "water highlights history " + renderW + "x" + renderH);
+        gAlbedo = ctx.createDedicatedStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "guide diffuse albedo " + renderW + "x" + renderH);
+        gDepth = ctx.createDedicatedStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R32_SFLOAT,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "guide linear depth " + renderW + "x" + renderH);
+        gMotion = ctx.createDedicatedStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "guide motion " + renderW + "x" + renderH);
+        gSpecAlbedo = ctx.createDedicatedStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "guide specular albedo " + renderW + "x" + renderH);
+        gSpecMotion = ctx.createDedicatedStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "guide specular motion " + renderW + "x" + renderH);
+        gPrimaryProtection = ctx.createDedicatedStorageImageDeferred(1, 1, VK10.VK_FORMAT_R32G32B32A32_SFLOAT,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "inactive first interface descriptor");
+        gDisocclusionMask = ctx.createDedicatedStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R8_UNORM,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "RR optical disocclusion mask");
         // Display-res RT image the display mapper reads. Always present (DLSS-RR target, or blit-upscale fallback).
-        rrOutput = ctx.createStorageImageDeferred(width, height, VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "DLSS-RR output " + width + "x" + height);
+        rrOutput = ctx.createDedicatedStorageImageDeferred(width, height, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                RtContext.MEMORY_PRIORITY_CRITICAL, "DLSS-RR output " + width + "x" + height);
         ctx.initializeStorageImages(output, displayImage, hdrDisplayImage, gNormal, gAlbedo, waterGlints, waterGlintsHistory,
                 gDepth, gMotion, gSpecAlbedo, gSpecMotion, gPrimaryProtection, gDisocclusionMask, rrOutput, dofHistoryImage, dofHistoryOutImage);
         exposure.ensureResources(ctx);
+        bloom.ensureResources(ctx, width, height, bloomEnabled);
         VulkanDiagnostics.logRtMemory(ctx, "new allocated");
 
         mvHasPrev = false; // recreated images -> first MV frame is zero
@@ -1141,7 +1181,7 @@ public final class RtComposite {
         }
         displayPipeline.setImages(displayImage.view, rrOutput.view, exposure.image().view,
                 hdrDisplayImage.view, gDepth.view, dofHistoryImage.view, dofHistoryOutImage.view,
-                gMotion.view, waterGlints.view);
+                gMotion.view, waterGlints.view, bloom.outputView());
         RtDlssFg.INSTANCE.outputReconfigured(displayW, displayH, renderW, renderH);
     }
 
@@ -1177,8 +1217,8 @@ public final class RtComposite {
         RtImage mirrorMotion = null;
         if (variant.fgMirrorMotion()) {
             if (fgMirrorMotion == null) {
-                fgMirrorMotion = ctx.createStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT,
-                        "FG mirror motion");
+                fgMirrorMotion = ctx.createDedicatedStorageImageDeferred(renderW, renderH, VK10.VK_FORMAT_R16G16_SFLOAT,
+                        RtContext.MEMORY_PRIORITY_CRITICAL, "FG mirror motion");
             }
             mirrorMotion = fgMirrorMotion;
         }
@@ -1274,6 +1314,12 @@ public final class RtComposite {
                 if (fs.is(FluidTags.WATER) && camY < cameraBlockPos.getY() + fs.getHeight(level, cameraBlockPos)) {
                     flags |= 0b01;
                 }
+            }
+            boolean cameraInWater = (flags & 1) != 0;
+            if (cameraInWater != lastCameraInWater) {
+                fgReset = true;
+                waterShaftHistoryValid = false;
+                lastCameraInWater = cameraInWater;
             }
             if (waterWaves()) {
                 flags |= 0b10000; // W1: animated water wave normals
@@ -1395,11 +1441,15 @@ public final class RtComposite {
                 selectedPushSlot.fogField = fogField;
             }
             long fogFieldAddress = fogField == null ? 0L : selectedPushSlot.fogBuffer.deviceAddress;
-            Float4 fogFieldOrigin = fogField == null ? new Float4(0, 0, 0, 0)
+            boolean sssEnabled = CausticaConfig.Rt.Composite.SSS.value();
+            float sssStrength = sssEnabled ? CausticaConfig.Rt.Composite.SSS_STRENGTH.value() : 0.0f;
+            int sssBits = 0x8000_0000 | (sssEnabled ? 1 : 0)
+                    | ((CausticaConfig.Rt.Composite.SSS_QUALITY.value() & 3) << 1);
+            Float4 fogFieldOrigin = fogField == null ? new Float4(0, 0, 0, sssStrength)
                     : new Float4(fogField.x() - terrain.blockX, fogField.y() - terrain.blockY,
-                            fogField.z() - terrain.blockZ, 0);
-            Int4 fogFieldDims = fogField == null ? new Int4(0, 0, 0, 0)
-                    : new Int4(fogField.sizeX(), fogField.sizeY(), fogField.sizeZ(), 0);
+                            fogField.z() - terrain.blockZ, sssStrength);
+            Int4 fogFieldDims = fogField == null ? new Int4(0, 0, 0, sssBits)
+                    : new Int4(fogField.sizeX(), fogField.sizeY(), fogField.sizeZ(), sssBits);
             Float4 cloudShape = new Float4(CausticaConfig.Rt.Composite.CLOUD_DISTANCE.value(),
                     CausticaConfig.Rt.Composite.CLOUD_TYPE.value(), CausticaConfig.Rt.Composite.CLOUD_TOWERS.value(),
                     CausticaConfig.Rt.Composite.CLOUD_FRACTUS.value());
@@ -1451,6 +1501,8 @@ public final class RtComposite {
             long diagStatsAddr = pathStatsActive ? RtIndoorDiag.INSTANCE.ensureStatsAddress(ctx) : 0L;
             long sharcConfigAddr = (sharcActive || pathStatsActive)
                     ? radianceCache.ensureConfigAddress(ctx) : 0L;
+            boolean hpWaterEnabled = CausticaConfig.Rt.Composite.WATER_SYSTEM.value() == 1;
+            long hpWaterConfigAddr = hpWaterEnabled ? hpWater.ensureConfigAddress(ctx) : 0L;
             // B1 rejects mirrors before writing the bounce-1 handoff. PSR
             // can therefore coexist with B1 on the other primary surfaces.
             boolean runDirectCompute = Boolean.parseBoolean(System.getProperty("caustica.rt.directCompute", "true"))
@@ -1460,6 +1512,10 @@ public final class RtComposite {
             dev.comfyfluffy.caustica.rt.entity.RtHandLight.Sample handLight =
                     dev.comfyfluffy.caustica.rt.entity.RtHandLight.INSTANCE.sample(
                             Minecraft.getInstance(), frameViewRotation, camX, camY, camZ,
+                            terrain.blockX, terrain.blockY, terrain.blockZ);
+            dev.comfyfluffy.caustica.rt.entity.RtHandLight.DroppedLights droppedLights =
+                    dev.comfyfluffy.caustica.rt.entity.RtHandLight.INSTANCE.sampleDroppedLights(
+                            Minecraft.getInstance(), camX, camY, camZ,
                             terrain.blockX, terrain.blockY, terrain.blockZ);
             WorldPushData framePush = new WorldPushData(
                     frameInvViewProj,
@@ -1538,6 +1594,11 @@ public final class RtComposite {
                             CausticaConfig.Rt.Composite.WATER_GLITTER.value(),
                             CausticaConfig.Rt.Composite.MOON_GLOW.value(),
                             CausticaConfig.Rt.Composite.STAR_TWINKLE.value()),
+                    droppedLights.count(),
+                    packWaterWaveShape(CausticaConfig.Rt.Composite.WATER_WAVE_DENSITY.value(),
+                            CausticaConfig.Rt.Composite.WATER_WAVE_HEAVE.value()),
+                    hpWaterConfigAddr,
+                    droppedLights.lights(),
                     cloudShape, cloudStyle, cloudLighting,
                     RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 0, cloudLighting.z()),
                     RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 1, cloudLighting.z()),
@@ -1567,6 +1628,26 @@ public final class RtComposite {
                 radianceCache.invalidate();
             }
             skyLut.prepare(ctx, cmd, sky.sunDir().x(), sky.sunDir().y(), sky.sunDir().z());
+            if (hpWaterEnabled && hpWaterConfigAddr != 0L) {
+                // Camera world forward direction = -positiveZ(viewRotation)
+                float hpLookX = -frameViewRotation.m02();
+                float hpLookZ = -frameViewRotation.m22();
+                hpWater.prepare(ctx, cmd, level, camX, camY, camZ,
+                        hpLookX, hpLookZ,
+                        terrain.blockX, terrain.blockY, terrain.blockZ,
+                        frameCounter, waterWaveTime,
+                        sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(), sky.sunDir().w(),
+                        waterWaves(),
+                        CausticaConfig.Rt.Composite.HPWATER_RIPPLE_STRENGTH.value(),
+                        CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_STRENGTH.value(),
+                        CausticaConfig.Rt.Composite.HPWATER_DISPERSION.value(),
+                        CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_DEPTH.value(),
+                        CausticaConfig.Rt.Composite.HPWATER_FOAM.value(),
+                        CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_MODE.value() == 0,
+                        waterFogStrength(), sky.weather().x());
+            } else {
+                hpWater.invalidate();
+            }
             long cloudSet = 0L;
             if (volumeClouds) {
                 gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
@@ -1615,6 +1696,14 @@ public final class RtComposite {
                     terrain.lightLocalAliasBufferAddress(), terrain.lightGridCellBufferAddress(),
                     terrain.lightGridSpanBufferAddress(), continuationQueue.deviceAddress,
                     (int) frameCounter, debugView).write(pushConstants);
+            if (hpWaterEnabled && hpWaterConfigAddr != 0L) {
+                hpWater.dispatchWave(cmd);
+                if (hpWater.causticsActiveThisFrame()) {
+                    hpWater.prepareCaustics(cmd);
+                    active.dispatchHpWaterCaustics(cmd, pushConstants);
+                    hpWater.filterAndBuildMips(cmd);
+                }
+            }
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world primary trace");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.tracePrimary")) {
                 gpuTimings.beginStage(cmd,gpuStageTokens,3);
@@ -1709,12 +1798,14 @@ public final class RtComposite {
             RtImage historyWrite = dofHistoryOutImage;
             displayPipeline.setImages(displayImage.view, displaySource.view, exposure.image().view,
                     hdrDisplayImage.view, gDepth.view, historyRead.view, historyWrite.view,
-                    gMotion.view, waterGlints.view);
+                    gMotion.view, waterGlints.view, bloom.outputView());
             // Use the exact same frame snapshot as the primary shader. A disabled
             // frame leaves the glint image untouched and never samples it.
             boolean waterLight = (framePush.flags() & 1) != 0
                     ? (framePush.flags() & 32) != 0 && framePush.waterAnchor().w() > 0f
-                    : (framePush.flags() & 16) != 0 && framePush.waterTuning().x() > 0f && framePush.skyTuning().y() > 0f;
+                    : (((framePush.flags() & 16) != 0 && framePush.waterTuning().x() > 0f)
+                            || framePush.hpWaterConfigAddr() != 0L)
+                            && framePush.skyTuning().y() > 0f;
             boolean underwaterShaftFrame = debugView == 0 && (framePush.flags() & 1) != 0
                     && (framePush.flags() & 32) != 0 && framePush.waterAnchor().w() > 0f;
             if (debugView == 0 && waterLight) {
@@ -1762,6 +1853,18 @@ public final class RtComposite {
                     output, rrOutput, gAlbedo, gNormal, gDepth, gMotion, gSpecAlbedo, exposure.image(),
                     camX, camY, camZ, maxBounces(), risCandidates, spp(), sharcActive, rrPath);
 
+            float bloomMix = (debugView == 0 && displayHasBloom && CausticaConfig.Rt.Composite.BLOOM.value())
+                    ? dev.comfyfluffy.caustica.rt.pipeline.RtBloom.bloomMixForStrength(
+                            CausticaConfig.Rt.Composite.BLOOM_STRENGTH.value())
+                    : 0.0f;
+            int bloomQuality = CausticaConfig.Rt.Composite.BLOOM_QUALITY.value();
+            if (bloomMix > 0.0f) {
+                try (RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.bloom")) {
+                    bloom.record(ctx, cmd, stack, displaySource, exposure.image(), bloomQuality);
+                }
+                VulkanCommandEncoder.memoryBarrier(cmd, stack);
+            }
+
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "map RT to display");
                  RtFrameStats.Scope ignoredStats = RtFrameStats.FRAME.stage("frame.displayMap")) {
                 gpuTimings.beginStage(cmd,gpuStageTokens,7);
@@ -1793,7 +1896,9 @@ public final class RtComposite {
                         CausticaConfig.Rt.Composite.DEPTH_OF_FIELD_MODE.value(), focusDepth, farDepth,
                         CausticaConfig.Rt.Composite.DEPTH_OF_FIELD_FOREGROUND_QUALITY.value(),
                         dofEnabled && dofHistoryValid, (int) frameCounter,
-                        motionScaleX, motionScaleY, motionBlurStrength, debugView == 8 || debugView == 9 || debugView == 10);
+                        motionScaleX, motionScaleY, motionBlurStrength,
+                        debugView == 8 || debugView == 9 || debugView == 10,
+                        bloomMix, bloomQuality >= 2);
                 if (dofEnabled) {
                     dofHistoryImage = historyWrite;
                     dofHistoryOutImage = historyRead;
@@ -1842,6 +1947,12 @@ public final class RtComposite {
         // every owner in this frame's manifest is protected through the final overlay consumer.
         RtEntities.INSTANCE.markGraphicsUse(frameEntities, graphicsUse);
         }finally{if(!timingEnqueued)gpuTimings.cancelStages(gpuStageTokens);}
+    }
+
+    private static int packWaterWaveShape(float density, float heave) {
+        int d = Math.clamp(Math.round(Math.clamp(density, 0.0f, 2.0f) * 10000.0f), 0, 20000);
+        int h = Math.clamp(Math.round(Math.clamp(heave, 0.0f, 2.5f) * 10000.0f), 0, 25000);
+        return 0x8000_0000 | d | (h << 15);
     }
 
     /**
@@ -2113,6 +2224,7 @@ public final class RtComposite {
         }
         destroyGuideImages();
         exposure.destroy();
+        bloom.destroy();
         if (displayPipeline != null) {
             displayPipeline.destroy();
             displayPipeline = null;
@@ -2147,6 +2259,7 @@ public final class RtComposite {
         lightPresampler.destroy();
         radianceCache.destroy();
         skyLut.destroy();
+        hpWater.destroy();
         RtIndoorDiag.INSTANCE.destroy();
         bindlessTextureCapacity = 0;
         materialBindingsReady = false;
@@ -2420,8 +2533,8 @@ public final class RtComposite {
                 sdrPresentPipeline.invalidateBindings();
                 sdrPresentImage.destroy();
             }
-            sdrPresentImage = ctx.createStorageImage(swapW, swapH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
-                    "RT SDR->PQ present image " + swapW + "x" + swapH);
+            sdrPresentImage = ctx.createDedicatedStorageImage(swapW, swapH, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                    RtContext.MEMORY_PRIORITY_CRITICAL, "RT SDR->PQ present image " + swapW + "x" + swapH);
         }
         RtImage dst = sdrPresentImage;
         int copyW = Math.min(swapW, dst.width);
@@ -2521,10 +2634,11 @@ public final class RtComposite {
         }
         if (fgHudlessImage == null || fgHudlessImage.width != main.width || fgHudlessImage.height != main.height) {
             if (fgHudlessImage != null) {
+                ctx.waitIdle();
                 fgHudlessImage.destroy();
             }
-            fgHudlessImage = ctx.createStorageImage(main.width, main.height, VK10.VK_FORMAT_R8G8B8A8_UNORM,
-                    "FG hudless capture " + main.width + "x" + main.height);
+            fgHudlessImage = ctx.createDedicatedStorageImage(main.width, main.height, VK10.VK_FORMAT_R8G8B8A8_UNORM,
+                    RtContext.MEMORY_PRIORITY_CRITICAL, "FG hudless capture " + main.width + "x" + main.height);
         }
         var encoder = (VulkanCommandEncoder) ((CommandEncoderAccessor) RenderSystem.getDevice().createCommandEncoder()).caustica$getBackend();
         VkCommandBuffer cmd = encoder.allocateAndBeginTransientCommandBuffer();
@@ -2560,10 +2674,11 @@ public final class RtComposite {
         }
         if (fgHdrHudlessImage == null || fgHdrHudlessImage.width != src.width || fgHdrHudlessImage.height != src.height) {
             if (fgHdrHudlessImage != null) {
+                ctx.waitIdle();
                 fgHdrHudlessImage.destroy();
             }
-            fgHdrHudlessImage = ctx.createStorageImage(src.width, src.height, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
-                    "FG HDR hudless capture (PQ) " + src.width + "x" + src.height);
+            fgHdrHudlessImage = ctx.createDedicatedStorageImage(src.width, src.height, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                    RtContext.MEMORY_PRIORITY_CRITICAL, "FG HDR hudless capture (PQ) " + src.width + "x" + src.height);
         }
         // Make composite()'s writes to hdrDisplayImage (an earlier submit this frame) visible to this copy;
         // the copy's write is then made visible to the UI-composite dispatch that follows (and to DLSSG's
@@ -2618,6 +2733,14 @@ public final class RtComposite {
         boolean useMirrorMotion = fgMirrorMotionFrame != null;
         RtImage motion = useMirrorMotion ? fgMirrorMotionFrame : firstInterface.motion();
         if (index == 1) {
+            Minecraft mc = Minecraft.getInstance();
+            boolean hasScreen = (mc.gui != null && mc.gui.screen() != null) || mc.isPaused();
+            boolean windowActive = mc.isWindowActive();
+            if (hasScreen != lastFgHadScreen || windowActive != lastFgWindowActive) {
+                fgReset = true;
+                lastFgHadScreen = hasScreen;
+                lastFgWindowActive = windowActive;
+            }
             if (fgUsedMirrorMotion != useMirrorMotion) fgReset = true;
             fgUsedMirrorMotion = useMirrorMotion;
             if (!ensureFgFeature(ctx, backbufferWidth, backbufferHeight, renderW, renderH, fmt)) {
@@ -2635,20 +2758,26 @@ public final class RtComposite {
                     "fgInterpolate index " + index + " out of range for fgInterp[" + fgInterp.length + "]");
         }
         RtImage out = fgInterp[index - 1];
-        // Only feed hudless/ui when they exist AND match this frame's backbuffer size — a stale or mismatched
-        // size (e.g. mid-resize) is worse than skipping, so fall back to 0/0/0 (DLSSG just does without).
+        // Only feed hudless/ui when they exist, match this frame's backbuffer size, AND (for UI) were
+        // actually cleared/populated this frame — feeding an uncleared prior frame's overlay injects stale
+        // menu/HUD pixels into generated frames while the real frame has none.
         RtImage hudlessSrc = hdrBackbuffer ? fgHdrHudlessImage : fgHudlessImage;
         boolean hudlessReady = hudlessSrc != null
                 && hudlessSrc.width == backbufferWidth && hudlessSrc.height == backbufferHeight;
         long hudlessView = hudlessReady ? hudlessSrc.view : 0L;
         long hudlessImg = hudlessReady ? hudlessSrc.image : 0L;
         int hudlessFmt = hdrBackbuffer ? VK10.VK_FORMAT_R16G16B16A16_SFLOAT : VK10.VK_FORMAT_R8G8B8A8_UNORM;
-        boolean uiReady = RtUiOverlay.overlayWidth() == backbufferWidth && RtUiOverlay.overlayHeight() == backbufferHeight
+        boolean uiReady = RtUiOverlay.wasClearedThisFrame()
+                && RtUiOverlay.overlayWidth() == backbufferWidth && RtUiOverlay.overlayHeight() == backbufferHeight
                 && RtUiOverlay.overlayColorView() != 0L && RtUiOverlay.overlayColorImage() != 0L;
         long uiView = uiReady ? RtUiOverlay.overlayColorView() : 0L;
         long uiImg = uiReady ? RtUiOverlay.overlayColorImage() : 0L;
 
         VkCommandBuffer cmd = enc.allocateAndBeginTransientCommandBuffer();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            // Ensure prior writes to backbuffer, guides, hudless, and UI overlay are visible before DLSSG reads.
+            VulkanCommandEncoder.memoryBarrier(cmd, stack);
+        }
         boolean ok = RtDlssFg.INSTANCE.evaluate(cmd.address(),
                 backbufferView, backbufferImage, fmt,
                 firstInterface.depth().view, firstInterface.depth().image, VK10.VK_FORMAT_R32_SFLOAT,
@@ -2706,6 +2835,16 @@ public final class RtComposite {
                 && (count == 0 || fgInterp[0] != null)) {
             return;
         }
+        boolean hadLive = false;
+        for (RtImage img : fgInterp) {
+            if (img != null) {
+                hadLive = true;
+                break;
+            }
+        }
+        if (hadLive) {
+            ctx.waitIdle();
+        }
         for (RtImage img : fgInterp) {
             if (img != null) {
                 img.destroy();
@@ -2713,7 +2852,8 @@ public final class RtComposite {
         }
         fgInterp = new RtImage[count];
         for (int i = 0; i < count; i++) {
-            fgInterp[i] = ctx.createStorageImage(w, h, fmt, "FG interp " + i + " " + w + "x" + h);
+            fgInterp[i] = ctx.createDedicatedStorageImage(w, h, fmt, RtContext.MEMORY_PRIORITY_CRITICAL,
+                    "FG interp " + i + " " + w + "x" + h);
         }
         fgInterpW = w;
         fgInterpH = h;

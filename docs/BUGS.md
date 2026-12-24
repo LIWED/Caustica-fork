@@ -1,5 +1,11 @@
 # Bug 记录
 
+## P45 与 Gemini 合并检查
+
+- 两边都从 WorldPush 偏移 1040 开始追加字段。合并保留动态灯、波形参数、HPWater 地址和灯数组原位，云字段移到 1568–1679。Java 序列化与 Slang 反射同时校验。
+- 旧 LOD 测试假定覆盖范围是帧数据最后四项，反射测试仍查找单次全反射、旧玻璃入口和旧泛光布局。更新测试接入当前生产函数，保留独立预期值与六项错误注入。
+- 隔离回放首次从体积云切换到平面云时，日志从发出切换到新管线就绪相隔约 52 秒，随后恢复并切回体积云。未测反复冷启动，尚未定位耗时来源。多层玻璃残余运动问题仍按原记录跟踪。
+
 ## P45 云影投影和间接光成本
 
 - P44.5 地面与雾逐点重复计算整列云影，低中云不考虑上方其他云层。P45 将全列和各层透射率写入同一张图。接近云底、投影边界和低角度光照时逐步回退，避免将完整云层的阴影错误套在云内物体上。
@@ -45,6 +51,224 @@
 ## 2026-12-20 体积云回归检查
 
 - [历史水平条带](weather/cloud-banding-2026-10-28.md)与固定采样高度、长区间单点密度有关。后续降分辨率时保留分层扰动与成对密度采样，复测地平线和穿云。地面、空气雾和水下光照会分别查询云影，实际开销待[分项测量](research/cloud-renderers-2026-12-20.md)，本次未修改渲染逻辑。
+
+## 2026-12-23 体积 SSS 过渡生硬硬截断 & 封闭暗室四边 0.25 格漏光/POM 亮纹与偶发闪烁（已修复待实机验收）
+
+- **实机现象（用户 3 张截图）**：
+  1. **SSS 过渡生硬且无自然渐变（图 1、图 2）**：室内 1 格厚雪块墙体与柱边在背光处出现刺眼霓虹青白长条并触发泛光，在约半格处骤然硬截断成全黑；室外雪墙顶面下方与准星方块中部同样存在明显亮暗阶跃，且顶面灌木树影呈硬块锯齿直投到阴影侧面；
+  2. **封闭暗室四边边缘漏光、POM 细亮纹与偶发一亮一亮（图 3）**：完全封闭的暗室背墙四周（上/下/左/右）及地面接缝均出现宽约 0.25 格的均匀线性亮带（含墙外泥土暖褐与天光蓝灰），墙面与地面 POM 凸起侧缘散布 1 纹素亮线，且暗室偶发阵性变亮闪烁。
+- **逐项根因定位**：
+  1. **SSS 过渡硬截断与过曝**：① 初版 `sssTransmitColor` 厚实体光密过低（雪块 `density · σ_B ≈ 0.73`），导致 1 米厚雪墙在 `tExit = maxPenetration (1.19 格)` 处蓝通道仍保留 `42%` 透射，紧接着超出 `TMax` 骤跌为 `0%`，形成刀切般明暗硬线；② `visibilitySssSolidInline` 沿单一 `lightDir` 发射无散射直线激光，把块角与顶面树影原封不动硬投射到背光面，且未乘出射面真实余弦辐照 `dot(outwardN, L)`；③ 正面 Burley 渗光在 `r = maxR` 处同样保留 `82%` 能量直接硬截断；
+  2. **封闭房间四边 0.25 格漏光**：`world_direct.comp.slang` 调用的 `sharcReadIndirectIrradBilinear` 在 `LOD 0`（`vSize = 0.5` 格）下距墙角 `0..0.25` 格区间内，无几何遮挡校验地向垂直墙/地板/天花板另一侧跨格采样相邻体素（权重从墙角 `0.5` 线性递减至 `0.25` 格精确归 `0`），直接把相邻空间或墙角外侧体素辐照拉进暗室四边；
+  3. **POM 亮纹与暗室偶发闪烁**：`world.rchit.slang` 将 `payload.normal` 覆盖为可偏转 80°–89° 的 POM 凸起侧壁法线并丢弃原始几何法线 `geoN`，导致 Pass B1/B2 中 `hitPos + n * SURF_BIAS` 垂直离面间隙低于 `RAY_TMIN (0.001)` 甚至在墙角横向穿入邻墙，大量漫反射/阴影射线以 `dot(rd, geoN) < 0` 穿墙漏入墙腔与室外天光（形成亮纹）；漏出的单条高亮度天光射线随机写入 `prevSharcSlot`（并叠加边缘体素在 `SHARC_MIN_INDIRECT_SAMPLES = 24` 阈值与自动曝光极限增益间起伏），引发暗室周期性「一亮一亮」闪烁。
+- **修复（`sss-smooth-room-seal`）**：
+  - **SSS 扩散与零硬截断**：`sss.slang` + `shadow_query.slang` 引入 IGN 蓝噪声 56°–72° 散射锥 `sssDiffusedProbeDir()` 替代直线激光、强制 `exitHasSss` 与出射面入射余弦加权 `pow(exitNdl, 0.75)`、对 3D 体积透射与正面 Burley 渗光统一施加 $C^1$ 边界归零窗 `sssRangeWindow = (1 - (d/max)^2)^2`，并校准厚实体光密与近各向同性相函数；
+  - **零膨胀几何法线 `geoN` + POM 半球锁死 + SHaRC 跨墙阻断**：在 `Payload.iorTransmission` / `PackedPrimaryHit.surf1.w`（低 3 位 `7u`，与 `fgMirrorPlaneKey` 互斥）携带精确 `geoN`，所有前/背面射线起点与正面光照/漫反射/光泽弹射均受 `geoN` 约束；SHaRC 哈希插槽统一使用 `geoN` 并排除陡峭 POM 侧壁（`dot(n, geoN) < 0.70`）；`shadow_query.slang` 新增带硬件 `RayQuery` 平行墙面阻断的 `sharcReadIndirectIrradBilinearGuarded()` 彻底封堵跨墙/跨门双线性渗光。
+  - 校验通过：JUnit **77/366**、`test_primary_hit.py` **1024/1024**、`test_air_density.py` **100%**、PSR **230/230**、SPIR-V **68/68**，包 `caustica-0.5-mc26.3-sss-smooth-room-seal-20261223-232143.jar` 已部署待实机复测。
+
+## 2026-12-23 原版与实体方块缺失次表面散射及树叶方块背面自遮挡失效（已迭代至 `sss-smooth-room-seal` 待实机验收）
+
+- **现状与根因**：
+  1. 旧版 Caustica 仅在 LabPBR 资源包 `_s` 显式绘制 `blue ≥ 65` 且为 `nonSolid` 图层时启用简易零厚度背面阴影射线；原版纹理与未绘 SSS 的材质包全图 `sss == 0`，且所有实心透光材质（雪块、蓝冰、蜂蜜、蜡烛、珊瑚、蘑菇、苔藓、石英、玩家/生物皮肤）被 `allowSss = nonSolid` 强制屏蔽；
+  2. 旧版树叶方块为 6 面体且开启 OMM 加速，从背面发射的普通 `visibility()` 射线会立刻撞到自身对侧面或相邻叶层返回 `0.0`，实心方块更会 100% 撞到自身对侧面归零，且 `ndl == 0` 掠射角无包裹透光、无阴影边缘扩散。
+- **修复（`sss-volumetric`）**：
+  - 新增 `RtSssMaterials` 内置材质分类 + `MaterialHeader.extensionOffset` 元数据打包（保留 LabPBR `_s` 逐纹素控制），在 `shadow_query.slang` + `sss.slang` 实现 OMM 兼容的叶冠多层穿透测厚 `visibilitySssCanopyInline`、实心 3D 出射测厚防穿墙漏光 `visibilitySssSolidInline`、4 套物理色散吸收谱、双瓣 HG 相函数、带表面防穿墙探测的 Burley 阴影边缘渗光以及能量守恒薄叶间接背面透射，并新增「次表面散射（SSS）」开关/强度/质量三项实时设置。
+  - 校验通过：JUnit **77/366**、`test_air_density.py` **100%**、PSR **230/230**、SPIR-V **68/68**，包 `caustica-0.5-mc26.3-sss-volumetric-20261223-223038.jar` 已部署待实机复测。
+
+## 2026-12-23 水面波光粼粼贴图感（硬边密麻白点圆斑）与缺少 HDR 泛光（已修复待实机验收）
+
+- **实机现象（用户 3 张对照截图）**：
+  1. Caustica 旧版水面碎光（图 1）呈硬边、高密度、贴图感明显的平白小圆点堆砌，集中在一块生硬的亮斑圆盘内，缺少日间液面波峰丝滑连贯的高光带与夜间大小错落、柔和发光的星芒质感（参考 `Ray-0.1.0a0-75b70ab-nightly` 图 2/3）。
+- **根因定位**：
+  1. 管线缺乏 HDR 泛光（Bloom / 镜头 PSF）：高动态范围针尖亮星未经多尺度散射直接进入 AgX 色调映射，被硬截断为 1 像素平白方块，无法形成柔和光晕；
+  2. 旧 `waterGlintResponse()` 在 6 组密集正弦波上叠加 `390×` 夜间倍率导致大面积过曝成片，且缺少与 3D 波形联动的平滑微毛细波峰高光层与稀疏长尾星芒分布。
+- **修复（`bloom-glints-waves`）**：
+  1. 新增能量守恒多尺度 HDR 泛光金字塔（`bloom_down.comp` + `bloom_up.comp` + `RtBloom.java` + `display.comp`，省略压暗针尖亮点的 Karis 加权，支持开关、强度 `0%–200%`、低/中/高 3 档质量实时调节）；
+  2. 新增双层 `waterSparkleResponse()`（平滑微毛细风阵 Beckmann 液面波峰高光 + 4096 周期 2×2 无边缝世界锁定双相位长尾针尖星芒，保留原 `waterGlintResponse()` 供测试回归），同步新增「水波纹数量」（`0%–200%`）与「波浪起伏幅度」（`0%–250%`）两项独立实时设置。
+  - 校验通过：JUnit **76/363**、`test_air_density.py` **100%**、PSR **230/230**、SPIR-V **68/68**，包 `caustica-0.5-mc26.3-bloom-glints-waves-20261223-214031.jar` 已部署待实机复测。
+
+## 2026-12-23 HPWater 低仰角掠射倒影破碎偏脏 & 水底焦散亮纹面积过大/混沌（已实机验收通过）
+
+- **实机现象（用户 2 张截图）**：
+  1. **低仰角掠射倒影破碎偏脏（图 2）**：近水平小角度横看水面时，远中景木栈道、栏杆与白墙倒影被高频水波撕裂成大量暗色碎斑与横向锯齿噪点，观感杂乱偏脏；
+  2. **水底焦散亮纹面积过大且混沌（图 1）**：水下沙底亮区成片铺开且边缘发散模糊、带有宽彩虹晕染，看起来类似光照不稳定的云团状明暗波动，缺乏聚焦窄亮的清晰丝网感。
+- **逐项根因定位**：
+  1. **掠射倒影破碎**：`world_primary.rgen.slang` / `world.rgen.slang` 将 `waterFootprint` 的 `cosTheta` 下限硬钳在 `0.2`，在 `2°–11°` 掠射视角下将像素透视足迹低估 `2–6×`，导致 3–5 档高频短波亚纹素剧烈混叠；同时未滤波的沿视线纵向波坡使 `10.65%` 掠射像素触碰 `waterReflectionNormal` 的断续夹紧/跳变分支（相邻像素在“夹紧暗地平线 / 跳变平面木栈道 / 高角度亮天空”三者间逐像素乱跳），叠加 1-SPP 零粗糙度镜面反射破坏 DLSS-RR/FG 时序稳定；
+  2. **焦散宽糊混沌**：① 焦散直接复用包含 0–2 档 `2.7–22 m` 长涌浪的 6 档法线，在 2–5 m 水深制造 1–3 m 宽云块明暗斑；② `dEta = 0.036`（物理水色散 14 倍）将 RGB 三通道撕开 15–25 cm，把一条亮丝拆散成三团暗糊彩云；③ `CASCADE0_FORWARD_BIAS = 8 m` + `r0 < 0.28` 将玩家脚下水底前景挤出至 3× 粗糙的 Cascade 1（`9.375 cm/纹素`）；④ Mip 1 从 `1.5 m` 即介入模糊、À-trous 中心权重仅 `0.40` 且 `pow(raw, 1.12)` 无法压制 `1.0–1.3×` 宽肩部。
+- **修复（`hpwater-lacy-grazing-v5`）**：
+  1. **各向异性掠射滤波 + $C^1$ Smith 地平线软压缩**：`hpwater.slang` 新增 `hpWaterViewSurfaceGrad`（同步接入 Pass A/B 与 `guides.slang`），恢复真实掠射足迹 `rayConeWidth / max(cosTheta, 0.04)` 叠加 `grazT = smoothstep(0.40, 0.04, cosTheta)` 平滑预滤波，沿视线水平方向正交衰减（纵向 `1 - 0.58 * grazT`、横向 `1 - 0.28 * grazT`）并对背向斜率做 `0.86 * cos / (1 + sin)` `tanh` 软压缩，`waterReflectionNormal` 掠射夹紧/跳变率降至 `0.00%` 且俯视 `cosTheta ≥ 0.40` 100% 保持原立体细波；
+  2. **高通窄亮丝网焦散**：`hpWaterCausticSurfaceGrad` 剔除 0–1 档大涌浪与过细毛细噪点、聚焦 `0.92 m` + `0.54 m` 多边形丝网（保留全部交互波纹与雨滴涟漪）；深度稳焦切平面投影锁定 `0.6–16+ m` 焦面；`dEta` 收紧至 `0.015` 保留白金高亮丝心与精致彩虹边；`hpwater_caustic_filter.comp.slang` 改为暗槽平滑（`0.25`）/ 亮丝锐化（`0.72`、`luminanceWeight = 4.2`）自适应核；`hpWaterShapeCaustic` 以零漂移曲线压宽肩、拉高窄亮丝峰至 `6.8×` 且 Mip 0 保真延至 `4.5 m`；Cascade 0 前移收至 `+4 m` + 纯 C0 半径扩至 `r0 < 0.38`，Cascade 1 提密至 `64×64 m @ 6.25 cm/纹素`。
+  - 校验通过：JUnit **75/361**、`test_air_density.py` **100%**、PSR **230/230**、SPIR-V **66/66**，包 `caustica-0.5-mc26.3-hpwater-lacy-grazing-v5-20261223-205409.jar` 已部署待实机复测。
+
+## 2026-12-22 HPWater `tropical-hd1024` 出水残帧、高空白色大正方形、泡沫方格感与波纹/深水焦散回归（已实机验证前版问题消除，后续优化见上条）
+
+- **实机现象（用户 3 张截图）**：
+  1. **出水残留一帧青色水下画面（图 1）**：关闭「动态水面」从水下浮出水面后，画面上方出现青色水下横带并叠加旧帧水下雾；
+  2. **飞高后海面出现 64×64 白色大正方形（图 3）与近处泡沫方格贴图感（图 2）**：飞高脱离追踪带后下方整块 `64×64` 区域变纯白方块，近岸泡沫呈轴对齐方块网格与贴图感；
+  3. **波纹单调且丢失整体 3D 上下起伏、深水焦散变宽/变快/混沌**：6 层解析正弦波压过了原 `waves.bin` 3D 傅里叶波场的有机滚浪与 3D 上下起伏，高速短波在深水多次交叉导致焦散过快混沌且过早衰减。
+- **逐项根因与修复（`hpwater-fourier3d-v4`）**：
+  1. **出水残帧**：`RtComposite.waterLight` 在 HPWater + 关「动态水面」时为 `true` 合成 `waterGlints`，但 `world_primary.rgen.slang:751` 仍要求 `(flags & 17) == 16` 未覆写 `waterHighlights`，导致上帧水下体积散射留在 `waterGlints` 中被继续合成。现对齐两处条件并在 `RtComposite` 监听 `cameraInWater` 跳变触发 `fgReset` 与 `waterShaftHistoryValid = false`；
+  2. **高空大白块与方格泡沫**：高空 `fillObstacleMap` 找到 0 水格时全格为 `DRY_SENTINEL`，`computeShoreDistanceField` 将全盒距离写成 `0.0` 触发满屏白沫；且轴对齐 `hpWaterValueNoise` 呈方块网格。现高空全干盒直接填 `16.0` 并加 Shader 四点全干守卫，改为双旋转域扭曲梯度噪声与极轻柔 `0.32 m` 水线接触微沫，新增实时设置 `HPWater 岸边泡沫`（默认 `25%`，可设为 `0%` 关闭）；
+  3. **波纹与深水焦散**：弃用解析正弦波，回归 Caustica `waves.bin` 3D 傅里叶波场（完整保留 `1.0×` 3D 上下起伏、波峰压缩与沿视线半格三角求交）并从同一 3D FFT 体积追加第 6 档自然频散细波（`1.35 m`）+ Band-3 局部高度起伏 + `0.62×` 有机浅滩折射；`hpwater_caustic.comp.slang` 引入切平面深度收敛焦距投影（`effT / effDispT`）收敛深水焦散宽度与混沌并设 Mip 上限 `1.75`，新增实时设置 `HPWater 焦散衰减距离`（`12–96` 格，默认 `48` 格）。
+  - 校验通过：JUnit **75/361**、`test_air_density.py` **100%**、PSR **230/230**、SPIR-V **66/66**，包 `caustica-0.5-mc26.3-hpwater-fourier3d-v4-20261222-234646.jar` 已部署待实机复测。
+
+## 2026-12-22 HPWater 首版水平飞行 64×64 矩形剧烈爆波、焦散矩形分层及关动态水面无焦散（爆波与矩形硬边已实机确认消除，焦散清晰度与浅滩观感已于 `hpwater-tropical-hd1024` 进一步升级）
+
+- **现象（用户 4 张实机截图）**：
+  1. **水平飞行剧烈爆波并限于矩形框，飞高一定高度立刻恢复（图 1 左下尖刺、图 2/3/4）**：在水面制造少量动静后飞离水面并水平左右移动，64×64 矩形内水面突然剧烈翻涌并出现半格三角尖刺（纯垂直向上飞不触发），飞高超过约 14 格后波动瞬间恢复平静；
+  2. **焦散呈两层矩形且范围偏移（图 1 红线）**：高空俯视水面可见明显的内外两层 90° 矩形焦散边界，且内层精细焦散偏离画面中心、外层之外焦散突然截断消失；
+  3. **关闭动态水面后交互波纹无焦散**：在关闭「动态水面」时，船、实体或雨滴打在水面上仍能看到 HPWater 物理涟漪，但水底焦散完全消失；
+  4. **近远海浪观感差异**：开启「动态水面」时近处与远处水波质感不一致。
+- **逐项根因定位**：
+  1. **三缓冲波场环未独立记录世界原点导致平流不稳定爆波**：初版 `RtHpWater` 每帧仅向 `next` 写入新移位原点而未单独跟踪 `bufOrigin[0..2]`，连续水平移动时 `prev` 缓冲仍停留在前两帧旧原点（相对 `curr` 落后 1–4 纹素），却被传入与 `curr` 相同的单帧 `shift`，使时间导数 `uCurr - uPrev` 混入显式空间平流项 `-v·∂u/∂x`（在显式跳蛙波动方程中无条件 CFL 不稳定，数帧内即指数放大为 `±0.18` 棋盘尖刺填满 64×64 盒）；纯垂直飞时水平 `shift == 0` 故不触发；飞高超过 `camBlockY - 14` 时 `fillObstacleMap` 搜索不到水面将整盒写为 `DRY_SENTINEL`，瞬间清零爆波；
+  2. **焦散级联锚定在浮空 `camY` + 方形边界 + 两级联尺度失配 + 无远景衔接**：`computeSunBasis` 将级联锚定在相机 `camY` 而非水面高度，飞高 18 格时沿 `sunUp` 偏移约 14 m；`hpWaterCausticLookup` 用 `max(|u|, |v|)` 硬切 90° 方形且仅有 7% 过渡带，Cascade 0/1 间额外毛细波频带/透镜增益失配，且 Cascade 1 外直接退回 `1.0`；
+  3. **焦散与 3D 波面强绑定 `waterWaves` 标志位**：`RtHpWater.frameCaustics`、`world.rgen.slang` 两处焦散入口、`world_primary.rgen.slang` 3D 位移与 `RtComposite.waterLight` 均要求 `waterWaves == true`；
+  4. **基础海浪缩放与毛细波叠加**：`HPWater` 仓库本身仅含交互二维波动方程与焦散/散射框架（需叠加在宿主引擎海浪基底上），初版对全局傅里叶波浪乘 `0.78×` 并叠加额外高频毛细波，加上 64×64 爆波导致近远割裂。
+- **修复（`hpwater-fixes-v2`）**：
+  - `RtHpWater` 为三缓冲环独立维护 `bufOriginX/Z[3]` 并按 `simTexel - bufOrigin[curr/prev]` 精确计算每子步移位，`hpwater_wave.comp.slang` 对新进入边界纹素锁零初速（`uPrev = uCurr`），并扩展 `fillObstacleMap` 在 `±64` 格高度差内持续追踪 `lastWaterHintY`；
+  - 焦散级联锚定真实水面高度 `waterAnchorY` 并沿水平视线前移（`36×36 m / +8 m` 与 `108×108 m / +22 m`，起点 `96 m`），`hpwater.slang` 改用圆形径向宽渐变（`r0 ∈ [0.26, 0.47]`、`r1 ∈ [0.30, 0.48]`）并在外围无缝衔接远景解析 RGB 色散焦散 `hpWaterFarFieldCaustic`，`hpwater_caustic.comp.slang` 对齐两级联采样尺度与增益；
+  - 解耦 `RtHpWater.frameCaustics`、`world.rgen.slang`、`world_primary.rgen.slang` 与 `RtComposite.waterLight` 对「动态水面」开关的硬依赖；
+  - `hpwater.slang` 恢复完整 `1.0×` Caustica 全局傅里叶波浪作为无接缝基底，去除额外毛细波。
+  - 新增 `RtHpWaterTest.horizontalFlightWaveRingStaysWorldLockedAndEnergyStable`（120 帧连续水平飞行 + 混合 1/2 子步能量稳定断言），JUnit **75 测试类 / 360/360**、PSR **230/230**、SPIR-V **66/66** 全通过，包 `caustica-0.5-mc26.3-hpwater-fixes-v2-20261222-215447.jar` 已部署待实机复测。
+
+## 2026-12-22 雨天栅栏、铁围栏、石头柱子等非整格立柱下方方块保持干燥（已实机验收通过）
+
+- **现象**：雨天露天地面的木栅栏（含顶部灯笼）、铁围栏（铁栏杆）、石头柱子（圆石/石砖墙等）正下方一整格（1×1）地面完全干燥，四周沙子/地面均已湿润反光，形成生硬的 1×1 干燥方块边界。
+- **双处根因**：
+  1. **原始 `MOTION_BLOCKING` 高度图把窄体非屋顶方块视作挡雨屋顶**：`RtSectionSnapshots.rainHeightAt()` 与 `RtRainField.capture()` 直接采用原版 `Heightmap.Types.MOTION_BLOCKING`，凡是 `blocksMotion() == true` 的方块（木栅栏、铁栏杆、玻璃板、圆石/石砖墙、灯笼、锁链、末地烛、避雷针、竹子、门、打开的活板门、栅栏门等）都会抬高整列雨高，导致其正下方露天地面的 `heights.at(0, 0) > airY` 被误判为“处于屋顶遮挡下”；
+  2. **侧向借雨射线仅检测方格正中心 `0.5`**：进入遮挡分支后，`RtRainExposure.clearEdge()` 仅沿 `(0.5, y+0.05, 0.5)` 中心线做碰撞求交，而栅栏柱、铁栏杆、石头柱子均居中于 `(0.5, 0.5)`，导致 8 个邻格的侧向借雨全部被柱子本身拦截归零（且屋檐下的孤立廊柱也会因此抠出干燥方格）。
+- **修复（`rain-narrow-blocks-fix`，2026-12-22 用户实机确认无问题）**：
+  - `RtRainExposure` 新增基于几何水平投影的 `coversHorizontal(VoxelShape)`（复用 `RtFogExposureField.coversProjection(..., 1)`，带空/整格/XZ 包围盒/单盒 O(1) 零分配快路径）、`blocksRain(BlockState, BlockGetter, BlockPos)`（流体与整格/半砖/楼梯/闭合活板门/树叶/玻璃屋顶挡雨，栅栏/铁栏杆/石墙/灯笼/玻璃板等非满覆投影不挡雨）与 `columnRainHeight()`（从 `MOTION_BLOCKING` 起向下穿透窄体方块并 O(1) 跳过全空气段，99% 常规列首块即命中）；
+  - `RtRainExposure.clearEdge()` 改为先测中心 `0.5` 再测两侧 `0.125 / 0.875`，使屋檐下孤立木柱/铁柱/石柱不再抠出干燥方格，同时实心墙、关着的门、连续玻璃板与连续石墙仍严格阻断室内侧向渗雨；
+  - `RtSectionSnapshots` 在渲染线程维护按区块列缓存的不可变 `16×16` 有效雨高表（随 `invalidate(sectionKey)` 与 `clear()` 同步失效，且不缓存未加载区块），工作线程直接读不可变数组，同步消除原 `Region.rainHeightAt` 跨线程直读 `LevelChunk` 的隐患；`RtRainField` 同步改用 `columnRainHeight()` 使高铁栏杆/灯笼下方雨丝自然落下；
+  - 新增 4 项 `RtRainExposureTest`（JUnit **74 测试类 / 355/355** 全通过），实机验收通过。
+
+## 2026-12-21 多层玻璃光线优化与前景染色玻璃后方 DLSS-FG 补帧滞后/抖动（暂缓留档，优化暂保留）
+
+- **实机反馈（2026-12-21～2026-12-22）**：`glass-multitir-grazing-floor-split` 与 `fg-behind-glass-fix` 两轮修复均已实机测试，用户确认两轮改善幅度有限（“效果一般”），决定先将两轮零显存/零局部数组改动暂保留在当前基线中，并将「多层玻璃/镜面交错组合的深层清晰度」与「前景染色玻璃后方目标（反光铁块、草丛后方、次级玻璃侧面）在 2× DLSS-FG 下的残余补帧滞后与抖动」归档暂缓，后续有更系统方案时再集中攻关。
+- **已验证现象与根因留档**：
+  1. **前景玻璃后方 FG 补帧滞后/抖动（关闭 FG 即正常）**：开启 2× DLSS-FG 透过前景染色玻璃墙观察高光铁块、后方草丛及玻璃后次级玻璃侧面时仍存在残余补帧滞后与抖动。已通过复用 `PackedPrimaryHit.surf1.y` 加入玻璃后镜面/掠射玻璃 `±2 px` 连续平面保护，并在穿过前景玻璃命中水体（草隙湖面）或进入回退次级玻璃时用 `directGlassGeometryEx()` 捕获折射后表面写入 FG（避免弹回 1 米近前景玻璃物理墙），回归 `scripts/test_psr_actual.py` **230/230**；后续若继续深挖需直接对真实生成帧（FG 帧）做离线光流/深度场读回对比，定位前景半透明叠层反射与折射运动在 NGX 光流估计中的权重冲突。
+  2. **多层玻璃与镜面交错模糊/波动**：已在纯寄存器下完成 1–4 跳正交 TIR、16 格厚玻璃墙、贴地嵌入底面单界面斯涅尔位移、直视 `F < 0.70` 与镜中零死区能量主导选择、以及镜面→玻璃首层确定性分裂（0 额外显存、0 局部数组）。深层（≥2–3 层交错玻璃/镜子）清晰度的剩余瓶颈在于第 2..N 层 1-SPP 随机菲涅耳分裂方差以及多层不同深度虚像在单层 DLSS-RR Guide 中的表达上限，后续需从多分支缓存/降噪信号层而非单纯增加单像素 PSR 引导深度着手。
+
+## 2026-12-21 镜中/直视玻璃角部多跳全反射、特定斜角突变模糊、玻璃底面贴地模糊与移动波动（实机效果一般，暂保留并归入上条留档）
+
+- **实机现象（用户提供 7 张截图）**：
+  1. **图 1（左红圈）**：镜中玻璃柱顶面全反射草皮带中间极清晰，唯独顶左角部模糊；
+  2. **图 1（右红圈）、图 2/3、图 4/5**：玻璃侧面与镜中玻璃柱在某一视角区间清晰，略微转动角度即整片变糊，移动时更糊并伴随波动；
+  3. **图 6（底红圈）**：镜中玻璃柱底部贴合地面的窄条同样模糊；
+  4. **图 7**：近距离透过 1 格厚玻璃看到的垂直边缘/内部全反射分界线呈平滑弧线（已确认为 1 米厚实心 `IOR = 1.52` 玻璃块的三维斯涅尔定律真实物理现象，非 Bug）。
+- **逐项根因定位**：
+  1. **单跳 TIR 限制**：`IOR = 1.52 > √2` 的正交玻璃块内，光线撞击任意垂直侧面/顶面/底面 100% 发生全反射（TIR）；图 1 顶左角部光线先后经「顶面 + 左侧面」2 次 TIR 再由背面出射，原 `psr_glass.slang` 与 `guides.slang` 仅允许 1 次 TIR 即以 `PSR_GLASS_NORMAL` / `PSR_TIR_UNRESOLVED` 拒收；同时长玻璃墙沿长度方向受 `thickness <= 4.0` 截断；
+  2. **`F > 0.25` 与 `filter <= 2*F` 角度死区**：`IOR = 1.52` 玻璃在 `74.5°` 处菲涅耳反射率跨过 `0.25`（图 1 顶右面实测约 `75.5°`，图 2/3 侧面恰跨 `73°↔76°`），而浅灰/染色玻璃因吸收叠加 `dot(filter) <= 2*F` 更在 `55°–69°` 就被提前拒收（图 4/5），导致直视玻璃关闭 `directGlass`、镜中玻璃退回平面镜体物理运动向量；
+  3. **贴地玻璃底面被原版剔除**：`RtTerrainMesher` 遵循 `Block.shouldRenderFace()` 剔除与实心石地/墙面贴合的玻璃底面，玻璃内向下折射的光线直接命中不透明地板而非玻璃出口面，`psr_glass.slang:86` 直接返回 `PSR_GLASS_EXIT`（图 6），直视路径也跌落至未做折射位移的物理点；
+  4. **镜中玻璃 1-SPP 菲涅耳随机分裂噪点**：直视玻璃在 Pass A 已确定性双路分裂反射与透射，但镜中玻璃在 Pass B 仍以 `rndf(seed) < F` 单样本抛硬币，斜角（`F = 0.20–0.50`）下把反射天空与透射场景逐像素混杂进 DLSS-RR，叠加缺失的虚像运动向量引发移动变糊与波动。
+- **修复（`glass-multitir-grazing-floor-split`，纯寄存器 0 局部数组、0 额外显存）**：
+  - `psr_actual.slang` + `psr_glass.slang` + `guides.slang` 落地寄存器内 1–4 跳正交 TIR 展开循环、`PSR_MAX_GLASS_THICKNESS = 16.0`、贴地/贴墙嵌入不透明表面的精确单界面斯涅尔位移（`psrGlassSlabShiftEx(..., allowEmbedded=true)`）、直视透射放宽至 `F < 0.70` 与镜中/二次玻璃零死区能量主导选择（`transLum >= F` 走透射，否则无缝切反射 PSR）；
+  - `world.rgen.slang` 复用 Pass A 空闲 `splitRecord` 槽位对镜面→玻璃首层介质执行确定性双路分裂；
+  - 新增 8 项 `scripts/test_psr_actual.py` 回归（227/227 全通过）、JUnit 351/351、SPIR-V 62/62（0 违规、0 新增局部数组），包 `caustica-0.5-mc26.3-glass-multitir-grazing-floor-split-20261221-230717.jar` 已部署待实机验收。
+
+## 2026-12-20 阶段 2 统一平面光学链实验性能退化与深层清晰度无改善（已回退至阶段 1）
+
+- **实机复测结论（`latest.log` `22:37–22:38`，`1485×818 → 2560×1411`）**：`psr-unified-optical-chain-v2` 画面正常（`DontInline + OpTraceRayKHR` 花屏已彻底消除），但：① `stage=primary` 升至 `4.10–4.30 ms`（`+1.6–2.0 ms`）、`stage=indirect` 升至 `11.87–14.83 ms`（`+3–4 ms`），整帧性能退化约 5 ms；② 多层玻璃、镜面交错与玻璃正侧面/角部清晰度未见明显提升。
+- **根因定位**：① `PsrOpticalEvent[16]` 动态索引局部数组写在 `world_primary.rgen` / `world.rgen` 主体内，迫使全屏 121 万线程（包括 99% 普通像素）分配 Local Memory 溢出栈，叠加 24 弹射纯镜面预算拉长长尾 Warp；② 超过 2–3 层玻璃及玻璃角部/侧面清晰度的真正瓶颈不在引导深度，而在 **1-SPP 第 2..N 层随机菲涅耳分裂（`rndf(seed) < F`）带来的多路径方差**，以及 `0.25 < F < 0.75`（`PSR_GLASS_MIXED`）和多层吸光门限（`dot(filter) <= 2*F`）导致深层像素本就未进入引导。
+- **处理**：按验收标准回退阶段 2 全部 Shader 与测试改动，本地测试目录已恢复启用经实机验收的阶段 1 `caustica-0.5-mc26.3-fg-glass-leaves-wedge-20261220-204444.jar`（`psr-unified-optical-chain-v2` 改为 `.jar.disabled` 保留）。
+
+## 2026-12-20 阶段 2 首包全屏紫蓝噪点与黑块花屏（`DontInline + OpTraceRayKHR` 续体栈损坏，已定位并归档）
+
+- **现象**：`psr-unified-optical-chain-20261220-215435.jar` 实机出现全屏紫蓝花屏噪点、镜面大面积黑块以及 `784×473` 下 `stage=primary` 暴涨至 `2.5 ms`。
+- **根因**：`spirv-dis` 对比证实，阶段 2 首包在 `resolvePsrGlass`、`resolveTransmittedMirrorGuide`、`resolveTransmittedOpticalChain` 三个内部调用 `traceGuide`（`OpTraceRayKHR`）的函数上错误添加了 `[noinline]`（`DontInline`），并且将 `PsrOpticalChain`（`PsrOpticalEvent[16]`）按值传递形成多份大数组栈拷贝。在 NVIDIA Vulkan RT 驱动的续体（continuation）拆分器下，`DontInline` 函数内执行 `OpTraceRayKHR` 会破坏 RayGen 续体调用栈与 `payload` 帧，引发整条 Warp 级内存花屏（此前所有合法 `[noinline]` 函数均严格满足 `trace = False`，仅含纯数学或内联 `RayQuery`）。
+- **修复（`psr-unified-optical-chain-v2`）**：① 移除所有含 `OpTraceRayKHR` 函数上的 `[noinline]`，改为仅对纯数学的 `solvePsrOpticalChain`（`trace = False`）保留 `[noinline]` 且以 `inout` 引用传递 `PsrOpticalChain`（0 数组拷贝）；② 将 `guides.slang` 内 3 处 `resolveTransmittedOpticalChain` 交接点收拢为 1 处共享调用点，缩减主射线 SPIR-V 体积与局部栈帧；③ 静态扫描全部 18 份 PSR `.rgen.spv` 确认 `DontInline + TraceRay` 违规数为 **0**。
+
+## 2026-12-20 透过玻璃看多孔方块（树叶）及正面进侧面出（楔形/TIR）FG 补帧不稳定（阶段 1 实机验收通过）
+
+- **现象**：开启 2× DLSS-FG 横向移动时，透过染色玻璃观察空隙多的方块（如树叶）以及从染色玻璃正面折射、侧面射出看到的像，出现补帧滞后、撕裂与闪烁（与历史单镜面 FG 问题同源）。
+- **统一根因**：DLSS-FG 要求 `gFirstInterfaceDepth` 与 `gFgMotion` 保持同层配对且时空连贯，但原玻璃路径存在三处破坏：① `world.rgen.slang` 以 1-SPP 原始噪声亮度 `reflLum > max(transLum * 1.15, 0.015)` 决定玻璃 FG 层，无最低菲涅耳门限，白天透过玻璃看树叶暗部时 4% 天空反射亮度高于阴影叶片透射，导致相邻像素与相邻帧在“天空间隙 MV / 叶片透射 MV / 反方向天空反射 MV”三者间高频乱跳；② `guides.slang` 中 `resolveWedgeGeometry` 在树叶边缘或移动边界返回 `PSR_WEDGE_VISIBILITY` 时跌落至 `setTransmissionGuide(interfacePos)`，把偏折 30°–50° 的离轴三维点直接透视投影写入 `gDepth/gMotion` 并照抄给 DLSS-FG；同时 `PSR_TIR_PREVIOUS_PATH` 混配了虚像深度与物理玻璃面运动，且 `0.25 < F < 0.50` 斜角平行板/楔形完全未做光学视差保护；③ 玻璃外轮廓与 90° 正侧面折线缺少物理边界保护。
+- **修复**：① 玻璃 FG 改用零噪声确定性光学主导策略（`F >= 0.50` 或暗吸光玻璃斜角切反射，常规角度锁定透射）；② 在 `guides.slang` 引入 `captureFgVirtualProjection()`，在 `PSR_WEDGE_VISIBILITY`、`PSR_TIR_PREVIOUS_PATH/VISIBILITY` 及 `0.25 < F < 0.50` 斜角平行板上为 FG 捕获严格配对的虚像深度与运动向量，并在无有效虚像投影的离轴折射分支上显式保持物理首界面深度/运动；③ 在 `fg_mirror_motion.slang` + `world_primary.rgen.slang` 通过 `PackedPrimaryHit.surf0` / `surf1.w`（零额外显存）实现 1 px 玻璃轮廓/折线边界保护（`writeFgGlassMotionWithDepth`）。
+
+## 2026-12-20 多级镜面反射与多层染色玻璃透射模糊/噪点（已修复待实机复测）
+
+- **实机验证单次反射与单层透过清晰后，多次反射与透过多个染色玻璃仍模糊**：
+  - **根因 1（辐射度路径俄罗斯轮盘杀光线）**：`world.rgen.slang` 在介质界面（`bounce >= 2`）以及非主镜前缀后的镜面反射上均直接运行俄罗斯轮盘（`q = max(throughput)`）。透过 2–3 块染色玻璃或在玻璃后再走镜面反射时，每穿过 1 块染色玻璃就有 ~50% 像素被随机杀成纯黑 `(0,0,0)`、幸存像素乘以 2×–7×，给 DLSS-RR 输入严重黑白椒盐噪点导致整片模糊。
+  - **根因 2（PSR 引导链硬编码单块玻璃上限）**：`resolveTransmissionGuide()` 在 `crossing == 1` 命中第 2 块染色玻璃时立刻清空 `slabClosed`，退回未视差修正的物理终点且无法继续调用镜面链；`resolvePsrGlass()` 与 `resolveTransmittedMirrorGuide()` 在穿过 1 块玻璃后一旦再遇到下一面镜子或下一块玻璃即直接返回 `PSR_ENDPOINT_DELTA` / `PSR_ENDPOINT_NONOPAQUE` 失败。
+  - **修复**：① 在 `world.rgen.slang` 中沿纯镜面/平滑介质前缀（`showCelestial && rayConeSpread < 0.008`，仍受 `maxBounces` 与 `1e-4` 吞吐下限约束）推迟俄罗斯轮盘（无偏且不增加漫反射/室内 GI 开销），彻底消除多玻璃/多镜面黑点丢帧；② 在 `psr_actual.slang` 新增固定 4 槽寄存器版 `PsrSlabStack`（同轴同 IOR 连续玻璃自动合并，按从内到外依次施加视差位移）与 `appendPsrTirPlane()`；③ 将 `psr_glass.slang`（`resolvePsrGlass`）与 `guides.slang`（`resolveTransmittedMirrorGuide` + `resolveTransmissionGuide` 的 `allowStartGlass` 交接）全部升级为迭代光学链，统一支持 `Glass 1..K`、`Mirror 1..N`、单次内部 TIR 与终端 90° 楔形的任意交错组合。
+
+## 2026-12-20 镜面内染色玻璃侧面模糊 & 透过玻璃看镜面反射染色玻璃模糊（单次反射/透过实机验收通过）
+
+- **镜面内染色玻璃正面清晰但侧面模糊（图 1）**：
+  - 根因：`psr_glass.slang` 的 `resolvePsrGlass()` 此前仅支持**平行板透射**（`dot(exitN, n) >= 0.9999`）与掠射正面反射（`mode == 2`）；而 90° 玻璃柱（`IOR = 1.52`，临界角 `41.14°`）侧面带绝大多数光线进入正面后会在垂直内侧面发生**单次内部全反射（TIR）**再从背面射出（或低 IOR/法线贴图下形成 **90° 楔形折射**），原先在 `dot(exitN, n) < 0.9999` 处直接返回 `PSR_GLASS_NORMAL`，退回粗糙镜面物理引导导致 DLSS-RR 严重模糊。
+  - 修复：将 `glassProjectionEye`、`WedgePath`、`wedgeForward` / `wedgeResidual` / `wedgeInverse` / `wedgeSkyInverse` 与通用虚拟引导写入 `writeVirtualPsrGuides()` 抽入 `psr_actual.slang` 共享；在 `psr_glass.slang` 为 `resolvePsrGlass()` 补齐 **单次内部 TIR**（受 `glass-tir-psr` 位 512 门控，先跨 TIR 平面展开再跨 `chain` 展开并解平行板视差）与 **90° 楔形折射**（受 `glass-wedge-psr` 位 1024 门控，跨 `chain` 展开后在虚拟相机空间求解前/后帧楔形光路），同时同步写入 `fgReflectionMotion`。
+- **透过染色玻璃看镜面反射的另一块染色玻璃模糊（图 2）**：
+  - 根因：`guides.slang` 的 `resolveTransmittedMirrorGuide()` 在镜面反射命中另一块染色玻璃（`MATERIAL_DIELECTRIC`）时直接交由 `psrActualEndpointReason(MATERIAL_OPAQUE)` 判定失败，导致前景玻璃后的镜中玻璃区域退回物理镜面引导而模糊。
+  - 修复：在 `resolveTransmittedMirrorGuide()` 镜面链循环内接入 `Glass 1 → 1..N Mirrors → Glass 2` 解析（受 `glass-psr` 位 32 门控），支持 Glass 2 的掠射正面反射（并入镜面链继续追踪）、平行板透射（先解 Glass 2 视差再叠加 Glass 1 视差）、单次内部 TIR 与 90° 楔形折射（含天空与不透明终点）。
+- **待跟进记录（2026-12-20 实机反馈）**：
+  - **高显存满载下按 F11 切全屏仍可偶发触发 `DLSS-RR` 降级**：实录 `latest.log`（`18:42:30`）显示游玩约 9 分钟后 `heap[0]` 在 `[old released]` 已达 `6553.83 / 6720.27 MiB`（仅余 `166 MiB`），切换 `2560×1411 → 2560×1440` 时重建 `DLSS-RR` 仍使 `stage=rr` 升至 `33.3–37.7 ms`（7 秒后 `18:42:37` 退回 `2560×1411` 即自动恢复 `6.5 ms`）。根本原因仍是 8 GiB 卡上非 VMA 显存长期驻留达 ~4.4 GiB 逼近 OS 预算天花板，后续可排查 DH/原版显存驻留或回收策略。
+  - **光源方块掉落物未作为漫反射光源照亮环境（2026-12-21 已修复待实机验收）**：此前 `world.rgen.slang` 对 `PAYLOAD_ENTITY_EMITTER` 抑制了漫反射弹射并仅为手持光源补充 `RtHandLight` 解析点光，导致掉落的发光方块无法照亮周围环境。现已通过 `WorldPush.dynamicLights[16]` + `RtHandLight.sampleDroppedLights()`（含 0.45 格聚光与堆叠增亮）+ `RtEntities` 清除发光 `ItemEntity` 的 `MASK_HAND_SHADOW` 位（防自阴影）+ Pass B1/B2/粒子统一单阴影射线加权 RIS（支持镜面/玻璃后 `bounce <= 4` 可见与 1-bounce GI）落地修复，包 `caustica-0.5-mc26.3-dropped-item-lights-20261221-211315.jar` 已部署待实机验收。
+
+## 2026-12-20 水面玻璃背后水体消失 & 雨天水下出现水滩（实机验收通过）
+
+- **普通玻璃（`CUTOUT`）与染色玻璃（`TRANSLUCENT`）位于水面同层时背后水体不渲染**：
+  - **普通玻璃根因**：`RtFluidMesher` 原先按真实碰撞形状 `getShape()` 剔除与相邻方块接触的水面，但普通透明玻璃 `minecraft:glass`（以及树叶、铜格栅、刷怪笼等 `canOcclude() == false` 且非 `BakedQuad.FLAG_TRANSLUCENT` 的镂空方块）内部像素在 `world.rahit.slang` 直接 `IgnoreHit()` 穿通为空气，并非体积介质；剔除紧邻水面后导致透过普通玻璃看不到任何水体界面。
+  - **染色玻璃根因**：`RtFluidMesher` 为避免水下玻璃出现虚假双界面/空气膜全反射而剔除了贴合染色玻璃的水面；当玻璃位于水面同层（或水下建筑玻璃窗隔开室内空气与室外海水）时，光线从空气进入玻璃（`outer = AIR`）再从玻璃底面/侧面直接射出到水里，原介质栈直接 `mediumPop()` 退回 `AIR`，导致玻璃后整段水下路径缺失吸收、散射与水下雾；反向从水下透过玻璃看空气也会把 `WATER` 泄露到空气里。
+  - **修复**：① `RtFluidMesher.occludesFluidFace()` 仅对实心不透明块（`canOcclude()`）和体积半透明块（`BakedQuad.FLAG_TRANSLUCENT`）剔除紧邻水面，对普通透明玻璃等非遮挡镂空块保留水面并按 `FLUID_CUTOUT_INSET = 2e-4` 向水体内部微缩防边框 Z-fighting；② `RtTerrainMesher` 在网格阶段为每个 `TRANSLUCENT` 面的外侧邻居打标 `TERRAIN_PRIM_OUTSIDE_WATER`（`aux0` 高 8 位存邻水高度、低 24 位存群系水色 RGB）或 `TERRAIN_PRIM_OUTSIDE_AIR`，`world.rchit.slang` 按面局部 Y 精确区分水面下/水面以上 `1/9` 干边缘后透传 `PAYLOAD_DIELECTRIC_OUTSIDE_WATER` / `PAYLOAD_DIELECTRIC_OUTSIDE_AIR` 与水色至 `medium.slang`、`world_primary.rgen.slang`、`guides.slang`、`world.rgen.slang` 与 `psr_glass.slang`，使 `空气→玻璃→水` 准确切入水介质（`IOR = 1.333`）且 `水→玻璃→空气` 准确切回空气。
+- **雨天浅水（水深 1 格）水底出现雨打湿水滩**：
+  - **根因**：`RtSectionSnapshots.rainExposureCorners()` 未过滤上方直接被水覆盖的浸没面；当水底位于 `y=61`、水面位于 `y=62` 时，`MOTION_BLOCKING` 高度为 `63`（正好等于 `airY + 1`），`RtRainExposure.groundCorners()` 允许向 1 格高邻列借雨且水面以上 `y=63` 空气无碰撞体，导致所有 1 格深浅水底被赋予 `1.0` 雨露暴露并生成雨滩与涟漪。
+  - **修复**：`RtSectionSnapshots.rainExposureCorners()` 在 `pos.above()` 含流体时直接将 `submerged = true` 传入 `RtRainExposure.groundCorners()` 归零暴露（水面自身 `pos.above()` 为空气，仍保留雨滴涟漪）；`rainSideSamples()` 同步校验外侧非流体，`RtTerrainMesher` 对含水方块（waterlogged）浸没面亦关闭雨露暴露。
+
+## 2026-12-20 路线 A（v3）：独立呈现硬件队列解耦 GPFIFO + 显存低谷优先创建 `DLSS-RR`（实机验收通过）
+
+- **`fg-semaphore-pacer`（v2）开启节拍平顺时真实帧率反而腰斩（`45.9 → 22.3 FPS`、`2169×1110` 下 `71 → 35.8 FPS`）（已修复并实机验收通过）**：
+  - 实录 `latest.log`（`16:11–16:16`）证实：`RtPresentPacer` 定时精度达 `±0.01 ms`（`targetSpacingMs = 21.05` / `actualHoldMs = 21.06`），无卡顿超时，但 `realFps` 精确满足 `T = T_gpu / (1 - 0.47)`（`earlyRel = 0`）。根因是 RenderPearl 的 `presentQueue` 与 `graphicsQueue` 共用 **Family 0 index 0 同一条 NVIDIA 硬件 GPFIFO 通道**，`vkQueuePresentKHR(real_N)` 在通道内等待 `pacedRealSem` 时把紧随其后的下一帧 `graphicsQueue` 渲染提交一并卡住 `hold` 毫秒。
+  - 修复：`RtDeviceBringup.reservePresentQueue()` 在 Graphics 队列族预留独立硬件队列（RTX 4060 为 Family 0 `index=1`，该族共 16 条队列），`RtPresentPacer.resolvePresentQueue()` 将全部 `vkQueuePresentKHR` 统一切至该独立通道（彻底与 `graphicsQueue` `index=0` 解耦，且保留严格 FIFO 呈现顺序），交换链扩容至 `5` 图（受 `maxImageCount` 夹紧），同时在节拍平顺激活时于 `RtReflex.sleep()` 自动让出 CPU 睡眠（`MAX_SUBMITS_IN_FLIGHT = 2` 仍限制队列深度并允许 100% 硬件重叠）。
+  - 实机复测（`17:23–17:26`，`2560×1411` 同机位开关对照）：`pacing=true` 下 `realFps = 41.5–42.9`、`totalPresentFps = 83.0–85.7`、`targetSpacingMs = 10.85–11.55 ms`、`actualHoldMs = 10.86–11.56 ms`（误差 `≤ 0.01 ms`）、`avgAcquireMs = 0.0 ms`、`avgRealPresentMs = 0.0–0.1 ms`、`earlyRel = 0`、`bpSkips = 0`；与 `pacing=false`（`41.6–42.9` / `83.2–85.7`）帧率完全一致（0 额外开销），用户确认画面丝滑流畅。
+- **长时间游玩后缩窗放大再次触发 `7 FPS` 暴跌（已优化分配顺序并实机通过首轮复测）**：
+  - 实录 `16:16:06` 显示：`ensureOutput()` 释放旧资源后 `heap[0]` 位于 `6756.86 / 6795.16 MiB`；随后先分配 `+289 MiB` 全屏 RT 目标（`priority = 1.0`）把占用推至 `7046.02 MiB`（超 OS 预算 `251 MiB`），最后才创建 `DLSS-RR`（驱动默认 `priority = 0.5`），导致 WDDM 将刚创建的 `DLSS-RR` 直接落入系统内存（`primary` 保持 `2.77 ms` 正常，而 `rr` 暴涨至 `62.36 ms`）。
+  - 修复：`RtComposite.ensureOutput()` 改为在 `[old released]` 显存低谷（分配 `+289 MiB` 全屏 RT 目标之前）立即通过 `ctx.submitSync` 预创建 `DLSS-RR`，让 `DLSS-RR` 先落入本地显存，再由 `priority = 1.0` 全屏目标驱动 WDDM 优先换出 `0.15` 冷材质页。
+  - 实机复测（`17:24:23–17:25:37` 连续多次缩窗/放大回 `2560×1411`）：`DLSS-RR feature created` 均落在 `[old released]` 与 `[new allocated]` 之间，`stage=rr` 稳定 `6.5–6.9 ms`（`usage=5547.50 / budget=6804.04 MiB`），未再复现帧率暴降。
+- **全屏频闪最终定性（确认属未认证 G-SYNC Compatible 面板物理硬件问题，软件节拍无法绕开）**：
+  - 即使本轮 `RtPresentPacer` 在 `80–87 Hz`（远高于 `48 Hz` LFC 阈值）持续输出 `±0.01 ms` 极稳间隔且零卡顿，开启 G-SYNC 下的 `HKC G24H2`（NVIDIA App 明确提示“所选显示器未被验证为 G-SYNC Compatible”）仍会复现全屏频闪与微弱 E 键背包残影；结合此前“录屏完全正常 + 失焦立刻停闪 + 关 FG 也闪 + 关 G-SYNC 或 FreeSync 任一即 100% 消除”，彻底确认属于该面板在窗口化/非认证 VRR 下的 Fast-IPS 极性反转失衡与暂时性液晶电荷残留。由于本轮节拍平顺已让固定 180 Hz + 垂直同步达到近 50/50 丝滑输出，推荐在 NVIDIA 控制面板中仅对 `javaw.exe` 设为「固定刷新」（或将 G-SYNC 改为“仅全屏模式”）即可同时获得零频闪与丝滑 2× FG。
+
+## 2026-12-20 路线 A（v2）：独立队列 Timeline 信号量节拍平顺（`RtPresentPacer`，彻底绕开 `VK_EXT_present_timing` + NVIDIA G-SYNC/VRR 卡顿）
+
+- **初版 `fg-present-pacing`（`VK_EXT_present_timing`）在开启 NVIDIA G-SYNC/VRR 或缩窗再放大后严重一卡一卡（已定位并替换实现）**：
+  - 实录 `latest.log`（`14:04–14:20`）证实：GPU 渲染耗时全程稳定（`primary=3.1 ms`、`rr=6.1 ms`，真实帧率本应 `45–47 FPS`），显存未降级（`4768 / 7188 MiB`）；关闭 VRR 时或窗口小于全屏（未进入 Independent Flip）时 `VK_EXT_present_timing` 连续 76 秒稳跑 `44–47 FPS`；但只要交换链在 G-SYNC/VRR 开启状态下创建或缩窗放大重建进入 Hardware Composed Independent Flip（`>= 2417×1310`），NVIDIA 驱动既通过 `vkGetSwapchainTimingPropertiesEXT` 误报 `vrr=false`，又让 `VkPresentTimingsInfoEXT` 触发 `vkLatencySleepNV` 持续 `50–169 ms` 阻塞甚至 `200 ms` `VK_TIMEOUT`（`returned 2`）以及 `vkQueuePresentKHR` 偶发 `140–204 ms` 卡死，真实帧率直接腰斩至 `18–22 FPS`；同时确认关闭 VRR 后若游戏内未开垂直同步（`IMMEDIATE` 模式），生成帧会被真实帧 0.1 ms 内覆盖丢弃导致无流畅度提升。
+  - 修复：彻底移除 `VK_EXT_present_timing` 扩展与 `VkPresentTimingsInfoEXT`，改为 **独立空闲硬件队列 + Vulkan 1.2 双 Timeline 信号量精确平顺（`RtPresentPacer`）**：
+    - `RtDeviceBringup.reservePacerQueue()` 在设备创建时预留独立空闲 Transfer/Compute 队列，与图形/呈现队列和异步 BLAS 计算队列完全隔离；
+    - 渲染线程在 `blitFromTexture` 尾部为 `graphicsQueue` 追加 `gpuReadyTimeline` 单调信号，`present()` 时立刻呈现 `gen[0]`（零额外延迟），并用 0 命令缓冲的 `vkQueueSubmit2KHR` 在 `pacerQueue` 消费原 `presentSemaphores[imgIdx]`、等待 `hostReleaseTimeline` 并触发专用 `pacedRealSemaphores[imgIdx]` 交给普通 `vkQueuePresentKHR`；
+    - 后台高优先级守护线程 `Caustica-FG-Pacer` 等待 `gpuReadyTimeline` 获取物理 GPU 完成时刻 `tGpu`（消除 CPU 提交抖动），喂给 `RtFrameCadence` 后等待 `spacingNs`（若下一帧提前在 GPU 完成或发生 resize/关闭开关则通过 `vkWaitSemaphores(nextGroupSeq)` 立刻提前放行），亚 50 µs 精度释放 `hostReleaseTimeline`；
+    - `VulkanGpuSurfaceMixin.destroySwapchain`（HEAD/TAIL）、`close` 以及 `RtContext.waitIdle` / `RtDlssFg` / `RtDlssRr` 在任何 `vkDeviceWaitIdle` 前同步调用 `releaseAllPending()` / `releaseAndWaitPacerQueue()` 并重建交换链二进制信号量，杜绝缩窗放大或 `OUT_OF_DATE` 死锁与信号量残留。
+    - 保留视频设置「光线追踪 → 渲染与性能 → 帧生成节拍平顺」实时开关（默认开），并在 `[FG present-rate]` 新增 `avgRealPresentMs`、`actualHoldMs`、`earlyRel` 遥测。
+
+## 2026-12-20 路线 A（初版已取代）：`VK_EXT_present_timing` 呈现节拍平顺
+
+- **关 G-SYNC 固定 180 Hz 2× FG 画面不够丝滑，以及开 G-SYNC 下 2× FG 连发撞击 48 Hz LFC 悬崖（已落地实机候选待复测）**：
+  - 根因：2× FG 每帧将生成帧与真实帧紧挨着连续提交到 FIFO 交换链，固定 180 Hz 下呈现节奏退化为 `1:3`（`5.56 ms / 16.67 ms`），G-SYNC 下则以 `180 Hz ↔ 33–55 Hz` 剧烈往返并频繁撞击 `HKC G24H2` 48 Hz LFC 阈值。
+  - 修复：在已落地的 4 图交换链与 WDDM 显存优先级修复基础上，重新接入 `VK_EXT_present_timing` 相对呈现时间调度（`VulkanInstanceMixin` 启用 `VK_KHR_get_surface_capabilities2`、`RtDeviceBringup` 启用 `VK_EXT_present_timing` + `VK_KHR_present_id2` + `VK_KHR_calibrated_timestamps`、`RtPresentTiming` 自动识别 FRR/VRR 并在 FRR 下附加 `NEAREST_REFRESH_CYCLE` 而在 VRR 下直出连续相对间隔）。
+  - 针对 2026-11-21 `56dd6` 顿挫回退根因重构 `RtFrameCadence`：5 帧滑动中位数过滤单帧卡顿 + 最近 2 帧上界加速响应升帧 + 非对称 EMA（升帧 `0.55` / 降帧 `0.30`）+ `94%` 保守裕度（2× FG 为 `0.47×T`）+ 满刷 `refreshDuration` 自动直通 + `25 ms` 延迟上限 + `vkAcquireNextImageKHR` 阻塞闭环退让（`>= 3 ms` 剔除等待时间并压低 EMA，`>= 8 ms` 单组跳过排空队列），并严格门控 `swapchainImageCount >= 4`。
+  - 新增实时开关 `frame-generation.frame-pacing`（视频设置「光线追踪 → 渲染与性能 → 帧生成节拍平顺」，默认开），便于不重启直接对照开/关手感，同时在 `[FG present-rate]` 输出 `pacing / pacedGroups / targetSpacingMs / bpSkips / refreshHz / vrr`。
+
+## 2026-12-20 全屏频闪（G-SYNC/VRR 硬件根因）与放大窗口 4 FPS 显存降级修复
+
+- **放大窗口 4 FPS 显存降级与远古全屏频闪实机复测确认**：2026-12-20 用户实测 `vram-priority-resize-fix` 多次缩窗/放大未再复现 4 FPS 掉帧（实录 `2560×1411` 下 VMA 空洞由 `411–472 MiB` 降至 `63 MiB`，OS 预算余量 `~1.29 GiB`，`primary=3.1–3.3 ms`、`rr=6.1–6.3 ms`）；同时确认在 NVIDIA 控制面板或显示器 OSD 关闭 G-SYNC/FreeSync 任一开关后全屏频闪立即彻底消失。
+
+- **远古全屏偶发频闪 + 微弱 E 键背包轮廓（已定位为显示器 VRR/LFC 极性反转，非渲染帧错误）**：
+  - 实机验证：点击游戏外窗口（无需遮挡游戏）立即停止频闪；录屏画面完全正常无频闪、无背包轮廓；关闭 FG 及正常帧率均可触发。
+  - 硬件核查：当前唯一活跃显示器 `HKC G24H2`（`2560×1440 @ 180 Hz` Fast-IPS）EDID 广播 VRR 范围 `48–180 Hz`（`maxFrameInterval = 20833 µs`），且直接查询 `nvapi64.dll` `NvAPI_DISP_GetAdaptiveSyncData(0x80061083)` 证实 **`bDisableAdaptiveSync = 0`（G-SYNC Compatible / Adaptive-Sync 实际处于开启状态）且 `bDisableFrameSplitting = 0`（LFC 低帧率倍频已开启）**。
+  - 复现日志显示游戏帧率落在 `16–42 FPS`（FG 关）与 `33–60 FPS`（FG 开），长期在 `48 Hz` 下限附近反复触发 LFC 倍频跳变，在 Fast-IPS 面板上引发正负驱动极性直流偏置与暂时性液晶残影（对中灰 `#C6C6C6` 的 E 键背包 UI 最敏感）；失焦或缩窗退出窗口化 G-SYNC/Independent Flip 后锁回恒定 180 Hz 立即停闪。
+  - 解决：在 NVIDIA 控制面板关闭 G-SYNC / G-SYNC 兼容或在 `HKC G24H2` OSD 中关闭 FreeSync / Adaptive-Sync（并确认 DIC 插黑帧为关）。
+- **放大窗口导致帧率暴跌至 ~4 FPS（WDDM 显存降级，已落地代码修复待实机复测）**：
+  - 实录日志显示在 8 GiB RTX 4060 Laptop 上从 `1314×762` 放大回 `2560×1411` 后，`RT.primary`（`3.5 → 34.5 ms`）、`RT.direct`（`1.8 → 17.2 ms`）与 `DLSS-RR`（`6.2 → 136.5 ms`）骤增 10×–22×，`realFps` 跌至 `4.1 FPS`。根因是旧 `RtContext` 未启用 `VK_EXT_memory_budget` / `VK_EXT_memory_priority` / `VK_EXT_pageable_device_local_memory`，VMA 默认 256 MiB 块滞留 `411–472 MiB` 碎片空洞、`ensureOutput()` 未在 `waitIdle()` 后立即冲刷 `RtGpuExecutor` 退役队列，且 `1,280 MiB`（20 页 `2048×2048`）冷材质页与热 RT 目标/NGX 共享默认 `0.5` 优先级，导致放大重建时 WDDM 将新分配的 RT Guide / `primaryHitBuffer` / DLSS-RR 降级到系统内存。
+  - 修复：`RtDeviceBringup` 启用 `VK_EXT_memory_budget`、`VK_EXT_memory_priority` 与 `VK_EXT_pageable_device_local_memory`；`RtContext` 开启对应 VMA 标志并将大堆块缩小至 `64 MiB`、存储图像升级为 `AUTO_PREFER_DEVICE`；全部 resize 易变 RT 目标/`primaryHitBuffer`/`continuationQueue`/FG 图像改用独立分配（`DEDICATED`）+ `priority = 1.0`（释放即 100% 归还 WDDM），SHaRC 缓存标为 `priority = 0.85`，`RtMaterialPageTexture` 逐页独立分配并标为 `priority = 0.15`（低于 NGX 默认 `0.5`，优先换出未用冷材质页而非 DLSS-RR）；`ensureOutput()` 立即调用 `flushDestroysAfterDeviceIdle()`；`RtLodScene` 接入实时 `VK_EXT_memory_budget` 90% 压力门限。
+- **同步与 FG 审计顺带修复**：
+  - 修复 `RtReflex.suspendUncappedPacing()` 向 `vkSetLatencySleepModeNV` 传入 `null` 触发的 `NullPointerException`（改传 `lowLatencyMode=false` 结构体）；
+  - `RtComposite.fgInterpolate()` 补齐 `RtUiOverlay.wasClearedThisFrame()` 守卫（防止空 GUI/F1 帧把过期 UI/菜单喂给 DLSS-FG `pUI`）、`evaluate()` 前显式全内存屏障、界面/失焦切换 `fgReset = true` 及 `fgHudless`/`fgInterp`/`RtWorldOverlay` resize `waitIdle()` 保护；
+  - `VulkanGpuSurfaceMixin` 在启用 FG 时将交换链 `minImageCount` 提升至 `4`（受 `maxImageCount` 夹紧），并补齐 `RtFramePresenter` `OUT_OF_DATE` 处理。
+
+## P3.8 FG 镜面 / 玻璃 / 水下倒影运动补偿
+
+- 2026-12-20 **2× FG 下近距镜面、玻璃反射与水下倒映水底横移补帧滞后/不连续**：
+  - **镜子**：`fg_mirror_motion.slang` 原按 `|reflectedMotion - physicalMotion| > 64` 截断并检查 `pixel ± offset` 同平面，贴近镜面（0.5~2 格）时物理镜面速度飙升至 100~350 px，直接导致整面镜子或大面积边缘回退物理运动；同时 `world.rgen.slang` 漏掉了镜中发光体（`PSR_APPLIED_EMISSIVE`）、多级镜面（`PSR_APPLIED_CHAIN`）、镜中玻璃及水体/混合终端。现改为约束 `reflectedMotion` 本身、仅保留紧凑 2 px 窄条边界保护，并对全部镜面终端（含非 PSR 终端直接按 `psrChain` 展开）及高光洁金属镜写入配对虚像深度与运动。
+  - **水下倒映水底（TIR）**：Pass A `guides.slang` 在水下全反射（`F >= 1`）时按平水面几何法线 `(0, -1, 0)` 展开水底命中点计算不受高频水波抖动干扰的宏观虚像深度与运动，直接写入 `gFirstInterfaceDepth` 与 `gFgMotion`。
+  - **玻璃反射 / 透射与水上表面**：Pass A 将平面展开的反射虚像深度/运动复用写入空闲的 `primaryHits[pixelIndex].meta`（保持 `surf1.z = 0`，0 额外显存），Pass B 根据反射分支与透射分支的实际渲染亮度及 Fresnel 权重，自动将视觉主导层（反射虚像或透射背景）的配对深度与运动提交给 DLSS-FG。
 
 ## P3.8 水面与水下细节修复
 
@@ -96,6 +320,7 @@
 
 - 2026-12-13 透明光路运动模糊与滞后。染色玻璃的反射及其后的透射内容、水面倒影、水下全反射、多层玻璃与镜面组合均可能发生。单镜面 FG 补偿未覆盖这些复合光路。后续用同一相机轨迹拆分 RR 真实帧、FG 插帧，逐像素对照首界面与虚像端点的深度、运动、遮挡、历史有效性和反射/透射能量占比。检查两层运动共用单一引导时的冲突，尚未证实统一根因。
 - 2026-12-13 偶发全屏闪烁，强度不固定，退回主页面或重启游戏后恢复。单独跟踪，不与星光闪烁或水面局部噪点合并。复现时先保存当帧前后的曝光、RR 重置、交换链重建、FG 呈现日志，再对照关闭 FG、锁定曝光和重建历史。
+- 2026-12-13 偶发全屏闪烁，强度不固定，退回主页面或重启游戏后恢复。**2026-12-20 已定位根因**：录屏干净、点游戏外失焦即停，且 `nvapi64.dll` 实测外接 `HKC G24H2`（`48–180 Hz`）开启了 G-SYNC Compatible / LFC，属于低帧率跨 48 Hz LFC 阈值导致的 Fast-IPS 极性反转频闪与暂时残影（见文首记录）。
 
 ## P3.2 空气与水下散射
 

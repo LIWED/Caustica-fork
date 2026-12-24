@@ -29,7 +29,7 @@ SDK = Path(os.environ.get("VULKAN_SDK", ""))
 if not (SDK / "Bin/slangc.exe").is_file():
     SDK = Path("F:/mygit/test/Caustica_n/Caustica-fork/.toolchain/VulkanSDK/1.4.350.0")
 sources = {name: (ROOT / "shaders/world" / name).read_text(encoding="utf-8")
-           for name in ("lod.slang", "lod_math.slang", "math.slang", "world_common.slang", "anyhit_common.slang",
+           for name in ("lod.slang", "lod_math.slang", "distant_terrain_math.slang", "lod_surface_payload.slang", "world_common.slang", "anyhit_common.slang",
                         "world.rchit.slang", "world.rahit.slang", "world_shadow.rahit.slang",
                         "trace.slang", "trace_ser.slang")}
 
@@ -67,11 +67,17 @@ if not mutation:
                           ("geometries",{"primAddr":0,"primitiveCount":8,"flags":12})):
         actual={field["name"]:field["binding"]["offset"] for field in types[name]["fields"]}
         assert actual==expected,(name,actual,expected)
-    tail=types["worlds"]["fields"][-4:]
-    assert [field["name"] for field in tail]==["lodTableAddr","lodCoverageAddr","lodCoverageOrigin","lodCoverageDims"]
-    base=tail[0]["binding"]["offset"]
-    assert base%16==0
-    assert [field["binding"]["offset"] for field in tail]==[base,base+8,base+16,base+32]
+    # LOD is followed by lighting, water and cloud inputs. Check both the
+    # contiguous LOD block and the merged host/device offsets explicitly.
+    world=types["worlds"]["fields"]
+    names=[field["name"] for field in world]
+    start=names.index("lodTableAddr")
+    assert names[start:start+4]==["lodTableAddr","lodCoverageAddr","lodCoverageOrigin","lodCoverageDims"]
+    offsets={field["name"]: field["binding"]["offset"] for field in world}
+    assert [offsets[name] for name in names[start:start+4]]==[832,840,848,864]
+    for name,offset in {"dynamicLightCount":1040,"waterWaveShape":1044,"hpWaterConfigAddr":1048,
+                        "dynamicLights":1056,"cloudShape":1568,"cloudLighting":1600,"cloudShadow":1664}.items():
+        assert offsets[name]==offset,(name,offsets[name],offset)
     assembly=abi_asm.read_text(encoding="utf-8")
     for name in ("LodPrimitive","LodGeometry"):
         assert re.search(r"OpDecorate %_runtimearr_"+name+r"_std430 ArrayStride 16",assembly),name
@@ -109,7 +115,7 @@ ah = sources["world.rahit.slang"][ah_start:ah_end]
 shadow_ah_start = sources["world_shadow.rahit.slang"].index("    uint instanceKind =")
 shadow_ah_end = sources["world_shadow.rahit.slang"].index("    if (instanceKind != 0u)", shadow_ah_start)
 shadow_ah = sources["world_shadow.rahit.slang"][shadow_ah_start:shadow_ah_end]
-substitutions = {"WorldPush push=ConstPtr<WorldPush>(pc.worldPushAddr)[0]": "WorldPush push=fixturePush",
+substitutions = {"worldPush": "fixturePush",
                  "InstanceID()": "fixtureId", "PrimitiveIndex()": "fixturePrimitiveIndex",
                  "RayTCurrent()": "fixtureT", "WorldRayDirection()": "fixtureDirection",
                  "WorldRayOrigin()": "fixtureRayOrigin", "RayFlags()": "fixtureRayFlags",
@@ -124,9 +130,10 @@ mask = body(sources["trace.slang"], "public uint worldTraceMask(")
 payload = body(sources["world_common.slang"], "public struct Payload") + ";"
 shadow_payload = body(sources["world_common.slang"], "public struct ShadowPayload") + ";"
 constants = "\n".join(declaration(name) for name in (
-    "IDX_MASK", "PAYLOAD_LOD", "PAYLOAD_RAIN_QUERY", "ENTITY_BIT", "PARTICLE_BIT", "MATERIAL_OPAQUE", "MATERIAL_WATER",
+    "WATER_INTERFACE_SHADOW_TINT", "IDX_MASK", "PAYLOAD_LOD", "PAYLOAD_RAIN_QUERY", "ENTITY_BIT", "PARTICLE_BIT", "MATERIAL_OPAQUE", "MATERIAL_WATER",
     "MATERIAL_DIELECTRIC", "PAYLOAD_EMISSION_SOURCE_SHIFT", "PAYLOAD_PARALLAX_SHADOW_SHIFT",
     "PAYLOAD_DIELECTRIC_ENTERING", "EMISSION_SOURCE_NONE", "EMISSION_SOURCE_UNIFORM"))
+constants += "\n" + "\n".join(re.findall(r"public static const uint CULL_\w+\s*=.*?;", sources["trace.slang"]))
 harness = """
 import lod_math;
 RWStructuredBuffer<float4> results;
@@ -142,10 +149,12 @@ static float fixtureT;
 static float3 fixtureRayOrigin, fixtureDirection;
 static bool fixtureIgnored;
 static const uint RAY_FLAG_SKIP_CLOSEST_HIT_SHADER=8u;
-static const uint CULL_LOD=8u;
+
 """ + water_tint + "\n" + body(sources["world_common.slang"], "public uint packHalf2(") + "\n" + \
     body(sources["world_common.slang"], "public float2 unpackHalf2(") + "\n" + \
-    body(sources["math.slang"], "public float3 srgbToLinear(") + "\n" + \
+    body(sources["distant_terrain_math.slang"], "public float3 distantSrgbToLinear(") + "\n" + \
+    body(sources["lod_surface_payload.slang"], "public float3 lodSurfaceAlbedo(") + "\n" + \
+    body(sources["lod_surface_payload.slang"], "public void fillLodSurfacePayload(") + "\n" + \
     load + "\n" + coverage + "\n" + albedo + "\n" + packed + "\n" + dielectric + "\n" + mask + """
 void actualClosest(inout Payload payload, float2 attribs) {
 """ + ch + """
@@ -201,6 +210,8 @@ void lodTests(uint3 tid:SV_DispatchThreadID) {
             float(lodNearCovered(fixturePush,hit,outward)),float(radOrRain.flags));
     }
     results[i*7+6]=float4(worldTraceMask(1u),worldTraceMask(2u),worldTraceMask(4u),worldTraceMask(5u));
+    if (worldTraceMask(1u,false)!=1u || worldTraceMask(2u,false)!=2u || worldTraceMask(CULL_RAIN)!=CULL_RAIN)
+        results[i*7+6]=float4(-1);
 }
 """
 shader, cpp, dll = (OUT / name for name in ("actual_lod_branches.slang", "actual_lod_branches.cpp", "actual_lod_branches.dll"))
@@ -209,11 +220,11 @@ shader, cpp, dll = (OUT / name for name in ("actual_lod_branches.slang", "actual
 # packHalf2/unpackHalf2. This validates routing/math, not GPU FP16 rounding.
 harness = re.sub(r"\bhalf3\b", "float3", harness)
 if mutation=="coverage-disabled":
-    assert "if(lodNearCovered(push," in harness
-    harness=harness.replace("if(lodNearCovered(push,","if(false&&lodNearCovered(push,",1)
+    assert "if(lodNearCovered(fixturePush," in harness
+    harness=harness.replace("if(lodNearCovered(fixturePush,","if(false&&lodNearCovered(fixturePush,",1)
 elif mutation=="raw-srgb":
     for corner in range(3):
-        original=f"srgbToLinear(lodSrgb(p.color{corner}))"
+        original=f"lodSurfaceAlbedo(lodSrgb(p.color{corner}),material)"
         assert original in harness
         harness=harness.replace(original,f"lodSrgb(p.color{corner})")
 elif mutation=="water-opaque":
@@ -223,8 +234,8 @@ elif mutation=="water-farthest":
     assert "min(payload.waterHitT,fixtureT)" in harness
     harness=harness.replace("min(payload.waterHitT,fixtureT)","max(payload.waterHitT,fixtureT)",1)
 elif mutation=="mask-without-lod":
-    assert "mask|CULL_LOD" in harness
-    harness=harness.replace("mask|CULL_LOD","mask",1)
+    assert "mask | CULL_LOD" in harness
+    harness=harness.replace("mask | CULL_LOD","mask",1)
 elif mutation=="backface-accepted":
     guard=body(harness,"if(lodMaterial(prim.surface)!=12u")
     assert "dot(outward,fixtureDirection)>0.0" in guard and "fixtureIgnored=true;return;" in guard
@@ -386,7 +397,9 @@ def approx(actual,expected,label,tolerance=.001):
 
 for i,s in enumerate(scenarios):
     rows=outputs[i*7:i*7+7]
-    rgb=[sum(linear((packed>>(8*channel))&255)*weight for packed,weight in zip(s["colors"],s["bary"])) for channel in range(3)]
+    # Water carries raw biome tint. Opaque vertices use linear radiance.
+    decode = (lambda value: value/255.0) if s["material"] == 12 else linear
+    rgb=[sum(decode((packed>>(8*channel))&255)*weight for packed,weight in zip(s["colors"],s["bary"])) for channel in range(3)]
     actual_ignored=bool(rows[5].x)
     backside=sum(a*b for a,b in zip(s["direction"],normals[s["face"]]))>0
     expected_ignored=(not s["loaded"] or s["covered"] or s["rain"]
@@ -394,7 +407,7 @@ for i,s in enumerate(scenarios):
                       or (backside and not s["shadow"] and s["material"]!=12))
     assert actual_ignored==expected_ignored,(s["name"],"any-hit acceptance",actual_ignored,expected_ignored)
     assert bool(rows[5].z)==s["covered"],(s["name"],"near coverage",rows[5].z)
-    approx(tuple(getattr(rows[6],a) for a in "xyzw"),(9,10,4,13),s["name"]+" masks",0)
+    approx(tuple(getattr(rows[6],a) for a in "xyzw"),(25,10,4,29),s["name"]+" masks",0)
     if s["loaded"]:
         approx(tuple(getattr(rows[0],a) for a in "xyz"),rgb,s["name"]+" corner color")
         assert rows[0].w==s["t"],(s["name"],"hit distance")
@@ -419,10 +432,10 @@ for i,s in enumerate(scenarios):
     assert int(rows[5].w)==((1<<24) if s["rain"] else 1),(s["name"],"any-hit changed visibility sentinel")
 
 # Exact call sites matter: first-person-only and rain queries intentionally omit LOD.
-assert "HitObject::TraceRay(topLevelAS, RAY_FLAG_NONE, worldTraceMask(cullMask)" in sources["trace_ser.slang"]
-assert sources["trace.slang"].count("worldTraceMask(cullMask)")==2
+assert "HitObject::TraceRay(topLevelAS, RAY_FLAG_NONE, worldTraceMask(cullMask, includeDistant)" in sources["trace_ser.slang"]
+assert sources["trace.slang"].count("worldTraceMask(cullMask, includeDistant)")==2
 assert "worldTraceMask(CULL_SECONDARY), SBT_SHADOW" in sources["trace.slang"]
-assert "CULL_PRIMARY, SBT_RADIANCE" in sources["trace.slang"]
+assert "CULL_RAIN, SBT_RADIANCE" in sources["trace.slang"]
 overlay=(ROOT/"shaders/overlay/block_outline.frag").read_text(encoding="utf-8")
 assert "const uint CULL_PRIMARY = 0x02u" in overlay
 assert "CULL_PRIMARY, pc.camOffset" in overlay

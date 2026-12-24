@@ -102,3 +102,35 @@ public Medium makeDielectricMedium(bool isWater, float ior, float3 tint, float t
     m.water = isWater;
     return m;
 }
+
+// Resolve the medium on the outward side of an exiting dielectric face. When RtFluidMesher culled
+// the water face touching a translucent block (glass/ice), world.rchit tags the hit with the true
+// neighbor medium (water + biome tint in payloadF0, or air), preventing air->glass->water rays from
+// popping back to air and water->glass->air rays from leaking water into dry air.
+public Medium dielectricOutsideMedium(Medium fallbackOuter, uint payloadFlags, float3 payloadF0, bool isWater) {
+    if (!isWater) {
+        if ((payloadFlags & PAYLOAD_DIELECTRIC_OUTSIDE_WATER) != 0u) {
+            return makeDielectricMedium(true, WATER_IOR, payloadF0, 1.0);
+        }
+        if ((payloadFlags & PAYLOAD_DIELECTRIC_OUTSIDE_AIR) != 0u) {
+            return airMedium();
+        }
+    }
+    return fallbackOuter;
+}
+
+public void mediumExit(inout MediumStack stack, uint payloadFlags, float3 payloadF0, bool isWater) {
+    if (!isWater) {
+        if ((payloadFlags & PAYLOAD_DIELECTRIC_OUTSIDE_WATER) != 0u) {
+            stack.current = makeDielectricMedium(true, WATER_IOR, payloadF0, 1.0);
+            stack.outer = airMedium();
+            return;
+        }
+        if ((payloadFlags & PAYLOAD_DIELECTRIC_OUTSIDE_AIR) != 0u) {
+            stack.current = airMedium();
+            stack.outer = airMedium();
+            return;
+        }
+    }
+    mediumPop(stack);
+}

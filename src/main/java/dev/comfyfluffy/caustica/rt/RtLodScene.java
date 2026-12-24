@@ -226,8 +226,9 @@ public final class RtLodScene {
             long v=version.get();pending.add(m.token());
             worker.execute(()->{if(v!=version.get())return;Decoded result;try{var full=LodMeshDecoder.decode(m);var filtered=RtLodNearCull.filter(m,full,coverage,decodeBaseX,decodeBaseY,decodeBaseZ);result=new Decoded(v,m,filtered.data(),RtLodNearCull.bounds(m,full),filtered.proof(),full.triangles(),null);}catch(Throwable error){result=new Decoded(v,m,null,null,null,0,error);}if(v==version.get())completed.add(result);});
         }
-        var built=new ArrayList<Geometry>();building=built;int addedTriangles=0;boolean memoryPressure=false;
+        var built=new ArrayList<Geometry>();building=built;int addedTriangles=0;boolean memoryPressure=ctx.isDeviceMemoryTight(0.90);
         for(var m:selected.values()){
+            if(memoryPressure)break;
             var decoded=ready.get(m.token());if(decoded==null)continue;
             int count=decoded.data.triangles();
             if(count==0){ready.remove(m.token());empty.add(m.token());continue;}

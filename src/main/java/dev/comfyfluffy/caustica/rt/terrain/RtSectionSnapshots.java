@@ -2,7 +2,6 @@ package dev.comfyfluffy.caustica.rt.terrain;
 
 import dev.comfyfluffy.caustica.rt.RtFrameStats;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.core.BlockPos;
@@ -19,7 +18,6 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.DebugLevelSource;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.biome.Biome;
@@ -45,10 +43,17 @@ final class RtSectionSnapshots {
     // Bounds worst-case cache memory to ~16 MB (palette copies run ~2-4 KB). Dispatch is column-coherent
     // nearest-first, so the live working set (in-flight neighbourhoods) is far smaller than this.
     private static final int MAX_ENTRIES = 4096;
+    private static final int MAX_RAIN_HEIGHT_CHUNKS = 512;
+    private static final long COLUMN_KEY_MASK = (1L << 52) - 1L;
     /** Cache/region marker for a section with no copyable states (all air, unloaded, or out of range). */
     private static final Object AIR = new Object();
 
+    private record CachedRainHeights(LevelChunk chunk, int[] heights) {}
+
     private final Long2ObjectLinkedOpenHashMap<Object> cache = new Long2ObjectLinkedOpenHashMap<>();
+    // Render-thread cache of immutable 16x16 rain-blocking height tables per chunk column;
+    // invalidated whenever any section in the column is edited, unloaded, or cleared.
+    private final Long2ObjectLinkedOpenHashMap<CachedRainHeights> rainHeightCache = new Long2ObjectLinkedOpenHashMap<>();
 
     /** Snapshot the 3×3×3 neighbourhood of a section, reusing cached palette copies (render thread). */
     Region createRegion(ClientLevel level, int scx, int scy, int scz) {
@@ -60,16 +65,51 @@ final class RtSectionSnapshots {
                 }
             }
         }
-        return new Region(level, scx - 1, scy - 1, scz - 1, sections);
+        int[][] rainHeightChunks = new int[9][];
+        for (int z = -1; z <= 1; z++) {
+            for (int x = -1; x <= 1; x++) {
+                rainHeightChunks[(x + 1) + (z + 1) * 3] = rainHeightChunk(level, scx + x, scz + z);
+            }
+        }
+        return new Region(level, scx - 1, scy - 1, scz - 1, sections, rainHeightChunks);
     }
 
     /** Drop a stale entry (edited section, or its column unloaded / left the window). Render thread. */
     void invalidate(long sectionKey) {
         cache.remove(sectionKey);
+        rainHeightCache.remove(sectionKey & COLUMN_KEY_MASK);
     }
 
     void clear() {
         cache.clear();
+        rainHeightCache.clear();
+    }
+
+    private int[] rainHeightChunk(ClientLevel level, int cx, int cz) {
+        LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
+        if (chunk == null || chunk instanceof EmptyLevelChunk) {
+            return null;
+        }
+        long colKey = RtTerrain.sectionKey(cx, 0, cz) & COLUMN_KEY_MASK;
+        CachedRainHeights cached = rainHeightCache.getAndMoveToLast(colKey);
+        if (cached != null && cached.chunk == chunk) {
+            return cached.heights;
+        }
+        int[] heights = new int[256];
+        int baseX = cx << 4;
+        int baseZ = cz << 4;
+        BlockPos.MutableBlockPos scratch = new BlockPos.MutableBlockPos();
+        for (int lz = 0; lz < 16; lz++) {
+            for (int lx = 0; lx < 16; lx++) {
+                heights[lx + (lz << 4)] = RtRainExposure.columnRainHeight(
+                        chunk, level, baseX + lx, baseZ + lz, scratch);
+            }
+        }
+        rainHeightCache.putAndMoveToLast(colKey, new CachedRainHeights(chunk, heights));
+        if (rainHeightCache.size() > MAX_RAIN_HEIGHT_CHUNKS) {
+            rainHeightCache.removeFirst();
+        }
+        return heights;
     }
 
     private Object section(ClientLevel level, int scx, int scy, int scz) {
@@ -116,18 +156,19 @@ final class RtSectionSnapshots {
         private final int minSectionY;
         private final int minSectionZ;
         private final Object[] sections; // PalettedContainer<BlockState> or AIR, x-then-y-then-z minor
+        private final int[][] rainHeightChunks; // 3x3 immutable per-chunk 16x16 rain-blocking heights
         private final CardinalLighting cardinalLighting;
         private final LevelLightEngine lightEngine;
         private final boolean debug;
-        // Per build-region only: roof edits never leave a cross-frame rain-height cache behind.
-        private final Long2IntOpenHashMap rainHeights = new Long2IntOpenHashMap();
 
-        Region(ClientLevel level, int minSectionX, int minSectionY, int minSectionZ, Object[] sections) {
+        Region(ClientLevel level, int minSectionX, int minSectionY, int minSectionZ,
+               Object[] sections, int[][] rainHeightChunks) {
             this.level = level;
             this.minSectionX = minSectionX;
             this.minSectionY = minSectionY;
             this.minSectionZ = minSectionZ;
             this.sections = sections;
+            this.rainHeightChunks = rainHeightChunks;
             this.cardinalLighting = level.cardinalLighting();
             this.lightEngine = level.getLightEngine();
             this.debug = level.isDebug();
@@ -201,7 +242,9 @@ final class RtSectionSnapshots {
 
         void rainExposureCorners(BlockPos pos, int[] sky, float[] out) {
             BlockPos.MutableBlockPos sample = new BlockPos.MutableBlockPos();
-            RtRainExposure.groundCorners(pos.getY() + 1, sky, out,
+            sample.set(pos.getX(), pos.getY() + 1, pos.getZ());
+            boolean submerged = !getFluidState(sample).isEmpty();
+            RtRainExposure.groundCorners(pos.getY() + 1, submerged, sky, out,
                     (dx, dz) -> rainHeightAt(pos.getX() + dx, pos.getZ() + dz),
                     (dx, y, dz) -> {
                         sample.set(pos.getX() + dx, y, pos.getZ() + dz);
@@ -210,16 +253,13 @@ final class RtSectionSnapshots {
         }
 
         private int rainHeightAt(int x, int z) {
-            long key = ((long) x << 32) | (z & 0xffffffffL);
-            int height = rainHeights.getOrDefault(key, Integer.MIN_VALUE);
-            if (height == Integer.MIN_VALUE) {
-                // Sky light passes through glass; the precipitation height still blocks the rain.
-                LevelChunk chunk = level.getChunkSource().getChunk(x >> 4, z >> 4, ChunkStatus.FULL, false);
-                height = chunk == null ? Integer.MAX_VALUE
-                        : chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, x & 15, z & 15) + 1;
-                rainHeights.put(key, height);
+            int rx = (x >> 4) - minSectionX;
+            int rz = (z >> 4) - minSectionZ;
+            if (rx < 0 || rx > 2 || rz < 0 || rz > 2) {
+                return Integer.MAX_VALUE;
             }
-            return height;
+            int[] chunkHeights = rainHeightChunks[rx + rz * 3];
+            return chunkHeights == null ? Integer.MAX_VALUE : chunkHeights[(x & 15) + ((z & 15) << 4)];
         }
 
         float rainExposureBeyondBlock(BlockPos pos, float localX, float localZ, int[] sky, float[] corners) {
@@ -232,15 +272,20 @@ final class RtSectionSnapshots {
         }
 
         void rainSideSamples(BlockPos pos, float nx, float nz, int[] sky) {
+            BlockPos.MutableBlockPos sample = new BlockPos.MutableBlockPos();
             if (Math.abs(nx) >= Math.abs(nz)) {
                 int outsideX = pos.getX() + (nx > 0.0f ? 1 : -1);
                 for (int i = 0; i < 3; i++) {
-                    sky[i] = rainHeightAt(outsideX, pos.getZ() + i - 1) <= pos.getY() ? 1 : 0;
+                    int z = pos.getZ() + i - 1;
+                    sample.set(outsideX, pos.getY(), z);
+                    sky[i] = getFluidState(sample).isEmpty() && rainHeightAt(outsideX, z) <= pos.getY() ? 1 : 0;
                 }
             } else {
                 int outsideZ = pos.getZ() + (nz > 0.0f ? 1 : -1);
                 for (int i = 0; i < 3; i++) {
-                    sky[i] = rainHeightAt(pos.getX() + i - 1, outsideZ) <= pos.getY() ? 1 : 0;
+                    int x = pos.getX() + i - 1;
+                    sample.set(x, pos.getY(), outsideZ);
+                    sky[i] = getFluidState(sample).isEmpty() && rainHeightAt(x, outsideZ) <= pos.getY() ? 1 : 0;
                 }
             }
         }

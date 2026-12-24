@@ -15,14 +15,12 @@ import segment;
 import lighting_ris;
 import shadow_query;
 import sharc;
+import sss;
 #ifdef CAUSTICA_VOLUME_CLOUDS
 import cloud_nubis;
 #else
 import cloud_volume;
 #endif
-
-static const float DIRECT_SSS_STRENGTH = 0.5;
-static const float DIRECT_SSS_G = 0.5;
 
 float directFireflyLimit() {
     return lerp(4.5, 20.0, clamp(worldPush.sunDir.w, 0.0, 1.0));
@@ -33,27 +31,84 @@ float3 clampDirectLuminance(float3 c, float maxLum) {
     return lum > maxLum ? c * (maxLum / lum) : c;
 }
 
-float3 shadeHandLightInline(float3 hitPos, float3 n, float3 v, float3 rd,
-                            float3 diffAlb, float3 F0, float rough, bool exactSpecular,
-                            float sss, uint2 pixel, inout uint seed) {
-    float maxRange = worldPush.handLightPos.w;
-    if (maxRange <= 0.0) return float3(0.0, 0.0, 0.0);
-    float3 toCenter = worldPush.handLightPos.xyz - hitPos;
-    float dist2 = dot(toCenter, toCenter);
-    if (dist2 >= maxRange * maxRange || dist2 <= 1.0e-6) return float3(0.0, 0.0, 0.0);
-    float dist = sqrt(dist2);
-    float ratio = dist / maxRange;
-    float win = saturate(1.0 - ratio * ratio * ratio * ratio);
-    float atten = (win * win) / (dist2 + 0.06);
+float3 shadeDynamicLightsInline(float3 hitPos, float3 n, float3 geoN, float3 v, float3 rd,
+                                float3 diffAlb, float3 F0, float rough, bool exactSpecular,
+                                float sssEncoded, float sssGlobal, uint sssQuality,
+                                bool allowHandLight, uint2 pixel, inout uint seed) {
+    bool hasHand = allowHandLight && worldPush.handLightPos.w > 0.0;
+    uint dynCount = min(worldPush.dynamicLightCount, 16u);
+    uint totalSlots = dynCount + (hasHand ? 1u : 0u);
+    if (totalSlots == 0u) return float3(0.0, 0.0, 0.0);
 
-    float3 wiCenter = toCenter / dist;
-    float rawNdl = dot(n, wiCenter);
-    bool front = rawNdl > 0.0;
-    bool backSss = !front && sss > 0.0 && (-rawNdl) > 0.0;
-    if (!front && !backSss) return float3(0.0, 0.0, 0.0);
+    float sssUnit = sssGlobal > 0.0 ? decodeSssStrength(sssEncoded) : 0.0;
+    bool sssThin = sssUnit > 0.0 && decodeSssThin(sssEncoded);
+    uint sssTintMode = decodeSssTintMode(sssEncoded);
 
-    float3 samplePos = worldPush.handLightPos.xyz;
-    float jitterRadius = min(worldPush.handLightColor.w, dist * 0.25);
+    float4 selPosRange = float4(0.0, 0.0, 0.0, 0.0);
+    float4 selColorRadius = float4(0.0, 0.0, 0.0, 0.0);
+    float3 selWi = float3(0.0, 1.0, 0.0);
+    float selAtten = 0.0;
+    float selDist = 0.0;
+    float selRawNdl = 0.0;
+    bool selFront = true;
+    float selW = 0.0;
+    float wSum = 0.0;
+    uint activeCount = 0u;
+
+    for (uint idx = 0u; idx < totalSlots; ++idx) {
+        float4 posRange;
+        float4 colorRadius;
+        float distBias;
+        if (hasHand && idx == 0u) {
+            posRange = worldPush.handLightPos;
+            colorRadius = worldPush.handLightColor;
+            distBias = 0.06;
+        } else {
+            DynamicLight dl = worldPush.dynamicLights[idx - (hasHand ? 1u : 0u)];
+            posRange = dl.posRange;
+            colorRadius = dl.colorRadius;
+            distBias = 0.08;
+        }
+        float maxRange = posRange.w;
+        if (maxRange <= 0.0) continue;
+        float3 toCenter = posRange.xyz - hitPos;
+        float dist2 = dot(toCenter, toCenter);
+        if (dist2 >= maxRange * maxRange || dist2 <= 1.0e-6) continue;
+        float dist = sqrt(dist2);
+        float ratio = dist / maxRange;
+        float ratio2 = ratio * ratio;
+        float win = saturate(1.0 - ratio2 * ratio2);
+        float atten = (win * win) / (dist2 + distBias);
+
+        float3 wiCenter = toCenter / dist;
+        float rawNdl = dot(n, wiCenter);
+        float geoNdl = dot(geoN, wiCenter);
+        bool front = rawNdl > 0.0 && geoNdl > 0.0;
+        bool backSss = geoNdl <= 0.0 && sssUnit > 0.0 && (-rawNdl) > 0.0;
+        if (!front && !backSss) continue;
+
+        float geomW = front ? rawNdl : (sssUnit * sssGlobal * 0.65 * (-rawNdl));
+        float w = luminance(colorRadius.xyz) * atten * geomW;
+        if (w <= 1.0e-7) continue;
+
+        wSum += w;
+        activeCount++;
+        if (activeCount == 1u || rndf(seed) * wSum < w) {
+            selPosRange = posRange;
+            selColorRadius = colorRadius;
+            selWi = wiCenter;
+            selAtten = atten;
+            selDist = dist;
+            selRawNdl = rawNdl;
+            selFront = front;
+            selW = w;
+        }
+    }
+    if (activeCount == 0u || selW <= 0.0) return float3(0.0, 0.0, 0.0);
+
+    float risWeight = activeCount == 1u ? 1.0 : min(wSum / selW, 4.0);
+    float3 samplePos = selPosRange.xyz;
+    float jitterRadius = min(selColorRadius.w, selDist * 0.25);
     if (jitterRadius > 1.0e-4) {
         float z = rndf(seed) * 2.0 - 1.0;
         float phi = 6.2831853 * rndf(seed);
@@ -61,34 +116,55 @@ float3 shadeHandLightInline(float3 hitPos, float3 n, float3 v, float3 rd,
         samplePos += float3(rxy * cos(phi), rxy * sin(phi), z) * jitterRadius;
     }
 
-    float3 origin = hitPos + (front ? n : -n) * SURF_BIAS;
+    float3 origin = hitPos + (selFront ? geoN : -geoN) * SURF_BIAS;
     float3 sToL = samplePos - origin;
     float sDist = length(sToL);
     if (sDist <= 1.0e-5) return float3(0.0, 0.0, 0.0);
     float3 shadowDir = sToL / sDist;
-    // Keep soft-shadow jitter on the valid hemisphere; fall back to sphere center near grazing angles.
-    if ((front ? dot(n, shadowDir) : dot(-n, shadowDir)) <= 0.0) {
-        sToL = worldPush.handLightPos.xyz - origin;
+    // Keep soft-shadow jitter on the valid geometric hemisphere; fall back to sphere center near grazing angles.
+    if ((selFront ? dot(geoN, shadowDir) : dot(-geoN, shadowDir)) <= 0.0) {
+        sToL = selPosRange.xyz - origin;
         sDist = length(sToL);
         if (sDist <= 1.0e-5) return float3(0.0, 0.0, 0.0);
         shadowDir = sToL / sDist;
     }
-    float3 vis = visibilityInline(origin, shadowDir, sDist * 0.999, pixel, false, SHADOW_CULL_HAND).transmittance;
+
+    float3 vis;
+    if (selFront) {
+        vis = visibilityInline(origin, shadowDir, sDist * 0.999, pixel, false, SHADOW_CULL_HAND).transmittance;
+    } else if (sssThin) {
+        float thick = 0.14;
+        float maxPen = sssMaxPenetration(sssUnit, true, sssQuality);
+        vis = visibilitySssCanopyInline(hitPos - geoN * 0.012, shadowDir, sDist * 0.999, maxPen, pixel, thick).transmittance;
+        vis *= sssTransmitColor(max(thick - 0.22, 0.0), sssUnit, diffAlb, true, sssTintMode)
+                * sssRangeWindow(thick, maxPen);
+    } else if (sssQuality >= 1u) {
+        float thick = 0.26;
+        float3 exitPos;
+        float maxPen = sssMaxPenetration(sssUnit, false, sssQuality);
+        vis = visibilitySssSolidInline(hitPos, geoN, shadowDir, sDist * 0.999, maxPen, sssUnit,
+                pixel, worldPush.frameIndex, 9u, thick, exitPos).transmittance;
+        vis *= sssTransmitColor(max(thick - 0.26, 0.0), sssUnit, diffAlb, false, sssTintMode)
+                * sssRangeWindow(thick, maxPen);
+    } else {
+        vis = visibilityInline(origin, shadowDir, sDist * 0.999, pixel, false, SHADOW_CULL_HAND).transmittance;
+    }
     if (max(vis.r, max(vis.g, vis.b)) <= 0.0) return float3(0.0, 0.0, 0.0);
 
     // Evaluate BRDF using the unjittered sphere center + Karis sphere-light roughness broadening so
     // soft shadow jitter never causes random GGX specular fireflies on smooth blocks.
-    float3 radiance = worldPush.handLightColor.xyz * atten * vis;
-    if (front) {
-        float specRough = saturate(rough + worldPush.handLightColor.w / max(2.0 * dist, 0.1));
-        return directSurfaceBrdfCosine(n, v, wiCenter, diffAlb, F0, specRough, !exactSpecular) * radiance;
+    float3 radiance = selColorRadius.xyz * (selAtten * risWeight) * vis;
+    if (selFront) {
+        float specRough = saturate(rough + selColorRadius.w / max(2.0 * selDist, 0.1));
+        return directSurfaceBrdfCosine(n, v, selWi, diffAlb, F0, specRough, !exactSpecular) * radiance;
     }
-    float cosT = dot(wiCenter, rd);
-    return diffAlb * sss * DIRECT_SSS_STRENGTH * hg(cosT, DIRECT_SSS_G) * (-rawNdl) * radiance;
+    float cosT = dot(selWi, rd);
+    return sssLocalLightFactor(diffAlb, sssEncoded, sssGlobal, selRawNdl, cosT) * radiance;
 }
 
-float3 shadeReservoirInline(Reservoir s, float3 hitPos, float3 n, float3 v,
+float3 shadeReservoirInline(Reservoir s, float3 hitPos, float3 n, float3 geoN, float3 v, float3 diffAlb,
                             float rough, float ps, bool exactSpecular, bool enableMis,
+                            float sssEncoded, uint sssQuality,
                             uint2 pixel, out float3 outDiffuseIrrad, out uint outShadowFlags) {
     outDiffuseIrrad = float3(0.0, 0.0, 0.0);
     outShadowFlags = 0u;
@@ -96,10 +172,15 @@ float3 shadeReservoirInline(Reservoir s, float3 hitPos, float3 n, float3 v,
     if (s.W <= 0.0 || s.phat <= 0.0 || max(unshadowed.r, max(unshadowed.g, unshadowed.b)) <= 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
+    float3 toSurf = s.pos - hitPos;
+    float side = dot(n, toSurf) >= 0.0 ? 1.0 : -1.0;
+    // Reject front-hemisphere POM candidates that lie behind the geometric wall plane.
+    if (side > 0.0 && dot(geoN, toSurf) <= 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
     outShadowFlags |= 1u;
     float misWeight = 1.0;
     if (enableMis && s.neeSolidPdf > 0.0) {
-        float3 toSurf = s.pos - hitPos;
         float len2 = dot(toSurf, toSurf);
         if (len2 > 1.0e-6) {
             float3 wi = toSurf * rsqrt(len2);
@@ -108,12 +189,36 @@ float3 shadeReservoirInline(Reservoir s, float3 hitPos, float3 n, float3 v,
         }
     }
     unshadowed *= misWeight;
-    float side = dot(n, s.pos - hitPos) >= 0.0 ? 1.0 : -1.0;
-    float3 origin = hitPos + side * n * SURF_BIAS;
+    float3 origin = hitPos + side * geoN * SURF_BIAS;
     float3 toL = s.pos - origin;
     float dist = length(toL);
     outShadowFlags |= 2u;
-    VisibilityResult shadow = visibilityInline(origin, toL / dist, dist * 0.999, pixel);
+    VisibilityResult shadow;
+    if (side < 0.0 && sssEncoded > 0.0) {
+        float sssUnit = decodeSssStrength(sssEncoded);
+        bool sssThin = decodeSssThin(sssEncoded);
+        uint sssTintMode = decodeSssTintMode(sssEncoded);
+        float3 dirL = toL / max(dist, 1.0e-5);
+        if (sssThin) {
+            float thick = 0.14;
+            float maxPen = sssMaxPenetration(sssUnit, true, sssQuality);
+            shadow = visibilitySssCanopyInline(hitPos - geoN * 0.012, dirL, dist * 0.999, maxPen, pixel, thick);
+            shadow.transmittance *= sssTransmitColor(max(thick - 0.22, 0.0), sssUnit, diffAlb, true, sssTintMode)
+                    * sssRangeWindow(thick, maxPen);
+        } else if (sssQuality >= 1u) {
+            float thick = 0.26;
+            float3 exitPos;
+            float maxPen = sssMaxPenetration(sssUnit, false, sssQuality);
+            shadow = visibilitySssSolidInline(hitPos, geoN, dirL, dist * 0.999, maxPen, sssUnit,
+                    pixel, worldPush.frameIndex, 7u, thick, exitPos);
+            shadow.transmittance *= sssTransmitColor(max(thick - 0.26, 0.0), sssUnit, diffAlb, false, sssTintMode)
+                    * sssRangeWindow(thick, maxPen);
+        } else {
+            shadow = visibilityInline(origin, dirL, dist * 0.999, pixel);
+        }
+    } else {
+        shadow = visibilityInline(origin, toL / max(dist, 1.0e-5), dist * 0.999, pixel);
+    }
     if (max(shadow.transmittance.r, max(shadow.transmittance.g, shadow.transmittance.b)) <= 0.0) {
         outShadowFlags |= 4u;
     }
@@ -176,6 +281,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
 
     Payload hit = unpackPrimaryHit(rawHit);
     float3 n = normalize(float3(hit.normal));
+    float3 geoN = unpackOpaqueGeoNormal(hit.iorTransmission, n);
     float3 hitPos = ro + rd * hitT;
     bool firstPerson = ((packed.pathFlags & PATH_FIRST_PERSON) != 0u)
             || ((hitFlags & PAYLOAD_FIRST_PERSON) != 0u);
@@ -186,7 +292,13 @@ void main(uint3 tid : SV_DispatchThreadID) {
     float rough = clamp(rm.x, 0.0, 1.0);
     float metal = clamp(rm.y, 0.0, 1.0);
     float emission = es.x;
-    float sss = es.y;
+    float sssEncoded = es.y;
+    float sssGlobal = worldSssStrength(worldPush);
+    uint sssQuality = worldSssQuality(worldPush);
+    float sss = sssGlobal > 0.0 ? decodeSssStrength(sssEncoded) : 0.0;
+    bool sssThin = sss > 0.0 && decodeSssThin(sssEncoded);
+    uint sssTintMode = decodeSssTintMode(sssEncoded);
+    float activeSssEncoded = sss > 0.0 ? sssEncoded : 0.0;
     bool exactSpecular = isDeltaAlpha(rough);
     // Pass B2 needs the untouched primary record (including the FG plane
     // key) to walk a mirror chain. All other opaque surfaces can use B1.
@@ -204,11 +316,12 @@ void main(uint3 tid : SV_DispatchThreadID) {
 
     SharcConfig sharcCfg = sharcLoadConfig(worldPush.sharcConfigAddr);
     bool sharcOn = sharcCfg.params.x != 0u;
-    bool sharcSurface = sharcOn && !firstPerson && metal < 0.5 && !exactSpecular;
+    bool flatForSharc = dot(n, geoN) >= 0.70;
+    bool sharcSurface = sharcOn && !firstPerson && metal < 0.5 && !exactSpecular && flatForSharc;
     bool wantSharcSlot = sharcOn && !firstPerson;
     uint64_t sharcVisAccumAddr = wantSharcSlot ? sharcCfg.visAccumAddr : 0;
     uint curSharcSlot = wantSharcSlot
-            ? sharcInsertSlotCfg(sharcCfg, hitPos, n, worldPush.camOffset)
+            ? sharcInsertSlotCfg(sharcCfg, hitPos, geoN, worldPush.camOffset)
             : SHARC_INVALID_SLOT;
 
     float sunVisProb = 1.0;
@@ -221,49 +334,99 @@ void main(uint3 tid : SV_DispatchThreadID) {
     }
     bool visRecordSubsample = (((tid.x * 5u + tid.y * 7u + worldPush.frameIndex) & 15u) == 0u);
 
-    // 1) Solar / lunar NEE (front-face) OR thin-surface SSS transmission (back-face).
-    // dot(n, lightDir) > 0 and dot(-n, lightDir) > 0 are mutually exclusive, so sharing one
-    // visibilityInline + cloudSunTransmittance site cuts Pass B1 code size by ~1,150 ops.
+    // 1) Solar / lunar NEE (front-face) + hardware ray-traced 3D volumetric/canopy SSS & Burley bleed.
     float3 lightDir = normalize(worldPush.lightDir.xyz);
     float lightHalfAngle = worldPush.lightDir.w;
     if (lightHalfAngle > 0.0) {
         lightDir = sampleSquare(lightDir, lightHalfAngle, seed);
     }
     float rawNdl = dot(n, lightDir);
+    float geoRawNdl = dot(geoN, lightDir);
     float ndl = max(0.0, rawNdl);
-    float backNdl = max(0.0, -rawNdl);
     float3 solarDiffuseIrrad = float3(0.0, 0.0, 0.0);
-    bool wantFrontSolar = ndl > 0.0 && ((sunVisProb >= 1.0) || (rndf(seed) < sunVisProb));
-    bool wantBackSss = !wantFrontSolar && ndl <= 0.0 && sss > 0.0 && backNdl > 0.0;
-    if (wantFrontSolar || wantBackSss) {
-        float3 solarOrigin = hitPos + (wantFrontSolar ? n : -n) * SURF_BIAS;
+    float3 sunPower = surfaceSunlight(worldPush);
+    bool wantFrontSolar = geoRawNdl > 0.0 && ndl > 0.0 && ((sunVisProb >= 1.0) || (rndf(seed) < sunVisProb));
+    if (wantFrontSolar) {
+        float3 solarOrigin = hitPos + geoN * SURF_BIAS;
         VisibilityResult shadow = visibilityInline(solarOrigin, lightDir, 10000.0, tid.xy);
         bool solarUnocc = max(shadow.transmittance.r, max(shadow.transmittance.g, shadow.transmittance.b)) > 0.0;
-        if (wantFrontSolar && sharcOn && curSharcSlot != SHARC_INVALID_SLOT
+        if (sharcOn && curSharcSlot != SHARC_INVALID_SLOT
                 && (sunVisProb < 1.0 || sunVisConf < 64u || visRecordSubsample)) {
             sharcRecordSunVisAddr(sharcVisAccumAddr, curSharcSlot, solarUnocc);
         }
-        float3 vis = shadow.transmittance * (wantFrontSolar ? parallaxShadow : 1.0);
+        float3 vis = shadow.transmittance * parallaxShadow;
         if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
             vis *= cloudSunTransmittance(worldPush, solarOrigin, lightDir);
             if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
-                if (wantFrontSolar) {
-                    float invSunProb = sunVisProb < 1.0 ? (1.0 / sunVisProb) : 1.0;
-                    vis *= invSunProb;
-                    solarDiffuseIrrad = (INV_PI * ndl) * surfaceSunlight(worldPush) * vis;
-                    float3 brdfCos = directSurfaceBrdfCosine(n, -rd, lightDir, diffAlb, F0, rough, !exactSpecular);
-                    float3 solarContrib = throughput * brdfCos * surfaceSunlight(worldPush) * vis;
-                    if (sunVisProb < 1.0) {
-                        float rrLimit = directFireflyLimit();
-                        solarContrib = clampDirectLuminance(solarContrib, rrLimit);
-                        solarDiffuseIrrad = clampDirectLuminance(solarDiffuseIrrad, rrLimit);
-                    }
-                    L += solarContrib;
-                } else {
-                    float cosT = dot(lightDir, rd);
-                    L += throughput * diffAlb * sss * DIRECT_SSS_STRENGTH * hg(cosT, DIRECT_SSS_G)
-                            * backNdl * surfaceSunlight(worldPush) * vis;
+                float invSunProb = sunVisProb < 1.0 ? (1.0 / sunVisProb) : 1.0;
+                vis *= invSunProb;
+                solarDiffuseIrrad = (INV_PI * ndl) * sunPower * vis;
+                float3 brdfCos = directSurfaceBrdfCosine(n, -rd, lightDir, diffAlb, F0, rough, !exactSpecular);
+                float3 solarContrib = throughput * brdfCos * sunPower * vis;
+                if (sss > 0.0) {
+                    solarContrib += throughput * sssFrontLitWrap(diffAlb, sss, sssThin, sssTintMode,
+                            sssGlobal, rawNdl, sunPower * vis);
                 }
+                if (sunVisProb < 1.0) {
+                    float rrLimit = directFireflyLimit();
+                    solarContrib = clampDirectLuminance(solarContrib, rrLimit);
+                    solarDiffuseIrrad = clampDirectLuminance(solarDiffuseIrrad, rrLimit);
+                }
+                L += solarContrib;
+            }
+        } else if (sss > 0.0) {
+            // Front face in shadow: canopy-filtered dappled light (thin foliage) or tangent-plane
+            // Burley radial subsurface bleed across shadow edges (snow, packed ice, skin, wax, honey).
+            if (sssThin) {
+                float canopyThick = 0.14;
+                float maxPen = sssMaxPenetration(sss, true, sssQuality);
+                VisibilityResult cVis = visibilitySssCanopyInline(hitPos + geoN * 0.012, lightDir,
+                        10000.0, maxPen, tid.xy, canopyThick);
+                float3 visC = cVis.transmittance;
+                if (max(visC.r, max(visC.g, visC.b)) > 0.0) {
+                    visC *= cloudSunTransmittance(worldPush, hitPos + geoN * 0.012, lightDir);
+                    if (max(visC.r, max(visC.g, visC.b)) > 0.0) {
+                        L += throughput * sssSolarTranslucency(diffAlb, sss, true, sssTintMode,
+                                sssGlobal, 0.0, dot(lightDir, rd), canopyThick, maxPen, sunPower * visC);
+                    }
+                }
+            } else if (sssQuality >= 1u && sss >= 0.18) {
+                float bRadius = 0.0;
+                float bMaxRadius = 0.25;
+                float3 bOff = sssBurleySampleOffset(geoN, sss, sssQuality, tid.xy,
+                        worldPush.frameIndex, bRadius, bMaxRadius);
+                float3 bBase = hitPos + geoN * 0.02;
+                float3 bDir = bOff / max(bRadius, 1.0e-5);
+                // Short surface-clearance ray prevents Burley samples from bleeding through indoor walls/corners.
+                VisibilityResult clearCheck = visibilityInline(bBase, bDir, bRadius + 0.01, tid.xy, false, 0x01u);
+                if (max(clearCheck.transmittance.r, max(clearCheck.transmittance.g, clearCheck.transmittance.b)) > 0.5) {
+                    float3 bStart = bBase + bOff;
+                    VisibilityResult bVis = visibilityInline(bStart, lightDir, 10000.0, tid.xy);
+                    float3 visB = bVis.transmittance;
+                    if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
+                        visB *= cloudSunTransmittance(worldPush, bStart, lightDir);
+                        if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
+                            L += throughput * sssBurleyBleedRadiance(diffAlb, sss, sssTintMode,
+                                    sssGlobal, geoRawNdl, bRadius, bMaxRadius, sunPower * visB);
+                        }
+                    }
+                }
+            }
+        }
+    } else if (geoRawNdl <= 0.0 && sss > 0.0) {
+        float maxPen = sssMaxPenetration(sss, sssThin, sssQuality);
+        float thick = 0.14;
+        float3 cloudOrigin = hitPos - geoN * 0.012;
+        VisibilityResult sssVis = sssThin
+                ? visibilitySssCanopyInline(cloudOrigin, lightDir, 10000.0, maxPen, tid.xy, thick)
+                : visibilitySssSolidInline(hitPos, geoN, lightDir, 10000.0, maxPen, sss,
+                        tid.xy, worldPush.frameIndex, 3u, thick, cloudOrigin);
+        float3 visS = sssVis.transmittance;
+        if (max(visS.r, max(visS.g, visS.b)) > 0.0) {
+            visS *= cloudSunTransmittance(worldPush, cloudOrigin, lightDir);
+            if (max(visS.r, max(visS.g, visS.b)) > 0.0) {
+                L += throughput * sssSolarTranslucency(diffAlb, sss, sssThin, sssTintMode,
+                        sssGlobal, geoRawNdl, dot(lightDir, rd), thick, maxPen, sunPower * visS);
             }
         }
     }
@@ -279,11 +442,11 @@ void main(uint3 tid : SV_DispatchThreadID) {
         bool doRisShadow = (risVisProb >= 1.0) || (rndf(seed) < risVisProb);
         if (doRisShadow) {
             Reservoir r = risInitialWithBudgetAndContext(hitPos, n, -rd, rd, diffAlb, F0, rough,
-                    false, sss, worldPush.risCandidates, seed, proposalSeed, curRisCtx);
+                    false, activeSssEncoded, worldPush.risCandidates, seed, proposalSeed, curRisCtx);
             uint risShadowFlags = 0u;
             float3 risIrrad = float3(0.0, 0.0, 0.0);
-            float3 contribution = throughput * shadeReservoirInline(r, hitPos, n, -rd, rough, ps,
-                    exactSpecular, emitterMisActive, tid.xy, risIrrad, risShadowFlags);
+            float3 contribution = throughput * shadeReservoirInline(r, hitPos, n, geoN, -rd, diffAlb, rough, ps,
+                    exactSpecular, emitterMisActive, activeSssEncoded, sssQuality, tid.xy, risIrrad, risShadowFlags);
             bool risUnocc = ((risShadowFlags & 2u) != 0u) && ((risShadowFlags & 4u) == 0u);
             if (sharcOn && curSharcSlot != SHARC_INVALID_SLOT
                     && (risVisProb < 1.0 || risVisConf < 64u || visRecordSubsample)) {
@@ -303,18 +466,18 @@ void main(uint3 tid : SV_DispatchThreadID) {
             L += contribution;
         }
     }
-    if (!firstPerson && worldPush.handLightPos.w > 0.0) {
-        float3 handContrib = throughput * shadeHandLightInline(hitPos, n, -rd, rd, diffAlb, F0, rough,
-                exactSpecular, sss, tid.xy, seed);
-        L += clampDirectLuminance(handContrib, directFireflyLimit() * 1.5);
+    if ((!firstPerson && worldPush.handLightPos.w > 0.0) || worldPush.dynamicLightCount > 0u) {
+        float3 dynContrib = throughput * shadeDynamicLightsInline(hitPos, n, geoN, -rd, rd, diffAlb, F0, rough,
+                exactSpecular, activeSssEncoded, sssGlobal, sssQuality, !firstPerson, tid.xy, seed);
+        L += clampDirectLuminance(dynContrib, directFireflyLimit() * 1.5);
     }
     float3 directDiffuseIrrad = solarDiffuseIrrad + risDiffuseIrrad;
 
-    // 4) Sample bounce-1 continuation, resolve 4-tap bilinear SHaRC checkerboard GI, or finish.
+    // 4) Sample bounce-1 continuation, resolve geometry-guarded 4-tap bilinear SHaRC checkerboard GI, or finish.
     bool pathDone = (maxBounces <= 0);
     float3 prevV = -rd;
-    float3 nextRo = hitPos + n * SURF_BIAS;
-    float3 nextRd = n;
+    float3 nextRo = hitPos + geoN * SURF_BIAS;
+    float3 nextRd = geoN;
     float3 nextThroughput = throughput;
     bool nextShowCelestial = false;
     float prevBsdfPdf = 0.0;
@@ -326,6 +489,8 @@ void main(uint3 tid : SV_DispatchThreadID) {
         if (rndf(seed) < ps) {
             if (exactSpecular) {
                 nextRd = reflect(rd, n);
+                float gdot = dot(nextRd, geoN);
+                if (gdot < 0.02) nextRd = normalize(nextRd + geoN * (0.02 - gdot));
                 nextThroughput *= fresnelSchlick(clamp(dot(n, prevV), 0.0, 1.0), F0) / ps;
                 prevBsdfPdf = 0.0;
                 if (max(nextThroughput.r, max(nextThroughput.g, nextThroughput.b)) <= 1.0e-5) {
@@ -335,7 +500,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
                 float3 h = sampleGGXVNDF(n, prevV, rough, seed);
                 nextRd = reflect(rd, h);
                 float ndl2 = dot(n, nextRd);
-                if (ndl2 <= 0.0) {
+                if (ndl2 <= 0.0 || dot(nextRd, geoN) <= 0.0) {
                     pathDone = true;
                 } else {
                     float3 F = fresnelSchlick(max(0.0, dot(prevV, h)), F0);
@@ -350,32 +515,48 @@ void main(uint3 tid : SV_DispatchThreadID) {
             }
             nextShowCelestial = true;
         } else {
-            nextThroughput *= diffAlb / (1.0 - ps);
-            if (max(nextThroughput.r, max(nextThroughput.g, nextThroughput.b)) <= 1.0e-5) {
-                pathDone = true;
-            } else {
-                // Stage 3-v3: on 50% temporally alternating checkerboard diffuse pixels with a warm
-                // pure-indirect SHaRC voxel (count >= 24), evaluate a C0-continuous 4-tap tangent-plane
-                // bilinear lookup (zero 0.5m voxel squares, zero cross-wall bleed, zero firefly cloning)
-                // and retire the path before Pass B2. Parity ((x ^ y ^ frame) & 1 != 0) guarantees 100%
-                // of Pass B2 sharcUpdatePath pixels ((3x + 5y + frame) & 7 == 0) survive for GI training.
-                float3 cachedIndIrrad = float3(0.0, 0.0, 0.0);
-                if (sharcSurface && curSharcSlot != SHARC_INVALID_SLOT
-                        && sharcCheckerboardEnabled(worldPush.sharcConfigAddr)
-                        && (((tid.x ^ tid.y ^ worldPush.frameIndex) & 1u) != 0u)
-                        && sharcReadIndirectIrradBilinear(worldPush.sharcConfigAddr, curSharcSlot,
-                                hitPos, n, worldPush.camOffset, cachedIndIrrad)) {
-                    float3 indContrib = clampDirectLuminance(nextThroughput * cachedIndIrrad, directFireflyLimit());
-                    L += indContrib;
+            float pTrans = sssIndirectThinProb(sss, sssThin, sssGlobal);
+            if (pTrans > 0.0 && rndf(seed) < pTrans) {
+                nextThroughput *= sssIndirectThinTint(diffAlb, sssTintMode) / (1.0 - ps);
+                if (max(nextThroughput.r, max(nextThroughput.g, nextThroughput.b)) <= 1.0e-5) {
                     pathDone = true;
                 } else {
-                    nextRd = cosineDir(n, seed);
+                    nextRo = hitPos - geoN * SURF_BIAS;
+                    nextRd = cosineDir(-geoN, seed);
                     rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
-                    prevBsdfPdf = emitterMisActive ? surfaceBsdfPdf(n, prevV, nextRd, rough, ps, exactSpecular) : 0.0;
+                    prevBsdfPdf = 0.0;
                     nextShowCelestial = false;
-                    if (sharcSurface) {
-                        prevSharcSlot = curSharcSlot;
-                        prevSharcDirectBits = packRgb9e5(directDiffuseIrrad);
+                }
+            } else {
+                nextThroughput *= diffAlb / (1.0 - ps);
+                if (max(nextThroughput.r, max(nextThroughput.g, nextThroughput.b)) <= 1.0e-5) {
+                    pathDone = true;
+                } else {
+                    // Stage 3-v3 + geometry-guarded bilinear lookup: on 50% temporally alternating
+                    // checkerboard diffuse pixels with a warm pure-indirect SHaRC voxel (count >= 24),
+                    // evaluate a wall-clearance-guarded 4-tap tangent-plane bilinear lookup (zero voxel
+                    // squares, zero cross-wall enclosed-room leaks) and retire before Pass B2.
+                    float3 cachedIndIrrad = float3(0.0, 0.0, 0.0);
+                    if (sharcSurface && curSharcSlot != SHARC_INVALID_SLOT
+                            && sharcCheckerboardEnabled(worldPush.sharcConfigAddr)
+                            && (((tid.x ^ tid.y ^ worldPush.frameIndex) & 1u) != 0u)
+                            && sharcReadIndirectIrradBilinearGuarded(worldPush.sharcConfigAddr, curSharcSlot,
+                                    hitPos, geoN, worldPush.camOffset, cachedIndIrrad)) {
+                        float3 indContrib = clampDirectLuminance(nextThroughput * cachedIndIrrad, directFireflyLimit());
+                        L += indContrib;
+                        pathDone = true;
+                    } else {
+                        nextRd = cosineDir(n, seed);
+                        if (dot(nextRd, geoN) <= 0.01) {
+                            nextRd = cosineDir(geoN, seed);
+                        }
+                        rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
+                        prevBsdfPdf = emitterMisActive ? surfaceBsdfPdf(n, prevV, nextRd, rough, ps, exactSpecular) : 0.0;
+                        nextShowCelestial = false;
+                        if (sharcSurface) {
+                            prevSharcSlot = curSharcSlot;
+                            prevSharcDirectBits = packRgb9e5(directDiffuseIrrad);
+                        }
                     }
                 }
             }

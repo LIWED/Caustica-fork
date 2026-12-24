@@ -18,6 +18,8 @@ layout(binding = 6, set = 0, rgba16f) uniform writeonly image2D historyOutImage;
 // they are the exact vectors RR reconstructs the display-res image with, and they cover moving
 // geometry that a camera-only reprojection cannot represent at all.
 layout(binding = 7, set = 0, rg16f) uniform readonly image2D motionImage;
+// Half-res energy-conserving multi-scale HDR bloom texture (bound to a 1x1 black image when off).
+layout(binding = 9, set = 0) uniform sampler2D bloomTex;
 
 // HDR display parameters. hdrEnabled gates the parallel PQ write; the SDR AgX path always runs because
 // vanilla main-target presentation still consumes LDR.
@@ -41,6 +43,8 @@ layout(push_constant) uniform Push {
     vec2 motionScale;      // display pixels per motion-vector unit (display size / render size)
     float motionBlurStrength;
     int rawDiagnostic;     // PSR classification colors are display RGB, not HDR radiance
+    float bloomMix;        // energy-conserving HDR bloom blend factor (0 = bloom disabled)
+    int bloomBicubic;      // 1 = 4-tap cubic B-spline bloom upsample (High quality), 0 = bilinear
 } pc;
 
 // Tonemap seam: map HDR RT radiance to displayable LDR before copying back to the main target.
@@ -527,6 +531,29 @@ vec3 applyDepthOfField(ivec2 pixel, ivec2 size, float centerDepth, vec3 centerCo
     return gatherDepthOfField(pixel, size, centerColor, centerDepth, focusDepth, centerCoc, spreadCoc);
 }
 
+// Exact 16-tap cubic B-spline bloom upsample via 4 hardware bilinear taps (smooth round halos on
+// pinpoint HDR water glints and bright emitters with zero diamond/bilinear faceting).
+vec3 sampleBloomBicubic(vec2 uv) {
+    vec2 texSize = vec2(textureSize(bloomTex, 0));
+    vec2 x = uv * texSize - 0.5;
+    vec2 i = floor(x);
+    vec2 f = x - i;
+    vec2 f2 = f * f;
+    vec2 f3 = f2 * f;
+    vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) * (1.0 / 6.0);
+    vec2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) * (1.0 / 6.0);
+    vec2 w3 = f3 * (1.0 / 6.0);
+    vec2 g0 = w0 + w1;
+    vec2 g1 = 1.0 - g0;
+    vec2 halfTexel = 0.5 / texSize;
+    vec2 c0 = clamp((i - 0.5 + w1 / max(g0, vec2(1.0e-5))) / texSize, halfTexel, 1.0 - halfTexel);
+    vec2 c1 = clamp((i + 1.5 + w3 / max(g1, vec2(1.0e-5))) / texSize, halfTexel, 1.0 - halfTexel);
+    return g0.y * (g0.x * textureLod(bloomTex, vec2(c0.x, c0.y), 0.0).rgb
+                 + g1.x * textureLod(bloomTex, vec2(c1.x, c0.y), 0.0).rgb)
+         + g1.y * (g0.x * textureLod(bloomTex, vec2(c0.x, c1.y), 0.0).rgb
+                 + g1.x * textureLod(bloomTex, vec2(c1.x, c1.y), 0.0).rgb);
+}
+
 void main() {
     ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
     ivec2 size = imageSize(outputImage);
@@ -560,6 +587,15 @@ void main() {
         float focusWeight = 1.0 - smoothstep(0.75, 3.0, defocusRadius);
         if (focusWeight > 0.0) {
             color = applyMotionBlur(pix, size, rt.rgb, color, focusWeight);
+        }
+    }
+    if (pc.bloomMix > 0.0) {
+        vec2 bloomUv = (vec2(pix) + 0.5) / vec2(size);
+        vec3 bloomColor = pc.bloomBicubic != 0
+                ? sampleBloomBicubic(bloomUv)
+                : textureLod(bloomTex, bloomUv, 0.0).rgb;
+        if (!any(isnan(bloomColor)) && !any(isinf(bloomColor))) {
+            color = mix(color, max(bloomColor, vec3(0.0)), pc.bloomMix);
         }
     }
 

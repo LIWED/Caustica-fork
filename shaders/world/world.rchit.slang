@@ -215,7 +215,8 @@ float2 materialParallaxUv(MaterialHeader header, float2 atlasUv, float lod,
 Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float3 albedo,
         float3 geometricNormal, float3 p0, float3 p1, float3 p2,
         float2 uv0, float2 uv1, float2 uv2, float3 vdir,
-        float fallbackRoughness, float fallbackMetalness, float fallbackEmission, bool allowSss) {
+        float fallbackRoughness, float fallbackMetalness, float fallbackEmission,
+        bool allowSss, bool defaultThinSss) {
     Surface surface;
     surface.normal = geometricNormal;
     surface.roughness = fallbackRoughness;
@@ -231,6 +232,7 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
     float maxMaterialLod = float((header.features >> MATERIAL_MAX_LOD_SHIFT) & MATERIAL_MAX_LOD_MASK);
     float materialLod = min(lod, maxMaterialLod);
     uint page = header.texturePage;
+    float labPbrSss = 0.0;
     if ((header.features & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_HEURISTIC_EMISSION)) != 0u) {
         float4 surface0 = samplePageSurface0(page, pageUv, materialLod);
         if ((header.features & MATERIAL_FEATURE_SPEC) != 0u) {
@@ -238,13 +240,27 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
             surface.roughness = surface0.r;
             surface.metalness = surface0.g;
             surface.emission = surface0.b;
-            surface.sss = allowSss ? surface0.a : 0.0;
+            labPbrSss = surface0.a;
             surface.f0 = surface1.rgb;
         } else {
             // Eligibility is compiled from block-state semantics; the primitive's exact light level
             // supplies strength, while the page supplies only the normalized spatial mask.
             surface.emission = surface0.b * fallbackEmission;
         }
+    }
+    if (allowSss && surface.metalness < 0.5) {
+        uint sssMeta = header.extensionOffset;
+        float fallbackSss = float(sssMeta & 0xFFu) * (1.0 / 255.0);
+        uint tintMode = (sssMeta >> 16u) & 3u;
+        bool isThin = (header.features & MATERIAL_FEATURE_SSS_THIN) != 0u;
+        float rawSss;
+        if ((header.features & MATERIAL_FEATURE_SSS_AUTHORED) != 0u) {
+            rawSss = labPbrSss;
+            if (!isThin && defaultThinSss) isThin = true;
+        } else {
+            rawSss = fallbackSss;
+        }
+        surface.sss = encodePayloadSss(rawSss, isThin, tintMode);
     }
     // Final HDR emission strength (EMISSIVE_STRENGTH baseline * any JSON multiplier), baked in Java at
     // material-compile time and packed unconditionally — see MATERIAL_EMISSION_STRENGTH_SHIFT. 0 for
@@ -415,9 +431,10 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         float3 baseAlbedo = srgbToLinear(entityTexel.rgb) * pr.tint.rgb;
         float3 albedo = material == MATERIAL_DIELECTRIC
                 ? lerp(float3(1.0, 1.0, 1.0), baseAlbedo, entityTexel.a) : baseAlbedo;
+        float3 entityGeoN = n;
         Surface surface = evaluateMaterial(header, euvCoord, entityLod, albedo, n,
                 ep0, ep1, ep2, euv[e0], euv[e1], euv[e2], vdir,
-                header.params.x, header.params.y, pr.normal.w, material == MATERIAL_OPAQUE);
+                header.params.x, header.params.y, pr.normal.w, material == MATERIAL_OPAQUE, false);
         n = surface.normal;
 
         payload.albedo = half3(albedo * surface.ao);
@@ -438,6 +455,9 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         payloadSetPacked(payload, material, surface.roughness, surface.metalness,
                 emission, sss, header.params.z, header.params.w,
                 materialEmissionSource(header, emission));
+        if (material == MATERIAL_OPAQUE) {
+            payload.iorTransmission = packOpaqueGeoNormal(entityGeoN);
+        }
         if (emission > 0.0) payload.flags |= PAYLOAD_ENTITY_EMITTER;
         if ((pr.flags & ENTITY_PRIM_FIRST_PERSON) != 0u) payload.flags |= PAYLOAD_FIRST_PERSON;
         payloadSetDielectric(payload, material, entering);
@@ -497,7 +517,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         float3 glassAlbedo = lerp(float3(1.0, 1.0, 1.0), gtexRgb * tint, gtex.a);
         Surface glassSurface = evaluateMaterial(materialHeader, uv, blockLod, glassAlbedo, n,
                 tp0, tp1, tp2, uv0, uv1, uv2, vdir,
-                materialHeader.params.x, materialHeader.params.y, 0.0, false);
+                materialHeader.params.x, materialHeader.params.y, 0.0, false, false);
         n = glassSurface.normal;
         // Translucent blocks (glass, ice, …) are breakable too — apply the same overlay here, reusing
         // gtex (already sampled above) rather than re-fetching blockAlbedoAtlas.
@@ -517,6 +537,30 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
                 glassSurface.metalness, 0.0, 0.0, materialHeader.params.z,
                 materialHeader.params.w, EMISSION_SOURCE_NONE);
         payloadSetDielectric(payload, MATERIAL_DIELECTRIC, entering);
+        if (!entering) {
+            if ((pr.flags & TERRAIN_PRIM_OUTSIDE_WATER) != 0u) {
+                float waterHeight = float((pr.aux0 >> 24u) & 255u) * (1.0 / 255.0);
+                bool belowWaterSurface = abs(pr.normal.y) > 0.5 || waterHeight >= 0.995;
+                if (!belowWaterSurface) {
+                    float faceMinY = min(tp0.y, min(tp1.y, tp2.y));
+                    float hitY = bary.x * tp0.y + bary.y * tp1.y + bary.z * tp2.y;
+                    float localY = hitY - floor(faceMinY + 0.01);
+                    belowWaterSurface = localY <= waterHeight;
+                }
+                if (belowWaterSurface) {
+                    payload.flags |= PAYLOAD_DIELECTRIC_OUTSIDE_WATER;
+                    float3 waterTint = float3(
+                            float((pr.aux0 >> 16u) & 255u),
+                            float((pr.aux0 >> 8u) & 255u),
+                            float(pr.aux0 & 255u)) * (1.0 / 255.0);
+                    payload.f0 = half3(waterTint);
+                } else {
+                    payload.flags |= PAYLOAD_DIELECTRIC_OUTSIDE_AIR;
+                }
+            } else if ((pr.flags & TERRAIN_PRIM_OUTSIDE_AIR) != 0u) {
+                payload.flags |= PAYLOAD_DIELECTRIC_OUTSIDE_AIR;
+            }
+        }
         if (mappedOptics) {
             payload.flags |= PAYLOAD_MAPPED_GLASS;
             payload.rayCone = packMappedGlassFace(glassGeometricNormal);
@@ -526,6 +570,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
 
     // Keep cutout alpha tests, transparent interfaces and animated fluids on their geometric UVs.
     // POM changes one shared coordinate before albedo AND the canonical material pages are sampled.
+    float3 terrainGeoN = n;
     float parallaxShadow = 1.0;
     float parallaxCavity = 1.0;
     float3 parallaxNormal = n;
@@ -553,11 +598,14 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     float emission = nonSolid ? ew - 2.0 : ew; // heuristic emission source (block light level)
     Surface surface = evaluateMaterial(materialHeader, uv, blockLod, float3(payload.albedo), n,
             tp0, tp1, tp2, uv0, uv1, uv2, vdir,
-            materialHeader.params.x, materialHeader.params.y, emission, nonSolid);
+            materialHeader.params.x, materialHeader.params.y, emission,
+            material == MATERIAL_OPAQUE, nonSolid);
     float wallWeight = smoothstep(0.1, 0.5, 1.0 - saturate(dot(n, parallaxNormal)));
     n = normalize(lerp(surface.normal, parallaxNormal, wallWeight));
     float wallNoV = dot(n, vdir);
     if (wallNoV < 0.02) n = normalize(n + vdir * (0.02 - wallNoV));
+    float wallNoG = dot(n, terrainGeoN);
+    if (wallNoG < 0.04) n = normalize(n + terrainGeoN * (0.04 - wallNoG));
     if (material == MATERIAL_OPAQUE && (pr.flags & TERRAIN_PRIM_RAIN_BIOME) != 0u
             && pr.normal.y >= -0.05 && dot(pr.normal.xyz, vdir) > 0.0
             && surface.emission < 0.01 && surface.metalness < 0.5) {
@@ -608,6 +656,9 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     payloadSetPacked(payload, material, surface.roughness, surface.metalness,
             surface.emission, surface.sss, materialHeader.params.z, materialHeader.params.w,
             materialEmissionSource(materialHeader, surface.emission));
+    if (material == MATERIAL_OPAQUE) {
+        payload.iorTransmission = packOpaqueGeoNormal(terrainGeoN);
+    }
     // Packed fields reset flags; attach water/puddle exposure after packing.
     payload.flags |= uint(round(rippleExposure * 255.0)) << PAYLOAD_RAIN_EXPOSURE_SHIFT;
     payload.flags = (payload.flags & ~(255u << PAYLOAD_PARALLAX_SHADOW_SHIFT))

@@ -8,6 +8,12 @@ float4 waveTexel(float3 uv) {
     return waveField.SampleLevel(uv, 0.0);
 }
 
+// Read-only accessor shared with HPWater so it can sample additional organic FFT octaves
+// from the exact same 3D periodic Fourier volume without redeclaring binding 17.
+public float4 waterFieldSample(float3 uv) {
+    return waveTexel(uv);
+}
+
 float4 waterBand(float2 p, float t, float footprint, int i) {
     // Rotated and mirrored bases in cycles per water anchor, so all layers
     // cross a 4096-block rebase continuously.
@@ -118,4 +124,103 @@ public float waterMeshOffset(float2 p, float3 ray, float distance, float t, floa
 public float waterMeshOffset(float2 p, float3 ray, float distance, float t, float strength) {
     float unused;
     return waterMeshOffset(p, ray, distance, t, strength, t, unused);
+}
+
+// Extra high-frequency band activated only when Classic Spectrum ripple density > 100%.
+float4 waterExtraFineBand(float2 p, float t, float footprint) {
+    float2 u = float2(2680, -1420);
+    float2 v = float2(-u.y, u.x) * -1.0;
+    float tile = 4096.0 / length(u);
+    float lod = 1.0 - smoothstep(1.5, 4.0, 128.0 * footprint / tile);
+    if (lod <= 0.0) return float4(0);
+    float period = 4.0 * sqrt(6.2831853 * tile / (3.0 * 9.81));
+    float phase = t * (round(3600.0 / period) / 3600.0);
+    float2 block = floor(p);
+    float2 sub = p - block;
+    float2 uv = frac(float2(dot(block, u), dot(block, v)) * (1.0 / 4096.0))
+            + float2(dot(sub, u), dot(sub, v)) * (1.0 / 4096.0) + float2(0.63, 0.29);
+    float4 wave = (waveTexel(float3(uv, phase)) * 255.0 - 128.0) / 127.0;
+    float2 slope = (u * wave.x + v * wave.y) * (tile / 4096.0);
+    return float4(slope * 4.0, wave.z * (0.10 * tile), wave.w * 4.0) * (0.025 * lod);
+}
+
+public float2 waterPacketSlope(float2 p, float t, float footprint, float density) {
+    float d = clamp(density, 0.0, 2.0);
+    if (abs(d - 1.0) <= 0.001) return waterPacketSlope(p, t, footprint);
+    float w1 = lerp(0.55, 1.0, saturate(d));
+    float w2 = lerp(0.25, 1.0, saturate(d));
+    float w3 = d <= 1.0 ? smoothstep(0.0, 0.75, d) : lerp(1.0, 1.30, d - 1.0);
+    float w4 = d <= 1.0 ? smoothstep(0.15, 0.95, d) : lerp(1.0, 1.50, d - 1.0);
+    float4 wave = waterBand(p, t, footprint, 0)
+                + waterBand(p, t, footprint, 1) * w1
+                + waterBand(p, t, footprint, 2) * w2;
+    if (w3 > 0.001) wave += waterBand(p, t, footprint, 3) * w3;
+    if (w4 > 0.001) wave += waterBand(p, t, footprint, 4) * w4;
+    if (d > 1.001) {
+        float w5 = smoothstep(1.0, 1.85, d);
+        if (w5 > 0.001) wave += waterExtraFineBand(p, t, footprint) * w5;
+    }
+    return wave.xy / clamp(1.0 - 1.90 * wave.w, 0.48, 1.55);
+}
+
+public float waterVertexHeight(float2 p, float t, float strength, float heave) {
+    float h = clamp(heave, 0.0, 2.5);
+    if (strength <= 0.0 || h <= 0.001) return 0.0;
+    float height = waterBand(p, t, 0, 0).z + waterBand(p, t, 0, 1).z + waterBand(p, t, 0, 2).z;
+    float cap = lerp(0.135, 0.32, saturate((h - 1.0) / 1.5));
+    return clamp(height * (strength * h), -cap, cap);
+}
+
+public float waterMeshOffset(float2 p, float3 ray, float distance, float t, float strength,
+                             float heave, float previousTime, out float verticalMotion) {
+    verticalMotion = 0.0;
+    float h = clamp(heave, 0.0, 2.5);
+    if (h <= 0.001) return 0.0;
+    if (abs(h - 1.0) <= 0.001) {
+        return waterMeshOffset(p, ray, distance, t, strength, previousTime, verticalMotion);
+    }
+    float dy = abs(ray.y);
+    if (strength <= 0.0 || dy < 0.015 || distance < 0.25) return 0.0;
+    float maxH = lerp(0.136, 0.322, saturate((h - 1.0) / 1.5));
+    float maxBound = lerp(0.82, 1.40, saturate((h - 1.0) / 1.5));
+    float bound = min(maxBound, min(distance * 0.45, maxH / dy));
+    float scale = min(1.0, bound * dy / maxH) * smoothstep(0.015, 0.07, dy);
+    float2 velocity = 2.0 * ray.xz;
+    float2 stepDir = float2(velocity.x < 0 ? -1 : 1, velocity.y < 0 ? -1 : 1);
+    float2 inv = 1.0 / max(abs(velocity), float2(1e-7));
+    float2 start = 2.0 * p - velocity * bound;
+    float2 cell = floor(start);
+    float2 edge = (0.5 + 0.5 * stepDir - frac(start)) * stepDir * inv - bound;
+    float lo = -bound;
+    int maxSteps = h > 1.05 ? 10 : 7;
+    [loop] for (int i = 0; i < maxSteps; ++i) {
+        float hi = min(bound, min(edge.x, edge.y));
+        float2 q = cell * 0.5;
+        float a = scale * waterVertexHeight(q, t, strength, h);
+        float b = scale * waterVertexHeight(q + float2(0.5, 0), t, strength, h);
+        float c = scale * waterVertexHeight(q + float2(0, 0.5), t, strength, h);
+        float d = scale * waterVertexHeight(q + float2(0.5), t, strength, h);
+        float2 uv = 2.0 * p - cell;
+        float front = triangleHit(uv, velocity, ray.y, a, float2(b - a, c - a), lo, hi, false);
+        float back = triangleHit(uv, velocity, ray.y, b + c - d, float2(d - c, d - b), lo, hi, true);
+        float hit = min(front, back);
+        if (hit <= bound + 1e-5) {
+            if (previousTime != t) {
+                bool upper = back < front;
+                float2 xy = uv + velocity * hit;
+                float2 weights = upper ? 1.0 - xy.yx : xy;
+                float h0 = waterVertexHeight(q + (upper ? 0.5 : 0.0), previousTime, strength, h);
+                float hx = waterVertexHeight(q + float2(0.5, 0), previousTime, strength, h);
+                float hz = waterVertexHeight(q + float2(0, 0.5), previousTime, strength, h);
+                float previous = h0 + dot(weights, float2(hx - h0, hz - h0));
+                verticalMotion = ray.y * hit - scale * previous;
+            }
+            return hit;
+        }
+        if (hi >= bound) break;
+        lo = hi;
+        if (edge.x <= edge.y) { cell.x += stepDir.x; edge.x += inv.x; }
+        else { cell.y += stepDir.y; edge.y += inv.y; }
+    }
+    return 0.0;
 }

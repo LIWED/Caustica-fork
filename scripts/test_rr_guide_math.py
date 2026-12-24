@@ -80,7 +80,8 @@ assert "(probeOrigin - worldPush.camOffset) + specDir * payload.hitT" in guides
 assert "return reflectionHitMotion(worldPush.curViewProj, worldPush.prevViewProj," in guides
 assert "return reflectionSkyMotion(worldPush.curViewProj, worldPush.prevViewProj," in guides
 assert "unfoldMirrorGuide(" not in guides[guides.index("public float2 resolveSpecularGuides("):guides.index("public void setTransmissionGuide(")]
-assert "unfoldMirrorGuide(tirLocal,tirNormal,tirNormal,float3(0)," in guides
+assert "appendPsrTirPlane(tirChain,tirLocal,tirNormal);" in guides
+assert "unfoldPsrChain(tirChain,hit,float3(payload.motionPrev),float3(payload.normal))" in guides
 actual = (root / "shaders/world/psr_actual.slang").read_text(encoding="utf-8")
 assert "isDeltaAlpha(payloadRoughness()), payloadEmission(), payloadSss()," in actual
 assert "rayDirection * payload.hitT" in actual
@@ -96,7 +97,7 @@ assert "if (psrPrefix) pathState |= LOOP_PSR_PREFIX;" in indirect
 assert "bool capturePsr = psrPrefix && sampleIndex == 0u;" in indirect
 assert "psrContinue = psrContinue && ps == 1.0;" in indirect
 assert "if (!psrContinue) pathState &= ~LOOP_PSR_PREFIX;" in indirect
-assert "if (bounce >= rrStart && !psrContinue)" in indirect
+assert indirect.index("deferSpecRr = deferSpecRr || psrContinue;") < indirect.index("if (bounce >= rrStart && !deferSpecRr)")
 assert "int2 psrPix = int2(DispatchRaysIndex().xy);" in indirect
 assert "writeActualPsrGuides(psrPix, psrSize, psrChain, ro, rd)" in indirect
 assert "writeFgMirrorMotion(psrPix, int2(psrSize), fgReflectionMotion)" in indirect
@@ -118,7 +119,7 @@ assert "bool curIsAir = traceMediumIsAir(curWater, unpackHalf2(mediumIors).x, cu
 assert "&& payloadMaterial() == MATERIAL_DIELECTRIC && curIsAir" in indirect
 assert indirect.index("Payload original = payload;") < indirect.index("reason = resolvePsrGlass(") < indirect.index("payload = original;")
 assert "(uint(worldPush.fogFeatures.w) & 64u)!=0u" in primary
-assert "directGlassGeometry(worldPush.curViewProj,worldPush.prevViewProj,worldPush.camDelta," in guides
+assert "directGlassGeometryEx(worldPush.curViewProj,worldPush.prevViewProj,worldPush.camDelta," in guides
 assert "setVirtualTransmissionGuide(geometry.position,geometry.previousPosition," in guides
 assert "float opticalW=sky ? 0.0 : 1.0;" in guides
 closest = (root / "shaders/world/world.rchit.slang").read_text(encoding="utf-8")
@@ -151,7 +152,8 @@ assert guides.count("if (glassEdgePhysicalFallback(uint(worldPush.fogFeatures.w)
 assert "debugView == 8 || debugView == 9" in composite
 display = (root / "shaders/display/display.comp").read_text(encoding="utf-8")
 display_pipeline = (root / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtDisplayPipeline.java").read_text(encoding="utf-8")
-assert "private static final int PUSH_BYTES = 64;" in display_pipeline
+assert "private static final int PUSH_BYTES = 72;" in display_pipeline
+assert "PUSH_BLOOM_MIX = 64;" in display_pipeline and "PUSH_BLOOM_BICUBIC = 68;" in display_pipeline
 assert "private static final int PUSH_RAW_DIAGNOSTIC = 60;" in display_pipeline
 assert display.index("if (pc.rawDiagnostic != 0)") < display.index("float exposure = max(imageLoad(exposureImage")
 print(f"{len(cases)} production Slang reflection cases and integration checks passed")

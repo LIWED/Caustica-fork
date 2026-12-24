@@ -160,6 +160,8 @@ public abstract class VulkanBackendMixin {
 	private static void caustica$augmentDeviceCreateInfo(FeatureSet featureSet, VulkanPhysicalDevice physicalDevice,
 			CallbackInfoReturnable<VkDevice> cir, @Local VkDeviceCreateInfo deviceCreateInfo) {
 		RtDeviceBringup.reserveComputeQueue(deviceCreateInfo, physicalDevice, MemoryStack.stackGet());
+		RtDeviceBringup.reservePacerQueue(deviceCreateInfo, physicalDevice, MemoryStack.stackGet());
+		RtDeviceBringup.reservePresentQueue(deviceCreateInfo, physicalDevice, MemoryStack.stackGet());
 		VulkanDiagnostics.attachNvDiagnosticsConfig(deviceCreateInfo, MemoryStack.stackGet());
 	}
 }

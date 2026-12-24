@@ -88,6 +88,11 @@ public final class RtUiOverlay {
         return usedThisFrame && overlay != null;
     }
 
+    /** Whether the overlay was cleared and populated for the current frame (guards DLSS-FG pUI against stale UI). */
+    public static boolean wasClearedThisFrame() {
+        return overlayClearedThisFrame && overlay != null;
+    }
+
     /** Mark the overlay consumed by the HDR present composite (so it isn't reused next frame). */
     public static void markConsumed() {
         usedThisFrame = false;
