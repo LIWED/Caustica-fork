@@ -8,6 +8,8 @@ import world_common;
 import world_core;
 import anyhit_common;
 import math;
+import sss;
+import sharc;
 #ifndef CAUSTICA_NEAR_ONLY
 import lod;
 import lod_math;
@@ -136,4 +138,452 @@ public VisibilityResult visibilityInline(float3 origin, float3 dir, float tmax, 
     result.blockerId = 0u;
     result.blockerDistance = -1.0;
     return result;
+}
+
+// Thin-foliage canopy SSS visibility (leaves, grass, flowers, vines): traverses up to ~5 stacked
+// SSS-thin layers within `maxPenetration` blocks (even when VK_EXT_opacity_micromap marks opaque leaf
+// micro-triangles) while blocking 100% cleanly on solid tree trunks, cliffs, walls, and distant trees.
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+public VisibilityResult visibilitySssCanopyInline(float3 origin, float3 dir, float tmax,
+                                                  float maxPenetration, uint2 pixel,
+                                                  out float outThickness) {
+    outThickness = 0.14;
+    VisibilityResult blockedRes;
+    blockedRes.transmittance = float3(0.0, 0.0, 0.0);
+    blockedRes.waterHitT = -1.0;
+    blockedRes.blockerId = 0u;
+    blockedRes.blockerDistance = -1.0;
+
+    float nearMax = min(tmax, maxPenetration);
+    half3 transmittance = half3(1.0h, 1.0h, 1.0h);
+    float waterHitT = -1.0;
+    float canopyLayers = 0.0;
+
+    if (nearMax > RAY_TMIN) {
+        RayDesc nearRay;
+        nearRay.Origin = origin;
+        nearRay.TMin = RAY_TMIN;
+        nearRay.Direction = dir;
+        nearRay.TMax = nearMax;
+
+        // FORCE_NON_OPAQUE ensures OMM-promoted opaque leaf micro-triangles still enter Proceed()
+        // within the short canopy thickness window while solid non-foliage blocks commit immediately.
+        RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> rq;
+        rq.TraceRayInline(topLevelAS, RAY_FLAG_FORCE_NON_OPAQUE, SHADOW_CULL_SECONDARY, nearRay);
+
+        while (rq.Proceed()) {
+            if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
+
+            uint instId = rq.CandidateInstanceID();
+            uint pid = rq.CandidatePrimitiveIndex();
+            uint geomIdx = rq.CandidateGeometryIndex();
+            float2 attribs = rq.CandidateTriangleBarycentrics();
+            float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
+            float hitT = rq.CandidateTriangleRayT();
+
+            uint instanceKind = instId & (ENTITY_BIT | PARTICLE_BIT);
+            if (instanceKind != 0u) {
+                EntityGeom g = ConstPtr<EntityGeom>(pc.entityTableAddr)[instId & IDX_MASK];
+                uint epid = pid + g.triBase[geomIdx];
+                Prim epr = ConstPtr<Prim>(g.primAddr)[epid];
+                if ((epr.flags & (ENTITY_LIGHTNING_FLAG | WEATHER_RAIN_FLAG)) != 0u) continue;
+                float2 uv = entityTriangleUv(g, epid, bary);
+                int texSlot = int(epr.tint.w + 0.5);
+                float4 texel = entityAlbedoTex[NonUniformResourceIndex(texSlot)].SampleLevel(uv, 0.0);
+                MaterialHeader mh = ConstPtr<MaterialHeader>(pc.materialTableAddr)[epr.materialId];
+                bool stochasticAlpha = (mh.features & MATERIAL_FEATURE_STOCHASTIC_ALPHA) != 0u;
+                if (!entityAlphaAccepts(texel, epr, stochasticAlpha, pixel, pc.frameIndex, epid, instId, hitT)) {
+                    continue;
+                }
+                if (instanceKind == ENTITY_BIT && mh.model == MATERIAL_DIELECTRIC) {
+                    float3 tint = lerp(float3(1.0), srgbToLinear(texel.rgb) * epr.tint.rgb, texel.a);
+                    transmittance *= half3(tint * clamp(mh.params.w, 0.0, 1.0));
+                    continue;
+                }
+                if (instanceKind == ENTITY_BIT && mh.model == MATERIAL_WATER) {
+                    float3 tint = srgbToLinear(texel.rgb) * epr.tint.rgb;
+                    transmittance *= half3(shadowWaterTint(tint) * clamp(mh.params.w, 0.0, 1.0));
+                    recordWaterCrossing(waterHitT, hitT);
+                    continue;
+                }
+                rq.CommitNonOpaqueTriangleHit();
+                break;
+            }
+
+            Section sec = ConstPtr<Section>(pc.tableAddr)[instId];
+            uint tri = pid + sec.triBase[geomIdx];
+            if (geomIdx == BUCKET_WATER) {
+                TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[tri];
+                transmittance *= half3(shadowWaterTint(pr.tint.rgb));
+                recordWaterCrossing(waterHitT, hitT);
+                continue;
+            }
+            if (geomIdx == BUCKET_TRANSLUCENT) {
+                TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[tri];
+                MaterialHeader mh = ConstPtr<MaterialHeader>(pc.materialTableAddr)[pr.materialId];
+                transmittance *= half3(shadowTranslucentTransmittance(
+                        mh.average.rgb, pr.tint.rgb, mh.average.a));
+                continue;
+            }
+            if (geomIdx == BUCKET_CUTOUT) {
+                ConstPtr<float2> uvs = ConstPtr<float2>(sec.uvAddr);
+                float2 uv = bary.x * uvs[3u * tri + 0u] + bary.y * uvs[3u * tri + 1u] + bary.z * uvs[3u * tri + 2u];
+                if (blockAlbedoAtlas.SampleLevel(uv, 0.0).a < ALPHA_CUTOFF) continue;
+            }
+            TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[tri];
+            MaterialHeader mh = ConstPtr<MaterialHeader>(pc.materialTableAddr)[pr.materialId];
+            if ((mh.features & MATERIAL_FEATURE_SSS_THIN) != 0u) {
+                canopyLayers += 1.0;
+                if (canopyLayers < 6.5) continue;
+            }
+            rq.CommitNonOpaqueTriangleHit();
+            break;
+        }
+        if (rq.CommittedStatus() != COMMITTED_NOTHING) {
+            return blockedRes;
+        }
+    }
+
+    outThickness = 0.14 + canopyLayers * 0.24;
+    if (tmax > nearMax + 0.01) {
+        VisibilityResult farVis = visibilityInline(origin + dir * nearMax, dir, tmax - nearMax, pixel, true, 0u);
+        if (max(farVis.transmittance.r, max(farVis.transmittance.g, farVis.transmittance.b)) <= 0.0) {
+            return blockedRes;
+        }
+        transmittance *= half3(farVis.transmittance);
+        if (farVis.waterHitT > 0.0) {
+            recordWaterCrossing(waterHitT, nearMax + farVis.waterHitT);
+        }
+    }
+    VisibilityResult res;
+    res.transmittance = float3(transmittance);
+    res.waterHitT = waterHitT;
+    res.blockerId = 0u;
+    res.blockerDistance = -1.0;
+    return res;
+}
+
+// Thick volumetric solid SSS visibility (snow, packed ice, honey, wax, slime, coral, mushroom,
+// quartz, wool, player/mob skin): traces a blue-noise diffused subsurface scatter probe inside
+// the volume along `-geoN` to the nearest outward SSS exit face within `maxPenetration` blocks,
+// weights by physical entry irradiance `dot(outwardN, remDir)`, and validates sun/light visibility
+// beyond the exit point. Diffusing the interior probe eliminates hard geometric/shadow edges and
+// rejecting non-SSS exits prevents wall/cliff light leaks.
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+public VisibilityResult visibilitySssSolidInline(float3 hitPos, float3 geoN, float3 lightDir, float tmax,
+                                                 float maxPenetration, float sssUnit, uint2 pixel,
+                                                 uint frameIndex, uint salt,
+                                                 out float outThickness, out float3 outExitPos) {
+    outThickness = maxPenetration;
+    outExitPos = hitPos;
+    VisibilityResult blockedRes;
+    blockedRes.transmittance = float3(0.0, 0.0, 0.0);
+    blockedRes.waterHitT = -1.0;
+    blockedRes.blockerId = 0u;
+    blockedRes.blockerDistance = -1.0;
+
+    float probeMax = min(tmax, maxPenetration);
+    if (probeMax <= 0.02) return blockedRes;
+
+    float3 probeDir = sssDiffusedProbeDir(geoN, lightDir, sssUnit, pixel, frameIndex, salt);
+    float3 origin = hitPos - geoN * 0.015;
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.TMin = 0.002;
+    ray.Direction = probeDir;
+    ray.TMax = probeMax;
+
+    RayQuery<RAY_FLAG_NONE> rq;
+    rq.TraceRayInline(topLevelAS, RAY_FLAG_NONE, SHADOW_CULL_SECONDARY, ray);
+    while (rq.Proceed()) {
+        if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
+        uint instId = rq.CandidateInstanceID();
+        uint pid = rq.CandidatePrimitiveIndex();
+        uint geomIdx = rq.CandidateGeometryIndex();
+        float2 attribs = rq.CandidateTriangleBarycentrics();
+        float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
+        uint instanceKind = instId & (ENTITY_BIT | PARTICLE_BIT);
+        if (instanceKind != 0u) {
+            if (instanceKind == PARTICLE_BIT) continue;
+            EntityGeom g = ConstPtr<EntityGeom>(pc.entityTableAddr)[instId & IDX_MASK];
+            uint epid = pid + g.triBase[geomIdx];
+            Prim epr = ConstPtr<Prim>(g.primAddr)[epid];
+            if ((epr.flags & (ENTITY_LIGHTNING_FLAG | WEATHER_RAIN_FLAG)) != 0u) continue;
+            float2 uv = entityTriangleUv(g, epid, bary);
+            int texSlot = int(epr.tint.w + 0.5);
+            if (entityAlbedoTex[NonUniformResourceIndex(texSlot)].SampleLevel(uv, 0.0).a >= ALPHA_CUTOFF) {
+                rq.CommitNonOpaqueTriangleHit();
+            }
+            continue;
+        }
+        if (geomIdx == BUCKET_WATER || geomIdx == BUCKET_TRANSLUCENT) continue;
+        Section sec = ConstPtr<Section>(pc.tableAddr)[instId];
+        uint tri = pid + sec.triBase[geomIdx];
+        ConstPtr<float2> uvs = ConstPtr<float2>(sec.uvAddr);
+        float2 uv = bary.x * uvs[3u * tri + 0u] + bary.y * uvs[3u * tri + 1u] + bary.z * uvs[3u * tri + 2u];
+        if (blockAlbedoAtlas.SampleLevel(uv, 0.0).a >= ALPHA_CUTOFF) {
+            rq.CommitNonOpaqueTriangleHit();
+        }
+    }
+
+    // Missing all geometry inside a closed solid block means the volume exceeds maxPenetration -> dark.
+    if (rq.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
+        return blockedRes;
+    }
+
+    float tExit = rq.CommittedRayT();
+    uint cInst = rq.CommittedInstanceID();
+    uint cPid = rq.CommittedPrimitiveIndex();
+    uint cGeom = rq.CommittedGeometryIndex();
+    float3 outwardN = float3(0.0, 0.0, 0.0);
+    bool exitHasSss = false;
+    if ((cInst & ENTITY_BIT) != 0u) {
+        EntityGeom g = ConstPtr<EntityGeom>(pc.entityTableAddr)[cInst & IDX_MASK];
+        Prim epr = ConstPtr<Prim>(g.primAddr)[cPid + g.triBase[cGeom]];
+        float3x3 o2w = (float3x3)rq.CommittedObjectToWorld3x4();
+        outwardN = normalize(mul(o2w, epr.normal.xyz));
+        MaterialHeader mh = ConstPtr<MaterialHeader>(pc.materialTableAddr)[epr.materialId];
+        exitHasSss = (mh.extensionOffset & 0xFFu) != 0u || (mh.features & MATERIAL_FEATURE_SSS_AUTHORED) != 0u;
+    } else if ((cInst & PARTICLE_BIT) == 0u) {
+        Section sec = ConstPtr<Section>(pc.tableAddr)[cInst];
+        TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[cPid + sec.triBase[cGeom]];
+        outwardN = normalize(pr.normal.xyz);
+        MaterialHeader mh = ConstPtr<MaterialHeader>(pc.materialTableAddr)[pr.materialId];
+        exitHasSss = (mh.extensionOffset & 0xFFu) != 0u || (mh.features & MATERIAL_FEATURE_SSS_AUTHORED) != 0u;
+    }
+
+    // Must exit an outward-facing boundary of an SSS volume (strictly prevents non-SSS wall leaks).
+    if (dot(outwardN, probeDir) <= 0.05 || !exitHasSss) {
+        return blockedRes;
+    }
+
+    outThickness = tExit;
+    outExitPos = origin + probeDir * tExit;
+    float3 exitStart = outExitPos + outwardN * 0.015;
+    bool directional = tmax > 500.0;
+    float3 remDir = lightDir;
+    float remDist = tmax;
+    if (!directional) {
+        float3 targetPos = hitPos + lightDir * tmax;
+        float3 toTarget = targetPos - exitStart;
+        remDist = length(toTarget);
+        if (remDist <= 1.0e-4) {
+            float directNdl = max(0.0, dot(outwardN, lightDir));
+            if (directNdl <= 0.002) return blockedRes;
+            VisibilityResult directOk;
+            directOk.transmittance = float3(pow(directNdl, 0.75));
+            directOk.waterHitT = -1.0;
+            directOk.blockerId = 0u;
+            directOk.blockerDistance = -1.0;
+            return directOk;
+        }
+        remDir = toTarget / remDist;
+    }
+
+    // Physical entry irradiance on the sunlit/lit exit surface: shaded back/side exits inject zero energy.
+    float exitNdl = max(0.0, dot(outwardN, remDir));
+    if (exitNdl <= 0.002) {
+        return blockedRes;
+    }
+    VisibilityResult farVis = visibilityInline(exitStart, remDir, remDist, pixel, directional, 0u);
+    farVis.transmittance *= pow(exitNdl, 0.75);
+    return farVis;
+}
+
+// Fast surface-parallel visibility guard for SHaRC tangent-plane bilinear taps.
+// Starts 0.0005 blocks behind `origin` along `-dir` with TMin = 0 so a perpendicular wall or
+// closed door even 0.1 mm away blocks cross-wall SHaRC bleeding, while `origin = hitPos + geoN * 0.02`
+// stays strictly off the hit triangle plane (zero self-hit).
+bool sharcSegmentClearInline(float3 origin, float3 dir, float tmax) {
+    if (tmax <= 1.0e-4) return true;
+    RayDesc ray;
+    ray.Origin = origin - dir * 0.0005;
+    ray.TMin = 0.0;
+    ray.Direction = dir;
+    ray.TMax = tmax + 0.0005;
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
+    rq.TraceRayInline(topLevelAS, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
+            SHADOW_CULL_SECONDARY, ray);
+    while (rq.Proceed()) {
+        if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
+        uint instId = rq.CandidateInstanceID();
+        if ((instId & (ENTITY_BIT | PARTICLE_BIT)) != 0u) continue;
+        uint geomIdx = rq.CandidateGeometryIndex();
+        if (geomIdx == BUCKET_WATER || geomIdx == BUCKET_TRANSLUCENT) continue;
+        Section sec = ConstPtr<Section>(pc.tableAddr)[instId];
+        uint tri = rq.CandidatePrimitiveIndex() + sec.triBase[geomIdx];
+        float2 attribs = rq.CandidateTriangleBarycentrics();
+        float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
+        ConstPtr<float2> uvs = ConstPtr<float2>(sec.uvAddr);
+        float2 uv = bary.x * uvs[3u * tri + 0u] + bary.y * uvs[3u * tri + 1u] + bary.z * uvs[3u * tri + 2u];
+        if (blockAlbedoAtlas.SampleLevel(uv, 0.0).a >= ALPHA_CUTOFF) {
+            rq.CommitNonOpaqueTriangleHit();
+            break;
+        }
+    }
+    return rq.CommittedStatus() == COMMITTED_NOTHING;
+}
+
+bool sharcTapNeedsClearance(float3 centerRad, float3 tapRad) {
+    float3 diff = abs(centerRad - tapRad);
+    float maxDiff = max(diff.x, max(diff.y, diff.z));
+    float peak = max(max(centerRad.x, max(centerRad.y, centerRad.z)),
+            max(tapRad.x, max(tapRad.y, tapRad.z)));
+    return maxDiff > peak * 0.015 + 1.0e-5;
+}
+
+// Geometry-guarded 4-tap tangent-plane bilinear pure-indirect SHaRC lookup.
+// Keeps smooth C0 continuity across open walls/floors while rejecting any neighbor voxel separated
+// by a perpendicular room wall, floor, ceiling, corner pillar, or closed door (zero enclosed-room
+// perimeter light leaks).
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+public bool sharcReadIndirectIrradBilinearGuarded(uint64_t configAddr, uint centerSlot,
+                                                  float3 hitPos, float3 geoN, float3 camOffset,
+                                                  out float3 outIrradiance) {
+    outIrradiance = float3(0.0, 0.0, 0.0);
+    if (configAddr == 0 || centerSlot == SHARC_INVALID_SLOT) return false;
+
+    SharcConfig cfg = ConstPtr<SharcConfig>(configAddr)[0];
+    uint mask = cfg.params.x;
+    if (mask == 0u || cfg.hashKeysAddr == 0 || cfg.indResolvedAddr == 0) {
+        return false;
+    }
+    uint minCount = max(cfg.params.z, SHARC_MIN_INDIRECT_SAMPLES);
+    ConstPtr<uint4> indResolved = ConstPtr<uint4>(cfg.indResolvedAddr);
+
+    uint4 cRes = indResolved[centerSlot];
+    if ((cRes.w & 0xffffu) < minCount) return false;
+    float3 cRad = asfloat(cRes.xyz);
+    if (!all(isfinite(cRad))) return false;
+    cRad = max(cRad, float3(0.0, 0.0, 0.0));
+
+    uint lod = sharcComputeLod(length(hitPos - camOffset));
+    uint nBin = sharcNormalBin(geoN);
+    float vSize = 0.5 * exp2(float(lod));
+    float3 shifted = hitPos + geoN * (0.01 * vSize);
+    float3 relPos;
+    int3 originOffset;
+    if (lod == 0u) {
+        relPos = shifted * 2.0;
+        originOffset = cfg.worldOrigin.xyz << 1;
+    } else {
+        int shift = int(lod - 1u);
+        int remMask = (1 << shift) - 1;
+        int3 rem = cfg.worldOrigin.xyz & int3(remMask, remMask, remMask);
+        relPos = (shifted + float3(rem)) / vSize;
+        originOffset = cfg.worldOrigin.xyz >> shift;
+    }
+    float3 baseF = floor(relPos);
+    int3 vCoord = int3(baseF) + originOffset;
+    float3 f = relPos - baseF;
+
+    int3 axisU, axisV;
+    float fU, fV;
+    if (nBin < 2u) {
+        axisU = int3(0, 1, 0); fU = f.y;
+        axisV = int3(0, 0, 1); fV = f.z;
+    } else if (nBin < 4u) {
+        axisU = int3(1, 0, 0); fU = f.x;
+        axisV = int3(0, 0, 1); fV = f.z;
+    } else {
+        axisU = int3(1, 0, 0); fU = f.x;
+        axisV = int3(0, 1, 0); fV = f.y;
+    }
+
+    int stepU = fU < 0.5 ? -1 : 1;
+    int stepV = fV < 0.5 ? -1 : 1;
+    float wU = abs(fU - 0.5);
+    float wV = abs(fV - 0.5);
+
+    float w00 = (1.0 - wU) * (1.0 - wV);
+    float3 sumRad = cRad * w00;
+    float sumW = w00;
+
+    ConstPtr<uint> keys = ConstPtr<uint>(cfg.hashKeysAddr);
+    int3 off10 = axisU * stepU;
+    int3 off01 = axisV * stepV;
+    float w10 = wU * (1.0 - wV);
+    float w01 = (1.0 - wU) * wV;
+    float w11 = wU * wV;
+
+    float3 clearOrigin = hitPos + geoN * 0.02;
+    float distU = (min(fU, 1.0 - fU) + 0.5) * vSize;
+    float distV = (min(fV, 1.0 - fV) + 0.5) * vSize;
+    bool testedU = false, clearU = true;
+    bool testedV = false, clearV = true;
+
+    uint s10 = sharcQuerySlotDirect(keys, vCoord + off10, nBin, lod, mask);
+    if (s10 != SHARC_INVALID_SLOT) {
+        uint4 res10 = indResolved[s10];
+        if ((res10.w & 0xffffu) >= minCount) {
+            float3 r = asfloat(res10.xyz);
+            if (all(isfinite(r))) {
+                r = max(r, float3(0.0, 0.0, 0.0));
+                if (sharcTapNeedsClearance(cRad, r)) {
+                    clearU = sharcSegmentClearInline(clearOrigin, float3(off10), distU);
+                    testedU = true;
+                }
+                if (clearU) {
+                    sumRad += r * w10;
+                    sumW += w10;
+                }
+            }
+        }
+    }
+    uint s01 = sharcQuerySlotDirect(keys, vCoord + off01, nBin, lod, mask);
+    if (s01 != SHARC_INVALID_SLOT) {
+        uint4 res01 = indResolved[s01];
+        if ((res01.w & 0xffffu) >= minCount) {
+            float3 r = asfloat(res01.xyz);
+            if (all(isfinite(r))) {
+                r = max(r, float3(0.0, 0.0, 0.0));
+                if (sharcTapNeedsClearance(cRad, r)) {
+                    clearV = sharcSegmentClearInline(clearOrigin, float3(off01), distV);
+                    testedV = true;
+                }
+                if (clearV) {
+                    sumRad += r * w01;
+                    sumW += w01;
+                }
+            }
+        }
+    }
+    uint s11 = sharcQuerySlotDirect(keys, vCoord + off10 + off01, nBin, lod, mask);
+    if (s11 != SHARC_INVALID_SLOT && clearU && clearV) {
+        uint4 res11 = indResolved[s11];
+        if ((res11.w & 0xffffu) >= minCount) {
+            float3 r = asfloat(res11.xyz);
+            if (all(isfinite(r))) {
+                r = max(r, float3(0.0, 0.0, 0.0));
+                bool clearDiag = true;
+                if (sharcTapNeedsClearance(cRad, r)) {
+                    if (!testedU) {
+                        clearU = sharcSegmentClearInline(clearOrigin, float3(off10), distU);
+                    }
+                    if (clearU && !testedV) {
+                        clearV = sharcSegmentClearInline(clearOrigin, float3(off01), distV);
+                    }
+                    clearDiag = clearU && clearV;
+                    if (clearDiag) {
+                        float3 diagVec = float3(off10) * distU + float3(off01) * distV;
+                        float diagLen = length(diagVec);
+                        clearDiag = sharcSegmentClearInline(clearOrigin, diagVec / max(diagLen, 1.0e-5), diagLen);
+                    }
+                }
+                if (clearDiag) {
+                    sumRad += r * w11;
+                    sumW += w11;
+                }
+            }
+        }
+    }
+
+    outIrradiance = sumRad / max(sumW, 1.0e-6);
+    return true;
 }

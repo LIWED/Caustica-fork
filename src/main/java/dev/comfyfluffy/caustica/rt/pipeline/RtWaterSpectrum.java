@@ -50,7 +50,8 @@ final class RtWaterSpectrum {
                     vkCmdCopyBufferToImage(cmd, upload.handle, image.image, VK_IMAGE_LAYOUT_GENERAL, copy);
                     barrier.get(0).oldLayout(VK_IMAGE_LAYOUT_GENERAL).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT)
                             .dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
-                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR,
+                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                             0, null, null, barrier);
                 }
             });

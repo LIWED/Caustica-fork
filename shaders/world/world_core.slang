@@ -59,7 +59,10 @@ public float payloadParallaxShadow() {
 public float payloadRoughness() { return unpackHalf2(payload.roughMetal).x; }
 public float payloadMetalness() { return unpackHalf2(payload.roughMetal).y; }
 public float payloadEmission() { return unpackHalf2(payload.emissionSss).x; }
-public float payloadSss() { return nativeAuthoredSss((payload.flags&PAYLOAD_NATIVE_SURFACE)!=0u,unpackHalf2(payload.emissionSss).y); }
+public float payloadSssEncoded() { return nativeAuthoredSss((payload.flags&PAYLOAD_NATIVE_SURFACE)!=0u,unpackHalf2(payload.emissionSss).y); }
+public float payloadSss() { return decodeSssStrength(payloadSssEncoded()); }
+public bool payloadSssThin() { return decodeSssThin(payloadSssEncoded()); }
+public uint payloadSssTintMode() { return decodeSssTintMode(payloadSssEncoded()); }
 public uint payloadNativeLight() { return (payload.flags&PAYLOAD_NATIVE_SURFACE)!=0u?uint(round(unpackHalf2(payload.emissionSss).y)):0u; }
 public float payloadIor() { return unpackHalf2(payload.iorTransmission).x; }
 public float payloadTransmission() { return unpackHalf2(payload.iorTransmission).y; }

@@ -24,6 +24,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -774,9 +775,11 @@ public final class RtEntities {
             }
             boolean isCameraSelf = entity == cameraEntity;
             boolean firstPersonSelf = isCameraSelf && firstPerson;
+            boolean isEmissiveItem = !isCameraSelf && entity instanceof ItemEntity itemEntity
+                    && RtHandLight.INSTANCE.isEmissiveStack(mc, itemEntity.getItem());
             int mask = isCameraSelf
                     ? (firstPerson ? MASK_SECONDARY : (MASK_PRIMARY | MASK_SECONDARY))
-                    : MASK_ALL;
+                    : (isEmissiveItem ? (MASK_PRIMARY | MASK_SECONDARY) : MASK_ALL);
             float ix;
             float iy;
             float iz;

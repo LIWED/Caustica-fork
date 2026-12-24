@@ -251,7 +251,7 @@ water_cases = volume_library.waterVolumeGates
 water_cases.argtypes = gates.argtypes
 water_cases.restype = None
 water_cases(ctypes.byref(sky_dispatch), None, ctypes.byref(water_globals))
-for i, rays in enumerate((1, 2, 4, 0, 0, 0, 1, 0)):
+for i, rays in enumerate((6, 12, 24, 0, 0, 0, 6, 0)):
     color, incident = water[2*i:2*i+2]
     assert color.w == rays, ("water ray count", i, color.w)
     near(incident.w, 1 - math.exp(-0.13 * i), "submerged guide weight", i)
@@ -260,7 +260,7 @@ for i, rays in enumerate((1, 2, 4, 0, 0, 0, 1, 0)):
         near(getattr(incident, channel), math.exp(-rate * max(i-1, 0)), "incident attenuation", i)
 assert water[6].z == water[14].z == 0
 assert 0 < water[8].z == water[10].z < water[12].z < water[0].z
-print("Water illumination, absorption and 1/2/4 visibility budgets passed")
+print("Water illumination, absorption and 6/12/24 visibility budgets passed")
 
 dusk = (Float4 * 601)()
 dusk_globals = VolumeGlobals(dusk, len(dusk))

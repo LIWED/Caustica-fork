@@ -20,40 +20,72 @@ public bool fgMirrorPlaneAt(ConstPtr<PackedPrimaryHit> hits, int2 pixel, int2 si
     return hits[pixel.y * size.x + pixel.x].surf1.z == plane;
 }
 
-public void writeFgMirrorMotion(int2 pixel, int2 size, float2 reflectedMotion) {
+public bool fgGlassPlaneAt(ConstPtr<PackedPrimaryHit> hits, int2 pixel, int2 size, uint plane) {
+    pixel = clamp(pixel, int2(0), size - 1);
+    return hits[pixel.y * size.x + pixel.x].surf1.w == plane;
+}
+
+public bool fgGlassBehindMirrorAt(ConstPtr<PackedPrimaryHit> hits, int2 pixel, int2 size,
+        uint glassPlane, uint behindMirrorPlane) {
+    pixel = clamp(pixel, int2(0), size - 1);
+    PackedPrimaryHit h = hits[pixel.y * size.x + pixel.x];
+    return h.surf1.w == glassPlane && h.surf1.y == behindMirrorPlane;
+}
+
+// Require a 2-pixel flat-mirror interior behind foreground glass before promoting reflected
+// virtual depth/motion into DLSS-FG. Narrow reflective iron slats, beveled metallic ribs, and
+// thin grazing secondary glass side strips stay pinned to their refracted solid surface.
+public bool fgGlassBehindMirrorInterior(int2 pixel, int2 size, uint glassPlane, uint behindMirrorPlane) {
+    if (worldPush.primaryHitAddr == 0 || glassPlane == 0u || behindMirrorPlane == 0u) return false;
+    ConstPtr<PackedPrimaryHit> hits = ConstPtr<PackedPrimaryHit>(worldPush.primaryHitAddr);
+    for (int radius = 1; radius <= 2; ++radius) {
+        int2 dx = int2(radius, 0);
+        int2 dy = int2(0, radius);
+        if (!fgGlassBehindMirrorAt(hits, pixel + dx, size, glassPlane, behindMirrorPlane)
+                || !fgGlassBehindMirrorAt(hits, pixel - dx, size, glassPlane, behindMirrorPlane)
+                || !fgGlassBehindMirrorAt(hits, pixel + dy, size, glassPlane, behindMirrorPlane)
+                || !fgGlassBehindMirrorAt(hits, pixel - dy, size, glassPlane, behindMirrorPlane)) return false;
+    }
+    return true;
+}
+
+public void writeFgGlassMotionWithDepth(int2 pixel, int2 size, float depth, float2 motion) {
+    if (worldPush.primaryHitAddr == 0) return;
+    if (!isfinite(depth) || depth < 0.0 || depth > 1.0) return;
+    float maxMotion = max(64.0, 0.5 * float(max(size.x, size.y)));
+    if (!all(isfinite(motion)) || max(abs(motion.x), abs(motion.y)) > maxMotion) return;
+    ConstPtr<PackedPrimaryHit> hits = ConstPtr<PackedPrimaryHit>(worldPush.primaryHitAddr);
+    uint plane = hits[pixel.y * size.x + pixel.x].surf1.w;
+    if (plane != 0u) {
+        // Keep a 1-pixel physical border along glass silhouettes and 90-degree front/side creases
+        // so DLSS-FG treats the glass face interior like an open optical window without edge smearing.
+        int2 dx = int2(1, 0);
+        int2 dy = int2(0, 1);
+        if (!fgGlassPlaneAt(hits, pixel + dx, size, plane)
+                || !fgGlassPlaneAt(hits, pixel - dx, size, plane)
+                || !fgGlassPlaneAt(hits, pixel + dy, size, plane)
+                || !fgGlassPlaneAt(hits, pixel - dy, size, plane)) return;
+    }
+    gFirstInterfaceDepth[pixel] = depth;
+    gFgMotion[pixel] = motion;
+}
+
+public void writeFgMirrorMotionWithDepth(int2 pixel, int2 size, float depth, float2 reflectedMotion) {
     if (worldPush.primaryHitAddr == 0) return;
     ConstPtr<PackedPrimaryHit> hits = ConstPtr<PackedPrimaryHit>(worldPush.primaryHitAddr);
     uint plane = hits[pixel.y * size.x + pixel.x].surf1.z;
     if (plane == 0u) return;
-    float2 difference = reflectedMotion - gFirstInterfaceMotion[pixel];
-    float magnitude = max(abs(difference.x), abs(difference.y));
-    // Keep virtual depth even when both motions are zero. Switching to plane
-    // depth at rest makes the first moving frame look like a disocclusion.
-    // Allow the measured fast strafe and scale the guard for taller render targets.
-    float maxParallax = max(64.0, 0.08 * float(size.y));
-    if (!all(isfinite(difference)) || magnitude > maxParallax) return;
-    int2 offset = int2(round(difference));
-    // Keep a physical-motion border and reject footprints that approach discontinuities
-    // along the current-frame parallax direction. This is a current-frame aperture guard.
-    if (!fgMirrorPlaneAt(hits, pixel + int2(1, 0), size, plane)
-            || !fgMirrorPlaneAt(hits, pixel - int2(1, 0), size, plane)
-            || !fgMirrorPlaneAt(hits, pixel + int2(0, 1), size, plane)
-            || !fgMirrorPlaneAt(hits, pixel - int2(0, 1), size, plane)
-            || !fgMirrorPlaneAt(hits, pixel + offset, size, plane)
-            || !fgMirrorPlaneAt(hits, pixel - offset, size, plane)
-            || !fgMirrorPlaneAt(hits, pixel + offset / 2, size, plane)
-            || !fgMirrorPlaneAt(hits, pixel - offset / 2, size, plane)) return;
-    // Sample the longer spans at quarter intervals as well as the midpoint.
-    if (magnitude > 24.0) {
-        int2 quarter = offset / 4;
-        if (!fgMirrorPlaneAt(hits, pixel + quarter, size, plane)
-                || !fgMirrorPlaneAt(hits, pixel - quarter, size, plane)
-                || !fgMirrorPlaneAt(hits, pixel + offset - quarter, size, plane)
-                || !fgMirrorPlaneAt(hits, pixel - offset + quarter, size, plane)) return;
-    }
-    // Reject narrow reflective strips (e.g. metal slats) before replacing FG depth.
-    // A single adjacent tap can still land on the same strip on both sides.
-    for (int radius = 2; radius <= 3; ++radius) {
+    if (!isfinite(depth) || depth < 0.0 || depth > 1.0) return;
+    // Bound reflectedMotion itself rather than |reflectedMotion - physicalMotion|:
+    // standing close to a mirror makes physical surface motion explode as 1/d while
+    // the reflected virtual image still moves gently. Pairing virtual depth with
+    // virtual motion lets DLSS-FG handle frame disocclusion like an open window.
+    float maxMotion = max(64.0, 0.5 * float(max(size.x, size.y)));
+    if (!all(isfinite(reflectedMotion))
+            || max(abs(reflectedMotion.x), abs(reflectedMotion.y)) > maxMotion) return;
+    // Keep a compact 2-pixel physical border so narrow reflective slats/trim stay
+    // pinned to their physical geometry without collapsing close-range mirror interiors.
+    for (int radius = 1; radius <= 2; ++radius) {
         int2 dx = int2(radius, 0);
         int2 dy = int2(0, radius);
         if (!fgMirrorPlaneAt(hits, pixel + dx, size, plane)
@@ -61,10 +93,10 @@ public void writeFgMirrorMotion(int2 pixel, int2 size, float2 reflectedMotion) {
                 || !fgMirrorPlaneAt(hits, pixel + dy, size, plane)
                 || !fgMirrorPlaneAt(hits, pixel - dy, size, plane)) return;
     }
-    // The primary pass seeded this FG-only image with physical depth. Use the
-    // validated PSR depth for exactly the pixels that switch to virtual motion.
-    float depth = gDepth[pixel];
-    if (!isfinite(depth) || depth < 0.0 || depth > 1.0) return;
     gFirstInterfaceDepth[pixel] = depth;
     gFgMotion[pixel] = reflectedMotion;
+}
+
+public void writeFgMirrorMotion(int2 pixel, int2 size, float2 reflectedMotion) {
+    writeFgMirrorMotionWithDepth(pixel, size, gDepth[pixel], reflectedMotion);
 }

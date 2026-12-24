@@ -3,11 +3,14 @@ package dev.comfyfluffy.caustica.rt.terrain;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
+import net.minecraft.client.renderer.block.BlockStateModelSet;
 import net.minecraft.client.renderer.block.FluidModel;
 import net.minecraft.client.renderer.block.FluidRenderer;
 import net.minecraft.client.renderer.block.FluidStateModelSet;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
@@ -58,6 +61,11 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * averaging the raw per-vertex colour), so there is nothing downstream to feed them for.
  */
 final class RtFluidMesher {
+    /** Tiny inward recess (matching {@code RtTerrainMesher.TRANSLUCENT_INSET}) applied only when a
+     *  kept fluid face touches a full-shape non-occluding cutout block (e.g. clear glass, leaves,
+     *  copper grate), preventing coplanar z-fighting with the cutout block's opaque border pixels. */
+    static final float FLUID_CUTOUT_INSET = 2.0e-4F;
+
     private RtFluidMesher() {
     }
 
@@ -85,13 +93,17 @@ final class RtFluidMesher {
         return !isNeighborSameFluid(fluidState, neighborFluidState) && !isFaceOccludedBySelf(blockState, direction);
     }
 
-    /** Does {@code neighborState}'s REAL (collision/visual) shape occlude the fluid face pointing at it
-     *  in {@code towardNeighbor}? This is the fix over vanilla's occlusion-shape-based check: glass,
-     *  ice, slime, honey and tinted glass all report an empty render occlusion shape ({@code
-     *  noOcclusion()}) but keep a full-cube real shape (they're still solid to walk into), so this
-     *  correctly culls the fluid face against them while vanilla's check does not. */
-    private static boolean neighborOccludesFace(BlockAndTintGetter level, BlockPos neighborPos, BlockState neighborState,
-                                                Direction towardNeighbor, float faceHeight) {
+    static boolean isTranslucentBlock(BlockState state, BlockStateModelSet modelSet) {
+        if (modelSet == null || state == null || state.isAir()) {
+            return false;
+        }
+        BlockStateModel model = modelSet.get(state);
+        return model != null && model.hasMaterialFlag(BakedQuad.FLAG_TRANSLUCENT);
+    }
+
+    /** Does {@code neighborState}'s real shape cover the fluid face pointing at it? */
+    private static boolean shapeOccludesFace(BlockAndTintGetter level, BlockPos neighborPos, BlockState neighborState,
+                                             Direction towardNeighbor, float faceHeight) {
         VoxelShape neighborShape = neighborState.getShape(level, neighborPos);
         if (neighborShape.isEmpty()) {
             return false;
@@ -100,8 +112,34 @@ final class RtFluidMesher {
         return Shapes.blockOccludes(faceShape, neighborShape, towardNeighbor);
     }
 
+    /**
+     * Does {@code neighborState} cull the fluid face pointing at it?
+     *
+     * <p>Opaque solid blocks ({@code canOcclude()}) and full-coverage volumetric translucent blocks
+     * ({@code BakedQuad.FLAG_TRANSLUCENT}: stained glass, ice, tinted glass, slime, honey) cull the
+     * fluid face — for translucent blocks, {@code RtTerrainMesher} tags the glass face with
+     * {@code TERRAIN_PRIM_OUTSIDE_WATER} so exiting the glass transitions straight into water without
+     * a spurious double interface. Non-occluding cutout blocks (clear {@code minecraft:glass},
+     * leaves, copper grates, spawners) have alpha-discarded holes and are NOT volumetric dielectrics,
+     * so we MUST keep the fluid face behind them (inset by {@link #FLUID_CUTOUT_INSET} if coplanar)
+     * or the water behind them vanishes completely.
+     */
+    static boolean occludesFluidFace(BlockAndTintGetter level, BlockPos neighborPos, BlockState neighborState,
+                                     Direction towardNeighbor, float faceHeight, BlockStateModelSet modelSet) {
+        if (!neighborState.canOcclude() && !isTranslucentBlock(neighborState, modelSet)) {
+            return false;
+        }
+        return shapeOccludesFace(level, neighborPos, neighborState, towardNeighbor, faceHeight);
+    }
+
+    static float waterHeight(BlockAndTintGetter level, BlockPos pos, BlockState state,
+                             FluidState fluidState, BlockStateModelSet modelSet) {
+        return getHeight(level, fluidState.getType(), pos, state, fluidState, modelSet);
+    }
+
     static void tesselate(BlockAndTintGetter level, BlockPos pos, FluidRenderer.Output output,
-                          FluidStateModelSet fluidModels, BlockState blockState, FluidState fluidState) {
+                          FluidStateModelSet fluidModels, BlockState blockState, FluidState fluidState,
+                          BlockStateModelSet modelSet) {
         BlockPos posDown = pos.below();
         BlockState blockStateDown = level.getBlockState(posDown);
         FluidState fluidStateDown = blockStateDown.getFluidState();
@@ -131,7 +169,7 @@ final class RtFluidMesher {
         BlockTintSource tintSource = model.tintSource();
         int tintColor = tintSource != null ? tintSource.colorInWorld(blockState, level, pos) : -1;
         Fluid type = fluidState.getType();
-        float heightSelf = getHeight(level, type, pos, blockState, fluidState);
+        float heightSelf = getHeight(level, type, pos, blockState, fluidState, modelSet);
         float heightNorthEast;
         float heightNorthWest;
         float heightSouthEast;
@@ -142,21 +180,23 @@ final class RtFluidMesher {
             heightSouthEast = 1.0F;
             heightSouthWest = 1.0F;
         } else {
-            float heightNorth = getHeight(level, type, pos.north(), blockStateNorth, fluidStateNorth);
-            float heightSouth = getHeight(level, type, pos.south(), blockStateSouth, fluidStateSouth);
-            float heightEast = getHeight(level, type, pos.east(), blockStateEast, fluidStateEast);
-            float heightWest = getHeight(level, type, pos.west(), blockStateWest, fluidStateWest);
-            heightNorthEast = calculateAverageHeight(level, type, heightSelf, heightNorth, heightEast, pos.relative(Direction.NORTH).relative(Direction.EAST));
-            heightNorthWest = calculateAverageHeight(level, type, heightSelf, heightNorth, heightWest, pos.relative(Direction.NORTH).relative(Direction.WEST));
-            heightSouthEast = calculateAverageHeight(level, type, heightSelf, heightSouth, heightEast, pos.relative(Direction.SOUTH).relative(Direction.EAST));
-            heightSouthWest = calculateAverageHeight(level, type, heightSelf, heightSouth, heightWest, pos.relative(Direction.SOUTH).relative(Direction.WEST));
+            float heightNorth = getHeight(level, type, pos.north(), blockStateNorth, fluidStateNorth, modelSet);
+            float heightSouth = getHeight(level, type, pos.south(), blockStateSouth, fluidStateSouth, modelSet);
+            float heightEast = getHeight(level, type, pos.east(), blockStateEast, fluidStateEast, modelSet);
+            float heightWest = getHeight(level, type, pos.west(), blockStateWest, fluidStateWest, modelSet);
+            heightNorthEast = calculateAverageHeight(level, type, heightSelf, heightNorth, heightEast, pos.relative(Direction.NORTH).relative(Direction.EAST), modelSet);
+            heightNorthWest = calculateAverageHeight(level, type, heightSelf, heightNorth, heightWest, pos.relative(Direction.NORTH).relative(Direction.WEST), modelSet);
+            heightSouthEast = calculateAverageHeight(level, type, heightSelf, heightSouth, heightEast, pos.relative(Direction.SOUTH).relative(Direction.EAST), modelSet);
+            heightSouthWest = calculateAverageHeight(level, type, heightSelf, heightSouth, heightWest, pos.relative(Direction.SOUTH).relative(Direction.WEST), modelSet);
         }
 
         float x = pos.getX() & 15;
         float y = pos.getY() & 15;
         float z = pos.getZ() & 15;
-        if (renderUp && !neighborOccludesFace(level, posUp, blockStateUp, Direction.UP,
-                Math.min(Math.min(heightNorthWest, heightSouthWest), Math.min(heightSouthEast, heightNorthEast)))) {
+        float minUpHeight = Math.min(Math.min(heightNorthWest, heightSouthWest), Math.min(heightSouthEast, heightNorthEast));
+        if (renderUp && !occludesFluidFace(level, posUp, blockStateUp, Direction.UP, minUpHeight, modelSet)) {
+            float upInset = shapeOccludesFace(level, posUp, blockStateUp, Direction.UP, minUpHeight)
+                    ? FLUID_CUTOUT_INSET : 0.0F;
             Vec3 flow = fluidState.getFlow(level, pos);
             float u00;
             float u01;
@@ -192,24 +232,26 @@ final class RtFluidMesher {
             }
 
             addFace(builder,
-                    x + 0.0F, y + heightNorthWest, z + 0.0F, u00, v00,
-                    x + 0.0F, y + heightSouthWest, z + 1.0F, u01, v01,
-                    x + 1.0F, y + heightSouthEast, z + 1.0F, u10, v10,
-                    x + 1.0F, y + heightNorthEast, z + 0.0F, u11, v11,
+                    x + 0.0F, y + heightNorthWest - upInset, z + 0.0F, u00, v00,
+                    x + 0.0F, y + heightSouthWest - upInset, z + 1.0F, u01, v01,
+                    x + 1.0F, y + heightSouthEast - upInset, z + 1.0F, u10, v10,
+                    x + 1.0F, y + heightNorthEast - upInset, z + 0.0F, u11, v11,
                     tintColor);
         }
 
-        if (renderDown && !neighborOccludesFace(level, posDown, blockStateDown, Direction.DOWN, 1.0F)) {
+        if (renderDown && !occludesFluidFace(level, posDown, blockStateDown, Direction.DOWN, 1.0F, modelSet)) {
+            float downInset = shapeOccludesFace(level, posDown, blockStateDown, Direction.DOWN, 1.0F)
+                    ? FLUID_CUTOUT_INSET : 0.0F;
             TextureAtlasSprite stillSprite = model.stillMaterial().sprite();
             float u0 = stillSprite.getU0();
             float u1 = stillSprite.getU1();
             float v0 = stillSprite.getV0();
             float v1 = stillSprite.getV1();
             addFace(builder,
-                    x, y, z, u0, v0,
-                    x + 1.0F, y, z, u1, v0,
-                    x + 1.0F, y, z + 1.0F, u1, v1,
-                    x, y, z + 1.0F, u0, v1,
+                    x, y + downInset, z, u0, v0,
+                    x + 1.0F, y + downInset, z, u1, v0,
+                    x + 1.0F, y + downInset, z + 1.0F, u1, v1,
+                    x, y + downInset, z + 1.0F, u0, v1,
                     tintColor);
         }
 
@@ -271,7 +313,14 @@ final class RtFluidMesher {
                 default -> throw new UnsupportedOperationException();
             }
 
-            if (renderCondition && !neighborOccludesFace(level, neighborPos, neighborState, faceDir, Math.max(hh0, hh1))) {
+            float sideMaxH = Math.max(hh0, hh1);
+            if (renderCondition && !occludesFluidFace(level, neighborPos, neighborState, faceDir, sideMaxH, modelSet)) {
+                float sideInset = shapeOccludesFace(level, neighborPos, neighborState, faceDir, sideMaxH)
+                        ? FLUID_CUTOUT_INSET : 0.0F;
+                float sx0 = x0 - faceDir.getStepX() * sideInset;
+                float sx1 = x1 - faceDir.getStepX() * sideInset;
+                float sz0 = z0 - faceDir.getStepZ() * sideInset;
+                float sz1 = z1 - faceDir.getStepZ() * sideInset;
                 TextureAtlasSprite sprite = model.flowingMaterial().sprite();
                 float u0 = sprite.getU(0.0F);
                 float u1 = sprite.getU(0.5F);
@@ -279,10 +328,10 @@ final class RtFluidMesher {
                 float v02 = sprite.getV((1.0F - hh1) * 0.5F);
                 float v1 = sprite.getV(0.5F);
                 addFace(builder,
-                        x0, y + hh0, z0, u0, v01,
-                        x1, y + hh1, z1, u1, v02,
-                        x1, y, z1, u1, v1,
-                        x0, y, z0, u0, v1,
+                        sx0, y + hh0, sz0, u0, v01,
+                        sx1, y + hh1, sz1, u1, v02,
+                        sx1, y, sz1, u1, v1,
+                        sx0, y, sz0, u0, v1,
                         tintColor);
             }
         }
@@ -308,11 +357,12 @@ final class RtFluidMesher {
     }
 
     private static float calculateAverageHeight(BlockAndTintGetter level, Fluid type, float heightSelf,
-                                                float height2, float height1, BlockPos cornerPos) {
+                                                float height2, float height1, BlockPos cornerPos,
+                                                BlockStateModelSet modelSet) {
         if (!(height1 >= 1.0F) && !(height2 >= 1.0F)) {
             float[] weightedHeight = new float[2];
             if (height1 > 0.0F || height2 > 0.0F) {
-                float heightCorner = getHeight(level, type, cornerPos);
+                float heightCorner = getHeight(level, type, cornerPos, modelSet);
                 if (heightCorner >= 1.0F) {
                     return 1.0F;
                 }
@@ -339,16 +389,17 @@ final class RtFluidMesher {
         }
     }
 
-    private static float getHeight(BlockAndTintGetter level, Fluid fluidType, BlockPos pos) {
+    private static float getHeight(BlockAndTintGetter level, Fluid fluidType, BlockPos pos,
+                                   BlockStateModelSet modelSet) {
         BlockState state = level.getBlockState(pos);
-        return getHeight(level, fluidType, pos, state, state.getFluidState());
+        return getHeight(level, fluidType, pos, state, state.getFluidState(), modelSet);
     }
 
-    /** Vanilla plus one addition: a cell covered by ANY real-shape-occluding neighbour above (not just
+    /** Vanilla plus one addition: a cell covered by an opaque or translucent ceiling (not just
      *  the same fluid) reports full height, so the mesh has no phantom top face / sliver under a solid
-     *  or glass-like ceiling — see the class doc's third bullet. */
+     *  or stained-glass ceiling. Hollow cutout ceilings (e.g. clear glass) keep normal fluid height. */
     private static float getHeight(BlockAndTintGetter level, Fluid fluidType, BlockPos pos, BlockState state,
-                                   FluidState fluidState) {
+                                   FluidState fluidState, BlockStateModelSet modelSet) {
         if (!fluidType.isSame(fluidState.getType())) {
             return !state.isSolid() ? 0.0F : -1.0F;
         }
@@ -357,7 +408,7 @@ final class RtFluidMesher {
         if (fluidType.isSame(aboveState.getFluidState().getType())) {
             return 1.0F;
         }
-        if (neighborOccludesFace(level, abovePos, aboveState, Direction.UP, 1.0F)) {
+        if (occludesFluidFace(level, abovePos, aboveState, Direction.UP, 1.0F, modelSet)) {
             return 1.0F;
         }
         return fluidState.getOwnHeight();

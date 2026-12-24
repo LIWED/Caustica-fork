@@ -93,6 +93,9 @@ public final class CausticaConfig {
                         + " the complete snapshot -> worker -> GPU build -> publication lifecycle.");
         FILE.setComment("frame-generation",
                 " DLSS Frame Generation. Default off; gated additionally by hardware/driver availability.\n"
+                        + " frame-pacing: spaces generated and real frames evenly via a dedicated-queue timeline\n"
+                        + " semaphore pacer (works on both fixed-Hz and VRR/G-SYNC without VK_EXT_present_timing\n"
+                        + " driver stalls; live toggleable).\n"
                         + " multi-frame-count: frames generated per rendered frame (1 = 2x, 2 = 3x, ...), clamped\n"
                         + " at runtime to the driver's reported DLSSG.MultiFrameCountMax.");
         FILE.setComment("reflex",
@@ -555,20 +558,52 @@ public final class CausticaConfig {
                     bool("caustica.rt.motionBlur", "composite.motion-blur", false);
             public static final FloatSetting MOTION_BLUR_STRENGTH =
                     clampedFloat("caustica.rt.motionBlurStrength", "composite.motion-blur-strength", 1.0f, 0.0f, 2.0f);
+            public static final BooleanSetting BLOOM =
+                    bool("caustica.rt.bloom", "composite.bloom", true);
+            public static final FloatSetting BLOOM_STRENGTH =
+                    clampedFloat("caustica.rt.bloomStrength", "composite.bloom-strength", 1.0f, 0.0f, 2.0f);
+            public static final IntSetting BLOOM_QUALITY =
+                    clampedInt("caustica.rt.bloomQuality", "composite.bloom-quality", 1, 0, 2);
             public static final FloatSetting ZOOM_FACTOR =
                     clampedFloat("caustica.rt.zoomFactor", "composite.zoom-factor", 3.0f, 1.0f, 8.0f);
             public static final BooleanSetting PARALLAX =
                     bool("caustica.rt.parallax", "composite.parallax", true);
             public static final FloatSetting PARALLAX_DEPTH =
                     clampedFloat("caustica.rt.parallaxDepth", "composite.parallax-depth", 1.0f, 0.0f, 2.0f);
+            public static final BooleanSetting SSS =
+                    bool("caustica.rt.sss", "composite.sss", true);
+            public static final FloatSetting SSS_STRENGTH =
+                    clampedFloat("caustica.rt.sssStrength", "composite.sss-strength", 1.0f, 0.0f, 2.0f);
+            public static final IntSetting SSS_QUALITY =
+                    clampedInt("caustica.rt.sssQuality", "composite.sss-quality", 1, 0, 2);
             public static final IntSetting DEBUG_VIEW = intValue("caustica.rt.debugView", "composite.debug-view", 0);
             public static final IntSetting SPP = intAtLeast("caustica.rt.spp", "composite.spp", 1, 1);
             public static final IntSetting MAX_BOUNCES =
                     clampedInt("caustica.rt.maxBounces", "composite.max-bounces", 4, 1, 8);
             public static final BooleanSetting WATER_WAVES =
                     bool("caustica.rt.waterWaves", "composite.water-waves", true);
+            // 0 = Classic Spectrum (original Caustica spectral water), 1 = HPWater (interactive wave PDE + RGB photon caustics).
+            public static final IntSetting WATER_SYSTEM =
+                    clampedInt("caustica.rt.waterSystem", "composite.water-system", 1, 0, 1);
+            // 0 = Physical RGB 3-wavelength photon splatting, 1 = Fast single-channel normal-driven dispersion.
+            public static final IntSetting HPWATER_CAUSTIC_MODE =
+                    clampedInt("caustica.rt.hpWaterCausticMode", "composite.hpwater-caustic-mode", 0, 0, 1);
+            public static final FloatSetting HPWATER_RIPPLE_STRENGTH =
+                    clampedFloat("caustica.rt.hpWaterRippleStrength", "composite.hpwater-ripple-strength", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting HPWATER_CAUSTIC_STRENGTH =
+                    clampedFloat("caustica.rt.hpWaterCausticStrength", "composite.hpwater-caustic-strength", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting HPWATER_DISPERSION =
+                    clampedFloat("caustica.rt.hpWaterDispersion", "composite.hpwater-dispersion", 1.0f, 0.0f, 2.0f);
+            public static final IntSetting HPWATER_CAUSTIC_DEPTH =
+                    clampedInt("caustica.rt.hpWaterCausticDepth", "composite.hpwater-caustic-depth", 48, 12, 96);
+            public static final FloatSetting HPWATER_FOAM =
+                    clampedFloat("caustica.rt.hpWaterFoam", "composite.hpwater-foam", 0.25f, 0.0f, 2.0f);
             public static final FloatSetting WATER_WAVE_STRENGTH =
                     clampedFloat("caustica.rt.waterWaveStrength", "composite.water-wave-strength", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting WATER_WAVE_DENSITY =
+                    clampedFloat("caustica.rt.waterWaveDensity", "composite.water-wave-density", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting WATER_WAVE_HEAVE =
+                    clampedFloat("caustica.rt.waterWaveHeave", "composite.water-wave-heave", 1.0f, 0.0f, 2.5f);
             public static final BooleanSetting WATER_FOG =
                     bool("caustica.rt.waterFog", "composite.water-fog", true);
             public static final FloatSetting WATER_FOG_STRENGTH =
@@ -845,6 +880,8 @@ public final class CausticaConfig {
         /** DLSS Frame Generation. Default off; gated additionally by hardware/driver availability. */
         public static final class Fg {
             public static final BooleanSetting ENABLED = bool("caustica.rt.fg", "frame-generation.enabled", false);
+            public static final BooleanSetting FRAME_PACING =
+                    bool("caustica.rt.fg.framePacing", "frame-generation.frame-pacing", true);
             public static final IntSetting MULTI_FRAME_COUNT =
                     intAtLeast("caustica.rt.fg.multiFrameCount", "frame-generation.multi-frame-count", 1, 1);
 

@@ -306,6 +306,7 @@ public final class RtDlssRr {
             if (ctx != null && ctx.device() == device) {
                 ctx.waitIdle();
             } else {
+                dev.comfyfluffy.caustica.rt.RtPresentPacer.INSTANCE.releaseAllPending();
                 VK10.vkDeviceWaitIdle(device.vkDevice());
             }
         }

@@ -244,31 +244,31 @@ public final class RtRadianceCache {
                 configBuf = ctx.createBuffer(CONFIG_BYTES, usage, false, "sharc config");
             }
             if (hashKeysBuf == null) {
-                hashKeysBuf = ctx.createBuffer(HASH_KEYS_BYTES, usage, false, "sharc hash keys");
+                hashKeysBuf = ctx.createDedicatedDeviceBuffer(HASH_KEYS_BYTES, usage, RtContext.MEMORY_PRIORITY_HIGH, "sharc hash keys");
                 needsClear = true;
             }
             if (accumBuf == null) {
-                accumBuf = ctx.createBuffer(ACCUM_BYTES, usage, false, "sharc accum");
+                accumBuf = ctx.createDedicatedDeviceBuffer(ACCUM_BYTES, usage, RtContext.MEMORY_PRIORITY_HIGH, "sharc accum");
                 needsClear = true;
             }
             if (resolvedBuf == null) {
-                resolvedBuf = ctx.createBuffer(RESOLVED_BYTES, usage, false, "sharc resolved");
+                resolvedBuf = ctx.createDedicatedDeviceBuffer(RESOLVED_BYTES, usage, RtContext.MEMORY_PRIORITY_HIGH, "sharc resolved");
                 needsClear = true;
             }
             if (visAccumBuf == null) {
-                visAccumBuf = ctx.createBuffer(VIS_ACCUM_BYTES, usage, false, "sharc vis accum");
+                visAccumBuf = ctx.createDedicatedDeviceBuffer(VIS_ACCUM_BYTES, usage, RtContext.MEMORY_PRIORITY_HIGH, "sharc vis accum");
                 needsVisClear = true;
             }
             if (visResolvedBuf == null) {
-                visResolvedBuf = ctx.createBuffer(VIS_RESOLVED_BYTES, usage, false, "sharc vis resolved");
+                visResolvedBuf = ctx.createDedicatedDeviceBuffer(VIS_RESOLVED_BYTES, usage, RtContext.MEMORY_PRIORITY_HIGH, "sharc vis resolved");
                 needsVisClear = true;
             }
             if (indAccumBuf == null) {
-                indAccumBuf = ctx.createBuffer(IND_ACCUM_BYTES, usage, false, "sharc ind accum");
+                indAccumBuf = ctx.createDedicatedDeviceBuffer(IND_ACCUM_BYTES, usage, RtContext.MEMORY_PRIORITY_HIGH, "sharc ind accum");
                 needsClear = true;
             }
             if (indResolvedBuf == null) {
-                indResolvedBuf = ctx.createBuffer(IND_RESOLVED_BYTES, usage, false, "sharc ind resolved");
+                indResolvedBuf = ctx.createDedicatedDeviceBuffer(IND_RESOLVED_BYTES, usage, RtContext.MEMORY_PRIORITY_HIGH, "sharc ind resolved");
                 needsClear = true;
             }
             if (resolvePipeline == 0L) {

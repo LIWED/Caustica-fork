@@ -1,12 +1,12 @@
 package dev.comfyfluffy.caustica.rt.entity;
 
+import dev.comfyfluffy.caustica.rt.terrain.RtRainExposure;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
-import net.minecraft.world.level.levelgen.Heightmap;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
@@ -35,12 +35,13 @@ public final class RtRainField {
         if(level==null || vanilla.intensity()<=0f) return vanilla;
         Map<Long,LevelChunk> chunks=new HashMap<>();
         BlockPos.MutableBlockPos sample=new BlockPos.MutableBlockPos();
+        BlockPos.MutableBlockPos rainScratch=new BlockPos.MutableBlockPos();
         return extend(vanilla,camera,(x,z,cy,verticalRadius) -> {
             long key=((long)(x>>4)<<32)|((z>>4)&0xffffffffL);
             if(!chunks.containsKey(key)) chunks.put(key,level.getChunkSource().getChunk(x>>4,z>>4,ChunkStatus.FULL,false));
             LevelChunk chunk=chunks.get(key);
             if(chunk==null || level.getPrecipitationAt(sample.set(x,cy,z))!=Biome.Precipitation.RAIN) return null;
-            int height=chunk.getHeight(Heightmap.Types.MOTION_BLOCKING,x&15,z&15)+1;
+            int height=RtRainExposure.columnRainHeight(chunk,level,x,z,rainScratch);
             int bottom=Math.max(cy-verticalRadius,height), top=Math.max(cy+verticalRadius,height);
             if(bottom>=top) return null;
             int light=LightCoordsUtil.getLightCoords(level,sample.set(x,Math.max(cy,height),z));

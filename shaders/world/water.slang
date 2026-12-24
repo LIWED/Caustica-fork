@@ -236,6 +236,20 @@ public float3 waterRefractionNormal(float3 geometricNormal, float2 worldXZ,
             geometricNormal, waterRefractionGrad(worldXZ, t, footprint, strength));
 }
 
+// Keep an exiting refracted ray strictly on the air side of the coarse
+// horizontal water plane when a steep spectral wave crest pushes Snell's law
+// slightly past the flat horizon.
+public float3 waterClampExitDirection(float3 refracted, float3 geometricNormal) {
+    if (dot(refracted, refracted) <= 0.0 || abs(geometricNormal.y) < 0.5) return refracted;
+    float3 airSide = -geometricNormal;
+    float intoAir = dot(refracted, airSide);
+    if (intoAir > 0.002) return refracted;
+    float3 tangent = refracted - intoAir * airSide;
+    float tLen2 = dot(tangent, tangent);
+    if (tLen2 <= 1e-8) return airSide;
+    return normalize(tangent * rsqrt(tLen2) + 0.002 * airSide);
+}
+
 // Perturb a (near-)horizontal water surface normal by the wave field. Flowing side faces (|n.y| small)
 // keep their flat geometric normal. `worldXZ` must be a world-stable coordinate (rebased hit + the pushed
 // anchor) so the ripples stay pinned in the world. `nGeo` is already oriented toward the viewer, so the

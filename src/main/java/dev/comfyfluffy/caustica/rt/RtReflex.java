@@ -173,6 +173,13 @@ public final class RtReflex {
         if (!enabled() || failed || swapchain == 0L || swapchain != sleepModeSwapchain || timelineSemaphore == 0L) {
             return;
         }
+        // While RtPresentPacer holds the real frame's wait semaphore on a separate present queue to space
+        // 2x FG 50/50, vkLatencySleepNV can wait for that delayed present before waking Frame N+1,
+        // serializing GPU render + hold time. Yield CPU sleep while pacing is active; RenderPearl's
+        // MAX_SUBMITS_IN_FLIGHT=2 still bounds queue depth while keeping graphicsQueue 100% overlapped.
+        if (RtFramePresenter.INSTANCE.isPacerActive()) {
+            return;
+        }
         long started = System.nanoTime();
         long sleepValue = frameIds.nextSleepValue();
         boolean waited = false;
@@ -214,8 +221,10 @@ public final class RtReflex {
         sleepModeSwapchain = 0L;
         frameIds.invalidateFrame();
         pacingGuard.reset();
-        try {
-            int result = NVLowLatency2.vkSetLatencySleepModeNV(device, swapchain, null);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkLatencySleepModeInfoNV disableInfo = VkLatencySleepModeInfoNV.calloc(stack).sType$Default()
+                    .lowLatencyMode(false).lowLatencyBoost(false).minimumIntervalUs(0);
+            int result = NVLowLatency2.vkSetLatencySleepModeNV(device, swapchain, disableInfo);
             if (result != VK10.VK_SUCCESS) {
                 CausticaMod.LOGGER.warn("Reflex: disabling the driver sleep mode returned {}", result);
             }

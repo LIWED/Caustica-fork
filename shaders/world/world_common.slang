@@ -37,6 +37,14 @@ public struct BreakEntry {
     public int4 posSlot;
 };
 
+// Analytical dynamic sphere light (e.g. dropped emissive items):
+// posRange = xyz rebased world center, w max range (0 = unused);
+// colorRadius = xyz linear radiant intensity RGB, w soft-shadow sphere radius.
+public struct DynamicLight {
+    public float4 posRange;
+    public float4 colorRadius;
+};
+
 // Per-frame world data, read through a 64-bit device address. WorldPushData.java is generated from this
 // reflected type, including its serializer, byte size, vector/matrix types, and fixed-array capacities.
 public struct WorldPush {
@@ -103,6 +111,10 @@ public struct WorldPush {
     public float4 airTuning;   // quality, cloud contrast, ambient light, sunset width
     public float4 waterScatter; // water fog quality, shaft strength, turquoise fraction, reserved
     public float4 skyTuning; // near terrain radius, water glitter, moon halo, stellar scintillation
+    public uint     dynamicLightCount;   // active dynamic sphere lights in dynamicLights[0..15]
+    public uint     waterWaveShape;      // bit31 valid | bits0..14 density*1e4 [0..2] | bits15..30 heave*1e4 [0..2.5]
+    public uint64_t hpWaterConfigAddr;   // optional HPWater fluid/caustic BDA header (0 = classic spectrum)
+    public DynamicLight dynamicLights[16];
 };
 
 // 32-byte hot area-light record. Radiance uses packed R11G11B10 and the grid-relative owner section
@@ -190,6 +202,10 @@ public struct SharcConfig {
 // TerrainPrim.flags bit 0: this emissive quad is in the light buffer (RtLightCollector membership).
 public static const uint TERRAIN_PRIM_IN_LIGHT_BUFFER = 1u;
 public static const uint TERRAIN_PRIM_RAIN_BIOME = 2u;
+// Translucent dielectric faces (glass/ice/etc.): outward neighbor medium when RtFluidMesher culled
+// the adjacent water face (aux0 low 24 bits = biome water RGB, bits 24..31 = neighbor water height).
+public static const uint TERRAIN_PRIM_OUTSIDE_WATER = 4u;
+public static const uint TERRAIN_PRIM_OUTSIDE_AIR = 8u;
 
 // Largest finite half. The payload's half3 lanes carry HDR values (sky radiance most of all), so
 // producers clamp to this instead of letting the conversion round up to +inf.
@@ -258,6 +274,11 @@ public static const float WATER_INTERFACE_SHADOW_TINT = 0.5;
 public static const uint ENTITY_PRIM_FIRST_PERSON = 1u << 31u;
 public static const uint PAYLOAD_PARALLAX_SHADOW_SHIFT = 8u;
 public static const uint PAYLOAD_RAIN_EXPOSURE_SHIFT = 16u;
+// Meaningful only when payloadMaterial() == MATERIAL_DIELECTRIC (aliases unused rain-exposure bits):
+// carries the outward neighbor medium of a terrain translucent face so exiting glass into culled
+// water enters water directly (payload.f0 carries biome water tint) and exiting into air clears water.
+public static const uint PAYLOAD_DIELECTRIC_OUTSIDE_WATER = 1u << 16u;
+public static const uint PAYLOAD_DIELECTRIC_OUTSIDE_AIR = 1u << 17u;
 public float payloadRainExposure(uint flags) {
     return float((flags >> PAYLOAD_RAIN_EXPOSURE_SHIFT) & 255u) * (1.0 / 255.0);
 }
@@ -324,7 +345,9 @@ public struct MaterialHeader {
 public static const uint MATERIAL_FEATURE_SPEC = 1u;
 public static const uint MATERIAL_FEATURE_NORMAL = 2u;
 public static const uint MATERIAL_FEATURE_HEURISTIC_EMISSION = 4u;
+public static const uint MATERIAL_FEATURE_SSS_THIN = 8u;
 public static const uint MATERIAL_FEATURE_STOCHASTIC_ALPHA = 16u;
+public static const uint MATERIAL_FEATURE_SSS_AUTHORED = 32u;
 // Final HDR emission strength (EMISSIVE_STRENGTH baseline * any JSON override multiplier), baked in Java
 // at material-compile time (RtMaterialRegistry) and packed here as a 16-bit fraction of the max — every
 // emissive material carries a value (0 for non-emissive), not just resource-pack-overridden ones, so the
@@ -412,6 +435,20 @@ public float3 unpackMappedGlassFace(uint packed) {
     return octDecode(float2(packed & 0xffffu, packed >> 16u) / 65534.0);
 }
 
+// Zero-bloat opaque geometric normal packed into payload.iorTransmission / PackedPrimaryHit.surf1.w.
+// Even scale 16382.0 represents all 6 axis-aligned block normals bit-identically; low 3 bits == 7u
+// keeps it mathematically disjoint from 0u and fgMirrorPlaneKey (whose face bits are always 1..6).
+public uint packOpaqueGeoNormal(float3 geoN) {
+    uint2 q = uint2(round(octEncode(geoN) * 16382.0));
+    return (q.x << 18u) | (q.y << 4u) | 7u;
+}
+
+public float3 unpackOpaqueGeoNormal(uint packed, float3 fallback) {
+    if ((packed & 7u) != 7u) return fallback;
+    float2 oct = float2((packed >> 18u) & 0x3FFFu, (packed >> 4u) & 0x3FFFu) * (1.0 / 16382.0);
+    return octDecode(oct);
+}
+
 // Match Pass B's stored half normal even when the guide's payload arithmetic
 // retains the unrounded value. Round the magnitude, then restore its sign.
 public float roundOpticalNormalComponent(float value) {
@@ -436,4 +473,56 @@ public float3 surfaceSunlight(WorldPush world) {
     float setting = (1.0 - smoothstep(0.0, 0.36, world.sunDir.y))
             * smoothstep(-0.05, 0.0, world.sunDir.y);
     return world.lightRadiance.xyz * (1.0 - 0.91 * west * setting * (1.0 - saturate(world.weather.x)));
+}
+
+// Decode live water wave-density (0..2, default 1.0) and vertical heave amplitude (0..2.5,
+// default 1.0) from WorldPush.waterWaveShape. Bit 31 marks an explicit value so (0.0, 0.0)
+// remains distinct from an uninitialized 0u struct.
+public float worldWaterWaveDensity(uint packed) {
+    if ((packed & 0x80000000u) == 0u) return 1.0;
+    return clamp(float(packed & 0x7FFFu) * 1.0e-4, 0.0, 2.0);
+}
+
+public float worldWaterWaveHeave(uint packed) {
+    if ((packed & 0x80000000u) == 0u) return 1.0;
+    return clamp(float((packed >> 15u) & 0xFFFFu) * 1.0e-4, 0.0, 2.5);
+}
+
+// Encode per-hit SSS strength [0..1], thin-vs-volumetric flag, and chromatic tint mode (0..3) into
+// payload.emissionSss.y (half) with zero payload/PackedPrimaryHit size increase. Zero stays exact 0.0.
+public float encodePayloadSss(float sss, bool isThin, uint tintMode) {
+    if (sss <= 0.001) return 0.0;
+    uint bucket = (isThin ? 4u : 0u) | (tintMode & 3u);
+    return float(bucket) * 2.0 + clamp(sss * 0.995, 0.008, 0.995);
+}
+
+public float decodeSssStrength(float encoded) {
+    if (encoded <= 0.0) return 0.0;
+    uint bucket = min(uint(floor(encoded * 0.5)), 7u);
+    return saturate((encoded - float(bucket) * 2.0) * (1.0 / 0.995));
+}
+
+public bool decodeSssThin(float encoded) {
+    if (encoded <= 0.0) return false;
+    return (min(uint(floor(encoded * 0.5)), 7u) & 4u) != 0u;
+}
+
+public uint decodeSssTintMode(float encoded) {
+    if (encoded <= 0.0) return 0u;
+    return min(uint(floor(encoded * 0.5)), 7u) & 3u;
+}
+
+// Live SSS settings carried in reserved fogExposureOrigin.w (strength 0..2) and fogExposureDims.w
+// (bit 31 explicit flag | bit 0 enabled | bits 1..2 quality 0..2). Legacy zero structs default cleanly.
+public float worldSssStrength(WorldPush world) {
+    uint bits = uint(world.fogExposureDims.w);
+    if ((bits & 0x80000000u) == 0u) return 0.5;
+    if ((bits & 1u) == 0u) return 0.0;
+    return clamp(world.fogExposureOrigin.w, 0.0, 2.0);
+}
+
+public uint worldSssQuality(WorldPush world) {
+    uint bits = uint(world.fogExposureDims.w);
+    if ((bits & 0x80000000u) == 0u) return 0u;
+    return (bits >> 1u) & 3u;
 }

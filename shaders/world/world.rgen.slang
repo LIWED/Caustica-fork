@@ -24,6 +24,8 @@ import medium;
 import radiance_pack;
 import segment;
 import water;
+import water_packets;
+import hpwater;
 import trace;
 import native_lighting_math;
 import water_volume;
@@ -38,6 +40,10 @@ import trace_ser;
 #endif
 import lighting;
 import sharc;
+import sss;
+#ifndef CAUSTICA_LIGHTING_PROBE
+import shadow_query;
+#endif
 import lighting_probe;
 import lighting_probe_math;
 import lod_emission_policy;
@@ -89,30 +95,84 @@ float3 clampIndirectContribution(float3 c) {
     return clampLuminance(c, indirectContribLimit());
 }
 
-#ifdef CAUSTICA_OUTLINE_RAYGEN
+#if defined(CAUSTICA_OUTLINE_RAYGEN) && !defined(CAUSTICA_LIGHTING_PROBE)
 [noinline]
 #endif
-float3 shadeHandLightRay(float3 hitPos, float3 n, float3 v, float3 rd,
-                         float3 diffAlb, float3 F0, float rough, bool exactSpecular,
-                         float sss, inout uint seed) {
-    float maxRange = worldPush.handLightPos.w;
-    if (maxRange <= 0.0) return float3(0.0, 0.0, 0.0);
-    float3 toCenter = worldPush.handLightPos.xyz - hitPos;
-    float dist2 = dot(toCenter, toCenter);
-    if (dist2 >= maxRange * maxRange || dist2 <= 1.0e-6) return float3(0.0, 0.0, 0.0);
-    float dist = sqrt(dist2);
-    float ratio = dist / maxRange;
-    float win = saturate(1.0 - ratio * ratio * ratio * ratio);
-    float atten = (win * win) / (dist2 + 0.06);
+float3 shadeDynamicLightsRay(float3 hitPos, float3 n, float3 geoN, float3 v, float3 rd,
+                             float3 diffAlb, float3 F0, float rough, bool exactSpecular,
+                             float sssEncoded, float sssGlobal, bool allowHandLight, inout uint seed) {
+    bool hasHand = allowHandLight && worldPush.handLightPos.w > 0.0;
+    uint dynCount = min(worldPush.dynamicLightCount, 16u);
+    uint totalSlots = dynCount + (hasHand ? 1u : 0u);
+    if (totalSlots == 0u) return float3(0.0, 0.0, 0.0);
 
-    float3 wiCenter = toCenter / dist;
-    float rawNdl = dot(n, wiCenter);
-    bool front = rawNdl > 0.0;
-    bool backSss = !front && sss > 0.0 && (-rawNdl) > 0.0;
-    if (!front && !backSss) return float3(0.0, 0.0, 0.0);
+    float sssUnit = sssGlobal > 0.0 ? decodeSssStrength(sssEncoded) : 0.0;
 
-    float3 samplePos = worldPush.handLightPos.xyz;
-    float jitterRadius = min(worldPush.handLightColor.w, dist * 0.25);
+    float4 selPosRange = float4(0.0, 0.0, 0.0, 0.0);
+    float4 selColorRadius = float4(0.0, 0.0, 0.0, 0.0);
+    float3 selWi = float3(0.0, 1.0, 0.0);
+    float selAtten = 0.0;
+    float selDist = 0.0;
+    float selRawNdl = 0.0;
+    bool selFront = true;
+    float selW = 0.0;
+    float wSum = 0.0;
+    uint activeCount = 0u;
+
+    for (uint idx = 0u; idx < totalSlots; ++idx) {
+        float4 posRange;
+        float4 colorRadius;
+        float distBias;
+        if (hasHand && idx == 0u) {
+            posRange = worldPush.handLightPos;
+            colorRadius = worldPush.handLightColor;
+            distBias = 0.06;
+        } else {
+            DynamicLight dl = worldPush.dynamicLights[idx - (hasHand ? 1u : 0u)];
+            posRange = dl.posRange;
+            colorRadius = dl.colorRadius;
+            distBias = 0.08;
+        }
+        float maxRange = posRange.w;
+        if (maxRange <= 0.0) continue;
+        float3 toCenter = posRange.xyz - hitPos;
+        float dist2 = dot(toCenter, toCenter);
+        if (dist2 >= maxRange * maxRange || dist2 <= 1.0e-6) continue;
+        float dist = sqrt(dist2);
+        float ratio = dist / maxRange;
+        float ratio2 = ratio * ratio;
+        float win = saturate(1.0 - ratio2 * ratio2);
+        float atten = (win * win) / (dist2 + distBias);
+
+        float3 wiCenter = toCenter / dist;
+        float rawNdl = dot(n, wiCenter);
+        float geoNdl = dot(geoN, wiCenter);
+        bool front = rawNdl > 0.0 && geoNdl > 0.0;
+        bool backSss = geoNdl <= 0.0 && sssUnit > 0.0 && (-rawNdl) > 0.0;
+        if (!front && !backSss) continue;
+
+        float geomW = front ? rawNdl : (sssUnit * sssGlobal * 0.65 * (-rawNdl));
+        float w = luminance(colorRadius.xyz) * atten * geomW;
+        if (w <= 1.0e-7) continue;
+
+        wSum += w;
+        activeCount++;
+        if (activeCount == 1u || rndf(seed) * wSum < w) {
+            selPosRange = posRange;
+            selColorRadius = colorRadius;
+            selWi = wiCenter;
+            selAtten = atten;
+            selDist = dist;
+            selRawNdl = rawNdl;
+            selFront = front;
+            selW = w;
+        }
+    }
+    if (activeCount == 0u || selW <= 0.0) return float3(0.0, 0.0, 0.0);
+
+    float risWeight = activeCount == 1u ? 1.0 : min(wSum / selW, 4.0);
+    float3 samplePos = selPosRange.xyz;
+    float jitterRadius = min(selColorRadius.w, selDist * 0.25);
     if (jitterRadius > 1.0e-4) {
         float z = rndf(seed) * 2.0 - 1.0;
         float phi = 6.2831853 * rndf(seed);
@@ -120,13 +180,13 @@ float3 shadeHandLightRay(float3 hitPos, float3 n, float3 v, float3 rd,
         samplePos += float3(rxy * cos(phi), rxy * sin(phi), z) * jitterRadius;
     }
 
-    float3 origin = hitPos + (front ? n : -n) * SURF_BIAS;
+    float3 origin = hitPos + (selFront ? geoN : -geoN) * SURF_BIAS;
     float3 sToL = samplePos - origin;
     float sDist = length(sToL);
     if (sDist <= 1.0e-5) return float3(0.0, 0.0, 0.0);
     float3 shadowDir = sToL / sDist;
-    if ((front ? dot(n, shadowDir) : dot(-n, shadowDir)) <= 0.0) {
-        sToL = worldPush.handLightPos.xyz - origin;
+    if ((selFront ? dot(geoN, shadowDir) : dot(-geoN, shadowDir)) <= 0.0) {
+        sToL = selPosRange.xyz - origin;
         sDist = length(sToL);
         if (sDist <= 1.0e-5) return float3(0.0, 0.0, 0.0);
         shadowDir = sToL / sDist;
@@ -134,13 +194,13 @@ float3 shadeHandLightRay(float3 hitPos, float3 n, float3 v, float3 rd,
     float3 vis = visibilityHandLight(origin, shadowDir, sDist * 0.999);
     if (max(vis.r, max(vis.g, vis.b)) <= 0.0) return float3(0.0, 0.0, 0.0);
 
-    float3 radiance = worldPush.handLightColor.xyz * atten * vis;
-    if (front) {
-        float specRough = saturate(rough + worldPush.handLightColor.w / max(2.0 * dist, 0.1));
-        return directSurfaceBrdfCosine(n, v, wiCenter, diffAlb, F0, specRough, !exactSpecular) * radiance;
+    float3 radiance = selColorRadius.xyz * (selAtten * risWeight) * vis;
+    if (selFront) {
+        float specRough = saturate(rough + selColorRadius.w / max(2.0 * selDist, 0.1));
+        return directSurfaceBrdfCosine(n, v, selWi, diffAlb, F0, specRough, !exactSpecular) * radiance;
     }
-    float cosT = dot(wiCenter, rd);
-    return diffAlb * sss * SSS_STRENGTH * hg(cosT, SSS_G) * (-rawNdl) * radiance;
+    float cosT = dot(selWi, rd);
+    return sssLocalLightFactor(diffAlb, sssEncoded, sssGlobal, selRawNdl, cosT) * radiance;
 }
 
 // Cold particle billboard direct shading (hits < 0.5% of pixels, bounce 0 only). Outlining the
@@ -181,30 +241,62 @@ float3 shadeParticleVertex(float3 hitPos, float3 n, float3 rd, float3 throughput
         lightingProbeAdd(3u, contribution);
         lightingProbeSource(1u, contribution, r.pos, 0u, hitPos, uint(bounce));
     }
-    if (worldPush.handLightPos.w > 0.0) {
-        float3 toHand = worldPush.handLightPos.xyz - hitPos;
-        float dist2 = dot(toHand, toHand);
-        float maxRange = worldPush.handLightPos.w;
-        if (dist2 > 1.0e-6 && dist2 < maxRange * maxRange) {
+    bool hasHand = worldPush.handLightPos.w > 0.0;
+    uint dynCount = min(worldPush.dynamicLightCount, 16u);
+    uint totalDyn = dynCount + (hasHand ? 1u : 0u);
+    if (totalDyn > 0u) {
+        float3 selPos = float3(0.0, 0.0, 0.0);
+        float3 selColor = float3(0.0, 0.0, 0.0);
+        float selAtten = 0.0;
+        float selSignedNdl = 0.0;
+        float selW = 0.0;
+        float wSum = 0.0;
+        uint activeCount = 0u;
+        for (uint idx = 0u; idx < totalDyn; ++idx) {
+            float4 posRange = (hasHand && idx == 0u)
+                    ? worldPush.handLightPos
+                    : worldPush.dynamicLights[idx - (hasHand ? 1u : 0u)].posRange;
+            float4 colorRadius = (hasHand && idx == 0u)
+                    ? worldPush.handLightColor
+                    : worldPush.dynamicLights[idx - (hasHand ? 1u : 0u)].colorRadius;
+            float distBias = (hasHand && idx == 0u) ? 0.06 : 0.08;
+            float maxRange = posRange.w;
+            if (maxRange <= 0.0) continue;
+            float3 toL = posRange.xyz - hitPos;
+            float dist2 = dot(toL, toL);
+            if (dist2 <= 1.0e-6 || dist2 >= maxRange * maxRange) continue;
             float dist = sqrt(dist2);
             float ratio = dist / maxRange;
-            float win = saturate(1.0 - ratio * ratio * ratio * ratio);
-            float atten = (win * win) / (dist2 + 0.06);
-            float3 wi = toHand / dist;
-            float signedHandNdl = dot(n, wi);
-            float handNdl = abs(signedHandNdl);
-            if (handNdl > 0.0) {
-                float3 origin = hitPos + (signedHandNdl >= 0.0 ? n : -n) * SURF_BIAS;
-                float3 sToL = worldPush.handLightPos.xyz - origin;
-                float sDist = length(sToL);
-                if (sDist > 1.0e-5) {
-                    float3 vis = visibilityHandLight(origin, sToL / sDist, sDist * 0.999);
-                    if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
-                        float3 contribution = throughput * albedo * INV_PI * handNdl
-                                * worldPush.handLightColor.xyz * atten * vis;
-                        particleL += clampLuminance(contribution, indirectContribLimit() * 1.5);
-                        lightingProbeAdd(3u, contribution);
-                    }
+            float ratio2 = ratio * ratio;
+            float win = saturate(1.0 - ratio2 * ratio2);
+            float atten = (win * win) / (dist2 + distBias);
+            float signedNdl = dot(n, toL / dist);
+            float absNdl = abs(signedNdl);
+            if (absNdl <= 0.0) continue;
+            float w = luminance(colorRadius.xyz) * atten * absNdl;
+            if (w <= 1.0e-7) continue;
+            wSum += w;
+            activeCount++;
+            if (activeCount == 1u || rndf(seed) * wSum < w) {
+                selPos = posRange.xyz;
+                selColor = colorRadius.xyz;
+                selAtten = atten;
+                selSignedNdl = signedNdl;
+                selW = w;
+            }
+        }
+        if (activeCount > 0u && selW > 0.0) {
+            float risWeight = activeCount == 1u ? 1.0 : min(wSum / selW, 4.0);
+            float3 origin = hitPos + (selSignedNdl >= 0.0 ? n : -n) * SURF_BIAS;
+            float3 sToL = selPos - origin;
+            float sDist = length(sToL);
+            if (sDist > 1.0e-5) {
+                float3 vis = visibilityHandLight(origin, sToL / sDist, sDist * 0.999);
+                if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
+                    float3 contribution = throughput * albedo * INV_PI * abs(selSignedNdl)
+                            * selColor * (selAtten * risWeight) * vis;
+                    particleL += clampLuminance(contribution, indirectContribLimit() * 1.5);
+                    lightingProbeAdd(3u, contribution);
                 }
             }
         }
@@ -220,7 +312,8 @@ bool traceMediumIsAir(bool water, float ior, uint extBits) {
 }
 
 public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint opticalRecord,
-                        uint pixelIndex) {
+                        uint pixelIndex, uint splitRecordSlot, out uint outNextRecord) {
+    outNextRecord = PATH_NO_NEXT;
     float3 L = float3(0.0, 0.0, 0.0);
     float3 ro = packed.ro;
     float3 rd = octDecode(unpackUnorm16x2(packed.rd));
@@ -430,13 +523,31 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                         payload = original;
                     } else {
                         reason = writeActualPsrGuides(psrPix, psrSize, psrChain, ro, rd);
-#ifdef CAUSTICA_FG_MIRROR
-                        if ((pathState & LOOP_USE_PRIMARY_HIT) != 0u && psrChain.count == 1u && (reason == PSR_APPLIED
-                                || reason == PSR_APPLIED_THIN_SSS || reason == PSR_APPLIED_SKY)) {
-                            writeFgMirrorMotion(psrPix, int2(psrSize), fgReflectionMotion);
-                        }
-#endif
                     }
+#ifdef CAUSTICA_FG_MIRROR
+                    if ((pathState & LOOP_USE_PRIMARY_HIT) != 0u
+                            && (worldPush.flags & FIRST_INTERFACE_GUIDES_FLAG) != 0u) {
+                        if (actualPsrApplied(reason)) {
+                            writeFgMirrorMotion(psrPix, int2(psrSize), fgReflectionMotion);
+                        } else if (payload.hitT >= 0.0 && psrChain.count <= psrMirrorLimit()) {
+                            // Even when RR keeps its conservative guide (e.g. water, ice, mixed glass,
+                            // or rough metal reflected inside a mirror), still unfold virtual depth and
+                            // motion for DLSS-FG so the mirror has no physical-motion holes.
+                            float3 fgHit = (ro - worldPush.camOffset) + rd * payload.hitT;
+                            PsrVirtualGeometry fgGeom = unfoldPsrChain(psrChain, fgHit,
+                                    float3(payload.motionPrev), float3(payload.normal));
+                            float4 fgCur = mul(worldPush.curViewProj, float4(fgGeom.position, 1.0));
+                            float4 fgPrev = mul(worldPush.prevViewProj,
+                                    float4(fgGeom.previousPosition + worldPush.camDelta, 1.0));
+                            if (all(isfinite(fgCur)) && all(isfinite(fgPrev))
+                                    && fgCur.w > 1.0e-5 && fgPrev.w > 1.0e-5) {
+                                float vDepth = fgCur.z / fgCur.w;
+                                float2 vMv = (fgPrev.xy / fgPrev.w - fgCur.xy / fgCur.w) * 0.5 * psrSize;
+                                writeFgMirrorMotionWithDepth(psrPix, int2(psrSize), vDepth, vMv);
+                            }
+                        }
+                    }
+#endif
                 }
                 if (pc.debugView != 0u) return actualPsrDebugColor(psrPix, reason);
                 pathState &= ~LOOP_PSR_PREFIX;
@@ -557,24 +668,65 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
             float3 geometricNormal = n; // unrippled; ray origins offset along this
             float2 waterDomain = hitPos.xz + worldPush.waterAnchor.xy;
             float waterFootprint = rayConeWidth / max(abs(dot(-rd, geometricNormal)), 0.2);
+            float waterWaveDensity = worldWaterWaveDensity(worldPush.waterWaveShape);
+            bool useHpWater = isWater && hpWaterActive(worldPush.hpWaterConfigAddr);
             if (isWater) {
-                n = applyWaterWaves(geometricNormal, waterDomain,
-                        worldPush.waterParams.w, waterFootprint, worldWaterWaveStrength(),
-                        worldPush.weather.x, payloadRainExposure(payload.flags));
+                if (useHpWater) {
+                    HpWaterConfig hpCfg = hpWaterLoadConfig(worldPush.hpWaterConfigAddr);
+                    float2 curGrad = hpWaterViewSurfaceGrad(hpCfg, waterDomain, hitPos.xz,
+                            rd, geometricNormal, rayConeWidth, worldPush.waterParams.w,
+                            worldWaterWaveStrength(), worldPush.weather.x,
+                            payloadRainExposure(payload.flags), false, waterWaveDensity);
+                    n = waterNormalFromGrad(geometricNormal, curGrad);
+                } else if (abs(waterWaveDensity - 1.0) <= 0.001) {
+                    n = applyWaterWaves(geometricNormal, waterDomain,
+                            worldPush.waterParams.w, waterFootprint, worldWaterWaveStrength(),
+                            worldPush.weather.x, payloadRainExposure(payload.flags));
+                } else if (abs(geometricNormal.y) >= 0.5) {
+                    float wAmp = worldWaterWaveStrength();
+                    float2 curWave = wAmp > 0.0
+                            ? waterBoundRoleGrad(waterPacketSlope(waterDomain, worldPush.waterParams.w,
+                                    waterFootprint, waterWaveDensity), wAmp, WATER_SURFACE_MAX_SLOPE)
+                            : float2(0.0);
+                    float rExp = payloadRainExposure(payload.flags);
+                    if (worldPush.weather.x > 0.0 && rExp > 0.0) {
+                        curWave = waterBoundRoleGrad(curWave + waterRainGrad(waterDomain, worldPush.waterParams.w,
+                                waterFootprint, worldPush.weather.x, rExp), 1.0, WATER_SURFACE_MAX_SLOPE);
+                    }
+                    n = waterNormalFromGrad(geometricNormal, curWave);
+                }
                 n = waterReflectionNormal(rd, geometricNormal, n);
             }
 
             // The medium this face opens into, and the one it returns to on the way out — which is what
             // the stack remembers.
             Medium entered = makeDielectricMedium(isWater, max(payloadIor(), 1.0), tint, transmission);
+            bool outsideWater = !isWater && !entering
+                    && (payload.flags & PAYLOAD_DIELECTRIC_OUTSIDE_WATER) != 0u;
+            bool outsideAir = !isWater && !entering
+                    && (payload.flags & PAYLOAD_DIELECTRIC_OUTSIDE_AIR) != 0u;
             float2 curIors = unpackHalf2(mediumIors);
             float etaI = curIors.x;
-            float etaT = entering ? entered.ior : curIors.y;
+            float etaT = entering ? entered.ior : (outsideWater ? WATER_IOR : (outsideAir ? 1.0 : curIors.y));
 
-            float3 refractionNormal = isWater ? waterRefractionNormal(
-                    geometricNormal, waterDomain, worldPush.waterParams.w,
-                    waterFootprint, worldWaterWaveStrength()) : n;
+            float3 refractionNormal = n;
+            if (isWater && entering) {
+                if (useHpWater) {
+                    HpWaterConfig hpCfg = hpWaterLoadConfig(worldPush.hpWaterConfigAddr);
+                    refractionNormal = waterRefractionNormal(geometricNormal,
+                            hpWaterRefractionGrad(hpCfg, waterDomain, hitPos.xz,
+                                    worldPush.waterParams.w, waterFootprint,
+                                    worldWaterWaveStrength(), false, waterWaveDensity));
+                } else {
+                    refractionNormal = waterRefractionNormal(
+                            geometricNormal, waterDomain, worldPush.waterParams.w,
+                            waterFootprint, worldWaterWaveStrength());
+                }
+            }
             float3 transmittedDir = refract(rd, refractionNormal, etaI / etaT);
+            if (isWater && !entering) {
+                transmittedDir = waterClampExitDirection(transmittedDir, geometricNormal);
+            }
             float3 mappedFace = mappedGlassFace(payload);
             if (dot(mappedFace,mappedFace)>0.5) {
                 n = guardMappedGlass(rd,n,mappedFace,etaI/etaT,transmittedDir);
@@ -589,7 +741,36 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
             // comes from the fluid mesher, which applies no inset, so it takes the ordinary bias.
             float transmitBias = isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS;
 
-            bool chooseReflection = rndf(seed) < F;
+            // Deterministic first-dielectric split behind mirrors (reuses the pixel's already-allocated
+            // empty splitRecord slot — 0 extra VRAM, 0 local arrays, 0 cost on non-mirror pixels).
+            // Eliminates 1-SPP Fresnel salt-and-pepper noise on oblique glass/water seen inside mirrors.
+            bool doMirrorSplit = splitRecordSlot != PATH_NO_NEXT && bounce < maxBouncesDiel
+                    && dot(transmittedDir, transmittedDir) > 0.0 && F > 0.01 && F < 0.99
+                    && showCelestial && rayConeSpread < 0.008;
+            if (doMirrorSplit) {
+                float3 reflDir = normalize(reflect(rd, n));
+                PackedPathSegment deferredRefl;
+                deferredRefl.ro = dielectricOrigin(hitPos, geometricNormal, mappedFace, reflDir, SURF_BIAS);
+                deferredRefl.rd = packUnorm16x2(octEncode(reflDir));
+                deferredRefl.throughput = packRgb9e5(throughput * F);
+                deferredRefl.currentExtinction = curExtBits;
+                deferredRefl.outerExtinction = outExtBits;
+                deferredRefl.mediumIors = mediumIors;
+                deferredRefl.rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
+                deferredRefl.seed = seed ^ 0xa511e9b3u;
+                deferredRefl.pathFlags = (uint(bounce + 1) & 15u)
+                        | (1u << 8u)
+                        | (curWater ? (1u << 9u) : 0u)
+                        | ((pathState & LOOP_OUT_WATER) != 0u ? (1u << 10u) : 0u)
+                        | (firstPerson ? PATH_FIRST_PERSON : 0u);
+                deferredRefl.nextRecord = PATH_NO_NEXT;
+                DevicePtr<PackedPathSegment>(pc.pathQueueAddr)[splitRecordSlot] = deferredRefl;
+                outNextRecord = splitRecordSlot;
+                splitRecordSlot = PATH_NO_NEXT;
+                throughput *= (1.0 - F);
+            }
+
+            bool chooseReflection = !doMirrorSplit && (rndf(seed) < F);
             if (chooseReflection) {
                 rd = reflect(rd, n);
                 ro = dielectricOrigin(hitPos, geometricNormal,mappedFace,rd,SURF_BIAS);
@@ -606,6 +787,16 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                     pathState = (pathState & ~(LOOP_CUR_WATER | LOOP_OUT_WATER))
                             | (entered.water ? LOOP_CUR_WATER : 0u)
                             | (curWater ? LOOP_OUT_WATER : 0u);
+                } else if (outsideWater) {
+                    curExtBits = packRgb9e5(waterExtinction(float3(payload.f0)));
+                    outExtBits = 0u;
+                    mediumIors = packHalf2(float2(WATER_IOR, 1.0));
+                    pathState = (pathState & ~LOOP_OUT_WATER) | LOOP_CUR_WATER;
+                } else if (outsideAir) {
+                    curExtBits = 0u;
+                    outExtBits = 0u;
+                    mediumIors = packHalf2(float2(1.0, 1.0));
+                    pathState &= ~(LOOP_CUR_WATER | LOOP_OUT_WATER);
                 } else {
                     curExtBits = outExtBits;
                     outExtBits = 0u;
@@ -621,8 +812,14 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
             // straight through glass/water — flipping showCelestial back on double-counted indoor lamps
             // and sun discs through windows as severe caustic fireflies.
             prevBsdfPdf = 0.0;
+            // Defer Russian roulette along pure specular camera/mirror/glass prefixes so multi-glass
+            // transmissions and mirrors behind glass do not suffer 50%-85% black-pixel dropout noise.
+            bool sharpSpecPrefix = showCelestial && rayConeSpread < 0.008;
+            if (max(throughput.r, max(throughput.g, throughput.b)) <= 1.0e-4) {
+                break;
+            }
             int rrStartDiel = maxBouncesDiel <= 3 ? 1 : 2;
-            if (bounce >= rrStartDiel) {
+            if (bounce >= rrStartDiel && !sharpSpecPrefix) {
                 float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.02, 1.0);
                 if (rndf(seed) > q) {
                     break;
@@ -660,7 +857,14 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
         }
 
         float3 albedo = payload.albedo;
-        float sss = payloadSss(); // LabPBR SSS strength (0 when absent)
+        float3 geoN = unpackOpaqueGeoNormal(payload.iorTransmission, n);
+        float sssEncoded = payloadSssEncoded();
+        float sssGlobal = worldSssStrength(worldPush);
+        uint sssQuality = worldSssQuality(worldPush);
+        float sss = sssGlobal > 0.0 ? decodeSssStrength(sssEncoded) : 0.0;
+        bool sssThin = sss > 0.0 && decodeSssThin(sssEncoded);
+        uint sssTintMode = decodeSssTintMode(sssEncoded);
+        int maxSssDepth = sssQuality >= 2u ? 2 : MAX_SSS_INDIRECT_DEPTH;
 
         // Material split. Metals tint F0 by albedo and have no diffuse lobe; dielectrics use a fixed
         // 0.04 F0, sourced from the chit (LabPBR custom/metal F0, or the dielectric default it applies).
@@ -761,8 +965,9 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
         // (diffAlb * E/pi), regardless of LabPBR microfacet roughness. Specular/mirror rays
         // (showCelestial == true) are strictly excluded from SHaRC termination below so glossy
         // and mirror reflections stay razor-sharp while smooth indoor walls gain full SHaRC GI.
+        bool flatForSharc = dot(n, geoN) >= 0.70;
         bool sharcSurface = sharcOn && !useNativeLightmap && !firstPerson
-                && metal < 0.5 && !exactSpecular;
+                && metal < 0.5 && !exactSpecular && flatForSharc;
         bool wantSharcSlot = sharcOn && !useNativeLightmap && !firstPerson;
         bool mayInsertSharcSlot = wantSharcSlot
                 && (bounce == 0 || sharcUpdatePath || (bounce == 1 && hitDist < 1.5));
@@ -773,8 +978,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
         uint64_t sharcVisAccumAddr = wantSharcSlot ? sharcCfg.visAccumAddr : 0;
         uint curSharcSlot = wantSharcSlot
                 ? (mayInsertSharcSlot
-                        ? sharcInsertSlotCfg(sharcCfg, hitPos, n, worldPush.camOffset)
-                        : sharcQuerySlotCfg(sharcCfg, hitPos, n, worldPush.camOffset))
+                        ? sharcInsertSlotCfg(sharcCfg, hitPos, geoN, worldPush.camOffset)
+                        : sharcQuerySlotCfg(sharcCfg, hitPos, geoN, worldPush.camOffset))
                 : SHARC_INVALID_SLOT;
         if (diagStatsAddr != 0 && bounce >= 1 && sharcSurface) {
             sharcDiagAdd(diagStatsAddr, 51u, 1u); // sharcEligible
@@ -847,13 +1052,16 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
         }
         bool visRecordSubsample = (((startPix.x * 5u + startPix.y * 7u + worldPush.frameIndex) & 15u) == 0u);
 
-        float ndl = max(0.0, dot(n, lightDir));
+        float rawNdl = dot(n, lightDir);
+        float geoRawNdl = dot(geoN, lightDir);
+        float ndl = max(0.0, rawNdl);
         float3 solarDiffuseIrrad = float3(0.0, 0.0, 0.0);
-        if (ndl > 0.0 && !diagNoSolar) {
+        if (geoRawNdl > 0.0 && ndl > 0.0 && !diagNoSolar) {
             bool doSolarShadow = (sunVisProb >= 1.0) || (rndf(seed) < sunVisProb);
             if (doSolarShadow) {
                 if (diagStatsAddr != 0) sharcDiagAdd(diagStatsAddr, 49u, 1u); // solarShadowCast
-                VisibilityResult shadow = visibility(hitPos + n * SURF_BIAS, lightDir, 10000.0, curWater, recordPrimarySun);
+                float3 solarOrigin = hitPos + geoN * SURF_BIAS;
+                VisibilityResult shadow = visibility(solarOrigin, lightDir, 10000.0, curWater, recordPrimarySun);
                 bool solarUnocc = max(shadow.transmittance.r, max(shadow.transmittance.g, shadow.transmittance.b)) > 0.0;
                 if (diagStatsAddr != 0 && !solarUnocc) {
                     sharcDiagAdd(diagStatsAddr, 50u, 1u); // solarShadowOccluded
@@ -868,7 +1076,7 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                         && any(shadow.transmittance > 0.0)) {
                     LodShadowReader reader;
                     float hit = traceLodShadowColumns(reader, worldPush.lodShadowOrigin.xyz,
-                            hitPos + n * SURF_BIAS, lightDir, 10000.0);
+                            solarOrigin, lightDir, 10000.0);
                     if (hit >= 0.0) {
                         shadow.transmittance = float3(0.0);
                         vis = float3(0.0);
@@ -880,7 +1088,7 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                 }
 #endif
                 float cloudTransmittance = (recordPrimarySun || max(vis.r, max(vis.g, vis.b)) > 0.0)
-                        ? cloudSunTransmittance(worldPush, hitPos + n * SURF_BIAS, lightDir)
+                        ? cloudSunTransmittance(worldPush, solarOrigin, lightDir)
                         : 1.0;
                 vis *= cloudTransmittance;
                 if (curWater && worldWaterFogEnabled())
@@ -889,10 +1097,20 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                 // Underwater receiver whose shadow ray crossed a water surface: scale the direct light by
                 // the wave-refraction caustic at the exit point. Focusing scales the incident irradiance,
                 // so it applies to the whole NEE term (diffuse + specular).
-                if (curWater && worldWaterWavesEnabled() && shadow.waterHitT > 0.0) {
+                if (curWater && (worldWaterWavesEnabled() || hpWaterActive(worldPush.hpWaterConfigAddr))
+                        && shadow.waterHitT > 0.0) {
                     float causticDepth = shadow.waterHitT * max(lightDir.y, 0.0);
-                    vis *= waterCaustic(hitPos + n * SURF_BIAS, normalize(worldPush.lightDir.xyz),
-                            causticDepth, worldWaterWaveStrength());
+                    float3 stableCausticDir = normalize(worldPush.lightDir.xyz);
+                    if (hpWaterActive(worldPush.hpWaterConfigAddr)) {
+                        float hpWaveAmp = worldWaterWavesEnabled() ? worldWaterWaveStrength() : 0.0;
+                        vis *= hpWaterCausticLookup(hpWaterLoadConfig(worldPush.hpWaterConfigAddr),
+                                solarOrigin, stableCausticDir,
+                                causticDepth, hpWaveAmp, worldPush.sunDir.w,
+                                worldWaterWaveDensity(worldPush.waterWaveShape));
+                    } else {
+                        vis *= waterCaustic(solarOrigin, stableCausticDir,
+                                causticDepth, worldWaterWaveStrength());
+                    }
                 }
                 float3 v = -rd;
                 if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
@@ -901,6 +1119,10 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                     solarDiffuseIrrad = (INV_PI * ndl) * surfaceSunlight(worldPush) * vis;
                     float3 brdfCos = directSurfaceBrdfCosine(n, v, lightDir, diffAlb, F0, rough, !exactSpecular);
                     float3 solarContribution = throughput * brdfCos * surfaceSunlight(worldPush) * vis;
+                    if (sss > 0.0 && hitDepth <= maxSssDepth) {
+                        solarContribution += throughput * sssFrontLitWrap(diffAlb, sss, sssThin, sssTintMode,
+                                sssGlobal, rawNdl, surfaceSunlight(worldPush) * vis);
+                    }
                     if (bounce > 0 || sunVisProb < 1.0) {
                         solarContribution = clampIndirectContribution(solarContribution);
                         solarDiffuseIrrad = clampIndirectContribution(solarDiffuseIrrad);
@@ -937,13 +1159,13 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
         if (risOn) {
             bool doRisShadow = (risVisProb >= 1.0) || (rndf(seed) < risVisProb);
             if (doRisShadow) {
-                float activeSss = hitDepth <= MAX_SSS_INDIRECT_DEPTH ? sss : 0.0;
+                float activeSss = (sss > 0.0 && hitDepth <= maxSssDepth) ? sssEncoded : 0.0;
                 uint risBudget = risCandidateBudget(worldPush.risCandidates, hitDepth);
                 Reservoir r = risInitialWithBudgetAndContext(hitPos, n, -rd, rd, diffAlb, F0, rough, false, activeSss,
                                                              risBudget, seed, proposalSeed, curRisCtx);
                 uint risShadowFlags = 0u;
                 float3 risIrrad = float3(0.0, 0.0, 0.0);
-                float3 contribution = throughput * shadeReservoirMisWithIrrad(r, hitPos, n, -rd, rough, ps,
+                float3 contribution = throughput * shadeReservoirMisWithIrrad(r, hitPos, n, geoN, -rd, rough, ps,
                         exactSpecular, emitterMisActive, risIrrad, risShadowFlags);
                 bool risUnocc = ((risShadowFlags & 2u) != 0u) && ((risShadowFlags & 4u) == 0u);
                 if (sharcOn && curSharcSlot != SHARC_INVALID_SLOT
@@ -978,19 +1200,20 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                 lightingProbeSource(1u, contribution, r.pos, 0u, hitPos, uint(bounce));
             }
         }
-        if (bounce <= 1 && !firstPerson && !useNativeLightmap && worldPush.handLightPos.w > 0.0) {
-            float activeHandSss = hitDepth <= MAX_SSS_INDIRECT_DEPTH ? sss : 0.0;
+        if ((bounce <= 1 || (showCelestial && bounce <= 4)) && !useNativeLightmap
+                && ((!firstPerson && worldPush.handLightPos.w > 0.0) || worldPush.dynamicLightCount > 0u)) {
+            float activeHandSss = (sss > 0.0 && hitDepth <= maxSssDepth) ? sssEncoded : 0.0;
             uint hSeed = seed;
-            float3 handContrib = throughput * shadeHandLightRay(hitPos, n, -rd, rd, diffAlb, F0, rough,
-                    exactSpecular, activeHandSss, hSeed);
+            float3 dynContrib = throughput * shadeDynamicLightsRay(hitPos, n, geoN, -rd, rd, diffAlb, F0, rough,
+                    exactSpecular, activeHandSss, sssGlobal, !firstPerson, hSeed);
             seed = hSeed;
             if (bounce > 0 && !sharpMirrorRay) {
-                handContrib = clampIndirectContribution(handContrib);
+                dynContrib = clampIndirectContribution(dynContrib);
             } else {
-                handContrib = clampLuminance(handContrib, indirectContribLimit() * 1.5);
+                dynContrib = clampLuminance(dynContrib, indirectContribLimit() * 1.5);
             }
-            L += handContrib;
-            lightingProbeAdd(3u, handContrib);
+            L += dynContrib;
+            lightingProbeAdd(3u, dynContrib);
         }
 
         float3 directDiffuseIrrad = solarDiffuseIrrad + risDiffuseIrrad;
@@ -1003,27 +1226,50 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
             prevSharcSlot = SHARC_INVALID_SLOT;
         }
 
-        // Thin-surface SSS transmission. Light entering from the back face scatters through toward the
-        // viewer via a forward-biased HG phase (leaves/grass backlit by the sun glow when you look
-        // through them toward the light source). Shadow ray fires from the back face to avoid
-        // self-occlusion. cosT = dot(lightDir, rd): rd tracks the ray toward the sun when the sun is
-        // behind the slab, giving cosT ≈ 1 → forward-scatter peak.
-        if (sss > 0.0 && hitDepth <= MAX_SSS_INDIRECT_DEPTH) {
-            float backNdl = max(0.0, dot(-n, lightDir));
+        // Hardware ray-traced 3D volumetric / thin-canopy SSS transmission (reflections, underwater
+        // kelp/coral, stained-glass views, and indirect bounces).
+        if (sss > 0.0 && hitDepth <= maxSssDepth && !diagNoSolar) {
+            float backNdl = max(0.0, -geoRawNdl);
             if (backNdl > 0.0) {
-                VisibilityResult shadowBack = visibility(hitPos - n * SURF_BIAS, lightDir, 10000.0, curWater);
+                float maxPen = sssMaxPenetration(sss, sssThin, sssQuality);
+                float thick = sssThin ? 0.18 : 0.32;
+                float3 sssCloudOrigin = hitPos - geoN * 0.012;
+#ifdef CAUSTICA_LIGHTING_PROBE
+                VisibilityResult shadowBack = visibility(hitPos - geoN * SURF_BIAS, lightDir, 10000.0, curWater);
+#else
+                VisibilityResult shadowBack = sssThin
+                        ? visibilitySssCanopyInline(sssCloudOrigin, lightDir, 10000.0, maxPen, startPix, thick)
+                        : visibilitySssSolidInline(hitPos, geoN, lightDir, 10000.0, maxPen, sss,
+                                startPix, worldPush.frameIndex, 3u, thick, sssCloudOrigin);
+#endif
                 float3 visB = shadowBack.transmittance;
                 if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
-                    visB *= cloudSunTransmittance(worldPush, hitPos - n * SURF_BIAS, lightDir);
+                    visB *= cloudSunTransmittance(worldPush, sssCloudOrigin, lightDir);
                     if (curWater && worldWaterFogEnabled())
                         visB *= waterSunTransmission(unpackRgb9e5(curExtBits), shadowBack.waterHitT, worldWaterFogStrength());
-                    if (curWater && worldWaterWavesEnabled() && shadowBack.waterHitT > 0.0)
-                        visB *= waterCaustic(hitPos, normalize(worldPush.lightDir.xyz),
-                                shadowBack.waterHitT * max(lightDir.y, 0.0), worldWaterWaveStrength());
+                    if (curWater && (worldWaterWavesEnabled() || hpWaterActive(worldPush.hpWaterConfigAddr))
+                            && shadowBack.waterHitT > 0.0) {
+                        float causticDepthBack = shadowBack.waterHitT * max(lightDir.y, 0.0);
+                        float3 stableCausticDirBack = normalize(worldPush.lightDir.xyz);
+                        if (hpWaterActive(worldPush.hpWaterConfigAddr)) {
+                            float hpWaveAmpBack = worldWaterWavesEnabled() ? worldWaterWaveStrength() : 0.0;
+                            visB *= hpWaterCausticLookup(hpWaterLoadConfig(worldPush.hpWaterConfigAddr),
+                                    sssCloudOrigin, stableCausticDirBack,
+                                    causticDepthBack, hpWaveAmpBack, worldPush.sunDir.w,
+                                    worldWaterWaveDensity(worldPush.waterWaveShape));
+                        } else {
+                            visB *= waterCaustic(sssCloudOrigin, stableCausticDirBack,
+                                    causticDepthBack, worldWaterWaveStrength());
+                        }
+                    }
                     if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
                         float cosT = dot(lightDir, rd);
-                        float3 contribution=throughput*diffAlb*sss*SSS_STRENGTH*hg(cosT,SSS_G)*backNdl*surfaceSunlight(worldPush)*visB;
-                        L+=contribution;lightingProbeAdd(2u,contribution);
+                        float3 contribution = throughput * sssSolarTranslucency(diffAlb, sss, sssThin, sssTintMode,
+                                sssGlobal, geoRawNdl, cosT, thick, maxPen, surfaceSunlight(worldPush) * visB);
+                        if (bounce > 0) {
+                            contribution = clampIndirectContribution(contribution);
+                        }
+                        L += contribution; lightingProbeAdd(2u, contribution);
                     }
                 }
             }
@@ -1046,6 +1292,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                 // Authored zero is a delta distribution, not a narrow finite GGX lobe. This avoids the
                 // degenerate VNDF at alpha=0 and preserves a genuinely sharp reflection without a floor.
                 l = reflect(rd, n);
+                float gdot = dot(l, geoN);
+                if (gdot < 0.02) l = normalize(l + geoN * (0.02 - gdot));
                 throughput *= fresnelSchlick(clamp(dot(n, -rd), 0.0, 1.0), F0) / ps;
                 prevBsdfPdf = 0.0;
 #ifdef CAUSTICA_PSR
@@ -1058,7 +1306,7 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                 float3 h = sampleGGXVNDF(n, -rd, rough, seed);
                 l = reflect(rd, h); // rd = -v: reflect the incoming ray about the microfacet normal
                 float ndl2 = dot(n, l);
-                if (ndl2 <= 0.0) {
+                if (ndl2 <= 0.0 || dot(l, geoN) <= 0.0) {
                     break; // microfacet reflects below the surface: terminate this path
                 }
                 // VNDF + separable Smith ⇒ weight = F · G2/G1(v) = F · G1(l); divide by the lobe pdf ps.
@@ -1068,7 +1316,7 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                 prevBsdfPdf = emitterMisActive ? surfaceBsdfPdf(n, prevV, l, rough, ps, false) : 0.0;
                 prevRisCtx = curRisCtx;
             }
-            ro = hitPos + n * SURF_BIAS;
+            ro = hitPos + geoN * SURF_BIAS;
             rd = l;
             pathState |= LOOP_SHOW_CELESTIAL; // specular lobe: this ray is a (glossy) mirror — show the disc
             prevSharcSlot = SHARC_INVALID_SLOT;
@@ -1076,38 +1324,58 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
 #ifdef CAUSTICA_PSR
             psrContinue = false;
 #endif
-            throughput *= diffAlb / (1.0 - ps);
-            ro = hitPos + n * SURF_BIAS;
-            rd = cosineDir(n, seed);
-            rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
-            prevBsdfPdf = emitterMisActive ? surfaceBsdfPdf(n, prevV, rd, rough, ps, exactSpecular) : 0.0;
-            prevRisCtx = curRisCtx;
-            pathState &= ~LOOP_SHOW_CELESTIAL; // diffuse lobe: disc covered by NEE, hide it (anti-firefly)
-            if (sharcSurface && mayInsertSharcSlot) {
-                prevSharcSlot = curSharcSlot;
-                if (diagStatsAddr != 0 && prevSharcSlot == SHARC_INVALID_SLOT) {
-                    sharcDiagAdd(diagStatsAddr, 54u, 1u); // sharcProbeFull
-                }
-                prevSharcDirectBits = packRgb9e5(directDiffuseIrrad);
-            } else {
+            float pTrans = sssIndirectThinProb(sss, sssThin, sssGlobal);
+            if (pTrans > 0.0 && rndf(seed) < pTrans) {
+                throughput *= sssIndirectThinTint(diffAlb, sssTintMode) / (1.0 - ps);
+                ro = hitPos - geoN * SURF_BIAS;
+                rd = cosineDir(-geoN, seed);
+                rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
+                prevBsdfPdf = 0.0;
+                prevRisCtx = curRisCtx;
+                pathState &= ~LOOP_SHOW_CELESTIAL;
                 prevSharcSlot = SHARC_INVALID_SLOT;
+            } else {
+                throughput *= diffAlb / (1.0 - ps);
+                ro = hitPos + geoN * SURF_BIAS;
+                rd = cosineDir(n, seed);
+                if (dot(rd, geoN) <= 0.01) {
+                    rd = cosineDir(geoN, seed);
+                }
+                rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
+                prevBsdfPdf = emitterMisActive ? surfaceBsdfPdf(n, prevV, rd, rough, ps, exactSpecular) : 0.0;
+                prevRisCtx = curRisCtx;
+                pathState &= ~LOOP_SHOW_CELESTIAL; // diffuse lobe: disc covered by NEE, hide it (anti-firefly)
+                if (sharcSurface && mayInsertSharcSlot) {
+                    prevSharcSlot = curSharcSlot;
+                    if (diagStatsAddr != 0 && prevSharcSlot == SHARC_INVALID_SLOT) {
+                        sharcDiagAdd(diagStatsAddr, 54u, 1u); // sharcProbeFull
+                    }
+                    prevSharcDirectBits = packRgb9e5(directDiffuseIrrad);
+                } else {
+                    prevSharcSlot = SHARC_INVALID_SLOT;
+                }
             }
         }
 
-        // Defer roulette only over the bounded deterministic mirror prefix.
-        // This keeps the estimator unbiased (survival probability 1), while avoiding
-        // a random missing terminal guide. Max bounces is unchanged.
+        // Defer roulette along pure specular mirror/glass prefixes (not only the initial mirror
+        // prefix) so Glass->Mirror->Mirror and Mirror->Glass->Mirror chains stay unbiased and free
+        // of Russian-roulette dropout noise. Max bounces and throughput floor still bound path depth.
+        bool deferSpecRr = exactSpecular && ps == 1.0 && showCelestial && rayConeSpread < 0.008;
 #ifdef CAUSTICA_PSR
         if (!psrContinue) pathState &= ~LOOP_PSR_PREFIX;
-        if (!psrContinue && max(throughput.r, max(throughput.g, throughput.b)) <= 1.0e-5) {
+        deferSpecRr = deferSpecRr || psrContinue;
+        if (!deferSpecRr && max(throughput.r, max(throughput.g, throughput.b)) <= 1.0e-5) {
             break;
         }
-        if (bounce >= rrStart && !psrContinue) {
+        if (deferSpecRr && max(throughput.r, max(throughput.g, throughput.b)) <= 1.0e-4) {
+            break;
+        }
+        if (bounce >= rrStart && !deferSpecRr) {
 #else
         if (max(throughput.r, max(throughput.g, throughput.b)) <= 1.0e-5) {
             break;
         }
-        if (bounce >= rrStart) {
+        if (bounce >= rrStart && !deferSpecRr) {
 #endif
             float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.02, 1.0);
             if (rndf(seed) > q) {
@@ -1142,6 +1410,11 @@ void main() {
     uint spp = debugMode ? 1u : max(worldPush.spp, 1u);
     uint pixelIndex = dispatchIndex.y * dimensions.x + dispatchIndex.x;
     float3 frameRadiance = float3(0.0, 0.0, 0.0);
+#ifdef CAUSTICA_FG_MIRROR
+    float3 fgReflRad = float3(0.0, 0.0, 0.0);
+    float3 fgTransRad = float3(0.0, 0.0, 0.0);
+    bool fgSplitDielectric = false;
+#endif
     uint recordIndex = pixelIndex;
     bool opticalProbe = false;
     bool opticalWritten = false;
@@ -1157,6 +1430,13 @@ void main() {
                 return;
             }
             if (debugMode && (packed.pathFlags & 15u) != 0u) return;
+#ifdef CAUSTICA_FG_MIRROR
+            if (leaf == 0u && s == 0u && !debugMode
+                    && (packed.pathFlags & PATH_FG_DIELECTRIC) != 0u
+                    && packed.nextRecord != PATH_NO_NEXT) {
+                fgSplitDielectric = true;
+            }
+#endif
             nextRecord = packed.nextRecord;
             stopAfterLeaf = debugMode || nextRecord == PATH_NO_NEXT;
             if (leaf == 0u && s == 0u && !debugMode) {
@@ -1167,8 +1447,23 @@ void main() {
             bool captureLeaf = !debugMode && opticalProbe && int(packed.pathFlags & 15u) <= int(worldPush.maxBounces)
                     && (leaf == 0u || nextRecord == PATH_NO_NEXT);
             uint sampleRecord = captureLeaf && s == 0u ? recordIndex : PATH_NO_NEXT;
-            float3 radiance = tracePath(packed, s + leaf * spp, sampleRecord, pixelIndex);
+            uint splitSlot = (leaf == 0u && nextRecord == PATH_NO_NEXT && spp == 1u
+                    && !debugMode && !opticalProbe)
+                    ? (dimensions.x * dimensions.y + pixelIndex) : PATH_NO_NEXT;
+            uint spawnedNext = PATH_NO_NEXT;
+            float3 radiance = tracePath(packed, s + leaf * spp, sampleRecord, pixelIndex,
+                    splitSlot, spawnedNext);
+            if (spawnedNext != PATH_NO_NEXT) {
+                nextRecord = spawnedNext;
+                stopAfterLeaf = false;
+            }
             frameRadiance += radiance;
+#ifdef CAUSTICA_FG_MIRROR
+            if (fgSplitDielectric) {
+                if (leaf == 0u) fgReflRad += radiance;
+                else fgTransRad += radiance;
+            }
+#endif
             if (sampleRecord != PATH_NO_NEXT) {
                 lightingProbeOpticalRadiance(sampleRecord, radiance);
                 opticalWritten = leaf == 1u;
@@ -1183,6 +1478,61 @@ void main() {
         outImage[pix] = float4(frameRadiance, 1.0);
         return;
     }
+#ifdef CAUSTICA_FG_MIRROR
+    if (fgSplitDielectric && worldPush.primaryHitAddr != 0
+            && (worldPush.flags & FIRST_INTERFACE_GUIDES_FLAG) != 0u) {
+        PackedPrimaryHit fgRec = ConstPtr<PackedPrimaryHit>(worldPush.primaryHitAddr)[pixelIndex];
+        uint4 fgMeta = fgRec.meta;
+        float reflDepth = asfloat(fgMeta.x);
+        float2 reflMv = float2(asfloat(fgMeta.y), asfloat(fgMeta.z));
+        uint fgFlags = fgMeta.w;
+        bool reflValid = (fgFlags & 1u) != 0u;
+        bool isWater = (fgFlags & 2u) != 0u;
+        bool transValid = (fgFlags & 4u) != 0u;
+        bool transExplicit = (fgFlags & 8u) != 0u;
+        bool glassReflDom = (fgFlags & 16u) != 0u;
+        bool behindMirror = (fgFlags & 32u) != 0u;
+        float F = float(fgFlags >> 16u) / 65535.0;
+        float mvCap = max(64.0, 0.75 * float(max(dimensions.x, dimensions.y)));
+        if (!isWater) {
+            // Stained glass / dielectric blocks: never switch FG layer on noisy 1-SPP radiance.
+            // Use deterministic Fresnel/optical dominance and the paired virtual transmission guide
+            // (with a 1-pixel plane border guard). Reflective mirrors/grazing glass behind glass
+            // must also pass a 2-pixel flat-plane interior check so narrow iron slats and grazing
+            // secondary glass edges stay pinned to their refracted solid surface instead of jumping.
+            if (reflValid && (F >= 0.50 || glassReflDom)) {
+                writeFgGlassMotionWithDepth(pix, int2(dimensions), reflDepth, reflMv);
+            } else if (behindMirror
+                    && fgGlassBehindMirrorInterior(pix, int2(dimensions), fgRec.surf1.w, fgRec.surf1.y)) {
+                writeFgGlassMotionWithDepth(pix, int2(dimensions), gDepth[pix], gMotion[pix]);
+            } else if (transValid) {
+                float transDepth = asfloat(fgRec.surf0.x);
+                float2 transMv = float2(asfloat(fgRec.surf0.y), asfloat(fgRec.surf0.z));
+                writeFgGlassMotionWithDepth(pix, int2(dimensions), transDepth, transMv);
+            } else if (!transExplicit) {
+                float transDepth = gDepth[pix];
+                float2 transMv = gMotion[pix];
+                writeFgGlassMotionWithDepth(pix, int2(dimensions), transDepth, transMv);
+            }
+        } else {
+            float reflLum = luminance(max(fgReflRad, float3(0.0)));
+            float transLum = luminance(max(fgTransRad, float3(0.0)));
+            if (reflValid && (F >= 0.45 || (F >= 0.05 && reflLum > max(transLum * 1.25, 0.015 * float(spp))))) {
+                gFirstInterfaceDepth[pix] = reflDepth;
+                gFgMotion[pix] = reflMv;
+            } else {
+                float transDepth = gDepth[pix];
+                float2 transMv = gMotion[pix];
+                if (isfinite(transDepth) && transDepth >= 0.0 && transDepth <= 1.0
+                        && all(isfinite(transMv))
+                        && max(abs(transMv.x), abs(transMv.y)) <= mvCap) {
+                    gFirstInterfaceDepth[pix] = transDepth;
+                    gFgMotion[pix] = transMv;
+                }
+            }
+        }
+    }
+#endif
     outImage[pix] = float4(outImage[pix].xyz + frameRadiance / float(spp), 1.0);
     lightingProbeFinish(opticalWritten);
 }

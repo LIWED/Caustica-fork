@@ -11,6 +11,7 @@ import org.lwjgl.util.vma.Vma;
 import org.lwjgl.util.vma.VmaAllocationCreateInfo;
 import org.lwjgl.util.vma.VmaAllocationInfo;
 import org.lwjgl.util.vma.VmaAllocatorCreateInfo;
+import org.lwjgl.util.vma.VmaBudget;
 import org.lwjgl.util.vma.VmaVulkanFunctions;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK11;
@@ -31,6 +32,7 @@ import org.lwjgl.vulkan.VkImageViewCreateInfo;
 import org.lwjgl.vulkan.VkPhysicalDevice;
 import org.lwjgl.vulkan.VkPhysicalDeviceAccelerationStructurePropertiesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceDescriptorIndexingProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties2;
 import org.lwjgl.vulkan.VkPhysicalDeviceRayTracingPipelinePropertiesKHR;
 import org.lwjgl.vulkan.VkSubmitInfo;
@@ -50,12 +52,26 @@ import static org.lwjgl.vulkan.KHRRayTracingPipeline.VK_STRUCTURE_TYPE_PHYSICAL_
  * plumbing every RT module needs; obtained lazily via {@link #get}.
  */
 public final class RtContext {
+    /** Residency priority hints for VK_EXT_memory_priority / WDDM eviction ordering. */
+    public static final float MEMORY_PRIORITY_CRITICAL = 1.0f;
+    public static final float MEMORY_PRIORITY_HIGH = 0.85f;
+    public static final float MEMORY_PRIORITY_DEFAULT = 0.5f;
+    public static final float MEMORY_PRIORITY_LOW = 0.15f;
+
+    /** 64 MiB VMA blocks (down from 256 MiB default) avoid pinning 300-470 MiB of slack across resizes. */
+    private static final long PREFERRED_LARGE_HEAP_BLOCK_BYTES = 64L * 1024L * 1024L;
+    /** Only request dedicated allocations for non-trivial images/buffers (>= 256x256 px or >= 256 KiB). */
+    private static final long DEDICATED_IMAGE_MIN_PIXELS = 65_536L;
+    private static final long DEDICATED_BUFFER_MIN_BYTES = 256L * 1024L;
+
     private static RtContext instance;
     private static boolean unavailable;
 
     private final VulkanDevice device;
     private final VkDevice vk;
     private final long vma;
+    private final int deviceLocalHeapIndex;
+    private final int memoryHeapCount;
     private final VulkanQueue graphicsQueue;
     private final VulkanQueue computeQueue;
     /** Serializes device-wide host waits against submissions from the Caustica compute thread. */
@@ -69,11 +85,14 @@ public final class RtContext {
     private final long updateAfterBindCombinedImageSamplerLimit;
     private long commandPool;
 
-    private RtContext(VulkanDevice device, long vma, int handleSize, int baseAlign, int handleAlign,
+    private RtContext(VulkanDevice device, long vma, int deviceLocalHeapIndex, int memoryHeapCount,
+                      int handleSize, int baseAlign, int handleAlign,
                       int maxSbtStride, int scratchAlign, long updateAfterBindCombinedImageSamplerLimit) {
         this.device = device;
         this.vk = device.vkDevice();
         this.vma = vma;
+        this.deviceLocalHeapIndex = deviceLocalHeapIndex;
+        this.memoryHeapCount = memoryHeapCount;
         this.graphicsQueue = device.graphicsQueue();
         this.computeQueue = new VulkanQueue(device, RtDeviceBringup.computeQueueFamilyIndex(),
                 RtDeviceBringup.computeQueueIndex());
@@ -119,10 +138,20 @@ public final class RtContext {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkPhysicalDevice phys = vk.getPhysicalDevice();
 
-            // BDA-enabled allocator (vanilla's createVma omits the flag).
+            // BDA-enabled allocator (vanilla's createVma omits the flag). Enable OS memory budget and
+            // WDDM residency priority when supported, and shrink large-heap blocks to 64 MiB so window
+            // resizes do not leave 300-470 MiB of fragmented slack pinned in 256 MiB pools.
+            int vmaFlags = Vma.VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+            if (RtDeviceBringup.memoryBudgetEnabled()) {
+                vmaFlags |= Vma.VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+            }
+            if (RtDeviceBringup.memoryPriorityEnabled()) {
+                vmaFlags |= Vma.VMA_ALLOCATOR_CREATE_EXT_MEMORY_PRIORITY_BIT;
+            }
             VmaVulkanFunctions fns = VmaVulkanFunctions.calloc(stack).set(phys.getInstance(), vk);
             VmaAllocatorCreateInfo aci = VmaAllocatorCreateInfo.calloc(stack)
-                    .flags(Vma.VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT)
+                    .flags(vmaFlags)
+                    .preferredLargeHeapBlockSize(PREFERRED_LARGE_HEAP_BLOCK_BYTES)
                     .instance(phys.getInstance())
                     .vulkanApiVersion(VK12.VK_API_VERSION_1_2)
                     .device(vk)
@@ -130,6 +159,19 @@ public final class RtContext {
                     .pVulkanFunctions(fns);
             PointerBuffer pVma = stack.mallocPointer(1);
             check(Vma.vmaCreateAllocator(aci, pVma), "vmaCreateAllocator(RT)");
+
+            VkPhysicalDeviceMemoryProperties memProps = VkPhysicalDeviceMemoryProperties.calloc(stack);
+            VK10.vkGetPhysicalDeviceMemoryProperties(phys, memProps);
+            int heapCount = memProps.memoryHeapCount();
+            int localHeap = -1;
+            long largestLocalHeap = -1L;
+            for (int i = 0; i < heapCount; i++) {
+                var heap = memProps.memoryHeaps(i);
+                if ((heap.flags() & VK10.VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0 && heap.size() > largestLocalHeap) {
+                    largestLocalHeap = heap.size();
+                    localHeap = i;
+                }
+            }
 
             // RT pipeline limits for SBT layout.
             VkPhysicalDeviceRayTracingPipelinePropertiesKHR rtProps = VkPhysicalDeviceRayTracingPipelinePropertiesKHR
@@ -157,12 +199,18 @@ public final class RtContext {
 
             CausticaMod.LOGGER.info(
                     "RT portability limits: SBT handleAlignment={}, baseAlignment={}, maxStride={}; "
-                            + "AS scratchAlignment={}; update-after-bind combined-sampler limit={}",
+                            + "AS scratchAlignment={}; update-after-bind combined-sampler limit={}; "
+                            + "VMA blockMiB={}, memoryBudget={}, memoryPriority={}, pageableLocal={}",
                     rtProps.shaderGroupHandleAlignment(), rtProps.shaderGroupBaseAlignment(),
                     Integer.toUnsignedLong(rtProps.maxShaderGroupStride()),
-                    asProps.minAccelerationStructureScratchOffsetAlignment(), combinedImageSamplerLimit);
+                    asProps.minAccelerationStructureScratchOffsetAlignment(), combinedImageSamplerLimit,
+                    PREFERRED_LARGE_HEAP_BLOCK_BYTES / (1024L * 1024L),
+                    RtDeviceBringup.memoryBudgetEnabled(),
+                    RtDeviceBringup.memoryPriorityEnabled(),
+                    RtDeviceBringup.pageableDeviceLocalMemoryEnabled());
 
-            return new RtContext(device, pVma.get(0), rtProps.shaderGroupHandleSize(), rtProps.shaderGroupBaseAlignment(),
+            return new RtContext(device, pVma.get(0), localHeap, heapCount,
+                    rtProps.shaderGroupHandleSize(), rtProps.shaderGroupBaseAlignment(),
                     rtProps.shaderGroupHandleAlignment(), rtProps.maxShaderGroupStride(),
                     asProps.minAccelerationStructureScratchOffsetAlignment(), combinedImageSamplerLimit);
         }
@@ -225,6 +273,30 @@ public final class RtContext {
         return accelerationStructureScratchAlignment;
     }
 
+    /**
+     * Returns true when real OS/WDDM VRAM budget reporting ({@code VK_EXT_memory_budget}) indicates the
+     * primary device-local heap has reached at least {@code fraction} of its OS budget (e.g. 0.90).
+     */
+    public boolean isDeviceMemoryTight(double fraction) {
+        if (!RtDeviceBringup.memoryBudgetEnabled() || deviceLocalHeapIndex < 0 || memoryHeapCount <= 0) {
+            return false;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VmaBudget.Buffer budgets = VmaBudget.calloc(memoryHeapCount, stack);
+            Vma.vmaGetHeapBudgets(vma, budgets);
+            VmaBudget local = budgets.get(deviceLocalHeapIndex);
+            long budget = local.budget();
+            return budget > 0L && local.usage() >= (long) (budget * fraction);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Create a dedicated device-local BDA buffer with explicit WDDM residency priority (0.0..1.0). */
+    public RtBuffer createDedicatedDeviceBuffer(long size, int usage, float priority, String label) {
+        return createBuffer(size, usage, false, label, false, 0, 0L, size >= DEDICATED_BUFFER_MIN_BYTES, priority);
+    }
+
     /** Create a VMA buffer; {@code SHADER_DEVICE_ADDRESS} is always added so it has a device address. */
     public RtBuffer createBuffer(long size, int usage, boolean hostVisible) {
         return createBuffer(size, usage, hostVisible, "buffer " + size + "B");
@@ -233,36 +305,36 @@ public final class RtContext {
     /** Create a VMA buffer; {@code SHADER_DEVICE_ADDRESS} is always added so it has a device address. */
     public RtBuffer createBuffer(long size, int usage, boolean hostVisible, String label) {
         return createBuffer(size, usage, hostVisible, label, false,
-                hostVisible ? Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT : 0, 0L);
+                hostVisible ? Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT : 0, 0L, false, MEMORY_PRIORITY_DEFAULT);
     }
 
     /** Create a buffer whose returned device address is explicitly aligned for its consumer. */
     public RtBuffer createAlignedBuffer(long size, int usage, boolean hostVisible, String label, long addressAlignment) {
         return createBuffer(size, usage, hostVisible, label, false,
-                hostVisible ? Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT : 0, addressAlignment);
+                hostVisible ? Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT : 0, addressAlignment, false, MEMORY_PRIORITY_DEFAULT);
     }
 
     /** Create an explicitly aligned buffer shared by graphics and async compute when their families differ. */
     public RtBuffer createAsyncAlignedBuffer(long size, int usage, boolean hostVisible, String label,
                                              long addressAlignment) {
         return createBuffer(size, usage, hostVisible, label, true,
-                hostVisible ? Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT : 0, addressAlignment);
+                hostVisible ? Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT : 0, addressAlignment, false, MEMORY_PRIORITY_DEFAULT);
     }
 
     /** Create a buffer shared by the graphics and async-compute families when those families differ. */
     public RtBuffer createAsyncBuffer(long size, int usage, boolean hostVisible, String label) {
         return createBuffer(size, usage, hostVisible, label, true,
-                hostVisible ? Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT : 0, 0L);
+                hostVisible ? Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT : 0, 0L, false, MEMORY_PRIORITY_DEFAULT);
     }
 
     /** Create a transient, persistently mapped upload buffer optimized for sequential host writes. */
     public RtBuffer createUploadBuffer(long size, String label) {
         return createBuffer(size, VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, label, false,
-                Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT, 0L);
+                Vma.VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT, 0L, false, MEMORY_PRIORITY_DEFAULT);
     }
 
     private RtBuffer createBuffer(long size, int usage, boolean hostVisible, String label, boolean asyncShared,
-                                  int hostAccessFlags, long addressAlignment) {
+                                  int hostAccessFlags, long addressAlignment, boolean dedicated, float priority) {
         if (addressAlignment < 0L
                 || (addressAlignment != 0L && (addressAlignment & (addressAlignment - 1L)) != 0L)) {
             throw new IllegalArgumentException("Device-address alignment must be zero or a positive power of two: "
@@ -281,8 +353,15 @@ public final class RtContext {
             VmaAllocationCreateInfo aci = VmaAllocationCreateInfo.calloc(stack)
                     .usage(hostVisible ? Vma.VMA_MEMORY_USAGE_AUTO : Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE)
                     .minAlignment(addressAlignment);
-            if (hostVisible) {
-                aci.flags(hostAccessFlags | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT);
+            int allocFlags = hostVisible ? (hostAccessFlags | Vma.VMA_ALLOCATION_CREATE_MAPPED_BIT) : 0;
+            if (!hostVisible && dedicated) {
+                allocFlags |= Vma.VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+                if (RtDeviceBringup.memoryPriorityEnabled()) {
+                    aci.priority(Math.clamp(priority, 0.0f, 1.0f));
+                }
+            }
+            if (allocFlags != 0) {
+                aci.flags(allocFlags);
             }
             LongBuffer pBuf = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
@@ -337,17 +416,30 @@ public final class RtContext {
      * see {@code VUID-VkRenderingInfo-colorAttachmentCount-06087}).
      */
     public RtImage createStorageImage(int width, int height, int format, String label, int extraUsage) {
-        RtImage image = allocateStorageImage(width, height, format, label, extraUsage);
+        RtImage image = allocateStorageImage(width, height, format, label, extraUsage, false, MEMORY_PRIORITY_DEFAULT);
+        initializeStorageImages(image);
+        return image;
+    }
+
+    /** Allocate and initialize a resize-volatile fullscreen/render-res target with high residency priority. */
+    public RtImage createDedicatedStorageImage(int width, int height, int format, float priority, String label) {
+        RtImage image = allocateStorageImage(width, height, format, label, 0, true, priority);
         initializeStorageImages(image);
         return image;
     }
 
     /** Allocate a resize image; callers must initialize the whole batch before binding or using it. */
     public RtImage createStorageImageDeferred(int width, int height, int format, String label) {
-        return allocateStorageImage(width, height, format, label, 0);
+        return allocateStorageImage(width, height, format, label, 0, false, MEMORY_PRIORITY_DEFAULT);
     }
 
-    private RtImage allocateStorageImage(int width, int height, int format, String label, int extraUsage) {
+    /** Allocate a resize-volatile render target/guide with dedicated memory + WDDM residency priority. */
+    public RtImage createDedicatedStorageImageDeferred(int width, int height, int format, float priority, String label) {
+        return allocateStorageImage(width, height, format, label, 0, true, priority);
+    }
+
+    private RtImage allocateStorageImage(int width, int height, int format, String label, int extraUsage,
+                                         boolean dedicated, float priority) {
         int usage = VK10.VK_IMAGE_USAGE_STORAGE_BIT | VK10.VK_IMAGE_USAGE_SAMPLED_BIT
                 | VK10.VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT | extraUsage;
         requireStorageImageSupport(width, height, format, usage, label);
@@ -363,7 +455,14 @@ public final class RtContext {
                     .usage(usage)
                     .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE).initialLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED);
             ici.extent().set(width, height, 1);
-            VmaAllocationCreateInfo iaci = VmaAllocationCreateInfo.calloc(stack).usage(Vma.VMA_MEMORY_USAGE_AUTO);
+            VmaAllocationCreateInfo iaci = VmaAllocationCreateInfo.calloc(stack)
+                    .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE);
+            if (dedicated && (long) width * (long) height >= DEDICATED_IMAGE_MIN_PIXELS) {
+                iaci.flags(Vma.VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT);
+                if (RtDeviceBringup.memoryPriorityEnabled()) {
+                    iaci.priority(Math.clamp(priority, 0.0f, 1.0f));
+                }
+            }
             LongBuffer pImage = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
             check(Vma.vmaCreateImage(vma, ici, iaci, pImage, pAlloc, null), "vmaCreateImage");
@@ -464,7 +563,8 @@ public final class RtContext {
                     .usage(VK10.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK10.VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)
                     .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE).initialLayout(VK10.VK_IMAGE_LAYOUT_UNDEFINED);
             ici.extent().set(width, height, 1);
-            VmaAllocationCreateInfo iaci = VmaAllocationCreateInfo.calloc(stack).usage(Vma.VMA_MEMORY_USAGE_AUTO);
+            VmaAllocationCreateInfo iaci = VmaAllocationCreateInfo.calloc(stack)
+                    .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE);
             LongBuffer pImage = stack.mallocLong(1);
             PointerBuffer pAlloc = stack.mallocPointer(1);
             check(Vma.vmaCreateImage(vma, ici, iaci, pImage, pAlloc, null), "vmaCreateImage");
@@ -533,6 +633,9 @@ public final class RtContext {
     }
 
     public void waitIdle() {
+        // Release any held FG pacer timeline submits before waiting on the whole device so
+        // vkDeviceWaitIdle never waits on a background frame-pacing hold.
+        RtPresentPacer.INSTANCE.releaseAllPending();
         // vkDeviceWaitIdle is externally synchronized against every queue owned by the device.
         synchronized (deviceQueueHostLock) {
             check(VK10.vkDeviceWaitIdle(vk), "vkDeviceWaitIdle");

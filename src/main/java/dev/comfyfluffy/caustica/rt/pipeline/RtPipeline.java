@@ -71,6 +71,7 @@ public final class RtPipeline {
     private static final int WAVE_FIELD_BINDING = 17;
     private final RtWaterSpectrum waves = new RtWaterSpectrum();
     static final int SKY_LUT_BINDING = 18; // precomputed 256x96 atmosphere Sky-View LUT
+    private static final int WATER_GLINT_HISTORY_BINDING = 19; // prior-frame underwater shaft accumulator
     /** Set 1: entity albedo plus three independently indexed canonical material-page arrays. */
     private static final int BINDLESS_BINDINGS = 4;
     private static final int ENTITY_ALBEDO_BINDING = 0;
@@ -104,6 +105,7 @@ public final class RtPipeline {
     private final String shadowAnyHitShader;
     private final Map<ProgramKey, ShaderProgram> programs = new HashMap<>();
     private final long[] directPipelines = new long[4]; // (nearOnly ? 2 : 0) | (volumeClouds ? 1 : 0)
+    private long hpWaterCausticPipeline;
     private boolean destroyed;
 
     private record ProgramKey(Variant variant, boolean psr) {}
@@ -242,7 +244,7 @@ public final class RtPipeline {
             }
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(SKY_LUT_BINDING + 1, stack);
+            VkDescriptorSetLayoutBinding.Buffer binds = VkDescriptorSetLayoutBinding.calloc(WATER_GLINT_HISTORY_BINDING + 1, stack);
             binds.get(0).binding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK10.VK_SHADER_STAGE_COMPUTE_BIT);
             binds.get(1).binding(1).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
@@ -264,7 +266,7 @@ public final class RtPipeline {
                         .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
             }
             binds.get(WAVE_FIELD_BINDING).binding(WAVE_FIELD_BINDING).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                    .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
+                    .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK10.VK_SHADER_STAGE_COMPUTE_BIT);
             int worldPushStages = VK_SHADER_STAGE_RAYGEN_BIT_KHR | VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR
                     | VK_SHADER_STAGE_MISS_BIT_KHR | VK10.VK_SHADER_STAGE_COMPUTE_BIT
                     | (hasAhit ? VK_SHADER_STAGE_ANY_HIT_BIT_KHR : 0);
@@ -272,6 +274,8 @@ public final class RtPipeline {
                     .descriptorCount(1).stageFlags(worldPushStages);
             binds.get(SKY_LUT_BINDING).binding(SKY_LUT_BINDING).descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .descriptorCount(1).stageFlags(VK_SHADER_STAGE_MISS_BIT_KHR);
+            binds.get(WATER_GLINT_HISTORY_BINDING).binding(WATER_GLINT_HISTORY_BINDING).descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+                    .descriptorCount(1).stageFlags(VK_SHADER_STAGE_RAYGEN_BIT_KHR);
             VkDescriptorSetLayoutCreateInfo dslci = VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default().pBindings(binds);
             LongBuffer p = stack.mallocLong(1);
             check(VK10.vkCreateDescriptorSetLayout(vk, dslci, null, p), "vkCreateDescriptorSetLayout");
@@ -281,7 +285,7 @@ public final class RtPipeline {
             VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(4, stack);
             poolSizes.get(0).type(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(RING);
             // output image (binding 1) + the extra guide images share the storage-image type.
-            poolSizes.get(1).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(RING * (1 + GUIDE_COUNT + 4));
+            poolSizes.get(1).type(VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(RING * (1 + GUIDE_COUNT + 5));
             poolSizes.get(2).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(RING * 4);
             poolSizes.get(3).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(RING);
             VkDescriptorPoolCreateInfo dpci = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default().maxSets(RING).pPoolSizes(poolSizes);
@@ -604,8 +608,9 @@ public final class RtPipeline {
         setSharedStorageImage(slot == GUIDE_COUNT - 1 ? DISOCCLUSION_BINDING : FIRST_GUIDE_BINDING + slot, imageView);
     }
 
-    public void setWaterGlints(long imageView) {
+    public void setWaterGlints(long imageView, long historyImageView) {
         setSharedStorageImage(WATER_GLINT_BINDING, imageView);
+        setSharedStorageImage(WATER_GLINT_HISTORY_BINDING, historyImageView);
     }
 
     private void setSharedStorageImage(int binding, long imageView) {
@@ -797,11 +802,63 @@ public final class RtPipeline {
         }
     }
 
+    /**
+     * Dispatch the HPWater 2-cascade photon-splatting caustic compute pass using the active world
+     * descriptor set (TLAS, block albedo atlas, WorldPush, waveField) and push constants.
+     */
+    public void dispatchHpWaterCaustics(VkCommandBuffer cmd, ByteBuffer pushConstants) {
+        if (destroyed) throw new IllegalStateException("pipeline is destroyed");
+        long computePipeline = ensureHpWaterCausticPipeline();
+        try (MemoryStack stack = MemoryStack.stackPush();
+             RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "HPWater photon caustics")) {
+            VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline);
+            LongBuffer boundSets = bindlessSet != 0L
+                    ? stack.longs(descriptorSets[currentSet], bindlessSet)
+                    : stack.longs(descriptorSets[currentSet]);
+            VK10.vkCmdBindDescriptorSets(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, boundSets, null);
+            if (pushConstants != null && pushConstantSize > 0) {
+                VK10.vkCmdPushConstants(cmd, pipelineLayout, pushConstantStages, 0, pushConstants);
+            }
+            VK10.vkCmdDispatch(cmd, RtHpWater.ATLAS_WIDTH / 16, RtHpWater.ATLAS_HEIGHT / 16, 1);
+        }
+    }
+
+    private long ensureHpWaterCausticPipeline() {
+        if (hpWaterCausticPipeline != 0L) {
+            return hpWaterCausticPipeline;
+        }
+        VkDevice vk = ctx.vk();
+        String shaderName = "hpwater_caustic.comp.spv";
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            long module = loadModule(vk, stack, shaderName);
+            try {
+                VkPipelineShaderStageCreateInfo stage = VkPipelineShaderStageCreateInfo.calloc(stack)
+                        .sType$Default().stage(VK10.VK_SHADER_STAGE_COMPUTE_BIT)
+                        .module(module).pName(stack.UTF8("main"));
+                VkComputePipelineCreateInfo.Buffer cpci = VkComputePipelineCreateInfo.calloc(1, stack);
+                cpci.get(0).sType$Default().stage(stage).layout(pipelineLayout);
+                LongBuffer p = stack.mallocLong(1);
+                check(VK10.vkCreateComputePipelines(vk, VK10.VK_NULL_HANDLE, cpci, null, p),
+                        "vkCreateComputePipelines(" + shaderName + ")");
+                long created = p.get(0);
+                RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_PIPELINE, created, shaderName);
+                hpWaterCausticPipeline = created;
+                return created;
+            } finally {
+                VK10.vkDestroyShaderModule(vk, module, null);
+            }
+        }
+    }
+
     public void destroy() {
         if (destroyed) {
             return;
         }
         VkDevice vk = ctx.vk();
+        if (hpWaterCausticPipeline != 0L) {
+            VK10.vkDestroyPipeline(vk, hpWaterCausticPipeline, null);
+            hpWaterCausticPipeline = 0L;
+        }
         for (int i = 0; i < directPipelines.length; i++) {
             if (directPipelines[i] != 0L) {
                 VK10.vkDestroyPipeline(vk, directPipelines[i], null);

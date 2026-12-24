@@ -24,8 +24,10 @@ import org.lwjgl.vulkan.VkPhysicalDeviceRayQueryFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceRayTracingInvocationReorderFeaturesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
+import org.lwjgl.vulkan.VkPhysicalDeviceMemoryPriorityFeaturesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceOpacityMicromapFeaturesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceOpacityMicromapPropertiesEXT;
+import org.lwjgl.vulkan.VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT;
 import org.lwjgl.vulkan.VkPhysicalDevicePresentIdFeaturesKHR;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
 
@@ -33,6 +35,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+import static org.lwjgl.vulkan.EXTMemoryBudget.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
+import static org.lwjgl.vulkan.EXTMemoryPriority.VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME;
+import static org.lwjgl.vulkan.EXTPageableDeviceLocalMemory.VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRDeferredHostOperations.VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRRayTracingPipeline.VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME;
@@ -108,12 +113,19 @@ public final class RtDeviceBringup {
     private static volatile boolean ommEnabled; // VK_EXT_opacity_micromap actually enabled on the device
     private static volatile boolean reflexEnabled; // VK_NV_low_latency2 actually enabled on the device
     private static volatile boolean presentIdEnabled; // VK_KHR_present_id actually enabled on the device
+    private static volatile boolean memoryBudgetEnabled; // VK_EXT_memory_budget actually enabled on the device
+    private static volatile boolean memoryPriorityEnabled; // VK_EXT_memory_priority actually enabled on the device
+    private static volatile boolean pageableDeviceLocalMemoryEnabled; // VK_EXT_pageable_device_local_memory actually enabled
     private static volatile boolean wideLinesEnabled; // VkPhysicalDeviceFeatures.wideLines actually enabled
     private static volatile float maxLineWidth = 1.0f; // device's lineWidthRange[1]; 1.0 unless wideLinesEnabled
     private static volatile int overlayMsaaSamples = VK10.VK_SAMPLE_COUNT_1_BIT; // capped to the device's framebufferColorSampleCounts
     private static volatile int maxOpacity4StateSubdivisionLevel;
     private static volatile int computeQueueFamilyIndex = -1;
     private static volatile int computeQueueIndex = -1;
+    private static volatile int pacerQueueFamilyIndex = -1;
+    private static volatile int pacerQueueIndex = -1;
+    private static volatile int presentQueueFamilyIndex = -1;
+    private static volatile int presentQueueIndex = -1;
     private static boolean loggedUnavailable;
 
     private static final VulkanPNextStruct AS_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDeviceAccelerationStructureFeaturesKHR.class);
@@ -123,6 +135,8 @@ public final class RtDeviceBringup {
     private static final VulkanPNextStruct SER_EXT_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDeviceRayTracingInvocationReorderFeaturesEXT.class);
     private static final VulkanPNextStruct OMM_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDeviceOpacityMicromapFeaturesEXT.class);
     private static final VulkanPNextStruct PRESENT_ID_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDevicePresentIdFeaturesKHR.class);
+    private static final VulkanPNextStruct MEMORY_PRIORITY_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDeviceMemoryPriorityFeaturesEXT.class);
+    private static final VulkanPNextStruct PAGEABLE_MEMORY_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT.class);
 
     private static final VulkanFeature BUFFER_DEVICE_ADDRESS_FEATURE = new VulkanFeature(
             VulkanFeatureSets.VK12_FEATURES_STRUCT, "bufferDeviceAddress",
@@ -159,6 +173,11 @@ public final class RtDeviceBringup {
             OMM_FEATURES_STRUCT, "micromap", VkPhysicalDeviceOpacityMicromapFeaturesEXT.MICROMAP);
     private static final VulkanFeature PRESENT_ID_FEATURE = new VulkanFeature(
             PRESENT_ID_FEATURES_STRUCT, "presentId", VkPhysicalDevicePresentIdFeaturesKHR.PRESENTID);
+    private static final VulkanFeature MEMORY_PRIORITY_FEATURE = new VulkanFeature(
+            MEMORY_PRIORITY_FEATURES_STRUCT, "memoryPriority", VkPhysicalDeviceMemoryPriorityFeaturesEXT.MEMORYPRIORITY);
+    private static final VulkanFeature PAGEABLE_MEMORY_FEATURE = new VulkanFeature(
+            PAGEABLE_MEMORY_FEATURES_STRUCT, "pageableDeviceLocalMemory",
+            VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT.PAGEABLEDEVICELOCALMEMORY);
     private static final VulkanFeature WIDE_LINES_FEATURE = new VulkanFeature(
             VulkanFeatureSets.VK10_FEATURES_STRUCT, "wideLines", VkPhysicalDeviceFeatures.WIDELINES);
 
@@ -188,7 +207,8 @@ public final class RtDeviceBringup {
     }
 
     private record FeatureSupport(List<String> missingRequired, SerBackend serBackend,
-                                  boolean omm, boolean presentId, boolean wideLines) {
+                                  boolean omm, boolean presentId, boolean wideLines,
+                                  boolean memoryBudget, boolean memoryPriority, boolean pageableMemory) {
         boolean supportsRt() {
             return missingRequired.isEmpty();
         }
@@ -221,6 +241,21 @@ public final class RtDeviceBringup {
     /** True if {@code VK_KHR_present_id} was enabled on the device (needed for Reflex marker/present correlation). */
     public static boolean presentIdEnabled() {
         return presentIdEnabled;
+    }
+
+    /** True if {@code VK_EXT_memory_budget} was enabled on the device (real OS/WDDM VRAM budget reporting). */
+    public static boolean memoryBudgetEnabled() {
+        return memoryBudgetEnabled;
+    }
+
+    /** True if {@code VK_EXT_memory_priority} was enabled on the device (WDDM residency priority hints). */
+    public static boolean memoryPriorityEnabled() {
+        return memoryPriorityEnabled;
+    }
+
+    /** True if {@code VK_EXT_pageable_device_local_memory} was enabled on the device. */
+    public static boolean pageableDeviceLocalMemoryEnabled() {
+        return pageableDeviceLocalMemoryEnabled;
     }
 
     /** Hardware limit for 4-state opacity micromaps, populated by {@link #probe(VkDevice)}. */
@@ -266,6 +301,44 @@ public final class RtDeviceBringup {
             throw new IllegalStateException("Caustica compute queue was not reserved");
         }
         return computeQueueIndex;
+    }
+
+    /** Whether device creation reserved a dedicated spare queue for DLSS-FG present semaphore pacing. */
+    public static boolean pacerQueueReserved() {
+        return pacerQueueFamilyIndex >= 0 && pacerQueueIndex >= 0;
+    }
+
+    public static int pacerQueueFamilyIndex() {
+        if (!pacerQueueReserved()) {
+            throw new IllegalStateException("Caustica FG pacer queue was not reserved");
+        }
+        return pacerQueueFamilyIndex;
+    }
+
+    public static int pacerQueueIndex() {
+        if (!pacerQueueReserved()) {
+            throw new IllegalStateException("Caustica FG pacer queue was not reserved");
+        }
+        return pacerQueueIndex;
+    }
+
+    /** Whether device creation reserved an independent graphics-family queue handle for vkQueuePresentKHR. */
+    public static boolean presentQueueReserved() {
+        return presentQueueFamilyIndex >= 0 && presentQueueIndex >= 0;
+    }
+
+    public static int presentQueueFamilyIndex() {
+        if (!presentQueueReserved()) {
+            throw new IllegalStateException("Caustica dedicated present queue was not reserved");
+        }
+        return presentQueueFamilyIndex;
+    }
+
+    public static int presentQueueIndex() {
+        if (!presentQueueReserved()) {
+            throw new IllegalStateException("Caustica dedicated present queue was not reserved");
+        }
+        return presentQueueIndex;
     }
 
     /**
@@ -372,6 +445,192 @@ public final class RtDeviceBringup {
                 selectedFamily, queueIndex, selected.queueCount(), Integer.toHexString(selected.queueFlags()));
     }
 
+    /**
+     * Reserve an independent spare queue exclusively for DLSS-FG present pacing (0-command-buffer
+     * semaphore bridges). Prefers a transfer-only or compute-only family so pacing submits never
+     * contend with Minecraft's graphics/present queue or Caustica's async BLAS compute queue.
+     */
+    public static void reservePacerQueue(VkDeviceCreateInfo deviceCreateInfo,
+                                         VulkanPhysicalDevice physicalDevice, MemoryStack stack) {
+        pacerQueueFamilyIndex = -1;
+        pacerQueueIndex = -1;
+        if (!rtRequested) {
+            return;
+        }
+        VkDeviceQueueCreateInfo.Buffer requestedQueues = deviceCreateInfo.pQueueCreateInfos();
+        if (requestedQueues == null) {
+            return;
+        }
+
+        var count = stack.callocInt(1);
+        VK10.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.vkPhysicalDevice(), count, null);
+        VkQueueFamilyProperties.Buffer families = VkQueueFamilyProperties.calloc(count.get(0), stack);
+        VK10.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.vkPhysicalDevice(), count, families);
+
+        int[] requestedCounts = new int[families.capacity()];
+        for (int i = 0; i < requestedQueues.capacity(); i++) {
+            VkDeviceQueueCreateInfo request = requestedQueues.get(i);
+            int family = request.queueFamilyIndex();
+            if (family >= 0 && family < requestedCounts.length) {
+                requestedCounts[family] = request.queueCount();
+            }
+        }
+
+        int selectedFamily = -1;
+        int selectedScore = Integer.MAX_VALUE;
+        for (int family = 0; family < families.capacity(); family++) {
+            VkQueueFamilyProperties properties = families.get(family);
+            int flags = properties.queueFlags();
+            if (requestedCounts[family] >= properties.queueCount()) {
+                continue;
+            }
+            // Need at least TRANSFER, COMPUTE, or GRAPHICS capability (skip pure video decode/encode/optical-flow).
+            if ((flags & (VK10.VK_QUEUE_TRANSFER_BIT | VK10.VK_QUEUE_COMPUTE_BIT | VK10.VK_QUEUE_GRAPHICS_BIT)) == 0) {
+                continue;
+            }
+            // Prefer transfer-only (score 0), then compute-only (score 100), then graphics (score 1000).
+            boolean hasGraphics = (flags & VK10.VK_QUEUE_GRAPHICS_BIT) != 0;
+            boolean hasCompute = (flags & VK10.VK_QUEUE_COMPUTE_BIT) != 0;
+            int score = (hasGraphics ? 1_000 : (hasCompute ? 100 : 0))
+                    + Integer.bitCount(flags) * 10 + requestedCounts[family];
+            if (score < selectedScore) {
+                selectedFamily = family;
+                selectedScore = score;
+            }
+        }
+
+        if (selectedFamily < 0) {
+            CausticaMod.LOGGER.warn("FG present pacer disabled: no spare Vulkan queue available");
+            return;
+        }
+
+        int queueIndex = requestedCounts[selectedFamily];
+        VkDeviceQueueCreateInfo matchingRequest = null;
+        for (int i = 0; i < requestedQueues.capacity(); i++) {
+            VkDeviceQueueCreateInfo request = requestedQueues.get(i);
+            if (request.queueFamilyIndex() == selectedFamily) {
+                matchingRequest = request;
+                break;
+            }
+        }
+
+        if (matchingRequest != null) {
+            var oldPriorities = matchingRequest.pQueuePriorities();
+            var priorities = stack.callocFloat(queueIndex + 1);
+            if (oldPriorities != null) {
+                for (int i = 0; i < queueIndex; i++) {
+                    priorities.put(i, oldPriorities.get(i));
+                }
+            }
+            priorities.put(queueIndex, 0.5f);
+            matchingRequest.pQueuePriorities(priorities);
+        } else {
+            VkDeviceQueueCreateInfo.Buffer expanded = VkDeviceQueueCreateInfo.calloc(requestedQueues.capacity() + 1, stack);
+            for (int i = 0; i < requestedQueues.capacity(); i++) {
+                VkDeviceQueueCreateInfo source = requestedQueues.get(i);
+                expanded.get(i)
+                        .sType(source.sType())
+                        .pNext(source.pNext())
+                        .flags(source.flags())
+                        .queueFamilyIndex(source.queueFamilyIndex())
+                        .pQueuePriorities(source.pQueuePriorities());
+            }
+            var priorities = stack.callocFloat(1);
+            priorities.put(0, 0.5f);
+            expanded.get(requestedQueues.capacity())
+                    .sType$Default()
+                    .queueFamilyIndex(selectedFamily)
+                    .pQueuePriorities(priorities);
+            deviceCreateInfo.pQueueCreateInfos(expanded);
+        }
+
+        pacerQueueFamilyIndex = selectedFamily;
+        pacerQueueIndex = queueIndex;
+        VkQueueFamilyProperties selected = families.get(selectedFamily);
+        CausticaMod.LOGGER.info(
+                "Reserved Caustica FG pacer queue family={} index={} (family queues={}, flags=0x{})",
+                selectedFamily, queueIndex, selected.queueCount(), Integer.toHexString(selected.queueFlags()));
+    }
+
+    /**
+     * Reserve an independent queue handle in the graphics/present family (e.g. family 0 index 1 on RTX
+     * GPUs, where queueCount = 16) exclusively for {@code vkQueuePresentKHR}. Decoupling presentation
+     * from Minecraft's {@code graphicsQueue} (index 0) prevents a paced real-frame semaphore wait on
+     * {@code vkQueuePresentKHR} from stalling the next frame's {@code vkQueueSubmit} on the same GPFIFO
+     * hardware channel.
+     */
+    public static void reservePresentQueue(VkDeviceCreateInfo deviceCreateInfo,
+                                           VulkanPhysicalDevice physicalDevice, MemoryStack stack) {
+        presentQueueFamilyIndex = -1;
+        presentQueueIndex = -1;
+        if (!rtRequested) {
+            return;
+        }
+        VkDeviceQueueCreateInfo.Buffer requestedQueues = deviceCreateInfo.pQueueCreateInfos();
+        if (requestedQueues == null) {
+            return;
+        }
+
+        var count = stack.callocInt(1);
+        VK10.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.vkPhysicalDevice(), count, null);
+        VkQueueFamilyProperties.Buffer families = VkQueueFamilyProperties.calloc(count.get(0), stack);
+        VK10.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.vkPhysicalDevice(), count, families);
+
+        int[] requestedCounts = new int[families.capacity()];
+        for (int i = 0; i < requestedQueues.capacity(); i++) {
+            VkDeviceQueueCreateInfo request = requestedQueues.get(i);
+            int family = request.queueFamilyIndex();
+            if (family >= 0 && family < requestedCounts.length) {
+                requestedCounts[family] = request.queueCount();
+            }
+        }
+
+        // Pick the graphics family Minecraft already requested (guaranteed present-capable on the surface)
+        // provided it has a spare hardware queue slot.
+        int selectedFamily = -1;
+        for (int i = 0; i < requestedQueues.capacity(); i++) {
+            int family = requestedQueues.get(i).queueFamilyIndex();
+            if (family < 0 || family >= families.capacity()) {
+                continue;
+            }
+            VkQueueFamilyProperties properties = families.get(family);
+            if ((properties.queueFlags() & VK10.VK_QUEUE_GRAPHICS_BIT) != 0
+                    && requestedCounts[family] < properties.queueCount()) {
+                selectedFamily = family;
+                break;
+            }
+        }
+        if (selectedFamily < 0) {
+            CausticaMod.LOGGER.warn(
+                    "Dedicated FG present queue unavailable (graphics family has no spare slot); semaphore pacing disabled");
+            return;
+        }
+
+        int queueIndex = requestedCounts[selectedFamily];
+        for (int i = 0; i < requestedQueues.capacity(); i++) {
+            VkDeviceQueueCreateInfo request = requestedQueues.get(i);
+            if (request.queueFamilyIndex() == selectedFamily) {
+                var oldPriorities = request.pQueuePriorities();
+                var priorities = stack.callocFloat(queueIndex + 1);
+                if (oldPriorities != null) {
+                    for (int j = 0; j < queueIndex; j++) {
+                        priorities.put(j, oldPriorities.get(j));
+                    }
+                }
+                priorities.put(queueIndex, 0.5f);
+                request.pQueuePriorities(priorities);
+                break;
+            }
+        }
+
+        presentQueueFamilyIndex = selectedFamily;
+        presentQueueIndex = queueIndex;
+        VkQueueFamilyProperties selected = families.get(selectedFamily);
+        CausticaMod.LOGGER.info(
+                "Reserved Caustica dedicated present queue family={} index={} (family queues={}, flags=0x{})",
+                selectedFamily, queueIndex, selected.queueCount(), Integer.toHexString(selected.queueFlags()));
+    }
+
     /** Optional extensions whose extension and feature requirements are both supported. */
     private static List<String> supportedOptionalExtensions(VulkanPhysicalDevice physicalDevice,
                                                              FeatureSupport support) {
@@ -383,6 +642,15 @@ public final class RtDeviceBringup {
             supported.add(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
             if (support.presentId) {
                 supported.add(VK_KHR_PRESENT_ID_EXTENSION_NAME);
+            }
+        }
+        if (support.memoryBudget) {
+            supported.add(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+        }
+        if (support.memoryPriority) {
+            supported.add(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME);
+            if (support.pageableMemory) {
+                supported.add(VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME);
             }
         }
         return supported;
@@ -422,6 +690,16 @@ public final class RtDeviceBringup {
             if (queryPresentId) {
                 PRESENT_ID_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
             }
+            boolean hasMemoryBudget = physicalDevice.hasDeviceExtension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+            boolean queryMemoryPriority = physicalDevice.hasDeviceExtension(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME);
+            if (queryMemoryPriority) {
+                MEMORY_PRIORITY_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
+            }
+            boolean queryPageableMemory = queryMemoryPriority
+                    && physicalDevice.hasDeviceExtension(VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME);
+            if (queryPageableMemory) {
+                PAGEABLE_MEMORY_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
+            }
             WIDE_LINES_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
 
             VK12.vkGetPhysicalDeviceFeatures2(physicalDevice.vkPhysicalDevice(), available);
@@ -434,10 +712,13 @@ public final class RtDeviceBringup {
             }
             SerBackend supportedSer = hasSerExt && SER_EXT_FEATURE.get(available)
                     ? SerBackend.EXT : SerBackend.NONE;
+            boolean memPriority = queryMemoryPriority && MEMORY_PRIORITY_FEATURE.get(available);
+            boolean pageableMem = memPriority && queryPageableMemory && PAGEABLE_MEMORY_FEATURE.get(available);
             return new FeatureSupport(missing, supportedSer,
                     queryOmm && OMM_FEATURE.get(available),
                     queryPresentId && PRESENT_ID_FEATURE.get(available),
-                    WIDE_LINES_FEATURE.get(available));
+                    WIDE_LINES_FEATURE.get(available),
+                    hasMemoryBudget, memPriority, pageableMem);
         }
     }
 
@@ -485,6 +766,9 @@ public final class RtDeviceBringup {
         ommEnabled = false;
         reflexEnabled = false;
         presentIdEnabled = false;
+        memoryBudgetEnabled = false;
+        memoryPriorityEnabled = false;
+        pageableDeviceLocalMemoryEnabled = false;
         wideLinesEnabled = false;
         maxLineWidth = 1.0f;
         String missingExtension = firstUnsupportedExtension(physicalDevice);
@@ -556,6 +840,20 @@ public final class RtDeviceBringup {
             features.add(PRESENT_ID_FEATURE);
         }
 
+        // Optional: WDDM/VRAM residency extensions. VK_EXT_memory_budget exposes real OS VRAM budget
+        // to VMA, while VK_EXT_memory_priority + VK_EXT_pageable_device_local_memory let Caustica mark
+        // hot per-frame RT targets/buffers as priority 1.0 and cold material pages as low priority so
+        // window-maximize resizes do not demote DLSS-RR or primary/direct targets into system RAM.
+        memoryBudgetEnabled = support.memoryBudget;
+        memoryPriorityEnabled = support.memoryPriority;
+        if (memoryPriorityEnabled) {
+            features.add(MEMORY_PRIORITY_FEATURE);
+        }
+        pageableDeviceLocalMemoryEnabled = memoryPriorityEnabled && support.pageableMemory;
+        if (pageableDeviceLocalMemoryEnabled) {
+            features.add(PAGEABLE_MEMORY_FEATURE);
+        }
+
 
         rtRequested = true;
         serBackend = support.serBackend;
@@ -563,7 +861,11 @@ public final class RtDeviceBringup {
         CausticaMod.LOGGER.info(
                 "Ray tracing: enabling {}{}{} + features [bufferDeviceAddress, accelerationStructure, rayTracingPipeline, rayQuery, SER={}"
                         + (wideLinesEnabled ? ", wideLines(max=" + maxLineWidth + ")" : "")
-                        + (ommEnabled ? ", opacityMicromap" : "") + "] + overlayMsaa=" + overlayMsaaSamples + "x on [{}]",
+                        + (ommEnabled ? ", opacityMicromap" : "")
+                        + (memoryBudgetEnabled ? ", memoryBudget" : "")
+                        + (memoryPriorityEnabled ? ", memoryPriority" : "")
+                        + (pageableDeviceLocalMemoryEnabled ? ", pageableDeviceLocalMemory" : "")
+                        + "] + overlayMsaa=" + overlayMsaaSamples + "x on [{}]",
                 RT_EXTENSIONS, serBackend.extensionName == null ? "" : " + " + serBackend.extensionName,
                 optionalExtensions.isEmpty() ? "" : " + " + optionalExtensions,
                 serBackend.label, physicalDevice.deviceName());

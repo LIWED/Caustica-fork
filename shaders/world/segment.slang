@@ -69,6 +69,10 @@ public static const uint PATH_PRIMARY_HIT = 1u << 13u;
 // PATH_DONE means bounce 0 terminated and Pass B2 can return immediately.
 public static const uint PATH_BOUNCE1_HANDOFF = 1u << 14u;
 public static const uint PATH_DONE = 1u << 15u;
+// Set by Pass A on split dielectric pixels (glass / water) when CAUSTICA_FG_MIRROR is active:
+// primaryHitBuffer[pixelIndex].meta carries packed planar virtual reflection (depth, mv.x, mv.y, flags)
+// while surf1.z stays 0u so Pass B can select the visually dominant layer for DLSS-FG.
+public static const uint PATH_FG_DIELECTRIC = 1u << 16u;
 
 public struct Bounce1Handoff {
     public float prevBsdfPdf;
@@ -112,10 +116,12 @@ public PackedPrimaryHit packPrimaryHit(Payload p) {
             packHalf2(float2(float(p.albedo.z), float(p.normal.x))),
             packHalf2(float2(p.normal.yz)),
             packHalf2(float2(p.f0.xy)));
+    uint geoNormalBits = ((p.flags & PAYLOAD_MATERIAL_MASK) == MATERIAL_OPAQUE
+            && (p.iorTransmission & 7u) == 7u) ? p.iorTransmission : 0u;
     outHit.surf1 = uint4(
             packHalf2(float2(float(p.f0.z), float(p.motionPrev.x))),
             packHalf2(float2(p.motionPrev.yz)),
-            0u, 0u);
+            0u, geoNormalBits);
     return outHit;
 }
 
@@ -135,7 +141,8 @@ public Payload unpackPrimaryHit(PackedPrimaryHit h) {
     p.flags = h.meta.y;
     p.roughMetal = h.meta.z;
     p.emissionSss = h.meta.w;
-    p.iorTransmission = 0u;
+    p.iorTransmission = ((h.meta.y & PAYLOAD_MATERIAL_MASK) == MATERIAL_OPAQUE
+            && (h.surf1.w & 7u) == 7u) ? h.surf1.w : 0u;
     p.rayCone = 0u;
     return p;
 }

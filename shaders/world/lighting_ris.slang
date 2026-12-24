@@ -8,6 +8,7 @@ import world_common;
 import world_core;
 import math;
 import light_common;
+import sss;
 
 public struct Reservoir {
     public float3 pos;          // light sample point (rebased world space)
@@ -88,10 +89,11 @@ float3 evalAcceptedSample(float3 toL, float dist2, float cosLAreaTimesDist, floa
         }
         contrib = brdfCos * (le * gAreaScale);
     } else if (sss > 0.0) {
-        float backNdl = -ndl;
-        float G_area = backNdl * gAreaScale;
-        float cosT = dot(wi, rd);
-        contrib = diffAlb * sss * SSS_STRENGTH * hg(cosT, SSS_G) * le * G_area;
+        float sssGlobal = worldSssStrength(worldPush);
+        if (sssGlobal > 0.0) {
+            float cosT = dot(wi, rd);
+            contrib = sssLocalLightFactor(diffAlb, sss, sssGlobal, ndl, cosT) * (le * gAreaScale);
+        }
     }
     phat = luminance(contrib);
     return contrib;

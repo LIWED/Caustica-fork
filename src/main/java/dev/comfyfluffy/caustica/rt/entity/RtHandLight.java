@@ -1,6 +1,8 @@
 package dev.comfyfluffy.caustica.rt.entity;
 
 import dev.comfyfluffy.caustica.CausticaConfig;
+import dev.comfyfluffy.caustica.rt.gen.WorldPushData;
+import dev.comfyfluffy.caustica.rt.gen.WorldPushData.DynamicLight;
 import dev.comfyfluffy.caustica.rt.gen.WorldPushData.Float4;
 import dev.comfyfluffy.caustica.rt.material.RtMaterialDesc;
 import dev.comfyfluffy.caustica.rt.material.RtMaterialRegistry;
@@ -12,7 +14,9 @@ import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -45,11 +49,31 @@ public final class RtHandLight {
     static final float BASE_EMISSIVE_STRENGTH = 5.0f;
     static final float HAND_INTENSITY_FACTOR = 0.55f;
     static final float SOFT_SHADOW_RADIUS = 0.08f;
+    static final float DROPPED_RELATIVE_INTENSITY = 0.75f;
+    static final float DROPPED_RANGE_SCALE = 0.85f;
+    static final float DROPPED_SOFT_SHADOW_RADIUS = 0.10f;
+    static final float DROPPED_MAX_CLUSTER_RADIUS = 0.22f;
+    static final float DROPPED_CLUSTER_DIST_SQ = 0.45f * 0.45f;
+    static final float DROPPED_CLUSTER_LUM_CAP_RATIO = 2.2f;
+    static final double DROPPED_SCAN_RANGE_SQ = 48.0 * 48.0;
+    static final double DROPPED_CENTER_Y_OFFSET = 0.22;
 
     private static final Direction[] DIRECTIONS = Direction.values();
 
     public record Sample(Float4 pos, Float4 color) {
         public static final Sample OFF = new Sample(new Float4(0f, 0f, 0f, 0f), new Float4(0f, 0f, 0f, 0f));
+    }
+
+    public record DroppedLights(int count, DynamicLight[] lights) {
+        public static final DroppedLights EMPTY = new DroppedLights(0, new DynamicLight[0]);
+    }
+
+    record DroppedCandidate(double x, double y, double z, float r, float g, float b,
+                            float maxRange, float radius, float luminance) {
+        static DroppedCandidate of(double x, double y, double z, float r, float g, float b,
+                                   float maxRange, float radius) {
+            return new DroppedCandidate(x, y, z, r, g, b, maxRange, radius, luminanceOf(r, g, b));
+        }
     }
 
     record HandEmission(float r, float g, float b, float maxRange, float luminance) {
@@ -100,6 +124,191 @@ public final class RtHandLight {
     static float maxRangeForLevel(int lightLevel) {
         int clamped = Math.clamp(lightLevel, 0, 15);
         return clamped <= 0 ? 0f : 6.0f + 16.0f * (clamped / 15.0f);
+    }
+
+    static float droppedStackScale(int stackCount) {
+        if (stackCount <= 1) {
+            return 1.0f;
+        }
+        int clamped = Math.min(stackCount, 64);
+        float log2 = (float) (Math.log(clamped) / Math.log(2.0));
+        return Math.min(1.6f, 1.0f + 0.10f * log2);
+    }
+
+    private void ensureCacheEpoch() {
+        long epoch = RtMaterialRegistry.INSTANCE.epoch();
+        if (epoch != cachedEpoch) {
+            blockCache.clear();
+            cachedEpoch = epoch;
+        }
+    }
+
+    public boolean isEmissiveStack(Minecraft mc, ItemStack stack) {
+        if (mc == null || stack == null || stack.isEmpty()) {
+            return false;
+        }
+        ensureCacheEpoch();
+        HandEmission emission = resolveStack(mc, stack);
+        return emission.luminance() > 0f && emission.maxRange() > 0f;
+    }
+
+    public DroppedLights sampleDroppedLights(Minecraft mc,
+                                             double camX, double camY, double camZ,
+                                             int rbx, int rby, int rbz) {
+        if (mc == null || mc.level == null) {
+            return DroppedLights.EMPTY;
+        }
+        ensureCacheEpoch();
+        float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        List<DroppedCandidate> candidates = null;
+        for (Entity entity : mc.level.entitiesForRendering()) {
+            if (!(entity instanceof ItemEntity itemEntity) || itemEntity.isInvisible()) {
+                continue;
+            }
+            ItemStack stack = itemEntity.getItem();
+            if (stack.isEmpty()) {
+                continue;
+            }
+            double dx = itemEntity.getX() - camX;
+            double dy = itemEntity.getY() - camY;
+            double dz = itemEntity.getZ() - camZ;
+            if (dx * dx + dy * dy + dz * dz > DROPPED_SCAN_RANGE_SQ) {
+                continue;
+            }
+            HandEmission emission = resolveStack(mc, stack);
+            if (emission.luminance() <= 0f || emission.maxRange() <= 0f) {
+                continue;
+            }
+            float scale = DROPPED_RELATIVE_INTENSITY * droppedStackScale(stack.getCount());
+            float range = emission.maxRange() * DROPPED_RANGE_SCALE;
+            if (scale <= 0f || range <= 0f) {
+                continue;
+            }
+            Vec3 pos = itemEntity.getPosition(partial);
+            if (candidates == null) {
+                candidates = new ArrayList<>();
+            }
+            candidates.add(DroppedCandidate.of(
+                    pos.x, pos.y + DROPPED_CENTER_Y_OFFSET, pos.z,
+                    emission.r() * scale, emission.g() * scale, emission.b() * scale,
+                    range, DROPPED_SOFT_SHADOW_RADIUS));
+        }
+        if (candidates == null || candidates.isEmpty()) {
+            return DroppedLights.EMPTY;
+        }
+        return buildDroppedLights(candidates, camX, camY, camZ, rbx, rby, rbz);
+    }
+
+    private static final class LightCluster {
+        double wx;
+        double wy;
+        double wz;
+        double weightSum;
+        float r;
+        float g;
+        float b;
+        float maxMemberLum;
+        float maxRange;
+        float radius;
+        double priority;
+
+        LightCluster(DroppedCandidate c) {
+            double w = Math.max(c.luminance(), 1.0e-5f);
+            this.wx = c.x() * w;
+            this.wy = c.y() * w;
+            this.wz = c.z() * w;
+            this.weightSum = w;
+            this.r = c.r();
+            this.g = c.g();
+            this.b = c.b();
+            this.maxMemberLum = c.luminance();
+            this.maxRange = c.maxRange();
+            this.radius = c.radius();
+        }
+
+        double cx() {
+            return wx / weightSum;
+        }
+
+        double cy() {
+            return wy / weightSum;
+        }
+
+        double cz() {
+            return wz / weightSum;
+        }
+
+        void merge(DroppedCandidate c) {
+            double w = Math.max(c.luminance(), 1.0e-5f);
+            wx += c.x() * w;
+            wy += c.y() * w;
+            wz += c.z() * w;
+            weightSum += w;
+            r += c.r();
+            g += c.g();
+            b += c.b();
+            maxMemberLum = Math.max(maxMemberLum, c.luminance());
+            float curLum = luminanceOf(r, g, b);
+            float maxLum = maxMemberLum * DROPPED_CLUSTER_LUM_CAP_RATIO;
+            if (curLum > maxLum && curLum > 1.0e-6f) {
+                float s = maxLum / curLum;
+                r *= s;
+                g *= s;
+                b *= s;
+            }
+            maxRange = Math.max(maxRange, c.maxRange());
+            radius = Math.min(DROPPED_MAX_CLUSTER_RADIUS, Math.max(radius, c.radius()) + 0.025f);
+        }
+    }
+
+    static DroppedLights buildDroppedLights(List<DroppedCandidate> candidates,
+                                            double camX, double camY, double camZ,
+                                            int rbx, int rby, int rbz) {
+        if (candidates == null || candidates.isEmpty()) {
+            return DroppedLights.EMPTY;
+        }
+        List<LightCluster> clusters = new ArrayList<>();
+        for (DroppedCandidate c : candidates) {
+            if (c.luminance() <= 0f || c.maxRange() <= 0f) {
+                continue;
+            }
+            LightCluster merged = null;
+            for (LightCluster existing : clusters) {
+                double dx = c.x() - existing.cx();
+                double dy = c.y() - existing.cy();
+                double dz = c.z() - existing.cz();
+                if (dx * dx + dy * dy + dz * dz <= DROPPED_CLUSTER_DIST_SQ) {
+                    merged = existing;
+                    break;
+                }
+            }
+            if (merged != null) {
+                merged.merge(c);
+            } else {
+                clusters.add(new LightCluster(c));
+            }
+        }
+        if (clusters.isEmpty()) {
+            return DroppedLights.EMPTY;
+        }
+        for (LightCluster cluster : clusters) {
+            double dx = cluster.cx() - camX;
+            double dy = cluster.cy() - camY;
+            double dz = cluster.cz() - camZ;
+            double dist2 = dx * dx + dy * dy + dz * dz;
+            cluster.priority = luminanceOf(cluster.r, cluster.g, cluster.b) / (dist2 + 4.0);
+        }
+        clusters.sort((a, b) -> Double.compare(b.priority, a.priority));
+        int count = Math.min(clusters.size(), WorldPushData.DYNAMIC_LIGHTS_CAPACITY);
+        DynamicLight[] out = new DynamicLight[count];
+        for (int i = 0; i < count; i++) {
+            LightCluster cluster = clusters.get(i);
+            out[i] = new DynamicLight(
+                    new Float4((float) (cluster.cx() - rbx), (float) (cluster.cy() - rby),
+                            (float) (cluster.cz() - rbz), cluster.maxRange),
+                    new Float4(cluster.r, cluster.g, cluster.b, cluster.radius));
+        }
+        return new DroppedLights(count, out);
     }
 
     static Vector3f computeHandOffset(Matrix4fc viewRotation, float sideSign,
@@ -162,11 +371,7 @@ public final class RtHandLight {
                 || mc == null || mc.player == null || mc.level == null || mc.player.isSpectator()) {
             return Sample.OFF;
         }
-        long epoch = RtMaterialRegistry.INSTANCE.epoch();
-        if (epoch != cachedEpoch) {
-            blockCache.clear();
-            cachedEpoch = epoch;
-        }
+        ensureCacheEpoch();
         HandEmission main = resolveStack(mc, mc.player.getMainHandItem());
         HandEmission off = resolveStack(mc, mc.player.getOffhandItem());
         float mainSign = mc.player.getMainArm() == HumanoidArm.RIGHT ? 1f : -1f;

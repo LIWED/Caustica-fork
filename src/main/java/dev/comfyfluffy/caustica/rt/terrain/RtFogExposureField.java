@@ -183,7 +183,7 @@ public final class RtFogExposureField {
         return (byte) mask;
     }
 
-    private static boolean coversProjection(List<AABB> boxes, int axis) {
+    static boolean coversProjection(List<AABB> boxes, int axis) {
         int u = (axis + 1) % 3, v = (axis + 2) % 3;
         TreeSet<Double> us = new TreeSet<>(List.of(0.0, 1.0));
         TreeSet<Double> vs = new TreeSet<>(List.of(0.0, 1.0));
