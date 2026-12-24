@@ -215,7 +215,11 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
         float sampleDistance = clamp(lerp(t0, ends[cell], fraction), start, end);
         float3 samplePosition = ro + rd * sampleDistance;
         // The ground and every lit volume slice see the same moving cloud field.
+#ifdef CAUSTICA_VOLUME_CLOUDS
+        float cloud = cloudShaftTransmission(worldPush, samplePosition, contrast);
+#else
         float cloud = contrast > 0.0 ? pow(saturate(cloudSunTransmittance(worldPush, samplePosition, lightDir)), contrast) : 1.0;
+#endif
         if (cloud < 0.001) continue;
         // A short optical path toward the light darkens the interior of a
         // dense bank while its exposed upper rim still catches the sun.

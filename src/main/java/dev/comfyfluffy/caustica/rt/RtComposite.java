@@ -1409,6 +1409,10 @@ public final class RtComposite {
             Float4 cloudLighting = new Float4(CausticaConfig.Rt.Composite.CLOUD_DIFFUSE.value(),
                     CausticaConfig.Rt.Composite.CLOUD_SILVER.value(), CausticaConfig.Rt.Composite.CLOUD_WARMTH.value(),
                     CausticaConfig.Rt.Composite.SKY_BLUE.value());
+            Float4 cloudShadow = new Float4(CausticaConfig.Rt.Composite.CLOUD_SHADOW_CACHE.value() ? 1f : 0f,
+                    CausticaConfig.Rt.Composite.CLOUD_SHADOW_STRENGTH.value(),
+                    CausticaConfig.Rt.Composite.CLOUD_LAYER_SHADOW.value(),
+                    CausticaConfig.Rt.Composite.CLOUD_GAP_RAYS.value());
             float cloudBaseY = sky.weatherColor().w() + terrain.blockY;
             dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.Frame cloudFrame;
             if (volumeClouds) {
@@ -1416,7 +1420,7 @@ public final class RtComposite {
                         CausticaConfig.Rt.Composite.CLOUD_SAMPLES.value(), CausticaConfig.Rt.Composite.CLOUD_QUALITY.value(),
                         CausticaConfig.Rt.Composite.CLOUD_COVERAGE.value(), CausticaConfig.Rt.Composite.CLOUD_DENSITY.value(),
                         CausticaConfig.Rt.Composite.CLOUD_SPEED.value(), sky.weatherColor().w() + terrain.blockY,
-                        cloudShape, cloudStyle, cloudLighting, CausticaConfig.Rt.Composite.SUNSET_HALO.value());
+                        cloudShape, cloudStyle, cloudLighting, cloudShadow, CausticaConfig.Rt.Composite.SUNSET_HALO.value());
                 cloudFrame = cloudHistory.update(new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.State(
                         level, cloudSettings, camX, camY, camZ, sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(),
                         sky.weather().x(), sky.weather().y(), sky.weather().z(), sky.weather().w()), frameCounter, System.nanoTime());
@@ -1537,7 +1541,7 @@ public final class RtComposite {
                     cloudShape, cloudStyle, cloudLighting,
                     RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 0, cloudLighting.z()),
                     RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 1, cloudLighting.z()),
-                    RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 2, cloudLighting.z())
+                    RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 2, cloudLighting.z()), cloudShadow
             );
             framePush.write(push);
             gpuTimings.frameContext(terrain.lightCount(),framePush.risCandidates(),framePush.spp(),framePush.maxBounces(),flags&0xf0);
@@ -1566,7 +1570,8 @@ public final class RtComposite {
             long cloudSet = 0L;
             if (volumeClouds) {
                 gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
-                cloudSet = cloudVolume.prepare(ctx, cmd, pushBuf.deviceAddress, (int) frameCounter, cloudFrame.reset(), renderW, renderH);
+                cloudSet = cloudVolume.prepare(ctx, cmd, pushBuf.deviceAddress, (int) frameCounter, cloudFrame.reset(),
+                        renderW, renderH, cloudShadow.x() > 0f);
                 gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
             }
             // Upload any entity textures registered this frame into the bindless set before the trace.

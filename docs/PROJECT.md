@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-12-24 已安装 P45 `p45-shadow2`，备份禁用 `sss-smooth-room-seal`。新增共享云影、跨层遮光和云隙光增强。三层云回放真实帧率中位数 39.2 → 41.5 FPS。常用实例保留原配置，两层、59% 云量、5495 格视距。[设置、实机对比与限制](weather/cloud-shadows-p45.md)
+
 - 2026-12-23 已安装 `p445-light3`，HPWater Fourier3D v4 禁用备份，常用配置未改。体积云支持独立漫射、逆光银边、分层日月照度和晨昏暖色，晴空蓝度随时间和天气变化。海岸至雨天实机真实 FPS 39.8 → 36.5，近云仍有浅横纹。P45 前需关注间接光成本。[实机图和测试](weather/cloud-lighting-p445.md)
 
 - 2026-12-22 完成 [P45 前云层光照调研](research/cloud-lighting-2026-12-22.md) 与[离线对照](research/cloud-lighting-2026-12-22.html)。仅补漫射会压低厚云明暗对比，建议同时独立计算云高日照、保留侧光。未更改运行包，常用实例检查时启用另一分支的 `fg-behind-glass-fix`。

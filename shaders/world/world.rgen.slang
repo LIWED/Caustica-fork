@@ -143,6 +143,18 @@ float3 shadeHandLightRay(float3 hitPos, float3 n, float3 v, float3 rd,
     return diffAlb * sss * SSS_STRENGTH * hg(cosT, SSS_G) * (-rawNdl) * radiance;
 }
 
+#ifdef CAUSTICA_VOLUME_CLOUDS
+// The finite-segment fallback is rare for ground-level paths. Keep its
+// cloud integration outside the hot bounce loop, without copying WorldPush.
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+float4 indirectCloudSegment(float3 origin, float3 direction, float limit) {
+    VolumeCloudResult segment = integrateCloudCoarse(worldPush, origin, direction, limit);
+    return float4(segment.radiance, segment.transmittance);
+}
+#endif
+
 // Cold particle billboard direct shading (hits < 0.5% of pixels, bounce 0 only). Outlining the
 // entire particle handler keeps risInitialWithBudgetAndContext single-site and inlined in tracePath
 // without duplicating RIS/sun/hand-light code inside the hot bounce loop.
@@ -463,11 +475,13 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
         // guard by cloud-deck altitude so low-altitude indoor bounces skip the march.
         if (!airVolumeConsumed && !skipDiagAirCloud && payload.hitT >= 0.0 && curIsAir
                 && segmentMayCrossClouds(worldPush, ro, rd, segmentDistance)) {
-            VolumeCloudResult cloud = integrateCloudCoarse(worldPush, ro, rd, segmentDistance);
-            float3 contribution=throughput*cloud.radiance;L+=contribution;lightingProbeAdd(6u,contribution);
-            throughput *= cloud.transmittance;
-            segRad += segTrans * cloud.radiance;
-            segTrans *= cloud.transmittance;
+            float4 cloud = indirectCloudSegment(ro, rd, segmentDistance);
+            float3 contribution = throughput * cloud.rgb;
+            L += contribution;
+            lightingProbeAdd(6u, contribution);
+            throughput *= cloud.a;
+            segRad += segTrans * cloud.rgb;
+            segTrans *= cloud.a;
         }
 #endif
         pathState &= ~LOOP_AIR_CONSUMED;

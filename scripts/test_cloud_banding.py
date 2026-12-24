@@ -65,6 +65,16 @@ if args.legacy:
     cloud = mutated
 # Appending inside the module keeps private helpers private in production.
 cloud += """
+public float4 probeUpperTransmission(WorldPush push) {
+    float3 dir = push.lightDir.xyz;
+    float3 p = float3(100, 64, 100);
+    float3 values = float3(upperLayerTransmission(push, p + 410 * dir, 0, dir),
+                           upperLayerTransmission(push, p + 1150 * dir, 1, dir),
+                           upperLayerTransmission(push, p + 1500 * dir, 2, dir));
+    push.cloudShadow.z = 0.0;
+    return float4(values, upperLayerTransmission(push, p, 0, dir));
+}
+
 public VolumeCloudResult cloudBandingReference(WorldPush push, float3 origin,
         float3 direction, int budget, float phase) {
     return integrateCloudSteps(push, origin, direction, 16384.0, 1.0, 1, budget, phase);
@@ -151,7 +161,7 @@ library = ctypes.CDLL(str(library_path))
 entry = library.runCloudImage
 entry.argtypes = [ctypes.POINTER(ctypes.c_ubyte), ctypes.POINTER(ctypes.c_float),
                   ctypes.c_int, ctypes.c_int, ctypes.c_float, ctypes.c_int,
-                  ctypes.c_int, ctypes.c_float, ctypes.c_float, ctypes.POINTER(ctypes.c_float)]
+                  ctypes.c_int, ctypes.c_float, ctypes.c_float, ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float)]
 entry.restype = None
 WIDTH, HEIGHT = 256, 144
 
@@ -163,7 +173,7 @@ def weather_map(coverage, shift=0, rain=0, region=None, family=None):
     if family is not None:
         index, mode = family, -10
     entry(noise, rgba.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
-          512, 512, rain, index, mode, coverage, 0, None)
+          512, 512, rain, index, mode, coverage, 0, None, None)
     assert np.isfinite(rgba).all() and np.all((rgba >= 0) & (rgba <= 1))
     assert np.max(rgba[:, :, 2] + rgba[:, :, 3]) < 1
     return rgba.astype(np.float16).astype(np.float32)
@@ -190,13 +200,17 @@ assert weather_map(.74, family=6)[:, :, 2].std() < weather[:, :, 2].std() * .1
 print("PASS: distinct families, tower cutoff and regional relief", flush=True)
 
 
+shadows = None
+
+
 def render(altitude, frame, budget, texture=None, width=WIDTH, height=HEIGHT, vertical=.40):
     values = np.empty((height, width, 4), dtype=np.float32)
     if texture is None:
         texture = survey_weather if budget == -4 else weather
     entry(noise, values.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
           width, height, altitude, frame, budget, 0.83 if budget in (-4, -8) else 0.74, vertical,
-          texture.ctypes.data_as(ctypes.POINTER(ctypes.c_float)))
+          texture.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+          None if shadows is None else shadows.ctypes.data_as(ctypes.POINTER(ctypes.c_float)))
     assert np.isfinite(values).all(), "nonfinite cloud integral"
     assert np.all((values[:, :, 3] >= 0) & (values[:, :, 3] <= 1)), "unbounded transmittance"
     assert np.all(values[:, :, :3] >= 0), "negative radiance"
@@ -210,6 +224,43 @@ def save_image(name, values):
     Image.fromarray((display * 255).astype(np.uint8)).save(OUT / (name + ".png"))
     np.save(OUT / (name + ".npy"), values)
 
+
+# Upload the production shadow integral in exactly the GPU channel format.
+shadows = render(90, 0, -15, width=256, height=256).astype(np.float16).astype(np.float32)
+assert np.max(abs(shadows[..., :3].prod(axis=2) - shadows[..., 3])) < .001
+assert shadows[..., 3].min() < .4 and shadows[..., 3].max() > .8
+shift = render(90, 8, -15, width=256, height=256).astype(np.float16)
+assert np.array_equal(shadows[:, 1:], shift[:, :-1]), "shadow window slid on camera movement"
+rebased = render(90, 16, -15, width=256, height=256).astype(np.float16)
+assert np.max(abs(rebased - shadows)) < .001, "terrain rebase moved cloud shadow"
+assert (render(90, 1, -15, width=32, height=32) == 1).all(), "below-horizon cache"
+assert (render(90, 2, -15, width=32, height=32)[..., 1:3] == 1).all(), "hidden upper layers cast shadows"
+ground, air, gap, above = np.moveaxis(render(90, 0, -16, width=160, height=160), -1, 0)
+assert np.max(abs(ground - shadows[48:208, 48:208, 3])) < 1e-5
+assert np.max(abs(ground - air)) < 1e-5 and (above == 1).all()
+assert np.min(gap - air) >= -1e-5 and np.max(gap - air) > .01
+assert np.allclose(render(90, 5, -16, width=160, height=160)[..., 2], air, atol=1e-6)
+saved = shadows
+shadows = np.ones_like(saved)
+# A synthetic white texture has no effect in the outer analytic fallback.
+# Probe the fully cached area separately, then clear real coverage at all distances.
+clear = render(90, 0, -16, width=160, height=160)
+assert np.allclose(clear, 1, atol=1e-6), "white cache boosted shafts"
+for option in (1, 2, 3):
+    assert (render(90, option, -16) == 1).all(), "empty sky, disabled shadows or clouds"
+edge = render(90, 0, -16)
+fallback = render(90, 4, -16)
+assert np.array_equal(edge[:, [0, -1]], fallback[:, [0, -1]])
+assert np.allclose(render(90, 5, -16, width=160, height=160)[..., 2], 1, atol=1e-6)
+shadows[..., 1:] = .25
+shadowed = render(90, 0, -17)
+assert np.allclose(shadowed[..., :3], [.0625, .25, 1]) and (shadowed[..., 3] == 1).all()
+bright, dim = [render(90, mode, -18, width=96, height=64) for mode in (0, 1)]
+assert np.array_equal(bright[..., 3], dim[..., 3])
+assert np.all(dim[..., :3] <= bright[..., :3] + 1e-6)
+assert np.max(bright[..., :3] - dim[..., :3]) > .01, "upper deck failed to attenuate low cloud"
+shadows = saved
+print("PASS: layered shadows, snapped grid, shared air/ground projection, gap and empty sky", flush=True)
 
 def horizon(reach, clipped=0):
     return render(88, clipped, -11, width=96, height=32, vertical=reach)[:, :, 3]

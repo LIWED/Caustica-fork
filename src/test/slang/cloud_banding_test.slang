@@ -26,6 +26,49 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     push.cloudLowLight = push.cloudMidLight = push.cloudHighLight = float4(push.lightRadiance.xyz, 1.0);
     push.camOffset = camera;
     push.frameIndex = uint(config[1].w);
+    push.airVolume.z = 64.0;
+    push.cloudShadow = float4(1);
+    if (dimensions.w == -18.0) {
+        float2 uv = (float2(tid.xy) + 0.5) / dimensions.xy - 0.5;
+        float3 dir = normalize(float3(uv.x, 0.6, uv.y));
+        push.cloudShadow.z = float(push.frameIndex);
+        VolumeCloudResult v = integrateVolumetricCloud(push, camera, dir, 16384, 1.0,
+                volumeCloudRayPhase(tid.xy, 0u, 0u));
+        results[tid.y * uint(dimensions.x) + tid.x] = float4(v.radiance, v.transmittance);
+        return;
+    }
+    if (dimensions.w == -15.0) {
+        push.camOffset.x += config[1].w;
+        if (push.frameIndex == 16u) {
+            push.cloudAnchor.x = -16.0;
+            push.airVolume.z -= 32.0;
+            push.weatherColor.w -= 32.0;
+        }
+        if (push.frameIndex == 1u) push.lightDir.y = 0.0;
+        if (push.frameIndex == 2u) push.cloudStyle.zw = float2(0.0);
+        results[tid.y * uint(dimensions.x) + tid.x] = cloudShadowTexel(push, int2(tid.xy));
+        return;
+    }
+    if (dimensions.w == -16.0) {
+        float2 xz = (float2(tid.xy) + 0.5 - dimensions.xy * 0.5) * 8.0 + 96.0;
+        float3 p = float3(xz.x, 64, xz.y);
+        float3 dir = push.lightDir.xyz;
+        float3 fog = p + 72.0 * dir;
+        if (push.frameIndex == 1u) push.cloudAnchor.z = 0;
+        if (push.frameIndex == 2u) push.cloudShadow.y = 0;
+        if (push.frameIndex == 3u) push.flags &= ~(1u << 9u);
+        if (push.frameIndex == 4u) push.cloudShadow.x = 0;
+        if (push.frameIndex == 5u) push.cloudShadow.w = 0;
+        results[tid.y * uint(dimensions.x) + tid.x] = float4(
+            cloudSunTransmittance(push, p, dir), cloudSunTransmittance(push, fog, dir),
+            cloudShaftTransmission(push, fog, 1.0),
+            cloudSunTransmittance(push, float3(xz.x, 1000, xz.y), dir));
+        return;
+    }
+    if (dimensions.w == -17.0) {
+        results[tid.y * uint(dimensions.x) + tid.x] = probeUpperTransmission(push);
+        return;
+    }
     if (dimensions.w == -14.0) {
         // Same rays, phase and medium for all source controls.
         float2 uv = (float2(tid.xy) + 0.5) / dimensions.xy - 0.5;

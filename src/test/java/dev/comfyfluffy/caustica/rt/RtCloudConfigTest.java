@@ -8,6 +8,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class RtCloudConfigTest {
     @Test
+    void shadowCacheDefaultsOnAndCanBeDisabledIndependently() {
+        CausticaConfig.ensureRegistered();
+        var cache = CausticaConfig.Rt.Composite.CLOUD_SHADOW_CACHE;
+        boolean save = cache.value();
+        try {
+            assertTrue(cache.defaultValue());
+            assertTrue(CausticaConfig.settings().contains(cache));
+            var file = CommentedConfig.inMemory();
+            cache.set(false);
+            cache.writeToFile(file);
+            assertEquals(Boolean.FALSE, file.get("composite.cloud-shadow-cache"));
+        } finally {
+            cache.set(save);
+        }
+    }
+
+    @Test
     void viewDistanceAndFamilyPersistIndependently() {
         var distance = CausticaConfig.Rt.Composite.CLOUD_DISTANCE;
         var type = CausticaConfig.Rt.Composite.CLOUD_TYPE;
@@ -47,7 +64,10 @@ final class RtCloudConfigTest {
                 CausticaConfig.Rt.Composite.CLOUD_DIFFUSE,
                 CausticaConfig.Rt.Composite.CLOUD_SILVER,
                 CausticaConfig.Rt.Composite.CLOUD_WARMTH,
-                CausticaConfig.Rt.Composite.SKY_BLUE)) {
+                CausticaConfig.Rt.Composite.SKY_BLUE,
+                CausticaConfig.Rt.Composite.CLOUD_SHADOW_STRENGTH,
+                CausticaConfig.Rt.Composite.CLOUD_LAYER_SHADOW,
+                CausticaConfig.Rt.Composite.CLOUD_GAP_RAYS)) {
             float old = option.value();
             try {
                 assertTrue(CausticaConfig.settings().contains(option));

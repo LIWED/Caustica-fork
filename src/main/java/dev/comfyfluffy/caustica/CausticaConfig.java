@@ -65,6 +65,7 @@ public final class CausticaConfig {
             Rt.Composite.CLOUD_TOWERS, Rt.Composite.CLOUD_FRACTUS, Rt.Composite.CLOUD_SHEAR,
             Rt.Composite.CLOUD_RELIEF, Rt.Composite.CLOUD_MIDDLE, Rt.Composite.CLOUD_CIRRUS,
             Rt.Composite.CLOUD_DIFFUSE, Rt.Composite.CLOUD_SILVER, Rt.Composite.CLOUD_WARMTH, Rt.Composite.SKY_BLUE,
+            Rt.Composite.CLOUD_SHADOW_CACHE, Rt.Composite.CLOUD_SHADOW_STRENGTH, Rt.Composite.CLOUD_LAYER_SHADOW, Rt.Composite.CLOUD_GAP_RAYS,
             Rt.Hdr.ENABLED, Ngx.PATH,
         };
     }
@@ -700,6 +701,14 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.cloudWarmth", "composite.cloud-warmth", 1f, 0f, 2f);
             public static final FloatSetting SKY_BLUE =
                     clampedFloat("caustica.rt.skyBlue", "composite.sky-blue", 1f, 0f, 2f);
+            public static final BooleanSetting CLOUD_SHADOW_CACHE =
+                    bool("caustica.rt.cloudShadowCache", "composite.cloud-shadow-cache", true);
+            public static final FloatSetting CLOUD_SHADOW_STRENGTH =
+                    clampedFloat("caustica.rt.cloudShadowStrength", "composite.cloud-shadow-strength", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_LAYER_SHADOW =
+                    clampedFloat("caustica.rt.cloudLayerShadow", "composite.cloud-layer-shadow", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_GAP_RAYS =
+                    clampedFloat("caustica.rt.cloudGapRays", "composite.cloud-gap-rays", 1f, 0f, 2f);
             public static final FloatSetting SUN_ANGULAR_RADIUS =
                     radians("caustica.rt.sunAngularRadius", "composite.sun-angular-radius-deg", 0.6f);
             public static final FloatSetting MOON_ANGULAR_RADIUS =

@@ -12,6 +12,7 @@ import twilight;
 [[vk::binding(0, CLOUD_DESCRIPTOR_SET)]] Sampler3D volumeCloudNoise;
 [[vk::binding(1, CLOUD_DESCRIPTOR_SET)]] Sampler2D volumeCloudEnvironment;
 [[vk::binding(8, CLOUD_DESCRIPTOR_SET)]] Sampler2D cloudWeatherMap;
+[[vk::binding(10, CLOUD_DESCRIPTOR_SET)]] Sampler2D cloudShadowMap;
 
 public static const float CLOUD_FAR = 16384.0;
 public struct VolumeCloudResult {
@@ -323,9 +324,116 @@ float cloudSunTransmittanceSlow(WorldPush push, float3 worldPos) {
     return exp(-depth);
 }
 
+// A moving window of parallel light lines, based at sea level. Snap the
+// window in world space but keep all texture arithmetic local to the rebase.
+// The canonical light direction is independent of the stochastic NEE sample.
+public static const int CLOUD_SHADOW_SIZE = 256;
+static const float SHADOW_STEP = 8.0;
+
+float2 shadowCenter(WorldPush push) {
+    float2 base = push.camOffset.xz + push.cloudAnchor.xy;
+    return floor(base / SHADOW_STEP) * SHADOW_STEP - push.cloudAnchor.xy;
+}
+
+float2 shadowUv(WorldPush push, float3 p) {
+    float t = (push.airVolume.z - p.y) / max(push.lightDir.y, 0.045);
+    return 0.5 + (p.xz - shadowCenter(push) + t * push.lightDir.xz) /
+                 (SHADOW_STEP * float(CLOUD_SHADOW_SIZE));
+}
+
+float shadowWeight(float2 uv, float elevation) {
+    float2 edge = abs(uv - 0.5);
+    return (1.0 - smoothstep(0.40, 0.49, max(edge.x, edge.y))) * smoothstep(0.045, 0.10, elevation);
+}
+
+// RGB stores separate slabs. Filter their product in A to preserve small
+// openings. Rebuild from the current weather every frame, without history lag.
+public float4 cloudShadowTexel(WorldPush push, int2 pixel) {
+    if (push.lightDir.y <= 0.045 || push.cloudAnchor.z <= 0.0 || (push.flags & (1u << 9u)) == 0u)
+        return float4(1);
+    float2 ground = shadowCenter(push) + (float2(pixel) + 0.5 - 0.5 * float(CLOUD_SHADOW_SIZE)) * SHADOW_STEP;
+    float2 slope = push.lightDir.xz / push.lightDir.y;
+    float3 trans = float3(1);
+    int layers = clamp(int(push.cloudTuning.x), 1, 3);
+    [loop] for (int layer = 0; layer < layers; layer++) {
+        float extinction = cloudExtinction(push, layer);
+        if (extinction <= 0.0) continue;
+        int taps = layer == 0 ? 12 : (layer == 1 ? 5 : 2);
+        float dy = cloudHeight(push, layer) / float(taps);
+        float stepOD = dy * extinction / max(push.lightDir.y, 0.20);
+        float base = cloudBase(push, layer);
+        float od = 0;
+        [loop] for (int i = 0; i < taps; i++) {
+            float y = base + (float(i) + 0.5) * dy;
+            float2 xz = ground + (y - push.airVolume.z) * slope;
+            od += cloudDensity(push, float3(xz.x, y, xz.y), layer, false) * stepOD;
+            if (od > 7.0) break;
+        }
+        trans[layer] = exp(-od);
+    }
+    return float4(trans, trans.x * trans.y * trans.z);
+}
+
+float shadowStrength(float transmission, float strength) {
+    if (strength == 1.0) return transmission;
+    if (strength <= 0.0) return 1.0;
+    return pow(saturate(transmission), strength);
+}
+
+// Above the bottom of a slab, its cached full-column value would include
+// density behind the receiver. Fade to the clipped integral before entry.
+float receiverShadow(WorldPush push, float3 p, out float2 uv, out float weight) {
+    uv = float2(0.5);
+    weight = 0.0;
+    if ((push.flags & (1u << 9u)) == 0u || push.lightDir.y <= 0.0 ||
+        push.cloudAnchor.z <= 0.0 || push.cloudShadow.y <= 0.0) return 1.0;
+    float transmission = 1.0;
+    if (push.cloudShadow.x > 0.0) {
+        uv = shadowUv(push, p);
+        weight = shadowWeight(uv, push.lightDir.y) *
+                 smoothstep(0.0, 12.0, cloudBase(push, 0) - p.y);
+        if (weight > 0.0) transmission = cloudShadowMap.SampleLevel(uv, 0.0).a;
+    }
+    if (weight < 1.0)
+        transmission = lerp(cloudSunTransmittanceSlow(push, p), transmission, weight);
+    return shadowStrength(transmission, push.cloudShadow.y);
+}
+
 public float cloudSunTransmittance(WorldPush push, float3 worldPos, float3 unusedDirection) {
-    if ((push.flags & (1u << 9u)) == 0u || push.lightDir.y <= 0.0) return 1.0;
-    return cloudSunTransmittanceSlow(push, worldPos);
+    float2 uv;
+    float weight;
+    return receiverShadow(push, worldPos, uv, weight);
+}
+
+// Probe the shadow on either side perpendicular to the light. Only a gap
+// with darker neighbours receives a boost. Terrain visibility is still
+// applied to the weighted slice by the air marcher.
+public float cloudShaftTransmission(WorldPush push, float3 p, float contrast) {
+    if (contrast <= 0.0) return 1.0;
+    float2 uv;
+    float weight;
+    float center = receiverShadow(push, p, uv, weight);
+    float shaft = pow(saturate(center), contrast);
+    if (weight <= 0.0 || push.cloudShadow.w <= 0.0 || shaft < 0.001) return shaft;
+    float2 side = float2(-push.lightDir.z, push.lightDir.x);
+    side *= rsqrt(max(dot(side, side), 1e-4)) * (4.0 / float(CLOUD_SHADOW_SIZE));
+    float2 lo = float2(0.5 / float(CLOUD_SHADOW_SIZE));
+    float a = cloudShadowMap.SampleLevel(clamp(uv - side, lo, 1.0 - lo), 0.0).a;
+    float b = cloudShadowMap.SampleLevel(clamp(uv + side, lo, 1.0 - lo), 0.0).a;
+    float gap = saturate(center - shadowStrength((a + b) * 0.5, push.cloudShadow.y));
+    return shaft * (1.0 + 1.6 * weight * push.cloudShadow.w * gap);
+}
+
+float upperLayerTransmission(WorldPush push, float3 p, int layer, float3 direction) {
+    if (push.cloudShadow.x <= 0.0 || push.cloudShadow.z <= 0.0 ||
+        layer + 1 >= int(push.cloudTuning.x) || dot(direction, push.lightDir.xyz) < 0.999)
+        return 1.0;
+    float2 uv = shadowUv(push, p);
+    float weight = shadowWeight(uv, push.lightDir.y);
+    if (weight <= 0.0) return 1.0;
+    float2 upper = cloudShadowMap.SampleLevel(uv, 0.0).gb;
+    float trans = layer == 0 ? upper.x * upper.y : upper.y;
+    return lerp(1.0, shadowStrength(trans, push.cloudShadow.z), weight);
 }
 
 // Aerial perspective gradually hides distant silhouettes. Use the same range
@@ -465,11 +573,16 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
             diffuse *= (0.52 + 0.48 * smoothstep(0.01, 0.48, h)) * smoothstep(0.0, 0.19, density);
             diffuse *= push.cloudLighting.x * (layer == 0 ? 0.058 : 0.027) * (1.0 - 0.38 * lowSun);
             float flank = bankLight * lit * (0.32 + 0.68 * localSun) * (0.50 + 0.50 * resolved);
-            float3 direct = irradiance * (0.032 * (beam + broad) + diffuse + flank);
+            // Self-shadowing is already in the probes. Only higher decks
+            // attenuate this source, with less contrast in diffuse interiors.
+            float upper = upperLayerTransmission(push, p, layer, lightDir);
+            float indirectT = lerp(upper, 1.0, 0.55 * (1.0 - lit));
+            float3 direct = irradiance * ((0.032 * beam + flank) * upper
+                                        + (0.032 * broad + diffuse) * indirectT);
             // Avoid switching the ambient occluder abruptly at moon takeover.
             float skyVisibility = lerp(0.80, 0.62 + 0.48 * localSun, lightActive);
             float3 ambient = skyFill * (0.20 + 0.52 * h) * skyVisibility
-                           + bounce * (1.0 - h) * (0.25 + 0.75 * lit);
+                           + bounce * upper * (1.0 - h) * (0.25 + 0.75 * lit);
             result.radiance += result.transmittance * opacity * (ambient + direct);
             result.moments += result.transmittance * opacity
                             * float2(t, cloudWindCoordinate(layer));

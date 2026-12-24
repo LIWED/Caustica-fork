@@ -38,6 +38,9 @@ public final class RtCloudVolume {
     private long computePipeline;
     private long weatherPipeline;
     private RtImage weather;
+    private long shadowPipeline;
+    private RtImage shadow;
+    private static final int SHADOW_SIZE = 256;
     private static final int WEATHER_SIZE = 512;
     private long viewPipeline;
     private long resolvePipeline;
@@ -45,7 +48,7 @@ public final class RtCloudVolume {
     private RtImage blocks, distances;
     private float previousJitterX, previousJitterY, previousCloudTime;
     private boolean historyValid;
-    private static final int BINDINGS = 10;
+    private static final int BINDINGS = 12;
     private static final int SCREEN_PUSH_BYTES = 32;
     private long noiseSampler;
     private long environmentSampler;
@@ -57,7 +60,7 @@ public final class RtCloudVolume {
 
     private static int descriptorType(int binding) {
         return switch (binding) {
-            case 0, 1, 3, 5, 8 -> VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            case 0, 1, 3, 5, 8, 10 -> VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             default -> VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         };
     }
@@ -88,7 +91,7 @@ public final class RtCloudVolume {
      * resetHistory must be true after a world/rebase, teleport, cloud setting or lighting discontinuity.
      */
     public long prepare(RtContext context, VkCommandBuffer cmd, long worldPushAddr, int frameIndex, boolean resetHistory,
-                        int width, int height) {
+                        int width, int height, boolean shadowEnabled) {
         ensureLayout(context);
         ensureResources();
         ensureScreen(width, height);
@@ -116,6 +119,12 @@ public final class RtCloudVolume {
             vkCmdDispatch(cmd, WEATHER_SIZE / 8, WEATHER_SIZE / 8, 1);
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, after, null, null);
+            if (shadowEnabled) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shadowPipeline);
+                vkCmdDispatch(cmd, SHADOW_SIZE / 8, SHADOW_SIZE / 8, 1);
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, after, null, null);
+            }
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline);
             vkCmdDispatch(cmd, (ENV_WIDTH + 7) / 8, (ENV_HEIGHT + 7) / 8, 1);
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -135,6 +144,8 @@ public final class RtCloudVolume {
                 noise = RtPeriodicVolume.create(ctx, stack, RtCloudNoise.SIZE, RtCloudNoise.SIZE, "original periodic cloud noise");
                 weather = ctx.createStorageImageDeferred(WEATHER_SIZE, WEATHER_SIZE,
                         VK_FORMAT_R16G16B16A16_SFLOAT, "regional cloud weather");
+                shadow = ctx.createStorageImageDeferred(SHADOW_SIZE, SHADOW_SIZE,
+                        VK_FORMAT_R16G16B16A16_SFLOAT, "layered cloud shadow");
                 environment[0] = ctx.createStorageImageDeferred(ENV_WIDTH, ENV_HEIGHT, VK_FORMAT_R16G16B16A16_SFLOAT, "cloud environment 0");
                 environment[1] = ctx.createStorageImageDeferred(ENV_WIDTH, ENV_HEIGHT, VK_FORMAT_R16G16B16A16_SFLOAT, "cloud environment 1");
                 noiseSampler = RtPeriodicVolume.sampler(ctx, stack, true);
@@ -148,6 +159,7 @@ public final class RtCloudVolume {
                 computeLayout = out.get(0);
                 initializeTextures();
                 weatherPipeline = createPipeline(stack, "cloud_weather");
+                shadowPipeline = createPipeline(stack, "cloud_shadow");
                 computePipeline = createPipeline(stack, "cloud_environment");
                 viewPipeline = createPipeline(stack, "cloud_view");
                 resolvePipeline = createPipeline(stack, "cloud_resolve");
@@ -247,8 +259,8 @@ public final class RtCloudVolume {
 
     private void createDescriptors(MemoryStack stack) {
         VkDescriptorPoolSize.Buffer sizes = VkDescriptorPoolSize.calloc(2, stack);
-        sizes.get(0).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(10);
-        sizes.get(1).type(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(10);
+        sizes.get(0).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(BINDINGS);
+        sizes.get(1).type(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(BINDINGS);
         LongBuffer out = stack.mallocLong(2);
         check(vkCreateDescriptorPool(ctx.vk(), VkDescriptorPoolCreateInfo.calloc(stack).sType$Default()
                 .maxSets(2).pPoolSizes(sizes), null, out), "vkCreateDescriptorPool(clouds)");
@@ -271,6 +283,8 @@ public final class RtCloudVolume {
             image.get(7).imageView(distances.view).imageLayout(VK_IMAGE_LAYOUT_GENERAL);
             image.get(8).sampler(environmentSampler).imageView(weather.view).imageLayout(VK_IMAGE_LAYOUT_GENERAL);
             image.get(9).imageView(weather.view).imageLayout(VK_IMAGE_LAYOUT_GENERAL);
+            image.get(10).sampler(environmentSampler).imageView(shadow.view).imageLayout(VK_IMAGE_LAYOUT_GENERAL);
+            image.get(11).imageView(shadow.view).imageLayout(VK_IMAGE_LAYOUT_GENERAL);
             VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(BINDINGS, stack);
             for (int b = 0; b < BINDINGS; b++) {
                 VkDescriptorImageInfo.Buffer single = VkDescriptorImageInfo.create(image.get(b).address(), 1);
@@ -290,7 +304,7 @@ public final class RtCloudVolume {
             upload.flush();
             ctx.submitSync(cmd -> {
                 try (MemoryStack stack = MemoryStack.stackPush()) {
-                    RtImage[] images = { noise, environment[0], environment[1], weather };
+                    RtImage[] images = { noise, environment[0], environment[1], weather, shadow };
                     VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(images.length, stack);
                     for (int i = 0; i < images.length; i++) {
                         barriers.get(i).sType$Default().oldLayout(VK_IMAGE_LAYOUT_UNDEFINED).newLayout(VK_IMAGE_LAYOUT_GENERAL)
@@ -356,6 +370,8 @@ public final class RtCloudVolume {
         if (resolvePipeline != 0) vkDestroyPipeline(ctx.vk(), resolvePipeline, null);
         if (weatherPipeline != 0) vkDestroyPipeline(ctx.vk(), weatherPipeline, null);
         weatherPipeline = 0;
+        if (shadowPipeline != 0) vkDestroyPipeline(ctx.vk(), shadowPipeline, null);
+        shadowPipeline = 0;
         viewPipeline = resolvePipeline = 0;
         if (computePipeline != 0) vkDestroyPipeline(ctx.vk(), computePipeline, null);
         if (computeLayout != 0) vkDestroyPipelineLayout(ctx.vk(), computeLayout, null);
@@ -365,6 +381,8 @@ public final class RtCloudVolume {
         if (noise != null) noise.destroy();
         if (weather != null) weather.destroy();
         weather = null;
+        if (shadow != null) shadow.destroy();
+        shadow = null;
         for (int i = 0; i < 2; i++) {
             if (environment[i] != null) environment[i].destroy();
             environment[i] = null;
