@@ -7,9 +7,17 @@ import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
 import dev.comfyfluffy.caustica.rt.gen.MaterialHeaderData;
 import dev.comfyfluffy.caustica.rt.gen.MaterialHeaderData.Float4;
+import net.minecraft.client.renderer.block.BlockStateModelSet;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VK10;
@@ -164,6 +172,7 @@ public final class RtMaterialRegistry {
                 transparentWhiteAverage(), fallbackEntry, null, RtSssMaterials.THIN_FABRIC);
 
         IdentityHashMap<TextureAtlasSprite, int[]> ids = new IdentityHashMap<>();
+        IdentityHashMap<TextureAtlasSprite, Boolean> sssSprites = new IdentityHashMap<>();
         List<MutableCompiledOverride> compiledOverrides = new ArrayList<>();
         for (RtMaterialOverrides.Rule rule : overrides.rules()) {
             compiledOverrides.add(new MutableCompiledOverride(rule));
@@ -171,6 +180,9 @@ public final class RtMaterialRegistry {
         for (TextureAtlasSprite sprite : sprites) {
             RtBlockMaterials.Entry entry = entriesBySprite.get(sprite);
             RtSssMaterials.Profile sssProfile = RtSssMaterials.classifyBlockSprite(sprite.contents().name());
+            if (sssProfile.active() || (entry.features() & FEATURE_SSS_AUTHORED) != 0) {
+                sssSprites.put(sprite, Boolean.TRUE);
+            }
             int baseFeatures = (entry.features()
                     & (FEATURE_SPEC | FEATURE_NORMAL | FEATURE_HEURISTIC_EMISSION | FEATURE_SSS_AUTHORED))
                     | (sssProfile.thin() ? FEATURE_SSS_THIN : 0);
@@ -292,7 +304,8 @@ public final class RtMaterialRegistry {
                         compiled.rule.source(), compiled.rule.sprite());
             }
         }
-        Snapshot next = new Snapshot(epoch, Collections.unmodifiableMap(ids), fallbackVariants, waterId, lavaId,
+        Snapshot next = new Snapshot(epoch, Collections.unmodifiableMap(ids),
+                Collections.unmodifiableMap(sssSprites), fallbackVariants, waterId, lavaId,
                 List.copyOf(descriptions), Collections.unmodifiableList(new ArrayList<>(grids)), frozenOverrides);
         entityTextureIds = Collections.unmodifiableMap(nextEntityTextureIds);
         entityTemplates = Collections.unmodifiableMap(nextEntityTemplates);
@@ -655,8 +668,12 @@ public final class RtMaterialRegistry {
 
     /** Read-only lookup captured once by a terrain task. */
     public static final class Snapshot {
+        private static final Direction[] DIRECTIONS = Direction.values();
+
         private final long epoch;
         private final Map<TextureAtlasSprite, int[]> ids;
+        private final Map<TextureAtlasSprite, Boolean> sssSprites;
+        private final ConcurrentHashMap<BlockState, Boolean> sssBlockCache = new ConcurrentHashMap<>();
         private final int[] fallbackVariants;
         private final int waterId;
         private final int lavaId;
@@ -664,17 +681,77 @@ public final class RtMaterialRegistry {
         private final List<RtEmissionGrid> grids;
         private final List<CompiledOverride> overrides;
 
-        private Snapshot(long epoch, Map<TextureAtlasSprite, int[]> ids, int[] fallbackVariants,
+        private Snapshot(long epoch, Map<TextureAtlasSprite, int[]> ids,
+                         Map<TextureAtlasSprite, Boolean> sssSprites, int[] fallbackVariants,
                          int waterId, int lavaId, List<RtMaterialDesc> descriptions,
                          List<RtEmissionGrid> grids, List<CompiledOverride> overrides) {
             this.epoch = epoch;
             this.ids = ids;
+            this.sssSprites = sssSprites;
             this.fallbackVariants = fallbackVariants;
             this.waterId = waterId;
             this.lavaId = lavaId;
             this.descriptions = descriptions;
             this.grids = grids;
             this.overrides = overrides;
+        }
+
+        public boolean spriteHasSss(TextureAtlasSprite sprite) {
+            return sprite != null && sssSprites.containsKey(sprite);
+        }
+
+        /**
+         * Returns true when a non-emissive neighbor block uses any SSS-capable material (either
+         * built-in {@link RtSssMaterials} classification or LabPBR {@code _s} authored SSS in the
+         * active resource pack). Covers full blocks, slabs, double slabs, stairs, snow layers, and
+         * resource-pack-retextured models uniformly so touching emitter faces are not culled away.
+         */
+        public boolean blockHasSss(BlockState state, BlockStateModelSet modelSet) {
+            if (state == null || state.isAir() || state.getLightEmission() > 0) {
+                return false;
+            }
+            Boolean cached = sssBlockCache.get(state);
+            if (cached != null) {
+                return cached;
+            }
+            boolean result = computeBlockHasSss(state, modelSet);
+            sssBlockCache.putIfAbsent(state, result);
+            return result;
+        }
+
+        private boolean computeBlockHasSss(BlockState state, BlockStateModelSet modelSet) {
+            if (RtSssMaterials.isOpaqueSssBlockId(BuiltInRegistries.BLOCK.getKey(state.getBlock()))) {
+                return true;
+            }
+            if (modelSet == null || state.getRenderShape() != RenderShape.MODEL) {
+                return false;
+            }
+            BlockStateModel model = modelSet.get(state);
+            if (model == null) {
+                return false;
+            }
+            List<BlockStateModelPart> parts = new ArrayList<>();
+            model.collectParts(RandomSource.create(42L), parts);
+            for (BlockStateModelPart part : parts) {
+                if (quadsHaveSss(part.getQuads(null))) {
+                    return true;
+                }
+                for (Direction dir : DIRECTIONS) {
+                    if (quadsHaveSss(part.getQuads(dir))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private boolean quadsHaveSss(List<? extends BakedQuad> quads) {
+            for (BakedQuad quad : quads) {
+                if (spriteHasSss(quad.materialInfo().sprite())) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         public long epoch() {

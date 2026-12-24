@@ -1,5 +1,37 @@
 # Bug 记录
 
+## 2026-12-24 地毯、台阶、双台阶合成整块及楼梯紧贴光源方块表面无 SSS（已修复待实机验收）
+
+- **实机现象（用户反馈 + 2 张实机截图）**：
+  1. 羊毛地毯（`*_carpet`）、台阶（`*_slab`，含 Minecraft 26.3 新增 `*_wool_slab` 以及石英/陶瓦/树脂等非羊毛材质）、双台阶合并成的整块（`SlabBlock[type=double]`）以及楼梯（`*_stairs`）直接紧贴海晶灯等光源方块表面时完全没有 SSS 透光（图 1 底部半砖、图 2 右侧双台阶均全暗）；
+  2. 将半砖改为上半砖留出半格空隙后立刻正常发光（图 2 左侧），而信标因内部发光体位于方块中心 `[3..13]/16` 未紧贴表面，贴放时也能正常发光。
+- **根因定位**：
+  1. **硬编码方块 ID 白名单漏判所有台阶/双台阶/楼梯/地毯及 LabPBR 材质包方块**：`carpet.json`、`slab.json`（含 `type=double`）与 `stairs.json` 底/背面均为完整 `16×16` 遮挡面，`Block.shouldRenderFace(seaLantern, neighbor, UP)` 返回 `false`；旧版 `RtTerrainMesher.isCulled` 仅凭 `RtSssMaterials.isOpaqueSssBlock` 校验方块注册名，遗漏了 `*_wool_slab`、`*_wool_stairs`、`*_carpet`、石英/树脂/紫珀/陶瓦等全部台阶楼梯以及资源包通过 LabPBR `_s`（`b ≥ 65`）赋予 SSS 的方块，导致紧贴的光源面直接被剔除、未进入 `RtLightCollector`（而上半砖留空与无 `cullface` 的信标中心均未被剔除）；
+  2. **共面接触底面遮挡与掠射角/法线贴图截断**：当自定义/未剔除底面与光源顶面在 `y = 1.0` 共面重合时，若 BVH 先命中 SSS 底面（`outwardN = (0,-1,0)`），旧逻辑向外退 `0.015` 格至 `y = 0.985` 越过光源平面导致 `exitNdl = 0` 归零（且凹角检测会被周边草方块阻断）；在 0.0625 格厚地毯上，斜向光线的 `emitFacing = dot(outwardN, -dirToLight)` 低于 `0.05` 被直触分支拒绝，同时资源包法线贴图偏转超过 ~7° 即可使 `dot(n, toL) > 0` 而 `dot(geoN, toL) < 0`，导致 RIS 误按正面 BRDF 评估并在 `shadeReservoir` 被 `geoN` 裁成全黑；此外低/中档下 1 格厚羊毛/双台阶在斜角处 `tExit` 易超出旧 `sssLocalMaxPenetration`。
+- **修复（`sss-contact-slabs-carpets`）**：
+  - `RtMaterialRegistry` 记录全部具备内置 SSS 或 `FEATURE_SSS_AUTHORED` 的图集精灵并提供线程安全缓存 `Snapshot.blockHasSss(BlockState, BlockStateModelSet)`，接入 `RtTerrainMesher.QuadCapture.isCulled` 与 `RtFluidMesher.occludesFluidFace`；`shadow_query.slang` 新增 `RAY_FLAG_FORCE_NON_OPAQUE` 共面直触微探测 `sssHasTouchingEmitterInline()`（先于凹角检查）并放宽薄地毯 `TMin = 0.0005` / `emitFacing > 0.005`；`lighting_ris.slang`/`lighting.slang`/`world_direct.comp.slang`/`world.rgen.slang` 统一用 `geoN` 区分局部 RIS 与动态光正/背光半球并仅对背光 SSS 施加 `dist2 + 0.02` 近场防噪下限；`sss.slang` 校准局部光 1 格穿透上限 `clamp((1.12 + 0.82*sss)*qScale, 1.05, 1.95)` 与掠射自适应向内探针偏置。
+  - 校验通过：JUnit **78/375**、`test_primary_hit.py` **1024/1024**、`test_air_density.py` **100%**、PSR **230/230**、`test_lod_rt_shader.py` **246/246**、SPIR-V **72/72**，包 `caustica-0.6-mc26.3-sss-contact-slabs-carpets-20261224-220919.jar` 已部署待实机复测。
+
+## 2026-12-24 发光方块全无 SSS 透光 & 封闭雪屋暗室双样式规律跳变（已迭代至 `sss-contact-slabs-carpets` 待实机验收）
+
+- **实机现象（用户反馈 + `19.57.30.png` / `19.57.31.png` 实机对照）**：
+  1. 次表面散射仅对太阳光生效，海晶灯、萤石、火把、灯笼、菌光体、红石灯、岩浆、手持/掉落光源等所有发光方块在树叶与雪/冰/羊毛等材质上几乎完全没有 SSS 效果；
+  2. 封闭雪屋暗室内雪块天花板与墙面出现青蓝色曲线状光斑与墙角亮缝，且整体在两种样式之间规律跳变（天窗天空亮度稳定 `[198,218,225]` vs `[196,217,224]`，曝光未漂移）。
+- **根因定位**：
+  1. **发光方块 SSS 归零的 4 项叠加缺陷**：
+     - **7 格内射线末端自撞光源**：`world_direct.comp.slang` 用 `hitPos - geoN*0.005` 算距离 `dist` 却从 `hitPos - geoN*0.012` 发出 `TMax = dist * 0.999`，导致 7 格以内所有局部光与手持/掉落光射线末端超调撞入发光方块自身正面，100% 返回 `0`；`visibilitySssSolidInline` 二段 `farVis` 同样存在 `targetPos` 偏移与未缩紧 `remDist` 问题；
+     - **贴合实心发光面被剔除**：海晶灯/萤石/岩浆等直接贴在雪块/蓝冰/羊毛/石英背面时，原版 `Block.shouldRenderFace` 与 `RtFluidMesher` 剔除接触面，导致该面不进入 `RtLightCollector`，其余 5 个朝外面在 RIS 中因 `cosDot <= 0` 全被拒；且 `visibilitySssSolidInline` 仅接受 `dot(outwardN, probeDir) > 0.05 && exitHasSss`，直接拒绝了朝向 SSS 方块内部的发光体表面；
+     - **双重指数衰减与 1 格厚度截断**：`sssLocalLightFactor` 先乘 `sssTransmitColor(0.26)`，`shadeReservoirInline`/`shadeDynamicLightsInline` 再次乘 `sssTransmitColor(thick - 0.26) * sssRangeWindow(thick, maxPen)`，中档 1 格雪墙总衰减跌至 `~0.001`（纯黑），低档甚至直接走普通 `visibilityInline` 自撞背面归零；
+     - **Pass B2 缺失局部光 SSS 可见性**：`lighting.slang`（`shadeReservoirMisWithIrrad`）与 `world.rgen.slang`（`shadeDynamicLightsRay`）仍对背面光调用普通 `visibility`/`visibilityHandLight`。
+  2. **封闭暗室双样式跳变与水彩光斑的 4 项叠加缺陷**：
+     - **SHaRC 与 SSS 失配引发 `frameIndex & 1` 双态棋盘冲突**：`world_direct.comp.slang` 的日照/Burley SSS 从未写入 `solarDiffuseIrrad`，且 `world.rgen.slang` 在 `sharcDepositSplit` 之后才计算弹射 SSS，导致 SHaRC 对雪屋 SSS 间接反弹长期存 `0.0`，而 `((tid.x ^ tid.y ^ frameIndex) & 1u)` 交替像素一半读 SHaRC（全黑）、一半走 Bounce-1 追踪（青蓝），叠加暗室高自动曝光驱动 DLSS-RR 产生双态跳变；
+     - **`sssIgn` 一维强相关**：原 `u1`/`u2` 共用相同线性点积，实测 `(u2 - u1) mod 1` 仅取 `{0.4492, 0.4663}` 两个离散值，使散射锥退化为一维螺旋线；
+     - **68° 宽锥在 1 格雪顶下高方差稀疏命中**：以 `lightDir` 为轴的宽锥在低/中太阳仰角下仅 10%–30% 射线在 `maxPen` 内穿出雪顶（`CV = 2.3–4.1`、`p99/mean = 9–24×`），低照度下被 DLSS-RR 抹成大块漂移水彩斑；
+     - **未填外角块的室内凹角 90° 侧向漏光**：1 格雪墙与雪顶相交若未补外侧隐藏角块，室内凹角处的宽锥射线可沿侧向 `tExit ≈ 0.02` 格直出室外日光形成刺眼 L 形白青亮线。
+- **修复（`sss-local-lights-room-stability`）**：
+  - `RtSssMaterials` + `RtTerrainMesher` + `RtFluidMesher` 保留贴合非发光实心 SSS 方块的发光体/岩浆接触面；`shadow_query.slang` 新增 `visibilitySssSolidLocalInline`（直触发光面命中 + 严格短于 `targetPos` 0.015 格防自撞 + 室内凹角空气侧 `sharcSegmentClearInline` 封堵）；`sss.slang` 替换 `sssIgn` 为二维独立 `sssBlueNoise2`（`corr = 0.002`）、收束日照扩散轴至 `normalize(-geoN + 0.50*lightDir)`（1 格雪顶命中率升至 86%–99%、`CV` 降至 0.51–0.76）、新增局部光无双重衰减透射 `sssLocalMaxPenetration`/`sssLocalTransmitWindowed` 与无反照率辐照接口；`lighting_ris.slang`/`lighting.slang`/`world_direct.comp.slang`/`world.rgen.slang` 全链路接入局部光 SSS、正面掠射包裹及 SHaRC SSS 辐照写入（`world.rgen.slang` 将弹射 SSS 移至 `sharcDepositSplit` 之前）。
+  - 校验通过：JUnit **78/375**、`test_primary_hit.py` **1024/1024**、`test_air_density.py` **100%**、PSR **230/230**、`test_lod_rt_shader.py` **246/246**、SPIR-V **72/72**，包 `caustica-0.6-mc26.3-sss-local-lights-room-stability-20261224-205325.jar` 已部署待实机复测。
+
 ## 0.6 已知限制
 
 - 实测合并版首次切换平面云时出现过约 52 秒的停顿，随后恢复。多层玻璃的运动稳定性和长时间显存表现仍需复测。0.6 保留该版渲染实现，[详见验证记录](weather/gemini-p45-20261224.md)。

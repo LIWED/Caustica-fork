@@ -84,10 +84,10 @@ float3 shadeDynamicLightsInline(float3 hitPos, float3 n, float3 geoN, float3 v, 
         float rawNdl = dot(n, wiCenter);
         float geoNdl = dot(geoN, wiCenter);
         bool front = rawNdl > 0.0 && geoNdl > 0.0;
-        bool backSss = geoNdl <= 0.0 && sssUnit > 0.0 && (-rawNdl) > 0.0;
+        bool backSss = geoNdl <= 0.0 && sssUnit > 0.0;
         if (!front && !backSss) continue;
 
-        float geomW = front ? rawNdl : (sssUnit * sssGlobal * 0.65 * (-rawNdl));
+        float geomW = front ? rawNdl : (sssUnit * sssGlobal * 0.65 * (0.15 + 0.85 * (-geoNdl)));
         float w = luminance(colorRadius.xyz) * atten * geomW;
         if (w <= 1.0e-7) continue;
 
@@ -99,7 +99,7 @@ float3 shadeDynamicLightsInline(float3 hitPos, float3 n, float3 geoN, float3 v, 
             selWi = wiCenter;
             selAtten = atten;
             selDist = dist;
-            selRawNdl = rawNdl;
+            selRawNdl = front ? rawNdl : geoNdl;
             selFront = front;
             selW = w;
         }
@@ -134,20 +134,22 @@ float3 shadeDynamicLightsInline(float3 hitPos, float3 n, float3 geoN, float3 v, 
         vis = visibilityInline(origin, shadowDir, sDist * 0.999, pixel, false, SHADOW_CULL_HAND).transmittance;
     } else if (sssThin) {
         float thick = 0.14;
-        float maxPen = sssMaxPenetration(sssUnit, true, sssQuality);
-        vis = visibilitySssCanopyInline(hitPos - geoN * 0.012, shadowDir, sDist * 0.999, maxPen, pixel, thick).transmittance;
-        vis *= sssTransmitColor(max(thick - 0.22, 0.0), sssUnit, diffAlb, true, sssTintMode)
-                * sssRangeWindow(thick, maxPen);
-    } else if (sssQuality >= 1u) {
+        float maxPen = sssLocalMaxPenetration(sssUnit, true, sssQuality);
+        float3 startPos = hitPos - geoN * 0.012;
+        float3 toT = samplePos - startPos;
+        float tDist = length(toT);
+        vis = tDist <= 0.02
+                ? float3(1.0)
+                : visibilitySssCanopyInline(startPos, toT / tDist,
+                        max(tDist - 0.015, tDist * 0.990), maxPen, pixel, thick, SHADOW_CULL_HAND).transmittance;
+        vis *= sssLocalTransmitWindowed(thick, maxPen, sssUnit, diffAlb, true, sssTintMode);
+    } else {
         float thick = 0.26;
         float3 exitPos;
-        float maxPen = sssMaxPenetration(sssUnit, false, sssQuality);
-        vis = visibilitySssSolidInline(hitPos, geoN, shadowDir, sDist * 0.999, maxPen, sssUnit,
-                pixel, worldPush.frameIndex, 9u, thick, exitPos).transmittance;
-        vis *= sssTransmitColor(max(thick - 0.26, 0.0), sssUnit, diffAlb, false, sssTintMode)
-                * sssRangeWindow(thick, maxPen);
-    } else {
-        vis = visibilityInline(origin, shadowDir, sDist * 0.999, pixel, false, SHADOW_CULL_HAND).transmittance;
+        float maxPen = sssLocalMaxPenetration(sssUnit, false, sssQuality);
+        vis = visibilitySssSolidLocalInline(hitPos, geoN, samplePos, maxPen, sssUnit,
+                pixel, worldPush.frameIndex, 9u, SHADOW_CULL_HAND, thick, exitPos).transmittance;
+        vis *= sssLocalTransmitWindowed(thick, maxPen, sssUnit, diffAlb, false, sssTintMode);
     }
     if (max(vis.r, max(vis.g, vis.b)) <= 0.0) return float3(0.0, 0.0, 0.0);
 
@@ -156,7 +158,11 @@ float3 shadeDynamicLightsInline(float3 hitPos, float3 n, float3 geoN, float3 v, 
     float3 radiance = selColorRadius.xyz * (selAtten * risWeight) * vis;
     if (selFront) {
         float specRough = saturate(rough + selColorRadius.w / max(2.0 * selDist, 0.1));
-        return directSurfaceBrdfCosine(n, v, selWi, diffAlb, F0, specRough, !exactSpecular) * radiance;
+        float3 res = directSurfaceBrdfCosine(n, v, selWi, diffAlb, F0, specRough, !exactSpecular) * radiance;
+        if (sssUnit > 0.0) {
+            res += sssFrontLitWrap(diffAlb, sssUnit, sssThin, sssTintMode, sssGlobal, selRawNdl, radiance);
+        }
+        return res;
     }
     float cosT = dot(selWi, rd);
     return sssLocalLightFactor(diffAlb, sssEncoded, sssGlobal, selRawNdl, cosT) * radiance;
@@ -173,9 +179,8 @@ float3 shadeReservoirInline(Reservoir s, float3 hitPos, float3 n, float3 geoN, f
         return float3(0.0, 0.0, 0.0);
     }
     float3 toSurf = s.pos - hitPos;
-    float side = dot(n, toSurf) >= 0.0 ? 1.0 : -1.0;
-    // Reject front-hemisphere POM candidates that lie behind the geometric wall plane.
-    if (side > 0.0 && dot(geoN, toSurf) <= 0.0) {
+    float side = dot(geoN, toSurf) > 0.0 ? 1.0 : -1.0;
+    if (side < 0.0 && sssEncoded <= 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
     outShadowFlags |= 1u;
@@ -189,34 +194,39 @@ float3 shadeReservoirInline(Reservoir s, float3 hitPos, float3 n, float3 geoN, f
         }
     }
     unshadowed *= misWeight;
-    float3 origin = hitPos + side * geoN * SURF_BIAS;
-    float3 toL = s.pos - origin;
-    float dist = length(toL);
     outShadowFlags |= 2u;
     VisibilityResult shadow;
     if (side < 0.0 && sssEncoded > 0.0) {
         float sssUnit = decodeSssStrength(sssEncoded);
         bool sssThin = decodeSssThin(sssEncoded);
         uint sssTintMode = decodeSssTintMode(sssEncoded);
-        float3 dirL = toL / max(dist, 1.0e-5);
+        float maxPen = sssLocalMaxPenetration(sssUnit, sssThin, sssQuality);
         if (sssThin) {
             float thick = 0.14;
-            float maxPen = sssMaxPenetration(sssUnit, true, sssQuality);
-            shadow = visibilitySssCanopyInline(hitPos - geoN * 0.012, dirL, dist * 0.999, maxPen, pixel, thick);
-            shadow.transmittance *= sssTransmitColor(max(thick - 0.22, 0.0), sssUnit, diffAlb, true, sssTintMode)
-                    * sssRangeWindow(thick, maxPen);
-        } else if (sssQuality >= 1u) {
+            float3 startPos = hitPos - geoN * 0.012;
+            float3 toT = s.pos - startPos;
+            float tDist = length(toT);
+            if (tDist <= 0.02) {
+                shadow.transmittance = float3(1.0);
+                shadow.waterHitT = -1.0;
+                shadow.blockerId = 0u;
+                shadow.blockerDistance = -1.0;
+            } else {
+                shadow = visibilitySssCanopyInline(startPos, toT / tDist,
+                        max(tDist - 0.015, tDist * 0.990), maxPen, pixel, thick, 0u);
+            }
+            shadow.transmittance *= sssLocalTransmitWindowed(thick, maxPen, sssUnit, diffAlb, true, sssTintMode);
+        } else {
             float thick = 0.26;
             float3 exitPos;
-            float maxPen = sssMaxPenetration(sssUnit, false, sssQuality);
-            shadow = visibilitySssSolidInline(hitPos, geoN, dirL, dist * 0.999, maxPen, sssUnit,
-                    pixel, worldPush.frameIndex, 7u, thick, exitPos);
-            shadow.transmittance *= sssTransmitColor(max(thick - 0.26, 0.0), sssUnit, diffAlb, false, sssTintMode)
-                    * sssRangeWindow(thick, maxPen);
-        } else {
-            shadow = visibilityInline(origin, dirL, dist * 0.999, pixel);
+            shadow = visibilitySssSolidLocalInline(hitPos, geoN, s.pos, maxPen, sssUnit,
+                    pixel, worldPush.frameIndex, 7u, 0u, thick, exitPos);
+            shadow.transmittance *= sssLocalTransmitWindowed(thick, maxPen, sssUnit, diffAlb, false, sssTintMode);
         }
     } else {
+        float3 origin = hitPos + side * geoN * SURF_BIAS;
+        float3 toL = s.pos - origin;
+        float dist = length(toL);
         shadow = visibilityInline(origin, toL / max(dist, 1.0e-5), dist * 0.999, pixel);
     }
     if (max(shadow.transmittance.r, max(shadow.transmittance.g, shadow.transmittance.b)) <= 0.0) {
@@ -364,8 +374,10 @@ void main(uint3 tid : SV_DispatchThreadID) {
                 float3 brdfCos = directSurfaceBrdfCosine(n, -rd, lightDir, diffAlb, F0, rough, !exactSpecular);
                 float3 solarContrib = throughput * brdfCos * sunPower * vis;
                 if (sss > 0.0) {
-                    solarContrib += throughput * sssFrontLitWrap(diffAlb, sss, sssThin, sssTintMode,
+                    float3 wrapIrrad = sssFrontLitWrapIrrad(diffAlb, sss, sssThin, sssTintMode,
                             sssGlobal, rawNdl, sunPower * vis);
+                    solarDiffuseIrrad += wrapIrrad;
+                    solarContrib += throughput * diffAlb * wrapIrrad;
                 }
                 if (sunVisProb < 1.0) {
                     float rrLimit = directFireflyLimit();
@@ -377,6 +389,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
         } else if (sss > 0.0) {
             // Front face in shadow: canopy-filtered dappled light (thin foliage) or tangent-plane
             // Burley radial subsurface bleed across shadow edges (snow, packed ice, skin, wax, honey).
+            float invSunProb = sunVisProb < 1.0 ? (1.0 / sunVisProb) : 1.0;
             if (sssThin) {
                 float canopyThick = 0.14;
                 float maxPen = sssMaxPenetration(sss, true, sssQuality);
@@ -384,10 +397,18 @@ void main(uint3 tid : SV_DispatchThreadID) {
                         10000.0, maxPen, tid.xy, canopyThick);
                 float3 visC = cVis.transmittance;
                 if (max(visC.r, max(visC.g, visC.b)) > 0.0) {
-                    visC *= cloudSunTransmittance(worldPush, hitPos + geoN * 0.012, lightDir);
+                    visC *= cloudSunTransmittance(worldPush, hitPos + geoN * 0.012, lightDir) * invSunProb;
                     if (max(visC.r, max(visC.g, visC.b)) > 0.0) {
-                        L += throughput * sssSolarTranslucency(diffAlb, sss, true, sssTintMode,
+                        float3 sssIrrad = sssSolarTranslucencyIrrad(diffAlb, sss, true, sssTintMode,
                                 sssGlobal, 0.0, dot(lightDir, rd), canopyThick, maxPen, sunPower * visC);
+                        float3 sssContrib = throughput * diffAlb * sssIrrad;
+                        if (sunVisProb < 1.0) {
+                            float rrLimit = directFireflyLimit();
+                            sssContrib = clampDirectLuminance(sssContrib, rrLimit);
+                            sssIrrad = clampDirectLuminance(sssIrrad, rrLimit);
+                        }
+                        solarDiffuseIrrad += sssIrrad;
+                        L += sssContrib;
                     }
                 }
             } else if (sssQuality >= 1u && sss >= 0.18) {
@@ -404,10 +425,18 @@ void main(uint3 tid : SV_DispatchThreadID) {
                     VisibilityResult bVis = visibilityInline(bStart, lightDir, 10000.0, tid.xy);
                     float3 visB = bVis.transmittance;
                     if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
-                        visB *= cloudSunTransmittance(worldPush, bStart, lightDir);
+                        visB *= cloudSunTransmittance(worldPush, bStart, lightDir) * invSunProb;
                         if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
-                            L += throughput * sssBurleyBleedRadiance(diffAlb, sss, sssTintMode,
+                            float3 bleedIrrad = sssBurleyBleedIrrad(diffAlb, sss, sssTintMode,
                                     sssGlobal, geoRawNdl, bRadius, bMaxRadius, sunPower * visB);
+                            float3 bleedContrib = throughput * diffAlb * bleedIrrad;
+                            if (sunVisProb < 1.0) {
+                                float rrLimit = directFireflyLimit();
+                                bleedContrib = clampDirectLuminance(bleedContrib, rrLimit);
+                                bleedIrrad = clampDirectLuminance(bleedIrrad, rrLimit);
+                            }
+                            solarDiffuseIrrad += bleedIrrad;
+                            L += bleedContrib;
                         }
                     }
                 }
@@ -425,8 +454,10 @@ void main(uint3 tid : SV_DispatchThreadID) {
         if (max(visS.r, max(visS.g, visS.b)) > 0.0) {
             visS *= cloudSunTransmittance(worldPush, cloudOrigin, lightDir);
             if (max(visS.r, max(visS.g, visS.b)) > 0.0) {
-                L += throughput * sssSolarTranslucency(diffAlb, sss, sssThin, sssTintMode,
+                float3 sssIrrad = sssSolarTranslucencyIrrad(diffAlb, sss, sssThin, sssTintMode,
                         sssGlobal, geoRawNdl, dot(lightDir, rd), thick, maxPen, sunPower * visS);
+                solarDiffuseIrrad += sssIrrad;
+                L += throughput * diffAlb * sssIrrad;
             }
         }
     }
@@ -441,7 +472,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
     if (risOn) {
         bool doRisShadow = (risVisProb >= 1.0) || (rndf(seed) < risVisProb);
         if (doRisShadow) {
-            Reservoir r = risInitialWithBudgetAndContext(hitPos, n, -rd, rd, diffAlb, F0, rough,
+            Reservoir r = risInitialWithBudgetAndContext(hitPos, n, geoN, -rd, rd, diffAlb, F0, rough,
                     false, activeSssEncoded, worldPush.risCandidates, seed, proposalSeed, curRisCtx);
             uint risShadowFlags = 0u;
             float3 risIrrad = float3(0.0, 0.0, 0.0);

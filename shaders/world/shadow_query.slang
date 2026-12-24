@@ -148,7 +148,7 @@ public VisibilityResult visibilityInline(float3 origin, float3 dir, float tmax, 
 #endif
 public VisibilityResult visibilitySssCanopyInline(float3 origin, float3 dir, float tmax,
                                                   float maxPenetration, uint2 pixel,
-                                                  out float outThickness) {
+                                                  out float outThickness, uint customMask = 0u) {
     outThickness = 0.14;
     VisibilityResult blockedRes;
     blockedRes.transmittance = float3(0.0, 0.0, 0.0);
@@ -160,6 +160,7 @@ public VisibilityResult visibilitySssCanopyInline(float3 origin, float3 dir, flo
     half3 transmittance = half3(1.0h, 1.0h, 1.0h);
     float waterHitT = -1.0;
     float canopyLayers = 0.0;
+    uint nearMask = customMask != 0u ? customMask : SHADOW_CULL_SECONDARY;
 
     if (nearMax > RAY_TMIN) {
         RayDesc nearRay;
@@ -171,7 +172,7 @@ public VisibilityResult visibilitySssCanopyInline(float3 origin, float3 dir, flo
         // FORCE_NON_OPAQUE ensures OMM-promoted opaque leaf micro-triangles still enter Proceed()
         // within the short canopy thickness window while solid non-foliage blocks commit immediately.
         RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> rq;
-        rq.TraceRayInline(topLevelAS, RAY_FLAG_FORCE_NON_OPAQUE, SHADOW_CULL_SECONDARY, nearRay);
+        rq.TraceRayInline(topLevelAS, RAY_FLAG_FORCE_NON_OPAQUE, nearMask, nearRay);
 
         while (rq.Proceed()) {
             if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
@@ -248,7 +249,9 @@ public VisibilityResult visibilitySssCanopyInline(float3 origin, float3 dir, flo
 
     outThickness = 0.14 + canopyLayers * 0.24;
     if (tmax > nearMax + 0.01) {
-        VisibilityResult farVis = visibilityInline(origin + dir * nearMax, dir, tmax - nearMax, pixel, true, 0u);
+        bool includeDist = tmax > 500.0;
+        VisibilityResult farVis = visibilityInline(origin + dir * nearMax, dir, tmax - nearMax,
+                pixel, includeDist, customMask);
         if (max(farVis.transmittance.r, max(farVis.transmittance.g, farVis.transmittance.b)) <= 0.0) {
             return blockedRes;
         }
@@ -265,19 +268,96 @@ public VisibilityResult visibilitySssCanopyInline(float3 origin, float3 dir, flo
     return res;
 }
 
-// Thick volumetric solid SSS visibility (snow, packed ice, honey, wax, slime, coral, mushroom,
-// quartz, wool, player/mob skin): traces a blue-noise diffused subsurface scatter probe inside
-// the volume along `-geoN` to the nearest outward SSS exit face within `maxPenetration` blocks,
-// weights by physical entry irradiance `dot(outwardN, remDir)`, and validates sun/light visibility
-// beyond the exit point. Diffusing the interior probe eliminates hard geometric/shadow edges and
-// rejecting non-SSS exits prevents wall/cliff light leaks.
-#ifdef CAUSTICA_OUTLINE_RAYGEN
-[noinline]
-#endif
-public VisibilityResult visibilitySssSolidInline(float3 hitPos, float3 geoN, float3 lightDir, float tmax,
-                                                 float maxPenetration, float sssUnit, uint2 pixel,
-                                                 uint frameIndex, uint salt,
-                                                 out float outThickness, out float3 outExitPos) {
+// Fast surface-parallel visibility guard shared by concave room-corner SSS sealing and SHaRC
+// tangent-plane bilinear taps. Starts 0.0005 blocks behind `origin` along `-dir` with TMin = 0 so
+// a perpendicular wall or closed door even 0.1 mm away blocks cross-wall bleeding.
+bool sharcSegmentClearInline(float3 origin, float3 dir, float tmax) {
+    if (tmax <= 1.0e-4) return true;
+    RayDesc ray;
+    ray.Origin = origin - dir * 0.0005;
+    ray.TMin = 0.0;
+    ray.Direction = dir;
+    ray.TMax = tmax + 0.0005;
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
+    rq.TraceRayInline(topLevelAS, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
+            SHADOW_CULL_SECONDARY, ray);
+    while (rq.Proceed()) {
+        if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
+        uint instId = rq.CandidateInstanceID();
+        if ((instId & (ENTITY_BIT | PARTICLE_BIT)) != 0u) continue;
+        uint geomIdx = rq.CandidateGeometryIndex();
+        if (geomIdx == BUCKET_WATER || geomIdx == BUCKET_TRANSLUCENT) continue;
+        Section sec = ConstPtr<Section>(pc.tableAddr)[instId];
+        uint tri = rq.CandidatePrimitiveIndex() + sec.triBase[geomIdx];
+        float2 attribs = rq.CandidateTriangleBarycentrics();
+        float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
+        ConstPtr<float2> uvs = ConstPtr<float2>(sec.uvAddr);
+        float2 uv = bary.x * uvs[3u * tri + 0u] + bary.y * uvs[3u * tri + 1u] + bary.z * uvs[3u * tri + 2u];
+        if (blockAlbedoAtlas.SampleLevel(uv, 0.0).a >= ALPHA_CUTOFF) {
+            rq.CommitNonOpaqueTriangleHit();
+            break;
+        }
+    }
+    return rq.CommittedStatus() == COMMITTED_NOTHING;
+}
+
+bool isEmissiveTerrainPrim(TerrainPrim pr, MaterialHeader mh) {
+    if ((pr.flags & TERRAIN_PRIM_IN_LIGHT_BUFFER) != 0u) return true;
+    float ew = pr.normal.w;
+    float stateEm = ew >= 1.5 ? (ew - 2.0) : ew;
+    if (stateEm > 0.01) return true;
+    uint emStrength = (mh.features >> MATERIAL_EMISSION_STRENGTH_SHIFT) & MATERIAL_EMISSION_STRENGTH_MASK;
+    return emStrength > 0u && (mh.features & MATERIAL_FEATURE_SPEC) != 0u;
+}
+
+// Micro-probe across a coplanar SSS contact plane (e.g. non-culled carpet/slab/stair bottom face
+// flush against a sea lantern/glowstone/lava top face). FORCE_NON_OPAQUE visits every coplanar
+// triangle so the SSS block's own exit face (+outwardN) cannot occlude the touching emitter (-outwardN).
+bool sssHasTouchingEmitterInline(float3 exitPos, float3 outwardN, uint customMask) {
+    RayDesc ray;
+    ray.Origin = exitPos - outwardN * 0.015;
+    ray.TMin = 0.0;
+    ray.Direction = outwardN;
+    ray.TMax = 0.040;
+    uint mask = customMask != 0u ? customMask : SHADOW_CULL_SECONDARY;
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> rq;
+    rq.TraceRayInline(topLevelAS, RAY_FLAG_FORCE_NON_OPAQUE, mask, ray);
+    while (rq.Proceed()) {
+        if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
+        uint instId = rq.CandidateInstanceID();
+        if ((instId & (ENTITY_BIT | PARTICLE_BIT)) != 0u) continue;
+        uint geomIdx = rq.CandidateGeometryIndex();
+        if (geomIdx == BUCKET_WATER || geomIdx == BUCKET_TRANSLUCENT) continue;
+        Section sec = ConstPtr<Section>(pc.tableAddr)[instId];
+        uint tri = rq.CandidatePrimitiveIndex() + sec.triBase[geomIdx];
+        if (geomIdx == BUCKET_CUTOUT) {
+            float2 attribs = rq.CandidateTriangleBarycentrics();
+            float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
+            ConstPtr<float2> uvs = ConstPtr<float2>(sec.uvAddr);
+            float2 uv = bary.x * uvs[3u * tri + 0u] + bary.y * uvs[3u * tri + 1u] + bary.z * uvs[3u * tri + 2u];
+            if (blockAlbedoAtlas.SampleLevel(uv, 0.0).a < ALPHA_CUTOFF) continue;
+        }
+        TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[tri];
+        if (dot(normalize(pr.normal.xyz), outwardN) >= -0.5) continue;
+        MaterialHeader mh = ConstPtr<MaterialHeader>(pc.materialTableAddr)[pr.materialId];
+        if (isEmissiveTerrainPrim(pr, mh)) {
+            rq.CommitNonOpaqueTriangleHit();
+            break;
+        }
+    }
+    return rq.CommittedStatus() != COMMITTED_NOTHING;
+}
+
+// Core thick volumetric solid SSS visibility (snow, packed ice, honey, wax, slime, coral, mushroom,
+// quartz, wool, player/mob skin): traces a 2D blue-noise diffused subsurface probe inside the volume
+// along `-geoN` to the nearest outward SSS exit face (or a directly touching emissive block face for
+// local lights), seals concave missing-outer-corner room seams, weights by physical entry irradiance,
+// and validates sun/light visibility beyond the exit point without overshooting local emitter faces.
+VisibilityResult visibilitySssSolidCoreInline(float3 hitPos, float3 geoN, float3 lightDir,
+                                              bool isDirectional, float3 targetPos,
+                                              float maxPenetration, float sssUnit, uint2 pixel,
+                                              uint frameIndex, uint salt, uint customMask,
+                                              out float outThickness, out float3 outExitPos) {
     outThickness = maxPenetration;
     outExitPos = hitPos;
     VisibilityResult blockedRes;
@@ -286,19 +366,38 @@ public VisibilityResult visibilitySssSolidInline(float3 hitPos, float3 geoN, flo
     blockedRes.blockerId = 0u;
     blockedRes.blockerDistance = -1.0;
 
-    float probeMax = min(tmax, maxPenetration);
+    float3 origin = hitPos - geoN * 0.015;
+    float3 dirToLight = lightDir;
+    float probeMax = maxPenetration;
+    if (!isDirectional) {
+        float3 toTarget = targetPos - origin;
+        float targetDist = length(toTarget);
+        if (targetDist <= 1.0e-4) {
+            outThickness = 0.02;
+            VisibilityResult tinyOk;
+            tinyOk.transmittance = float3(1.0);
+            tinyOk.waterHitT = -1.0;
+            tinyOk.blockerId = 0u;
+            tinyOk.blockerDistance = -1.0;
+            return tinyOk;
+        }
+        dirToLight = toTarget / targetDist;
+        // Allow small angular margin so a diffused probe reaches a touching emitter plane cleanly.
+        probeMax = min(targetDist + 0.08, maxPenetration);
+    }
     if (probeMax <= 0.02) return blockedRes;
 
-    float3 probeDir = sssDiffusedProbeDir(geoN, lightDir, sssUnit, pixel, frameIndex, salt);
-    float3 origin = hitPos - geoN * 0.015;
+    float3 probeDir = sssDiffusedProbeDir(geoN, dirToLight, sssUnit, !isDirectional,
+            pixel, frameIndex, salt);
     RayDesc ray;
     ray.Origin = origin;
-    ray.TMin = 0.002;
+    ray.TMin = 0.0005;
     ray.Direction = probeDir;
     ray.TMax = probeMax;
 
+    uint probeMask = customMask != 0u ? customMask : SHADOW_CULL_SECONDARY;
     RayQuery<RAY_FLAG_NONE> rq;
-    rq.TraceRayInline(topLevelAS, RAY_FLAG_NONE, SHADOW_CULL_SECONDARY, ray);
+    rq.TraceRayInline(topLevelAS, RAY_FLAG_NONE, probeMask, ray);
     while (rq.Proceed()) {
         if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
         uint instId = rq.CandidateInstanceID();
@@ -341,6 +440,7 @@ public VisibilityResult visibilitySssSolidInline(float3 hitPos, float3 geoN, flo
     uint cGeom = rq.CommittedGeometryIndex();
     float3 outwardN = float3(0.0, 0.0, 0.0);
     bool exitHasSss = false;
+    bool exitIsEmitter = false;
     if ((cInst & ENTITY_BIT) != 0u) {
         EntityGeom g = ConstPtr<EntityGeom>(pc.entityTableAddr)[cInst & IDX_MASK];
         Prim epr = ConstPtr<Prim>(g.primAddr)[cPid + g.triBase[cGeom]];
@@ -354,6 +454,27 @@ public VisibilityResult visibilitySssSolidInline(float3 hitPos, float3 geoN, flo
         outwardN = normalize(pr.normal.xyz);
         MaterialHeader mh = ConstPtr<MaterialHeader>(pc.materialTableAddr)[pr.materialId];
         exitHasSss = (mh.extensionOffset & 0xFFu) != 0u || (mh.features & MATERIAL_FEATURE_SSS_AUTHORED) != 0u;
+        exitIsEmitter = !isDirectional && isEmissiveTerrainPrim(pr, mh);
+    }
+
+    // Direct contact with a touching solid emissive block (e.g. sea lantern, glowstone, lava,
+    // shroomlight, redstone lamp placed directly against snow/ice/wool/quartz/slabs/carpets/stairs):
+    // the emitter's retained shared face points back into the SSS volume (dot(outwardN, probeDir) < 0).
+    if (exitIsEmitter && dot(outwardN, probeDir) < -0.05) {
+        float3 hitPt = origin + probeDir * tExit;
+        float emitFacing = dot(outwardN, -dirToLight);
+        if (emitFacing > 0.005 && length(hitPt - targetPos) <= 1.5) {
+            outThickness = tExit;
+            outExitPos = hitPt;
+            VisibilityResult directOk;
+            float facing = max(max(emitFacing, -dot(outwardN, probeDir)), 0.18);
+            directOk.transmittance = float3(pow(facing, 0.45));
+            directOk.waterHitT = -1.0;
+            directOk.blockerId = 0u;
+            directOk.blockerDistance = -1.0;
+            return directOk;
+        }
+        return blockedRes;
     }
 
     // Must exit an outward-facing boundary of an SSS volume (strictly prevents non-SSS wall leaks).
@@ -363,25 +484,53 @@ public VisibilityResult visibilitySssSolidInline(float3 hitPos, float3 geoN, flo
 
     outThickness = tExit;
     outExitPos = origin + probeDir * tExit;
+
+    // Coplanar contact with a touching emitter (when the SSS block's own bottom/back face was not
+    // culled and beat the coplanar emitter triangle in BVH order): validate directly across the shared
+    // contact plane BEFORE the concave room-corner check so side faces of slabs/carpets resting on
+    // ground-embedded emitters are not blocked by adjacent floor blocks.
+    if (!isDirectional) {
+        float planeDepth = dot(targetPos - outExitPos, outwardN);
+        if (abs(planeDepth) <= 0.03 && length(targetPos - outExitPos) <= 1.5
+                && sssHasTouchingEmitterInline(outExitPos, outwardN, customMask)) {
+            VisibilityResult touchOk;
+            float touchFacing = max(max(dot(outwardN, dirToLight), dot(outwardN, probeDir)), 0.18);
+            touchOk.transmittance = float3(pow(touchFacing, 0.45));
+            touchOk.waterHitT = -1.0;
+            touchOk.blockerId = 0u;
+            touchOk.blockerDistance = -1.0;
+            return touchOk;
+        }
+    }
+
+    // Seal concave interior room corners where builders omit the hidden outer corner block:
+    // a 90-degree perpendicular exit must have clear exterior air on the front side of hitPos.
+    if (dot(outwardN, -geoN) < 0.25) {
+        float perpDist = max(dot(outExitPos - hitPos, outwardN), 0.0);
+        if (!sharcSegmentClearInline(hitPos + geoN * 0.02, outwardN, perpDist + 0.03)) {
+            return blockedRes;
+        }
+    }
+
     float3 exitStart = outExitPos + outwardN * 0.015;
-    bool directional = tmax > 500.0;
     float3 remDir = lightDir;
-    float remDist = tmax;
-    if (!directional) {
-        float3 targetPos = hitPos + lightDir * tmax;
-        float3 toTarget = targetPos - exitStart;
-        remDist = length(toTarget);
-        if (remDist <= 1.0e-4) {
-            float directNdl = max(0.0, dot(outwardN, lightDir));
+    float remDist = 10000.0;
+    if (!isDirectional) {
+        float3 toRem = targetPos - exitStart;
+        remDist = length(toRem);
+        if (remDist <= 0.025) {
+            float directNdl = max(0.0, dot(outwardN, dirToLight));
             if (directNdl <= 0.002) return blockedRes;
             VisibilityResult directOk;
-            directOk.transmittance = float3(pow(directNdl, 0.75));
+            directOk.transmittance = float3(pow(directNdl, 0.65));
             directOk.waterHitT = -1.0;
             directOk.blockerId = 0u;
             directOk.blockerDistance = -1.0;
             return directOk;
         }
-        remDir = toTarget / remDist;
+        remDir = toRem / remDist;
+        // Stop strictly short of targetPos so farVis never self-occludes on the emitter's own face.
+        remDist = max(remDist - 0.015, remDist * 0.990);
     }
 
     // Physical entry irradiance on the sunlit/lit exit surface: shaded back/side exits inject zero energy.
@@ -389,43 +538,35 @@ public VisibilityResult visibilitySssSolidInline(float3 hitPos, float3 geoN, flo
     if (exitNdl <= 0.002) {
         return blockedRes;
     }
-    VisibilityResult farVis = visibilityInline(exitStart, remDir, remDist, pixel, directional, 0u);
-    farVis.transmittance *= pow(exitNdl, 0.75);
+    VisibilityResult farVis = visibilityInline(exitStart, remDir, remDist, pixel, isDirectional, customMask);
+    farVis.transmittance *= pow(exitNdl, 0.72);
     return farVis;
 }
 
-// Fast surface-parallel visibility guard for SHaRC tangent-plane bilinear taps.
-// Starts 0.0005 blocks behind `origin` along `-dir` with TMin = 0 so a perpendicular wall or
-// closed door even 0.1 mm away blocks cross-wall SHaRC bleeding, while `origin = hitPos + geoN * 0.02`
-// stays strictly off the hit triangle plane (zero self-hit).
-bool sharcSegmentClearInline(float3 origin, float3 dir, float tmax) {
-    if (tmax <= 1.0e-4) return true;
-    RayDesc ray;
-    ray.Origin = origin - dir * 0.0005;
-    ray.TMin = 0.0;
-    ray.Direction = dir;
-    ray.TMax = tmax + 0.0005;
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
-    rq.TraceRayInline(topLevelAS, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
-            SHADOW_CULL_SECONDARY, ray);
-    while (rq.Proceed()) {
-        if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
-        uint instId = rq.CandidateInstanceID();
-        if ((instId & (ENTITY_BIT | PARTICLE_BIT)) != 0u) continue;
-        uint geomIdx = rq.CandidateGeometryIndex();
-        if (geomIdx == BUCKET_WATER || geomIdx == BUCKET_TRANSLUCENT) continue;
-        Section sec = ConstPtr<Section>(pc.tableAddr)[instId];
-        uint tri = rq.CandidatePrimitiveIndex() + sec.triBase[geomIdx];
-        float2 attribs = rq.CandidateTriangleBarycentrics();
-        float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
-        ConstPtr<float2> uvs = ConstPtr<float2>(sec.uvAddr);
-        float2 uv = bary.x * uvs[3u * tri + 0u] + bary.y * uvs[3u * tri + 1u] + bary.z * uvs[3u * tri + 2u];
-        if (blockAlbedoAtlas.SampleLevel(uv, 0.0).a >= ALPHA_CUTOFF) {
-            rq.CommitNonOpaqueTriangleHit();
-            break;
-        }
-    }
-    return rq.CommittedStatus() == COMMITTED_NOTHING;
+// Directional sunlight volumetric solid SSS visibility wrapper.
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+public VisibilityResult visibilitySssSolidInline(float3 hitPos, float3 geoN, float3 lightDir, float tmax,
+                                                 float maxPenetration, float sssUnit, uint2 pixel,
+                                                 uint frameIndex, uint salt,
+                                                 out float outThickness, out float3 outExitPos) {
+    bool isDir = tmax > 500.0;
+    float3 targetPos = isDir ? float3(0.0) : (hitPos + lightDir * tmax);
+    return visibilitySssSolidCoreInline(hitPos, geoN, lightDir, isDir, targetPos, maxPenetration,
+            sssUnit, pixel, frameIndex, salt, 0u, outThickness, outExitPos);
+}
+
+// Local emissive-block / handheld / dropped-light volumetric solid SSS visibility wrapper.
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+public VisibilityResult visibilitySssSolidLocalInline(float3 hitPos, float3 geoN, float3 targetPos,
+                                                      float maxPenetration, float sssUnit, uint2 pixel,
+                                                      uint frameIndex, uint salt, uint customMask,
+                                                      out float outThickness, out float3 outExitPos) {
+    return visibilitySssSolidCoreInline(hitPos, geoN, float3(0.0, 1.0, 0.0), false, targetPos,
+            maxPenetration, sssUnit, pixel, frameIndex, salt, customMask, outThickness, outExitPos);
 }
 
 bool sharcTapNeedsClearance(float3 centerRad, float3 tapRad) {
