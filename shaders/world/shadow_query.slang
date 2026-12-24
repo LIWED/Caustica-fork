@@ -23,6 +23,96 @@ static const uint SHADOW_CULL_LOD = 0x08u;
 static const uint SHADOW_CULL_LOD_PREDECESSOR = 0x10u;
 public static const uint SHADOW_CULL_HAND = 0x40u;
 
+// Hardware-only opaque mask query against floating-boat WATER_MASK cavities (CULL_WATER_MASK = 0x80).
+// Zero cost when no boats exist (BOAT_WATER_MASK_FLAG == 0); suppresses water inside the hollow hull
+// so the boat floor stays dry and un-tinted by underwater shadows/caustics.
+public bool waterSuppressedByBoatMaskInline(float3 pos) {
+    if ((worldPush.flags & BOAT_WATER_MASK_FLAG) == 0u) return false;
+    RayDesc mRay;
+    mRay.Origin = float3(pos.x, pos.y - 0.22, pos.z);
+    mRay.Direction = float3(0.0, 1.0, 0.0);
+    mRay.TMin = 0.0;
+    mRay.TMax = 0.80;
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> mrq;
+    mrq.TraceRayInline(topLevelAS, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, CULL_WATER_MASK, mRay);
+    mrq.Proceed();
+    return mrq.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+}
+
+// Nearest opaque, alpha-cutout, or translucent solid/entity blocker along [tMin, tMax] for 3D water
+// wave displacement alignment. Replaces RAY_FLAG_CULL_NON_OPAQUE so non-opaque entities (boats, oars,
+// players, mobs) and cutout/glass terrain blocks are never skipped by wave troughs or crests.
+public bool waterDisplacementBlockerInline(float3 origin, float3 dir, float tMin, float tMax,
+                                           uint cullMask, out float outHitT,
+                                           out bool outIsEntity, out float outNormalY) {
+    outHitT = tMax;
+    outIsEntity = false;
+    outNormalY = 1.0;
+    if (tMax <= tMin) return false;
+    RayDesc qRay;
+    qRay.Origin = origin;
+    qRay.Direction = dir;
+    qRay.TMin = tMin;
+    qRay.TMax = tMax;
+    RayQuery<RAY_FLAG_NONE> rq;
+    rq.TraceRayInline(topLevelAS, RAY_FLAG_NONE, cullMask, qRay);
+    while (rq.Proceed()) {
+        if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
+        uint instId = rq.CandidateInstanceID();
+#ifndef CAUSTICA_NEAR_ONLY
+        if (isLodInstance(instId)) continue;
+#endif
+        uint instanceKind = instId & (ENTITY_BIT | PARTICLE_BIT);
+        if (instanceKind != 0u) {
+            if (instanceKind == PARTICLE_BIT) continue;
+            EntityGeom g = ConstPtr<EntityGeom>(pc.entityTableAddr)[instId & IDX_MASK];
+            uint epid = rq.CandidatePrimitiveIndex() + g.triBase[rq.CandidateGeometryIndex()];
+            Prim epr = ConstPtr<Prim>(g.primAddr)[epid];
+            if ((epr.flags & (ENTITY_LIGHTNING_FLAG | WEATHER_RAIN_FLAG)) != 0u) continue;
+            float2 attribs = rq.CandidateTriangleBarycentrics();
+            float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
+            float2 uv = entityTriangleUv(g, epid, bary);
+            int texSlot = int(epr.tint.w + 0.5);
+            if (entityAlbedoTex[NonUniformResourceIndex(texSlot)].SampleLevel(uv, 0.0).a >= ALPHA_CUTOFF) {
+                rq.CommitNonOpaqueTriangleHit();
+            }
+            continue;
+        }
+        uint geomIdx = rq.CandidateGeometryIndex();
+        if (geomIdx == BUCKET_WATER) continue;
+        if (geomIdx == BUCKET_TRANSLUCENT) {
+            rq.CommitNonOpaqueTriangleHit();
+            continue;
+        }
+        Section sec = ConstPtr<Section>(pc.tableAddr)[instId];
+        uint tri = rq.CandidatePrimitiveIndex() + sec.triBase[geomIdx];
+        float2 attribs = rq.CandidateTriangleBarycentrics();
+        float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
+        ConstPtr<float2> uvs = ConstPtr<float2>(sec.uvAddr);
+        float2 uv = bary.x * uvs[3u * tri + 0u] + bary.y * uvs[3u * tri + 1u] + bary.z * uvs[3u * tri + 2u];
+        if (blockAlbedoAtlas.SampleLevel(uv, 0.0).a >= ALPHA_CUTOFF) {
+            rq.CommitNonOpaqueTriangleHit();
+        }
+    }
+    if (rq.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
+        return false;
+    }
+    outHitT = rq.CommittedRayT();
+    uint cInst = rq.CommittedInstanceID();
+    if ((cInst & ENTITY_BIT) != 0u) {
+        outIsEntity = true;
+        EntityGeom g = ConstPtr<EntityGeom>(pc.entityTableAddr)[cInst & IDX_MASK];
+        Prim epr = ConstPtr<Prim>(g.primAddr)[rq.CommittedPrimitiveIndex() + g.triBase[rq.CommittedGeometryIndex()]];
+        float3x3 o2w = (float3x3)rq.CommittedObjectToWorld3x4();
+        outNormalY = normalize(mul(o2w, epr.normal.xyz)).y;
+    } else if ((cInst & PARTICLE_BIT) == 0u) {
+        Section sec = ConstPtr<Section>(pc.tableAddr)[cInst];
+        TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[rq.CommittedPrimitiveIndex() + sec.triBase[rq.CommittedGeometryIndex()]];
+        outNormalY = normalize(pr.normal.xyz).y;
+    }
+    return true;
+}
+
 #ifdef CAUSTICA_OUTLINE_RAYGEN
 [noinline]
 #endif
@@ -110,6 +200,9 @@ public VisibilityResult visibilityInline(float3 origin, float3 dir, float tmax, 
         Section sec = ConstPtr<Section>(pc.tableAddr)[instId];
         uint tri = pid + sec.triBase[geomIdx];
         if (geomIdx == BUCKET_WATER) {
+            if (waterSuppressedByBoatMaskInline(origin + dir * hitT)) {
+                continue;
+            }
             TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[tri];
             transmittance *= half3(shadowWaterTint(pr.tint.rgb));
             recordWaterCrossing(waterHitT, hitT);
@@ -216,6 +309,9 @@ public VisibilityResult visibilitySssCanopyInline(float3 origin, float3 dir, flo
             Section sec = ConstPtr<Section>(pc.tableAddr)[instId];
             uint tri = pid + sec.triBase[geomIdx];
             if (geomIdx == BUCKET_WATER) {
+                if (waterSuppressedByBoatMaskInline(origin + dir * hitT)) {
+                    continue;
+                }
                 TerrainPrim pr = ConstPtr<TerrainPrim>(sec.primAddr)[tri];
                 transmittance *= half3(shadowWaterTint(pr.tint.rgb));
                 recordWaterCrossing(waterHitT, hitT);

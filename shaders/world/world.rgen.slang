@@ -697,6 +697,16 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
         // (payloadDielectricEntering), so a stray or missing face cannot desync the medium for the rest
         // of the path.
         if (material == MATERIAL_WATER || material == MATERIAL_DIELECTRIC) {
+#ifndef CAUSTICA_LIGHTING_PROBE
+            if (material == MATERIAL_WATER && payloadDielectricEntering()
+                    && !curWater && n.y > 0.5
+                    && (payload.flags & PAYLOAD_NATIVE_SURFACE) == 0u
+                    && waterSuppressedByBoatMaskInline(hitPos)) {
+                ro = hitPos + rd * 1.0e-3;
+                pathState -= (1u << LOOP_DEPTH_SHIFT);
+                continue;
+            }
+#endif
             prevSharcSlot = SHARC_INVALID_SLOT;
             pathState &= ~LOOP_TWO_POINT_PUFFS;
             // A dielectric has no local shading term. At the path cap its continuation cannot be traced,

@@ -1,6 +1,19 @@
 # Bug 记录
 
-## 2026-12-24 地毯、台阶、双台阶合成整块及楼梯紧贴光源方块表面无 SSS（已修复待实机验收）
+## 2026-12-24 浮船在水面起伏处船帮/木桨缺失未渲染且船内积水遮盖船底（已修复待实机验收）
+
+- **实机现象（用户反馈 + 实机截图）**：
+  1. 橡木船停在水面时，左侧木桨水面附近被横向切出一段完全空白的缺失带（桨叶上角悬空孤立、下方水下段分离），船帮吃水线下方也有一段缺失缝隙；
+  2. 船体内部被水面完全灌满，透过船内水面甚至直接看到池底沙块，几乎看不到船自身的木质底板。
+- **根因定位**：
+  1. **3D 波浪位移碰撞查询使用 `RAY_FLAG_CULL_NON_OPAQUE` 跳过全部非不透明实体**：`BoatModel`（`EntityModel` 默认 `entityCutoutNoCull`）在实体 BLAS 中位于 `ENTITY_BUCKET_ANY_HIT`（非不透明几何）；`world_primary.rgen.slang` 在波谷（`delta > 0`）与波峰（`delta < 0`）夹紧 `delta` 时全部使用 `RAY_FLAG_CULL_NON_OPAQUE`，导致 3D 波谷射线直接穿透过木桨、船帮下缘与位于 `y ≈ waterY - 0.17` 的木质船底板，使 `transmittedOrigin` 瞬移到船底/木桨背面继续折射追踪，整段实体几何凭空消失；
+  2. **未接入原版 `WATER_MASK`（`water_patch`）抑水掩码**：`RtEntityCollector` 先前直接丢弃 `BoatRenderer` 提交的深度专用 `water_patch`，导致体素平面水网格在 `y = blockY + 8/9` 直接横穿船体内部；配合上述波谷穿底，船内先被水面淹没、再穿透木底板直接看到沙底。
+- **修复（`boat-water-alignment-mask`）**：
+  - `shadow_query.slang` 新增 `waterDisplacementBlockerInline()`（覆盖不透明地形、非不透明 cutout 实体、cutout 地形与玻璃/冰墙）及硬件不透明掩码查询 `waterSuppressedByBoatMaskInline()`；`world_primary.rgen.slang` 替换全部 `RAY_FLAG_CULL_NON_OPAQUE`，波谷下凹时对严格位于波面前的实体或竖直岸壁/玻璃以带回退守卫的 `traceCameraGuide` 在空气中重追外露表面，波峰上凸时同步沿 `-rd` 与水平后向防穿插；
+  - `RtEntityCollector` + `RtEntities` + `RtComposite` 将 `WATER_MASK` 路由至独立不透明池化 BLAS 与 TLAS 掩码 `CULL_WATER_MASK (0x80)`，通过 `BOAT_WATER_MASK_FLAG (1 << 2)` 按需在 Pass A、Pass B2、`visibilityInline`/`visibilitySssCanopyInline` 与 `hpwater_caustic.comp` 抑制船腔内水面、水下阴影染色及虚假焦散。
+  - 校验通过：JUnit **78/376**、`test_primary_hit.py` **1024/1024**、`test_air_density.py` **100%**、PSR **230/230**、`test_lod_rt_shader.py` **246/246**、SPIR-V **72/72**，包 `caustica-0.6-mc26.3-boat-water-alignment-mask-20261224-234512.jar` 已部署并本地提交，待实机复测。
+
+## 2026-12-24 地毯、台阶、双台阶合成整块及楼梯紧贴光源方块表面无 SSS（已实机验收通过，`1e760812`）
 
 - **实机现象（用户反馈 + 2 张实机截图）**：
   1. 羊毛地毯（`*_carpet`）、台阶（`*_slab`，含 Minecraft 26.3 新增 `*_wool_slab` 以及石英/陶瓦/树脂等非羊毛材质）、双台阶合并成的整块（`SlabBlock[type=double]`）以及楼梯（`*_stairs`）直接紧贴海晶灯等光源方块表面时完全没有 SSS 透光（图 1 底部半砖、图 2 右侧双台阶均全暗）；
