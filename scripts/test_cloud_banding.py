@@ -23,6 +23,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--legacy", action="store_true")
+parser.add_argument("--grazing-only", action="store_true")
 parser.add_argument("--reference-steps", type=int, default=384, choices=(384, 768))
 parser.add_argument("--frames", type=int, default=32)
 parser.add_argument("--workers", type=int, default=4,
@@ -208,7 +209,7 @@ def render(altitude, frame, budget, texture=None, width=WIDTH, height=HEIGHT, ve
     if texture is None:
         texture = survey_weather if budget == -4 else weather
     entry(noise, values.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
-          width, height, altitude, frame, budget, 0.83 if budget in (-4, -8) else 0.74, vertical,
+          width, height, altitude, frame, budget, .59 if budget in (-19, -20) else .83 if budget in (-4, -8) else .74, vertical,
           texture.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
           None if shadows is None else shadows.ctypes.data_as(ctypes.POINTER(ctypes.c_float)))
     assert np.isfinite(values).all(), "nonfinite cloud integral"
@@ -224,6 +225,22 @@ def save_image(name, values):
     Image.fromarray((display * 255).astype(np.uint8)).save(OUT / (name + ".png"))
     np.save(OUT / (name + ".npy"), values)
 
+
+if args.grazing_only:
+    weather = weather_map(.59)
+    shadows = np.ones((256, 256, 4), np.float32)
+    for east in (0, 1):
+        sequence = []
+        for y in np.arange(0.008, 0.19, 0.00025):
+            tile = render(64, east, -19, width=16, height=16, vertical=y)
+            shadows[120:136, 120:136] = tile.astype(np.float16)
+            sequence.append(render(64, east, -20, width=6, height=6, vertical=y))
+        levels = np.stack(sequence)
+        delta = np.abs(np.diff(levels, axis=0))
+        print("east" if east else "west", "worst and p99.9 tick delta (shaft, ground, uncached shaft, ground)",
+              delta.max(axis=(0,1,2)), np.percentile(delta, 99.9, axis=(0,1,2)), flush=True)
+        assert delta.max() < .20 and np.percentile(delta, 99.9) < .10
+    raise SystemExit(0)
 
 # Upload the production shadow integral in exactly the GPU channel format.
 shadows = render(90, 0, -15, width=256, height=256).astype(np.float16).astype(np.float32)

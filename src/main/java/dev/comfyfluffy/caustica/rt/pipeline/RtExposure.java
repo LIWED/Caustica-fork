@@ -68,12 +68,12 @@ public final class RtExposure {
     }
 
     public void record(RtContext ctx, VkCommandBuffer cmd, MemoryStack stack, RtImage traceColor,
-                       float maxAutoEv, float sunsetStops) {
+                       float maxAutoEv, float meterStops) {
         if (image == null) {
             throw new IllegalStateException("RT exposure image not created");
         }
         if (mode() == Mode.AUTO) {
-            recordAuto(ctx, cmd, stack, traceColor, maxAutoEv, sunsetStops);
+            recordAuto(ctx, cmd, stack, traceColor, maxAutoEv, meterStops);
             return;
         }
         try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "exposure manual write")) {
@@ -112,7 +112,7 @@ public final class RtExposure {
     }
 
     private void recordAuto(RtContext ctx, VkCommandBuffer cmd, MemoryStack stack, RtImage traceColor,
-                            float maxAutoEv, float sunsetStops) {
+                            float maxAutoEv, float meterStops) {
         if (pipeline == null || histogram == null || state == null) {
             throw new IllegalStateException("RT auto exposure resources not created");
         }
@@ -124,7 +124,7 @@ public final class RtExposure {
         pipeline.dispatchHistogram(cmd, traceColor.width, traceColor.height);
         VulkanCommandEncoder.memoryBarrier(cmd, stack);
         pipeline.dispatchResolve(cmd, Math.max(1, traceColor.width * traceColor.height),
-                autoConfig(maxAutoEv, sunsetStops), frameTimeSeconds());
+                autoConfig(maxAutoEv, meterStops), frameTimeSeconds());
     }
 
     private float frameTimeSeconds() {
@@ -175,14 +175,14 @@ public final class RtExposure {
         return autoConfig(CausticaConfig.Rt.Exposure.maxEv(), 0f);
     }
 
-    private static AutoConfig autoConfig(float maxAutoEv, float sunsetStops) {
+    private static AutoConfig autoConfig(float maxAutoEv, float meterStops) {
         return new AutoConfig(
                 CausticaConfig.Rt.Exposure.KEY.value(),
                 CausticaConfig.Rt.Exposure.minEv(),
-                Math.clamp(maxAutoEv - sunsetStops, CausticaConfig.Rt.Exposure.minEv(), CausticaConfig.Rt.Exposure.maxEv()),
+                Math.clamp(maxAutoEv, CausticaConfig.Rt.Exposure.minEv(), CausticaConfig.Rt.Exposure.maxEv()),
                 CausticaConfig.Rt.Exposure.ADAPT_UP.value(),
                 CausticaConfig.Rt.Exposure.ADAPT_DOWN.value(),
-                manualEv() - sunsetStops);
+                manualEv() - meterStops);
     }
 
     record AutoConfig(float key, float minEv, float maxEv, float adaptUp, float adaptDown, float evBias) {

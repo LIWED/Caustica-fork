@@ -178,7 +178,7 @@ void main(inout Payload payload) {
     float3 sd = worldPush.sunDir.xyz;
     float SdotU = sd.y;
     float VdotS = dot(dir, sd);
-    float sunUp = clamp((SdotU + 0.0625) / 0.125, 0.0, 1.0); // 0 well below horizon .. 1 above
+    float sunUp = smoothstep(-SUN_RADIUS, SUN_RADIUS, SdotU);
     float starBrightness = worldPush.lightRadiance.w;
     float weatherSky = weatherSkyFactor(worldPush.weather);
     float weatherDirect = 1.0;
@@ -258,13 +258,18 @@ void main(inout Payload payload) {
 #endif
     col += nightAmbient * ((1.0 - day) * downFade * weatherSky * cloud.transmittance);
     if (showCelestial && any(twilight > 0.0)) {
-        // Long sunset paths attenuate blue skylight under the red strip.
-        // Keep the overhead sky, stars and indirect lighting independent.
-        float horizon = exp2(-36.0 * dir.y * dir.y - 1.5 * max(0.0, 1.0 - VdotS));
-        float dusk = saturate(twilight.y) * horizon;
-        col *= exp2(-dusk * float3(0.75, 1.4, 4.2));
         float3 glow = twilightInscatter(dir, sd, twilight, cloud.transmittance, worldPush.airTuning.w);
-        col += glow * downFade * lerp(float3(1.0), float3(1.12, 0.94, 0.75), dusk);
+        // Keep a trace of skylight on the low cloud ceiling. Only the
+        // visible sky and reflections receive this extra in-scattering.
+        float air = exp2(-6.0 * pow2(dir.y - 0.14));
+        float late = 1.0 - smoothstep(-0.10, 0.025, sd.y);
+        float tint = saturate(twilight.y) * air;
+        float low = exp2(-26.0 * dir.y * dir.y);
+        float coolLoss = saturate(twilight.y) * smoothstep(-0.13, -0.042, sd.y)
+                       * (1.0 - smoothstep(-0.035, 0.027, sd.y));
+        col *= exp2(-coolLoss * low * float3(0.60, 1.52, 3.7));
+        col *= lerp(float3(1), lerp(float3(1.0, 0.88, 0.73), float3(1.0, 0.54, 0.57), late), tint);
+        col += glow * downFade;
     }
     col += starLight * cloud.transmittance + celestialRadiance * discTransmittance;
 

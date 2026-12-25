@@ -476,10 +476,15 @@ public float roundOpticalNormalComponent(float value) {
 // Keep the same low western sun attenuation in the direct compute and
 // indirect ray generation programs. This does not change the visible disc.
 public float3 surfaceSunlight(WorldPush world) {
+    float y = world.sunDir.y;
     float west = smoothstep(0.0, 0.8, -world.sunDir.x);
-    float setting = (1.0 - smoothstep(0.0, 0.36, world.sunDir.y))
-            * smoothstep(-0.05, 0.0, world.sunDir.y);
-    return world.lightRadiance.xyz * (1.0 - 0.91 * west * setting * (1.0 - saturate(world.weather.x)));
+    float setting = 1.0 - smoothstep(0.0, 0.49, y);
+    float warmPath = west * (1.0 - saturate(world.weather.x));
+    float transmission = 1.0 - 0.985 * setting * warmPath;
+    // Only a fraction of the solar disc reaches horizontal terrain at dusk.
+    // Never release the sunset attenuation back to full strength below zero.
+    float solar = smoothstep(-0.014, 0.058, y);
+    return world.lightRadiance.xyz * (y > -0.05 ? solar * transmission : 1.0);
 }
 
 // Decode live water wave-density (0..2, default 1.0) and vertical heave amplitude (0..2.5,

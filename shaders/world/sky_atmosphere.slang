@@ -38,6 +38,12 @@ public float2 raySphere(float3 o, float3 d, float r) {
     return float2(-b - disc, -b + disc);
 }
 
+// Sunlit aerosol above the lower atmosphere persists through earth shadow.
+float twilightAerosol(float height) {
+    float z = (height - 20000.0) / 4400.0;
+    return exp2(-z * z);
+}
+
 public float3 atmosphere(float3 dir, float3 sunDir) {
     float3 orig = float3(0.0, PLANET_R + 2000.0, 0.0);
     float2 t = raySphere(orig, dir, ATMOS_R);
@@ -46,7 +52,11 @@ public float3 atmosphere(float3 dir, float3 sunDir) {
     float tEnd = t.y;
     float2 tGround = raySphere(orig, dir, PLANET_R);
     if (tGround.x > 0.0) tEnd = min(tEnd, tGround.x); // clip the march at the planet surface
-    float segLen = (tEnd - tStart) / float(ATMOS_PRIMARY_STEPS);
+    // Quadratic spacing resolves near-camera haze at low elevations.
+    // Morph back to the daytime quadrature to avoid a step-count pop.
+    float grazing = 1.0 - smoothstep(0.17, 0.35, abs(sunDir.y));
+    float segments = float(ATMOS_PRIMARY_STEPS) * (1.0 + 2.0 * grazing);
+    int steps = int(ceil(segments));
 
     float mu = dot(dir, sunDir);
     float phaseR = 3.0 / (16.0 * SKY_PI) * (1.0 + mu * mu);
@@ -57,35 +67,43 @@ public float3 atmosphere(float3 dir, float3 sunDir) {
     float3 sumR = float3(0.0, 0.0, 0.0), sumM = float3(0.0, 0.0, 0.0);
     float odR = 0.0, odM = 0.0, odO = 0.0;            // view-ray optical depth accumulators
     float tCur = tStart;
-    for (int i = 0; i < ATMOS_PRIMARY_STEPS; i++) {
+    [loop] for (int i = 0; i < steps; i++) {
+        float u = min(1.0, float(i + 1) / segments);
+        float tNext = lerp(tStart, tEnd, lerp(u, u*u, grazing));
+        float segLen = tNext - tCur;
         float3 p = orig + dir * (tCur + segLen * 0.5);
         float h = length(p) - PLANET_R;
         float hr = exp(-h / RAY_SCALE_H) * segLen;
         float hm = exp(-h / MIE_SCALE_H) * segLen;
+        hm += grazing * twilightAerosol(h) * (3.6e-7 / MIE_BETA) * segLen;
         odR += hr; odM += hm; odO += ozoneDensity(h) * segLen;
 
         // March toward the sun to accumulate the light-ray optical depth (transmittance to space).
         float2 tl = raySphere(p, sunDir, ATMOS_R);
         float segLenL = tl.y / float(ATMOS_LIGHT_STEPS);
         float tlCur = 0.0, odRL = 0.0, odML = 0.0, odOL = 0.0;
-        bool blocked = false;
+        // Continuous visibility across the planet shadow at each altitude.
+        float radial = length(p);
+        float horizonMu = -sqrt(saturate(1.0 - (PLANET_R/radial)*(PLANET_R/radial)));
+        float visible = smoothstep(-0.006, 0.006, dot(p, sunDir)/radial - horizonMu);
+        if (visible <= 0.0) { tCur = tNext; continue; }
         for (int j = 0; j < ATMOS_LIGHT_STEPS; j++) {
             float3 pl = p + sunDir * (tlCur + segLenL * 0.5);
             float hl = length(pl) - PLANET_R;
-            if (hl < 0.0) { blocked = true; break; } // sun is below this point's horizon -> in shadow
+            hl = max(hl, 0.0);
             odRL += exp(-hl / RAY_SCALE_H) * segLenL;
-            odML += exp(-hl / MIE_SCALE_H) * segLenL;
+            odML += (exp(-hl / MIE_SCALE_H) + grazing * twilightAerosol(hl) * (3.6e-7 / MIE_BETA)) * segLenL;
             odOL += ozoneDensity(hl) * segLenL;
             tlCur += segLenL;
         }
-        if (!blocked) {
+        {
             float3 tau = RAY_BETA * (odR + odRL) + MIE_BETA * 1.1 * (odM + odML)
                        + OZONE_BETA * (odO + odOL);
-            float3 atten = exp(-tau);
+            float3 atten = visible * exp(-tau);
             sumR += hr * atten;
             sumM += hm * atten;
         }
-        tCur += segLen;
+        tCur = tNext;
     }
     return SUN_INTENSITY * (sumR * RAY_BETA * phaseR + sumM * MIE_BETA * phaseM);
 }

@@ -28,6 +28,29 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     push.frameIndex = uint(config[1].w);
     push.airVolume.z = 64.0;
     push.cloudShadow = float4(1);
+    if (dimensions.w == -19 || dimensions.w == -20) {
+        // Rebuild a central 16x16 tile at each solar elevation. The
+        // inner 6x6 receivers leave room for the lateral gap probes.
+        float y = dimensions.z;
+        push.weatherColor.w += 106;
+        push.cloudTuning.x = 2;
+        push.lightDir.xyz = float3((push.frameIndex == 0 ? -1.0 : 1.0) *
+                sqrt(1.0 - 1.3333333 * y*y), y, 0.57735027 * y);
+        int2 pixel = int2(tid.xy) + 128 - int(dimensions.x) / 2;
+        uint index = tid.y * uint(dimensions.x) + tid.x;
+        if (dimensions.w == -19) {
+            results[index] = cloudShadowTexel(push, pixel);
+        } else {
+            float2 xz = 96 + (float2(pixel) + 0.5 - 128) * 8;
+            float3 p = float3(xz.x, 64, xz.y);
+            float gap = cloudShaftTransmission(push, p, 1.63);
+            float surface = cloudSunTransmittance(push, p, push.lightDir.xyz);
+            push.cloudShadow.x = 0;
+            results[index] = float4(gap, surface, cloudShaftTransmission(push, p, 1.63),
+                    cloudSunTransmittance(push, p, push.lightDir.xyz));
+        }
+        return;
+    }
     if (dimensions.w == -18.0) {
         float2 uv = (float2(tid.xy) + 0.5) / dimensions.xy - 0.5;
         float3 dir = normalize(float3(uv.x, 0.6, uv.y));

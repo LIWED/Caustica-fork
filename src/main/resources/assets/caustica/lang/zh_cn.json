@@ -205,7 +205,7 @@
 	"caustica.options.rt.starTwinkle": "星光闪烁",
 	"caustica.options.rt.starTwinkle.tooltip": "控制各颗星的亮度起伏。0% 保持星光稳定。",
 	"caustica.options.rt.sunsetWidth": "落日余晖范围",
-	"caustica.options.rt.sunsetWidth.tooltip": "控制西侧地平线的橙红色范围。数值越小，余晖越靠近落点。",
+	"caustica.options.rt.sunsetWidth.tooltip": "控制主余晖向两侧扩散的宽度。低值使亮部靠近太阳，仍保留环周暮色。",
 	"caustica.options.rt.sunsetHalo": "夕阳红晕强度",
 	"caustica.options.rt.sunsetHalo.tooltip": "控制落日方向的橙红余晖和暮色，0% 关闭附加效果。",
 	"caustica.options.rt.airFogQuality": "体积雾质量",

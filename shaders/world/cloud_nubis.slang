@@ -303,21 +303,21 @@ float3 cloudLightDepth(WorldPush push, float3 p, int layer, int probes, float3 d
 #ifdef CAUSTICA_OUTLINE_RAYGEN
 [noinline]
 #endif
-float cloudSunTransmittanceSlow(WorldPush push, float3 worldPos) {
+float cloudSunTransmittanceSlow(WorldPush push, float3 worldPos, float3 direction) {
     int layers = clamp(int(push.cloudTuning.x), 1, 3);
     float depth = 0.0;
     for (int layer = 0; layer < layers; ++layer) {
         if (cloudExtinction(push, layer) <= 0.0) continue;
         float height = cloudHeight(push, layer);
         float enterT, exitT;
-        if (!volumeCloudInterval(worldPos.y, push.lightDir.y, cloudBase(push, layer),
+        if (!volumeCloudInterval(worldPos.y, direction.y, cloudBase(push, layer),
                                   height, CLOUD_FAR, enterT, exitT)) continue;
         // One sample suffices for the thin, weakly absorbing ice veil.
         int taps = layer == 2 ? 1 : 3;
         float span = min(exitT - enterT, height / 0.20);
         for (int i = 0; i < taps; ++i) {
             float t = enterT + (float(i) + 0.5) * (exitT - enterT) / float(taps);
-            depth += cloudDensity(push, worldPos + push.lightDir.xyz * t, layer, false)
+            depth += cloudDensity(push, worldPos + direction * t, layer, false)
                    * cloudExtinction(push, layer) * span / float(taps);
         }
     }
@@ -346,13 +346,25 @@ float shadowWeight(float2 uv, float elevation) {
     return (1.0 - smoothstep(0.40, 0.49, max(edge.x, edge.y))) * smoothstep(0.045, 0.10, elevation);
 }
 
-// RGB stores separate slabs. Filter their product in A to preserve small
-// openings. Rebuild from the current weather every frame, without history lag.
-public float4 cloudShadowTexel(WorldPush push, int2 pixel) {
-    if (push.lightDir.y <= 0.045 || push.cloudAnchor.z <= 0.0 || (push.flags & (1u << 9u)) == 0u)
-        return float4(1);
-    float2 ground = shadowCenter(push) + (float2(pixel) + 0.5 - 0.5 * float(CLOUD_SHADOW_SIZE)) * SHADOW_STEP;
-    float2 slope = push.lightDir.xz / push.lightDir.y;
+// At a grazing angle an elevation step of 0.00025 can move the sample
+// across an entire cloud. Integrate two neighbouring solar elevations and
+// interpolate transmission, not density or ray positions. A fixed orbital
+// tilt keeps z/y constant through both dawn and dusk. No frame history.
+float shadowDirections(float3 light, out float3 a, out float3 b) {
+    a = b = light;
+    if (light.y >= 0.38) return 0.0;
+    float zSlope = light.z / max(light.y, 0.045);
+    float index = light.y * 64.0;
+    float2 h = (floor(index) + float2(0, 1)) / 64.0;
+    h = lerp(h, float2(light.y), smoothstep(0.24, 0.38, light.y));
+    float2 x = sign(light.x) * sqrt(saturate(1.0 - h*h*(1.0 + zSlope*zSlope)));
+    a = float3(x.x, h.x, zSlope*h.x);
+    b = float3(x.y, h.y, zSlope*h.y);
+    return smoothstep(0.0, 1.0, frac(index));
+}
+
+float4 shadowColumn(WorldPush push, float2 ground, float3 light) {
+    float2 slope = light.xz / light.y;
     float3 trans = float3(1);
     int layers = clamp(int(push.cloudTuning.x), 1, 3);
     [loop] for (int layer = 0; layer < layers; layer++) {
@@ -360,7 +372,7 @@ public float4 cloudShadowTexel(WorldPush push, int2 pixel) {
         if (extinction <= 0.0) continue;
         int taps = layer == 0 ? 12 : (layer == 1 ? 5 : 2);
         float dy = cloudHeight(push, layer) / float(taps);
-        float stepOD = dy * extinction / max(push.lightDir.y, 0.20);
+        float stepOD = dy * extinction / max(light.y, 0.20);
         float base = cloudBase(push, layer);
         float od = 0;
         [loop] for (int i = 0; i < taps; i++) {
@@ -372,6 +384,17 @@ public float4 cloudShadowTexel(WorldPush push, int2 pixel) {
         trans[layer] = exp(-od);
     }
     return float4(trans, trans.x * trans.y * trans.z);
+}
+
+public float4 cloudShadowTexel(WorldPush push, int2 pixel) {
+    if (push.lightDir.y <= 0.045 || push.cloudAnchor.z <= 0.0 || (push.flags & (1u << 9u)) == 0u)
+        return float4(1);
+    float2 ground = shadowCenter(push) + (float2(pixel) + 0.5 - 0.5 * float(CLOUD_SHADOW_SIZE)) * SHADOW_STEP;
+    float3 a, b;
+    float blend = shadowDirections(push.lightDir.xyz, a, b);
+    float4 t = shadowColumn(push, ground, a);
+    if (blend > 0.0) t = lerp(t, shadowColumn(push, ground, b), blend);
+    return t;
 }
 
 float shadowStrength(float transmission, float strength) {
@@ -394,9 +417,20 @@ float receiverShadow(WorldPush push, float3 p, out float2 uv, out float weight) 
                  smoothstep(0.0, 12.0, cloudBase(push, 0) - p.y);
         if (weight > 0.0) transmission = cloudShadowMap.SampleLevel(uv, 0.0).a;
     }
-    if (weight < 1.0)
-        transmission = lerp(cloudSunTransmittanceSlow(push, p), transmission, weight);
-    return shadowStrength(transmission, push.cloudShadow.y);
+    float influence = smoothstep(0.045, 0.14, push.lightDir.y);
+    if (influence <= 0.0) return 1.0;
+    if (weight < 1.0) {
+        float3 a, b;
+        float blend = shadowDirections(push.lightDir.xyz, a, b);
+        // Keep WorldPush read-only. Writing the light field would force a
+        // private copy of the entire frame record on every active path.
+        float local = cloudSunTransmittanceSlow(push, p, a);
+        if (blend > 0.0)
+            local = lerp(local, cloudSunTransmittanceSlow(push, p, b), blend);
+        transmission = lerp(local, transmission, weight);
+    }
+    weight *= influence;
+    return lerp(1.0, shadowStrength(transmission, push.cloudShadow.y), influence);
 }
 
 public float cloudSunTransmittance(WorldPush push, float3 worldPos, float3 unusedDirection) {
@@ -420,7 +454,8 @@ public float cloudShaftTransmission(WorldPush push, float3 p, float contrast) {
     float2 lo = float2(0.5 / float(CLOUD_SHADOW_SIZE));
     float a = cloudShadowMap.SampleLevel(clamp(uv - side, lo, 1.0 - lo), 0.0).a;
     float b = cloudShadowMap.SampleLevel(clamp(uv + side, lo, 1.0 - lo), 0.0).a;
-    float gap = saturate(center - shadowStrength((a + b) * 0.5, push.cloudShadow.y));
+    float surround = shadowStrength((a + b) * 0.5, push.cloudShadow.y);
+    float gap = saturate(center - lerp(1.0, surround, smoothstep(0.045, 0.14, push.lightDir.y)));
     return shaft * (1.0 + 1.6 * weight * push.cloudShadow.w * gap);
 }
 

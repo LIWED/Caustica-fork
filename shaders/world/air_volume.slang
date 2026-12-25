@@ -157,10 +157,8 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     // A low western horizon is still a secondary light source after the
     // direct solar disc has set. Weight by the air actually on this path.
     if (sampleShafts && fogEnabled && twilight.y > 0.0) {
-        float width = worldPush.airTuning.w;
-        float west = sunsetAureole(rd, worldPush.sunDir.xyz, width);
-        result.radiance += float3(0.052, 0.0033, 0.00014) * west * twilight.y
-                * (1.0 - exp(-opticalDepth)) * worldPush.airTuning.z;
+        float3 glow = sunsetScatter(rd, worldPush.sunDir.xyz, worldPush.airTuning.w);
+        result.radiance += glow * (0.38 * twilight.y * (1.0 - exp(-opticalDepth)) * worldPush.airTuning.z);
     }
     if (!runShafts) return result;
 
@@ -185,6 +183,11 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     float airPhase = 0.23 * (1.0 + mu * mu);
     float absorption = clamp(worldPush.waterTuning.w, 0.0, 2.0);
     float3 shaftScale = sunlight * (0.62 * worldPush.shaftTuning.x * 2.0 / (1.0 + absorption));
+    // Suppress the grazing solar beam as its disc sets. This term is
+    // independent of cloud coverage and does not dim the moon.
+    if (worldPush.sunDir.y > -0.05)
+        shaftScale *= smoothstep(-0.012, 0.078, worldPush.sunDir.y)
+                    * (1.0 - 0.46 * west);
     float contrast = worldPush.airTuning.y;
     // Finish sampling the medium before tracing any visibility rays. Keep
     // only the distances and scalar weights live across the trace boundary.

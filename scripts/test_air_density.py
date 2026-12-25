@@ -115,6 +115,9 @@ volume_source = re.sub(r'^import .*?;\s*$', '', volume_source, flags=re.M)
 # external device read, while the field walker itself is exercised with real data by test_fog_phase2.
 volume_source = volume_source.replace('ConstPtr<uint>(address)[index]', '0u')
 volume_test = (ROOT / 'src/test/slang/air_volume_test.slang').read_text(encoding='utf-8')
+world = (ROOT / 'shaders/world/world_common.slang').read_text(encoding='utf-8')
+surface_light = re.search(r'public float3 surfaceSunlight\(.*?\n\}', world, re.S).group(0)
+volume_test = volume_test.replace('// PRODUCTION_SURFACE_LIGHT', surface_light.replace('public ', '', 1).replace('WorldPush ', 'AirTestWorld '))
 surface = (ROOT / 'shaders/world/water.slang').read_text(encoding='utf-8')
 reflect_normal = re.search(r'public float3 waterReflectionNormal\(.*?\n\}', surface, re.S).group(0)
 packets = (ROOT / 'shaders/world/water_packets.slang').read_text(encoding='utf-8')
@@ -270,9 +273,15 @@ sweep.argtypes = gates.argtypes
 sweep.restype = None
 sweep(ctypes.byref(dusk_dispatch), None, ctypes.byref(dusk_globals))
 assert dusk[0].x == dusk[-1].x == 0
-assert dusk[300].x > dusk[300].y > 0.005 and dusk[300].z < dusk[300].y * 0.05
+# The old isolated strip required <5% at 10 degrees. The new sky carries
+# a softer, visibly coloured shoulder while retaining the horizon maximum.
+assert dusk[300].x > dusk[300].y > 0.005
+assert 0.07 < dusk[300].z / dusk[300].y < 0.8
 for prev, cur in zip(dusk, dusk[1:]):
-    assert abs(cur.x - prev.x) < .003 and abs(math.log2(cur.w/prev.w)) < .05
+    # Use relative exposure for the new HDR gold peak. This interval
+    # spans roughly four ticks; the finer sweep below checks every tick.
+    assert abs(math.log2((cur.x + .01)/(prev.x + .01))) < .16
+    assert abs(math.log2(cur.w/prev.w)) < .05
 print("601 solar elevations, tapered wings and sky exposure continuity passed")
 
 shape = volume_library.sunsetShape
@@ -282,8 +291,45 @@ single = Dispatch((0, 0, 0), (1, 1, 1))
 shape(ctypes.byref(single), None, ctypes.byref(dusk_globals))
 profile = dusk[0]
 near(profile.x, profile.y, 'round sunset aureole', 0)
-assert 0.3 < profile.x < 0.7 and profile.z > 0.03 and profile.w < profile.z * 0.05
-print("Round aureole and thin extended horizon passed")
+assert 0.3 < profile.x < 0.7 and profile.z > 0.03 and 0.15 < profile.w / profile.z < 1
+print("Round aureole and layered horizon passed")
+
+compass = volume_library.twilightCompass
+compass.argtypes = gates.argtypes
+compass.restype = None
+count = 2001
+sky_curve = (Float4 * (count*6))()
+sky_buffer = VolumeGlobals(sky_curve, len(sky_curve))
+compass(ctypes.byref(Dispatch((0,0,0),(count,1,1))), None, ctypes.byref(sky_buffer))
+def sample(y, view):
+    return sky_curve[round((.25-y)*4000)*6+view]
+
+for view in range(4):
+    gold, red = sample(.05,view), sample(-.043,view)
+    assert gold.x > gold.y > gold.z and red.x > 0.0001
+    assert gold.y / gold.x > 3 * red.y / red.x
+    assert sample(-.21,view).x == 0
+assert sample(-.09,0).x > sample(-.09,1).x > sample(-.09,2).x == 0
+assert sample(-.09,1).x == sample(-.09,3).x
+assert sample(-.15,0).x > 0 and sample(-.15,1).x == 0
+assert sample(-.04,4).x > 0.001
+for view in range(6):
+    rgb = [(p.x,p.y,p.z) for p in sky_curve[view::6]]
+    assert all(math.isfinite(c) and c >= 0 for row in rgb for c in row)
+    jump = max(abs(math.log2((.004+x)/(.004+y))) for a,b in zip(rgb,rgb[1:]) for x,y in zip(a,b))
+    assert jump < .12, (view, jump)
+print("2001 elevations: compass sunset colour, azimuthal retreat, atmosphere continuity passed")
+
+surface_sweep = volume_library.surfaceSweep
+surface_sweep.argtypes = gates.argtypes
+surface_sweep.restype = None
+surface_sweep(ctypes.byref(Dispatch((0,0,0),(1001,1,1))), None, ctypes.byref(sky_buffer))
+assert sky_curve[0].x == sky_curve[0].y == 1
+assert sky_curve[480].x < .17 and sky_curve[480].y == 1  # y=0.12
+assert sky_curve[550].x < .05 and sky_curve[600].x < .005
+assert all(sky_curve[i].x >= sky_curve[i+1].x for i in range(648))
+assert sky_curve[700].x == sky_curve[700].y == 1  # moon
+print("West-facing direct attenuation, noon, eastern sun and moon passed")
 
 patch_count = 64 * 64
 glints = (Float4 * (2 * patch_count))()

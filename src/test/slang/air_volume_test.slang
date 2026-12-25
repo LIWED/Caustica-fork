@@ -2,6 +2,7 @@
 import air_density;
 import air_layers;
 import twilight;
+import sky_atmosphere;
 import water_glint;
 import air_field;
 
@@ -32,6 +33,19 @@ struct AirTestWorld {
     int4 fogExposureDims;
 };
 static AirTestWorld worldPush;
+// PRODUCTION_SURFACE_LIGHT
+
+[shader("compute")]
+[numthreads(1,1,1)]
+void surfaceSweep(uint3 tid : SV_DispatchThreadID) {
+    AirTestWorld world = {};
+    world.lightRadiance = float4(1);
+    float y = 0.6 - 0.001 * float(tid.x);
+    world.sunDir = float4(-sqrt(1.0 - y*y), y, 0, 0);
+    float west = surfaceSunlight(world).x;
+    world.sunDir.x *= -1;
+    results[tid.x] = float4(west, surfaceSunlight(world).x, 0, 0);
+}
 static uint airTestVisibilityCalls;
 static float airTestCloudShade;
 static const float PI = 3.14159265358979323846;
@@ -363,4 +377,21 @@ void sunsetShape(uint3 tid : SV_DispatchThreadID) {
     float3 edge = normalize(float3(-1,0.08,0.70));
     results[0] = float4(sunsetAureole(horizontal, sun, 0.66), sunsetAureole(vertical, sun, 0.66),
             twilightInscatter(wing, sun, w, 1, 0.66).x, twilightInscatter(edge, sun, w, 1, 0.66).x);
+}
+
+// Sweep through the entire western descent. Rows hold west, south,
+// east, north, the upper sky, and the physical horizon integral.
+[shader("compute")]
+[numthreads(1,1,1)]
+void twilightCompass(uint3 tid : SV_DispatchThreadID) {
+    float elevation = 0.25 - 0.00025 * float(tid.x);
+    float3 sun = float3(-sqrt(1.0 - elevation * elevation), elevation, 0.0);
+    float2 w = twilightWeights(sun, 0, 1);
+    float3 views[5] = {float3(-1,0,0),float3(0,0,1),float3(1,0,0),float3(0,0,-1),
+                      normalize(float3(-1,0.28,0))};
+    for (uint j=0; j<5; j++) {
+        float3 v = views[j];
+        results[tid.x*6+j] = float4(twilightInscatter(v, sun, w, 1.0, 0.66), w.y);
+    }
+    results[tid.x*6+5] = float4(atmosphere(views[0], sun), 0.0);
 }

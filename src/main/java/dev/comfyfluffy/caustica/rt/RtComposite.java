@@ -1845,7 +1845,8 @@ public final class RtComposite {
                         }
                     }
                 }
-                exposure.record(ctx, cmd, stack, displaySource, maxAutoEv, sunsetStops);
+                exposure.record(ctx, cmd, stack, displaySource, maxAutoEv - sunsetStops,
+                        RtNightLighting.meterStops(sunsetStops, sky.sunDir().y()));
                 gpuTimings.endStage(cmd,gpuStageTokens,6);
             }
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // exposure image visible to the display mapper

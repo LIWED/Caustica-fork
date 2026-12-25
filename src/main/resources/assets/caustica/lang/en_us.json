@@ -205,7 +205,7 @@
 	"caustica.options.rt.starTwinkle": "Star Twinkle",
 	"caustica.options.rt.starTwinkle.tooltip": "Vary each star independently. Set to 0% for steady stars.",
 	"caustica.options.rt.sunsetWidth": "Sunset Width",
-	"caustica.options.rt.sunsetWidth.tooltip": "Limit the orange glow to the western horizon. Lower values concentrate it near the setting sun.",
+	"caustica.options.rt.sunsetWidth.tooltip": "Adjusts how far the brightest glow spreads from the setting sun. A softer tint remains around the horizon.",
 	"caustica.options.rt.sunsetHalo": "Sunset Red Halo",
 	"caustica.options.rt.sunsetHalo.tooltip": "Control the warm western afterglow and dusk sky. 0% disables the extra effect.",
 	"caustica.options.rt.airFogQuality": "Volumetric Fog Quality",
