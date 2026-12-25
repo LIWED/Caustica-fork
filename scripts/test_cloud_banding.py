@@ -221,6 +221,33 @@ if args.survey_light_depth:
             mae = np.abs(points[:, 2] - points[:, 3]).mean()
             print(f"coverage={coverage} sin={elevation/100} occupied={len(points)} lit={len(lit)} "
                   f"below25(step8,step4)={counts.tolist()} share={counts[1]/len(lit):.2%} MAE={mae:.6f}")
+            light_depth = 16
+            raw = np.empty((light_depth, 128, 128, 4), dtype=np.float32)
+            entry(noise, raw.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+                  128, 128*light_depth, 0, elevation, -22, coverage, 0,
+                  grid.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), None)
+            field = raw[..., 0].astype(np.float16).astype(np.float32)
+            assert field.min() >= 0 and field.max() <= 6
+            # Independent trilinear lookup for this interior survey. Fixed camera
+            # at (100,100), no wind. Grid center snaps to (96,96).
+            iy, iz, ix = np.nonzero(samples[..., 0] >= .05)
+            sy = elevation / 100
+            u = ((ix-64)*16 - 96 - 84*np.sqrt(1-4*sy*sy/3))/24 + 63.5
+            v = ((iz-64)*16 - 96 + 84*sy/np.sqrt(3))/24 + 63.5
+            w = ((iy+.5)/32 + 84*sy/408)*light_depth - .5
+            assert min(u.min(), v.min()) >= 0 and max(u.max(), v.max()) < 127
+            tau = np.zeros_like(w)
+            for du in (0, 1):
+                for dv in (0, 1):
+                    for dw in (0, 1):
+                        x, z, y = u.astype(int)+du, v.astype(int)+dv, w.astype(int)+dw
+                        tau += (1-abs(x-u))*(1-abs(z-v))*(1-abs(y-w))*field[np.minimum(y,light_depth-1), z, x]
+            t = np.clip(((w+.5)/light_depth-.93)/.07, 0, 1)
+            predicted = points[:, 1]*(1+(np.exp(-tau)-1)*(1-t*t*(3-2*t)))
+            baseline = np.abs(points[:, 1] - points[:, 3]).mean()
+            error = np.abs(predicted - points[:, 3]).mean()
+            print(f"  direct T vs 4-block reference: near MAE={baseline:.5f} volume MAE={error:.5f}")
+            assert error < baseline, "same-layer light grid failed to improve on near probes"
             np.save(OUT / f"sample{round(coverage*100)}_{elevation}.npy", samples)
     raise SystemExit(0)
 
@@ -252,8 +279,9 @@ def render(altitude, frame, budget, texture=None, width=WIDTH, height=HEIGHT, ve
     values = np.empty((height, width, 4), dtype=np.float32)
     if texture is None:
         texture = survey_weather if budget == -4 else weather
+    coverage = .59 if budget in (-19, -20) or (budget == -11 and frame >= 2) else .83 if budget in (-4, -8) else .74
     entry(noise, values.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
-          width, height, altitude, frame, budget, .59 if budget in (-19, -20) else .83 if budget in (-4, -8) else .74, vertical,
+          width, height, altitude, frame, budget, coverage, vertical,
           texture.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
           None if shadows is None else shadows.ctypes.data_as(ctypes.POINTER(ctypes.c_float)))
     assert np.isfinite(values).all(), "nonfinite cloud integral"
@@ -332,6 +360,22 @@ near, default, far = (horizon(reach) for reach in (5400, 10240, 16384))
 assert near.mean() > default.mean() > far.mean()
 assert np.mean((near > .99) & (default < .9)) > .01, "distant cloud horizon missing"
 print("Horizon mean transmittance:", near.mean(), default.mean(), far.mean(), flush=True)
+
+horizon_weather = weather_map(.59)
+def island_horizon(reach, mode):
+    return render(111, mode, -11, horizon_weather, width=128, height=32, vertical=reach)[..., 3]
+
+for reach in (512, 6465, 10240, 16384):
+    old, enhanced = (island_horizon(reach, mode) for mode in (2, 3))
+    # The marcher stops at T <= .005. Denser rays may reach this floor
+    # one interval earlier, so compare only the resolvable remainder.
+    assert np.all(enhanced <= np.maximum(.005, old + 1e-5))
+    assert np.all(island_horizon(reach, 4) == 1)
+    if reach == 512:
+        assert np.all(enhanced == 1)
+    if reach == 6465:
+        assert enhanced.mean() < old.mean() - .01
+    print(f"Island low horizon T, {reach} blocks: {old.mean():.4f} -> {enhanced.mean():.4f}", flush=True)
 
 immersed = render(280, 0, -13, width=96, height=48)
 opaque_delta = immersed[immersed[:, :, 3] < .005, :3]

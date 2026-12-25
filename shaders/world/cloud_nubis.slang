@@ -14,6 +14,8 @@ import twilight;
 [[vk::binding(8, CLOUD_DESCRIPTOR_SET)]] Sampler2D cloudWeatherMap;
 [[vk::binding(10, CLOUD_DESCRIPTOR_SET)]] Sampler2D cloudShadowMap;
 
+[[vk::binding(12, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudLightVolume;
+
 public static const float CLOUD_FAR = 16384.0;
 public struct VolumeCloudResult {
     public float transmittance;
@@ -411,7 +413,7 @@ float receiverShadow(WorldPush push, float3 p, out float2 uv, out float weight) 
     if ((push.flags & (1u << 9u)) == 0u || push.lightDir.y <= 0.0 ||
         push.cloudAnchor.z <= 0.0 || push.cloudShadow.y <= 0.0) return 1.0;
     float transmission = 1.0;
-    if (push.cloudShadow.x > 0.0) {
+    if ((uint(push.cloudShadow.x) & 1u) != 0u) {
         uv = shadowUv(push, p);
         weight = shadowWeight(uv, push.lightDir.y) *
                  smoothstep(0.0, 12.0, cloudBase(push, 0) - p.y);
@@ -460,7 +462,7 @@ public float cloudShaftTransmission(WorldPush push, float3 p, float contrast) {
 }
 
 float upperLayerTransmission(WorldPush push, float3 p, int layer, float3 direction) {
-    if (push.cloudShadow.x <= 0.0 || push.cloudShadow.z <= 0.0 ||
+    if ((uint(push.cloudShadow.x) & 1u) == 0u || push.cloudShadow.z <= 0.0 ||
         layer + 1 >= int(push.cloudTuning.x) || dot(direction, push.lightDir.xyz) < 0.999)
         return 1.0;
     float2 uv = shadowUv(push, p);
@@ -469,6 +471,54 @@ float upperLayerTransmission(WorldPush push, float3 p, int layer, float3 directi
     float2 upper = cloudShadowMap.SampleLevel(uv, 0.0).gb;
     float trans = layer == 0 ? upper.x * upper.y : upper.y;
     return lerp(1.0, shadowStrength(trans, push.cloudShadow.z), weight);
+}
+
+// Coordinates are X,Z,height. Snap to the advected weather grid so a camera
+// moving by one cell leaves overlapping texels at exactly the same location.
+public static const int LIGHT_WIDTH = 128;
+public static const int LIGHT_DEPTH = 16;
+
+float2 cloudLightCenter(WorldPush push) {
+    float2 wind = cloudWind(cloudWindCoordinate(0)) * push.weather.w * push.cloudAnchor.w;
+    return lowCloudGridCenter(push) * WEATHER_STEP - push.cloudAnchor.xy - wind;
+}
+
+public float lowCloudLightTexel(WorldPush push, int3 cell) {
+    float3 dir = push.sunDir.xyz;
+    if (dir.y <= 0.0 || push.cloudLowLight.w < 0.5 || push.cloudAnchor.z <= 0.0) return 0.0;
+    float2 xz = cloudLightCenter(push) + (float2(cell.xy) + 0.5 - LIGHT_WIDTH * 0.5) * WEATHER_STEP;
+    float height = cloudHeight(push, 0);
+    float h = (float(cell.z) + 0.5) / float(LIGHT_DEPTH);
+    float3 start = float3(xz.x, cloudBase(push, 0) + h * height, xz.y);
+    float lengthToTop = min(1024.0, (1.0 - h) * height / dir.y);
+    float extinction = cloudExtinction(push, 0);
+    float tau = 0.0;
+    // Clip only the last interval when the sun rises. Use the same
+    // eroded silhouette as the near probes, even at a clear cache origin.
+    float stride = max(32.0, lengthToTop / 16.0);
+    [loop] for (int i = 0; i < 16; ++i) {
+        float a = float(i) * stride;
+        float span = min(stride, lengthToTop - a);
+        if (span <= 0.0) break;
+        float3 p = start + dir * (a + 0.5 * span);
+        tau += cloudDensity(push, p, 0, true) * (span * extinction);
+        if (tau >= 6.0) break;
+    }
+    return min(tau, 6.0);
+}
+
+float lowCloudFarTransmission(WorldPush push, float3 p, int probes) {
+    if ((uint(push.cloudShadow.x) & 2u) == 0u || push.cloudLowLight.w < 0.5 || push.sunDir.y <= 0.0)
+        return 1.0;
+    // Start where the last near interval ends, not at its sample point.
+    float3 q = p + push.sunDir.xyz * (12.0 * (exp2(float(probes)) - 1.0));
+    float2 offset = (q.xz - cloudLightCenter(push)) / (LIGHT_WIDTH * WEATHER_STEP);
+    float h = (q.y - cloudBase(push, 0)) / cloudHeight(push, 0);
+    float weight = (1.0 - smoothstep(0.36, 0.49, max(abs(offset.x), abs(offset.y))))
+                 * (1.0 - smoothstep(0.93, 1.0, h)) * smoothstep(0.0, 0.065, push.sunDir.y);
+    if (weight <= 0.0) return 1.0;
+    float tau = cloudLightVolume.SampleLevel(float3(offset + 0.5, h), 0.0).r;
+    return lerp(1.0, exp(-tau), weight);
 }
 
 // Aerial perspective gradually hides distant silhouettes. Use the same range
@@ -492,6 +542,12 @@ float viewCloudDensity(WorldPush push, float3 p, float t, int layer, int quality
     float start = min(480.0, reach * 0.30);
     float x = saturate((t - start) / (reach - start));
     float fade = exp2(-8.0 * x * x) * (1.0 - smoothstep(0.74, 1.0, x));
+    if ((uint(push.cloudShadow.x) & 4u) != 0u) {
+        // Preserve the original near field. Keep an aerial perspective falloff
+        // while reserving the final part of the range for the horizon fade.
+        float distant = exp2(-3.2 * x * x) * (1.0 - smoothstep(0.76, 1.0, x));
+        fade = lerp(fade, distant, smoothstep(0.18, 0.55, x));
+    }
     float fine = quality > 0 ? 1.0 - smoothstep(300.0, 1300.0, t) : 0.0;
     float detail = 1.0 - smoothstep(2800.0, 4200.0, t);
     return cloudDensity(push, p, layer, quality > 0 && detail > 0.0, h, fine, detail) * fade;
@@ -612,7 +668,8 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
             // attenuate this source, with less contrast in diffuse interiors.
             float upper = upperLayerTransmission(push, p, layer, lightDir);
             float indirectT = lerp(upper, 1.0, 0.55 * (1.0 - lit));
-            float3 direct = irradiance * ((0.032 * beam + flank) * upper
+            float sameLayer = layer == 0 ? lowCloudFarTransmission(push, p, probes) : 1.0;
+            float3 direct = irradiance * ((0.032 * beam + flank) * upper * sameLayer
                                         + (0.032 * broad + diffuse) * indirectT);
             // Avoid switching the ambient occluder abruptly at moon takeover.
             float skyVisibility = lerp(0.80, 0.62 + 0.48 * localSun, lightActive);

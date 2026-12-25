@@ -121,7 +121,7 @@ public struct WorldPush {
     public float4 cloudLowLight; // linear irradiance, w = 1 sun / 0 moon
     public float4 cloudMidLight;
     public float4 cloudHighLight;
-    public float4 cloudShadow; // cache enabled, receiver strength, interlayer strength, gap rays
+    public float4 cloudShadow; // flags (1 shared shadow, 2 low light volume, 4 far visibility), receiver strength, interlayer strength, gap rays
 };
 
 // 32-byte hot area-light record. Radiance uses packed R11G11B10 and the grid-relative owner section

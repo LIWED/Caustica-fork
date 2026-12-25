@@ -28,6 +28,14 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     push.frameIndex = uint(config[1].w);
     push.airVolume.z = 64.0;
     push.cloudShadow = float4(1);
+    if (dimensions.w == -22) {
+        float y = float(push.frameIndex) * 0.01;
+        push.sunDir.xyz = float3(-sqrt(1.0 - 1.333333333*y*y), y, 0.577350269*y);
+        int3 cell = int3(tid.x, tid.y % 128u, tid.y / 128u);
+        uint index = tid.y * uint(dimensions.x) + tid.x;
+        results[index] = float4(lowCloudLightTexel(push, cell), 0, 0, 0);
+        return;
+    }
     if (dimensions.w == -19 || dimensions.w == -20) {
         // Rebuild a central 16x16 tile at each solar elevation. The
         // inner 6x6 receivers leave room for the lateral gap probes.
@@ -131,7 +139,12 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
         float azimuth = uv.x * 6.2831853;
         float3 dir = normalize(float3(cos(azimuth), lerp(0.016, 0.055, uv.y), sin(azimuth)));
         push.cloudShape.x = dimensions.z; // driver repurposes vertical span as reach
-        float clip = push.frameIndex == 1u ? 512.0 : 16384.0;
+        if (push.frameIndex >= 2u) {
+            push.cloudTuning = float4(2, 36, 0, 0);
+            push.weatherColor.w += 106;
+            push.cloudShadow.x = push.frameIndex == 2u ? 1 : 5;
+        }
+        float clip = (push.frameIndex == 1u || push.frameIndex == 4u) ? 512.0 : 16384.0;
         VolumeCloudResult v = integrateVolumetricCloud(push, camera, dir, clip, 1.0,
                 volumeCloudRayPhase(tid.xy, 0u, 0u));
         results[tid.y * uint(dimensions.x) + tid.x] = float4(v.radiance, v.transmittance);

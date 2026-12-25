@@ -208,7 +208,7 @@ abstract class CompileShaders extends DefaultTask {
 						compileOneSlang(src, new File(scratchDir, "world_direct_near.comp.spv"), near)
 						compileOneSlang(src, new File(scratchDir, "world_direct_near_volume.comp.spv"), near + volume)
 					}
-					def extra = base in ["cloud_environment.comp", "cloud_view.comp", "cloud_weather.comp", "cloud_shadow.comp"] ? ["-DCLOUD_DESCRIPTOR_SET=0"]
+					def extra = base in ["cloud_environment.comp", "cloud_view.comp", "cloud_weather.comp", "cloud_shadow.comp", "cloud_light.comp"] ? ["-DCLOUD_DESCRIPTOR_SET=0"]
 							: (base in ["world_shadow.rahit", "shadow.rmiss"]) ? probeFlags : []
 					compileOneSlang(src, spv, extra)
 				}

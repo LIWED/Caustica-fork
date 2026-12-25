@@ -8,6 +8,29 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class RtCloudConfigTest {
     @Test
+    void independentVolumeControlsRoundTrip() {
+        CausticaConfig.ensureRegistered();
+        var light = CausticaConfig.Rt.Composite.CLOUD_LIGHT_VOLUME;
+        var far = CausticaConfig.Rt.Composite.CLOUD_FAR_DETAIL;
+        boolean oldLight = light.value(), oldFar = far.value();
+        try {
+            assertTrue(CausticaConfig.settings().containsAll(java.util.List.of(light, far)));
+            for (int i = 0; i < 4; i++) {
+                light.set((i & 1) != 0);
+                far.set((i & 2) != 0);
+                var file = CommentedConfig.inMemory();
+                light.writeToFile(file);
+                far.writeToFile(file);
+                assertEquals(Boolean.valueOf((i & 1) != 0), file.get("composite.cloud-light-volume"));
+                assertEquals(Boolean.valueOf((i & 2) != 0), file.get("composite.cloud-far-detail"));
+            }
+        } finally {
+            light.set(oldLight);
+            far.set(oldFar);
+        }
+    }
+
+    @Test
     void shadowCacheDefaultsOnAndCanBeDisabledIndependently() {
         CausticaConfig.ensureRegistered();
         var cache = CausticaConfig.Rt.Composite.CLOUD_SHADOW_CACHE;

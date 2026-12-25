@@ -1459,7 +1459,11 @@ public final class RtComposite {
             Float4 cloudLighting = new Float4(CausticaConfig.Rt.Composite.CLOUD_DIFFUSE.value(),
                     CausticaConfig.Rt.Composite.CLOUD_SILVER.value(), CausticaConfig.Rt.Composite.CLOUD_WARMTH.value(),
                     CausticaConfig.Rt.Composite.SKY_BLUE.value());
-            Float4 cloudShadow = new Float4(CausticaConfig.Rt.Composite.CLOUD_SHADOW_CACHE.value() ? 1f : 0f,
+            // Keep the feature bits in the existing cloud vector so a toggle also invalidates history.
+            int cloudFeatures = (CausticaConfig.Rt.Composite.CLOUD_SHADOW_CACHE.value() ? 1 : 0)
+                    | (CausticaConfig.Rt.Composite.CLOUD_LIGHT_VOLUME.value() ? 2 : 0)
+                    | (CausticaConfig.Rt.Composite.CLOUD_FAR_DETAIL.value() ? 4 : 0);
+            Float4 cloudShadow = new Float4(cloudFeatures,
                     CausticaConfig.Rt.Composite.CLOUD_SHADOW_STRENGTH.value(),
                     CausticaConfig.Rt.Composite.CLOUD_LAYER_SHADOW.value(),
                     CausticaConfig.Rt.Composite.CLOUD_GAP_RAYS.value());
@@ -1652,7 +1656,7 @@ public final class RtComposite {
             if (volumeClouds) {
                 gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
                 cloudSet = cloudVolume.prepare(ctx, cmd, pushBuf.deviceAddress, (int) frameCounter, cloudFrame.reset(),
-                        renderW, renderH, cloudShadow.x() > 0f);
+                        renderW, renderH, cloudFeatures);
                 gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
             }
             // Upload any entity textures registered this frame into the bindless set before the trace.
