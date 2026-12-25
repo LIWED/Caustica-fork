@@ -119,9 +119,9 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
             float4(abs(a.radiance - b.radiance), a.transmittance);
         return;
     }
-    if (dimensions.w == -12.0) {
+    if (dimensions.w == -12.0 || dimensions.w == -21.0) {
         float2 xz = (float2(tid.xy) - dimensions.xy * 0.5) * 16.0;
-        results[tid.y * uint(dimensions.x) + tid.x] = probeCloudField(push, xz, 6);
+        results[tid.y * uint(dimensions.x) + tid.x] = probeCloudField(push, xz, dimensions.w == -12.0 ? 6 : 7);
         return;
     }
     if (dimensions.w == -11.0) {

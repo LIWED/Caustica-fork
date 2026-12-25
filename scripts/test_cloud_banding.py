@@ -24,6 +24,8 @@ ROOT = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--legacy", action="store_true")
 parser.add_argument("--grazing-only", action="store_true")
+parser.add_argument("--survey-light-depth", action="store_true",
+                    help="compare quality-1 low-cloud sunlight with and without a long same-layer tail")
 parser.add_argument("--reference-steps", type=int, default=384, choices=(384, 768))
 parser.add_argument("--frames", type=int, default=32)
 parser.add_argument("--workers", type=int, default=4,
@@ -82,6 +84,26 @@ public VolumeCloudResult cloudBandingReference(WorldPush push, float3 origin,
 }
 
 public float4 probeCloudField(WorldPush push, float2 xz, int layer) {
+    if (layer == 7) {
+        float3 p = float3(xz.x, cloudBase(push, 0) + push.camOffset.y, xz.y);
+        float rho = cloudDensity(push, p, 0, true);
+        if (rho < 0.05) return float4(rho, 0, 0, 0);
+        float y = float(push.frameIndex) * 0.01;
+        float3 dir = float3(-sqrt(1.0 - 1.333333333*y*y), y, 0.577350269*y);
+        float nearT = exp(-cloudLightDepth(push, p, 0, 3, dir).x);
+        // The third low-cloud probe ends at 12 * (2^3 - 1). Keep those
+        // probes identical and only extend the integration beyond them.
+        float2 tail = 0;
+        for (int j = 0; j < 2; ++j) {
+            float stride = j == 0 ? 8.0 : 4.0;
+            for (float t = 84.0 + stride * 0.5; t < 1108.0; t += stride) {
+                float3 v = p + dir * t;
+                if (v.y > cloudBase(push, 0) + cloudHeight(push, 0)) break;
+                tail[j] += cloudDensity(push, v, 0, true) * stride * cloudExtinction(push, 0);
+            }
+        }
+        return float4(rho, nearT, nearT * exp(-tail));
+    }
     if (layer == 6) {
         float3 p = float3(xz.x, 0, xz.y);
         float2 bounds = cloudColumn(push, p, 0).bounds;
@@ -179,6 +201,28 @@ def weather_map(coverage, shift=0, rain=0, region=None, family=None):
     assert np.max(rgba[:, :, 2] + rgba[:, :, 3]) < 1
     return rgba.astype(np.float16).astype(np.float32)
 
+
+if args.survey_light_depth:
+    for coverage in (.59, .83):
+        grid = weather_map(coverage)
+        for elevation in (10, 40, 85):
+            # x/z spaced 16 blocks, 32 cell centers in the 408-block clear envelope.
+            samples = np.empty((32, 128, 128, 4), dtype=np.float32)
+            for i, plane in enumerate(samples):
+                entry(noise, plane.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+                      128, 128, (i + .5) * 408 / 32, elevation, -21, coverage, 0,
+                      grid.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), None)
+            assert np.isfinite(samples).all() and np.all((samples >= 0) & (samples <= 1))
+            points = samples[samples[..., 0] >= .05]
+            assert np.all(points[:, 2:] <= points[:, 1:2])
+            lit = points[points[:, 1] > .5]
+            assert len(lit) > 0
+            counts = (lit[:, 2:] < .25).sum(axis=0)
+            mae = np.abs(points[:, 2] - points[:, 3]).mean()
+            print(f"coverage={coverage} sin={elevation/100} occupied={len(points)} lit={len(lit)} "
+                  f"below25(step8,step4)={counts.tolist()} share={counts[1]/len(lit):.2%} MAE={mae:.6f}")
+            np.save(OUT / f"sample{round(coverage*100)}_{elevation}.npy", samples)
+    raise SystemExit(0)
 
 weather = weather_map(.74)
 survey_weather = weather_map(.83)
