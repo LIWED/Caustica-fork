@@ -8,6 +8,27 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class RtCloudConfigTest {
     @Test
+    void volumeModelSelectionIsIndependentOfWeatherFamily() {
+        CausticaConfig.ensureRegistered();
+        var shape = CausticaConfig.Rt.Composite.CLOUD_MODEL;
+        int saved = shape.value();
+        int family = CausticaConfig.Rt.Composite.CLOUD_TYPE.value();
+        try {
+            assertTrue(CausticaConfig.settings().contains(shape));
+            assertEquals(1, shape.defaultValue().intValue());
+            for (int i = -1; i <= 5; ++i) {
+                shape.set(i);
+                var file = CommentedConfig.inMemory();
+                shape.writeToFile(file);
+                assertEquals(Math.clamp(i, 0, 4), file.getInt("composite.cloud-model"));
+                assertEquals(family, CausticaConfig.Rt.Composite.CLOUD_TYPE.value());
+            }
+        } finally {
+            shape.set(saved);
+        }
+    }
+
+    @Test
     void independentVolumeControlsRoundTrip() {
         CausticaConfig.ensureRegistered();
         var light = CausticaConfig.Rt.Composite.CLOUD_LIGHT_VOLUME;

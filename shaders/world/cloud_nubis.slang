@@ -170,10 +170,14 @@ CloudColumn cloudColumn(WorldPush push, float3 p, int layer) {
 // Only the low deck is locally replaced. The model has empty guard texels
 // on all six sides. A conservative whole-height bound also covers overhangs
 // and forces the finite secondary march for origins inside the passage.
-// One moving lattice, one prototype. Only the cell containing p is evaluated.
+// One moving lattice and four immutable volumes. Only the cell containing p is evaluated.
 // Its inset leaves a procedural border even at maximum jitter and scale.
 // xy are centered model coordinates, z is the bottom and w the vertical scale.
-float4 towerSpace(WorldPush push, float3 p) {
+// Library 0 keeps the previous model. Automatic keeps a navigable cumulus
+// at the initial position and chooses a stable form for each other cell.
+float4 towerSpace(WorldPush push, float3 p, out int modelIndex) {
+    uint choice = (uint(push.cloudShadow.x) >> 6u) & 7u;
+    modelIndex = choice == 1u ? 2 : clamp(int(choice) - 1, 0, 3);
     float2 delta = p.xz - push.cloudTower.xy;
     if ((uint(push.cloudShadow.x) & 16u) == 0u)
         return float4(delta / 1280.0, 0.0, 1.0);
@@ -184,6 +188,7 @@ float4 towerSpace(WorldPush push, float3 p) {
     seed = (seed ^ (seed >> 15u)) * 0x846ca68bu;
     seed ^= seed >> 16u;
     if ((seed & 7u) == 0u) return float4(2.0, 2.0, 0.0, 1.0);
+    if (choice == 1u) modelIndex = 1 + int((seed >> 4u) % 3u);
     float2 jitter = float2((seed >> 3u) & 255u, (seed >> 11u) & 255u) - 127.5;
     delta -= float2(cell) * 3328.0 + jitter * 5.0;
     if ((seed & (1u << 19u)) != 0u) delta = delta.yx;
@@ -199,17 +204,20 @@ float4 towerSpace(WorldPush push, float3 p) {
 // The stored bound includes the entire trilinear filter footprint and all
 // model boundaries. The shortest scale of any instance is 0.70.
 float towerClearance(WorldPush push, float3 p) {
-    float4 space = towerSpace(push, p);
+    int modelIndex;
+    float4 space = towerSpace(push, p, modelIndex);
     float h = ((p.y - cloudBase(push, 0)) / cloudHeight(push, 0) - space.z) / space.w;
     float3 uv = float3(space.xy + 0.5, h);
     if (any(uv <= 0.0) || any(uv >= 1.0)) return 0.0;
     int3 block = int3(uv * float3(64,64,32));
+    block.z += 32 * modelIndex;
     float radius = cloudTowerClearance.Load(int4(block,0)).r * 255.0;
     return radius * ((uint(push.cloudShadow.x) & 16u) != 0u ? 0.70 : 1.0);
 }
 
 float2 cloudColumnBounds(WorldPush push, float3 p, int layer) {
-    if (layer == 0 && push.cloudTower.z > 0.5 && all(abs(towerSpace(push, p).xy) < 0.5))
+    int modelIndex;
+    if (layer == 0 && push.cloudTower.z > 0.5 && all(abs(towerSpace(push, p, modelIndex).xy) < 0.5))
         return float2(cloudBase(push, 0), cloudHeight(push, 0));
     float2 column = cloudColumn(push, p, layer).bounds;
     if (layer == 0 && push.cloudShape.w > 0.0) {
@@ -359,11 +367,14 @@ float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float l
     float tower = 0.0;
     float towerHeight = 0.0;
     if (layer == 0 && push.cloudTower.z > 0.5 && push.cloudAnchor.z > 0.0) {
-        float4 space = towerSpace(push, p);
+        int modelIndex;
+        float4 space = towerSpace(push, p, modelIndex);
         float2 local = space.xy;
         float h = ((p.y - cloudBase(push, 0)) / cloudHeight(push, 0) - space.z) / space.w;
         if (all(abs(local) < 0.5) && h > 0.0 && h < 1.0) {
-            float4 model = cloudTowerModel.SampleLevel(float3(local + 0.5, h), 0.0);
+            // Limit the filter footprint to this model's first and last texel centers.
+            float atlasH = (float(modelIndex) + clamp(h, 0.5 / 64.0, 63.5 / 64.0)) * 0.25;
+            float4 model = cloudTowerModel.SampleLevel(float3(local + 0.5, atlasH), 0.0);
             if (model.a > 0.0) {
                 weight = model.a * smoothstep(0.0, 0.40, push.cloudAnchor.z);
                 float depth = model.r;

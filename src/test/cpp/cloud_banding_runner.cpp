@@ -7,15 +7,15 @@
 
 class CloudTexture final : public ITexture {
     const unsigned char* data;
-    int width;
+    int width, depth;
 
 public:
-    explicit CloudTexture(const unsigned char* pixels, int n = 64) : data(pixels), width(n) {}
+    explicit CloudTexture(const unsigned char* pixels, int n = 64, int h = 64) : data(pixels), width(n), depth(h) {}
 
     TextureDimensions GetDimensions(int = -1) override {
         TextureDimensions dimensions = {};
         dimensions.width = dimensions.height = width;
-        dimensions.depth = 64;
+        dimensions.depth = depth;
         dimensions.numberOfLevels = 1;
         dimensions.shape = SLANG_TEXTURE_3D;
         return dimensions;
@@ -23,7 +23,7 @@ public:
 
     void Load(const int32_t* position, void* destination, size_t bytes) override {
         float color[4];
-        const unsigned char* pixel = data + (((position[2] & 63) * width
+        const unsigned char* pixel = data + (((position[2] & (depth-1)) * width
                 + (position[1] & (width-1))) * width + (position[0] & (width-1))) * 4;
         for (int channel = 0; channel < 4; ++channel) color[channel] = pixel[channel] / 255.0f;
         std::memcpy(destination, color, bytes);
@@ -36,7 +36,7 @@ public:
     void SampleLevel(SamplerState, const float* position, float, void* destination, size_t bytes) override {
         float x = position[0] * width - 0.5f;
         float y = position[1] * width - 0.5f;
-        float z = position[2] * 64 - 0.5f;
+        float z = position[2] * depth - 0.5f;
         int ix = int(std::floor(x)), iy = int(std::floor(y)), iz = int(std::floor(z));
         float fraction[3] = {x - ix, y - iy, z - iz};
         float result[4] = {};
@@ -46,7 +46,7 @@ public:
                     float weight = (dx ? fraction[0] : 1 - fraction[0])
                             * (dy ? fraction[1] : 1 - fraction[1])
                             * (dz ? fraction[2] : 1 - fraction[2]);
-                    const unsigned char* pixel = data + ((((iz + dz) & 63) * width
+                    const unsigned char* pixel = data + ((((iz + dz) & (depth-1)) * width
                             + ((iy + dy) & (width-1))) * width + ((ix + dx) & (width-1))) * 4;
                     for (int channel = 0; channel < 4; ++channel)
                         result[channel] += weight * pixel[channel] / 255.0f;
@@ -93,19 +93,19 @@ struct Clearance final : ITexture {
     TextureDimensions GetDimensions(int = -1) override {
         TextureDimensions d = {};
         d.width = d.height = 64;
-        d.depth = 32;
+        d.depth = 128;
         d.shape = SLANG_TEXTURE_3D;
         d.numberOfLevels = 1;
         return d;
     }
     void Load(const int32_t* p, void* out, size_t bytes) override {
-        assert(unsigned(p[0]) < 64 && unsigned(p[1]) < 64 && unsigned(p[2]) < 32);
+        assert(unsigned(p[0]) < 64 && unsigned(p[1]) < 64 && unsigned(p[2]) < 128);
         float v[4] = {data[(p[2]*64+p[1])*64+p[0]]/255.f, 0, 0, 1};
         std::memcpy(out, v, bytes);
     }
     void Sample(SamplerState, const float*, void*, size_t) override { assert(false); }
     void SampleLevel(SamplerState, const float* uv, float, void* dst, size_t bytes) override {
-        int32_t p[] = {int(uv[0]*64), int(uv[1]*64), int(uv[2]*32)};
+        int32_t p[] = {int(uv[0]*64), int(uv[1]*64), int(uv[2]*128)};
         Load(p,dst,bytes);
     }
 };
@@ -130,10 +130,10 @@ extern "C" __declspec(dllexport) void runCloudImage(const unsigned char* noise, 
     auto& [map, mapSampler] = globals.cloudWeatherMap_0;
     auto& [edge, edgeSampler] = globals.cloudDetailNoise_0;
     edge.texture = &detail;
-    CloudTexture tower(noise + 2*64*64*64*4, 128);
+    CloudTexture tower(noise + 2*64*64*64*4, 128, 256);
     auto& [model, modelSampler] = globals.cloudTowerModel_0;
     model.texture = &tower;
-    Clearance clearance(noise + 2*64*64*64*4 + 128*128*64*4);
+    Clearance clearance(noise + 2*64*64*64*4 + 128*128*256*4);
     auto& [distanceField, fieldSampler] = globals.cloudTowerClearance_0;
     distanceField.texture = &clearance;
     volume.texture = &texture;

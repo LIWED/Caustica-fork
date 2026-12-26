@@ -120,6 +120,7 @@ public final class RtVideoOptions {
                 cloudPercent("caustica.options.rt.skyBlue", CausticaConfig.Rt.Composite.SKY_BLUE),
                 bool("caustica.options.rt.cloudGroups", CausticaConfig.Rt.Composite.CLOUD_GROUPS),
                 bool("caustica.options.rt.cloudVoxelTower", CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER),
+                cloudModel(),
                 bool("caustica.options.rt.cloudMultipleTowers", CausticaConfig.Rt.Composite.CLOUD_MULTIPLE_TOWERS),
                 bool("caustica.options.rt.cloudDistanceSkip", CausticaConfig.Rt.Composite.CLOUD_DISTANCE_SKIP),
                 bool("caustica.options.rt.cloudSculptedEdges", CausticaConfig.Rt.Composite.CLOUD_SCULPTED_EDGES),
@@ -609,6 +610,16 @@ public final class RtVideoOptions {
     private static OptionInstance<Integer> cloudType() {
         IntSetting setting = CausticaConfig.Rt.Composite.CLOUD_TYPE;
         String key = "caustica.options.rt.cloudType";
+        return new OptionInstance<>(key,
+            OptionInstance.cachedConstantTooltip(Component.translatable(key + ".tooltip")),
+            (caption, type) -> Options.genericValueLabel(caption, Component.translatable(key + "." + type)),
+            new OptionInstance.Enum<>(List.of(0, 1, 2, 3, 4), Codec.INT),
+            setting.value(), setting::set);
+    }
+
+    private static OptionInstance<Integer> cloudModel() {
+        IntSetting setting = CausticaConfig.Rt.Composite.CLOUD_MODEL;
+        String key = "caustica.options.rt.cloudModel";
         return new OptionInstance<>(key,
             OptionInstance.cachedConstantTooltip(Component.translatable(key + ".tooltip")),
             (caption, type) -> Options.genericValueLabel(caption, Component.translatable(key + "." + type)),

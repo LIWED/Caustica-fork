@@ -54,6 +54,7 @@ started = time.perf_counter()
 source_digests = {}
 for relative in ("src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudNoise.java",
                  "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudTower.java",
+                 "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudFluid.java",
                  "src/test/slang/cloud_banding_test.slang", "src/test/cpp/cloud_banding_runner.cpp"):
     source_digests[relative] = hashlib.sha256((ROOT / relative).read_bytes()).hexdigest()
 for name in ("world_common.slang", "cloud_nubis_math.slang", "twilight.slang", "cloud_nubis.slang"):
@@ -95,10 +96,11 @@ public VolumeCloudResult cloudBandingReference(WorldPush push, float3 origin,
 public float4 probeSkip(WorldPush push, float2 uv, float altitude) {
     push.cloudTower.z = 1;
     push.cloudTuning.x = 1;
-    push.cloudShadow.x = push.frameIndex == 0u ? 8 : 24;
+    uint mode = push.frameIndex % 3u;
+    push.cloudShadow.x = float((mode == 0u ? 8u : 24u) + (push.frameIndex / 3u)*64u);
     float3 eye = float3(420, cloudBase(push,0) + altitude, 0);
     float3 dir = normalize(float3(-1, (uv.y-.5)*.55, (uv.x-.5)*.9));
-    if (push.frameIndex == 2u) {
+    if (mode == 2u) {
         // Cell (+1,0) swaps X and Z. Exercise the scaled tower and its rim.
         eye = float3(3065.5, cloudBase(push,0) + 408.0*(0.22/3.5) + altitude*.78, 512.5 + 420*.785);
         dir = dir.zyx;
@@ -113,6 +115,8 @@ public float4 probeSkip(WorldPush push, float2 uv, float altitude) {
 public float4 probeTowerRay(WorldPush push, float altitude) {
     push.cloudTower.z = 1;
     push.cloudTuning.x = 1;
+    push.cloudShadow.x += 64.0 * float(push.frameIndex);
+    push.frameIndex = 0; // Use identical ray jitter for the model comparison.
     float3 eye = float3(420,cloudBase(push,0)+altitude,0);
     float3 dir = float3(-1,0,0);
     float t = integrateVolumetricCloud(push,eye,dir,840,1.0).transmittance;
@@ -221,7 +225,7 @@ public float4 probeCloudField(WorldPush push, float2 xz, int layer) {
 # Slang's C++ Sampler3D wrapper lacks Load. The adapter fetches the exact
 # integer texel at its center, with no filtering, just like SPIR-V OpImageFetch.
 cloud = cloud.replace("cloudTowerClearance.Load(int4(block,0))",
-                      "cloudTowerClearance.SampleLevel((float3(block)+0.5)/float3(64,64,32),0)")
+                      "cloudTowerClearance.SampleLevel((float3(block)+0.5)/float3(64,64,128),0)")
 cloud_path.write_text(cloud, encoding="utf-8")
 
 generated = OUT / "cloud_generated.cpp"
@@ -252,6 +256,7 @@ java_classes.mkdir(exist_ok=True)
 subprocess.run([str(JAVA / "bin/javac.exe"), "-d", str(java_classes),
                 str(ROOT / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudNoise.java"),
                 str(ROOT / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudTower.java"),
+                str(ROOT / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudFluid.java"),
                 str(exporter)], check=True)
 noise_path = OUT / "noise.rgba"
 subprocess.run([str(JAVA / "bin/java.exe"), "-cp", str(java_classes),
@@ -259,9 +264,9 @@ subprocess.run([str(JAVA / "bin/java.exe"), "-cp", str(java_classes),
 noise_bytes = noise_path.read_bytes() + (OUT / "cloud_detail.rgba").read_bytes()
 assert len(noise_bytes) == 2 * 64 ** 3 * 4
 tower_bytes = (OUT / "cloud_tower.rgba").read_bytes()
-assert len(tower_bytes) == 128*128*64*4
+assert len(tower_bytes) == 128*128*256*4
 clearance = (OUT / "cloud_clearance.r8").read_bytes()
-assert len(clearance) == 64*64*32
+assert len(clearance) == 64*64*128
 noise_bytes += tower_bytes + clearance
 noise = (ctypes.c_ubyte * len(noise_bytes)).from_buffer_copy(noise_bytes)
 library = ctypes.CDLL(str(library_path))
@@ -297,12 +302,12 @@ if args.survey_tower:
         return a
 
     grid = weather_map(.59)
-    for mode in range(3):
+    for mode in range(5*3):
         for height in (174, 251):
             t, light, before, after = np.moveaxis(field(64,32,-26,height,.59,mode,grid), -1, 0)
             print("skip", mode, height, before.sum(), after.sum(), t.max(), light.max(), flush=True)
             assert t.max() < 1e-6 and light.max() < 1e-6 and (after <= before).all()
-            if height == 174:
+            if height == 174 and mode // 3 in (0, 3):
                 assert after.sum() < before.sum()
     for coverage in (.15,.399):
         a = field(32,16,-26,174,coverage,1,weather_map(coverage))
@@ -322,6 +327,10 @@ if args.survey_tower:
     print("Tower direct/reflection/coarse/shadow", tunnel_ray, ceiling_ray)
     assert tunnel_ray[0] > .99 and ceiling_ray[0] < .1 and ceiling_ray[3] < .1
     assert all(abs(v[1]-v[2]) < 1e-6 for v in (tunnel_ray, ceiling_ray))
+    tower = [field(1,1,-25,174,.59,m,grid)[0,0] for m in range(5)]
+    print("Model passage transmittance", [float(t[0]) for t in tower])
+    assert np.array_equal(tower[1], tower[3]) and tower[3][0] > .99 and tower[4][0] < .1
+    assert all(abs(t[1]-t[2]) < 1e-6 for t in tower)
     print("PASS: opening, overhang, rebase, coarse bound, disabled and outside fallback")
     for coverage, family in ((.59, 0), (.83, 0), (.59, 4)):
         def measure(index):

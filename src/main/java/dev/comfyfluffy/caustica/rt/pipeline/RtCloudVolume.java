@@ -181,11 +181,11 @@ public final class RtCloudVolume {
                 computeLayout = out.get(0);
                 byte[] model = RtCloudTower.load();
                 if (model != null) {
-                    tower = RtPeriodicVolume.create(ctx, stack, RtCloudTower.WIDTH, RtCloudTower.HEIGHT, "local cloud tower");
+                    tower = RtPeriodicVolume.create(ctx, stack, RtCloudTower.WIDTH, RtCloudTower.ATLAS_DEPTH, "local cloud tower");
                 }
                 byte[] radii = model == null ? null : RtCloudTower.loadClearance();
                 if (radii != null) {
-                    clearance = RtPeriodicVolume.create(ctx, stack, RtCloudTower.WIDTH/2, RtCloudTower.HEIGHT/2,
+                    clearance = RtPeriodicVolume.create(ctx, stack, RtCloudTower.WIDTH/2, RtCloudTower.ATLAS_DEPTH/2,
                             VK_FORMAT_R8_UNORM, 0, "tower empty space bounds");
                 }
                 initializeTextures(model, radii);
@@ -378,12 +378,12 @@ public final class RtCloudVolume {
                     vkCmdCopyBufferToImage(cmd, upload.handle, detailNoise.image, VK_IMAGE_LAYOUT_GENERAL, copy);
                     if (tower != null) {
                         copy.get(0).bufferOffset(modelOffset);
-                        copy.get(0).imageExtent().set(RtCloudTower.WIDTH, RtCloudTower.WIDTH, RtCloudTower.HEIGHT);
+                        copy.get(0).imageExtent().set(RtCloudTower.WIDTH, RtCloudTower.WIDTH, RtCloudTower.ATLAS_DEPTH);
                         vkCmdCopyBufferToImage(cmd, upload.handle, tower.image, VK_IMAGE_LAYOUT_GENERAL, copy);
                     }
                     if (clearance != null) {
                         copy.get(0).bufferOffset(radiusOffset);
-                        copy.get(0).imageExtent().set(RtCloudTower.WIDTH/2, RtCloudTower.WIDTH/2, RtCloudTower.HEIGHT/2);
+                        copy.get(0).imageExtent().set(RtCloudTower.WIDTH/2, RtCloudTower.WIDTH/2, RtCloudTower.ATLAS_DEPTH/2);
                         vkCmdCopyBufferToImage(cmd, upload.handle, clearance.image, VK_IMAGE_LAYOUT_GENERAL, copy);
                     }
                     VkClearColorValue clear = VkClearColorValue.calloc(stack);

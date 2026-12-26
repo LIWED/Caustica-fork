@@ -7,6 +7,9 @@ import java.nio.file.Path;
 /** Bake the prototype in X,Z,Y order. All coordinates below are clear-weather blocks. */
 public final class RtCloudTower {
     public static final int WIDTH = 128, HEIGHT = 64;
+    static final int MODELS = 4;
+    static final int ATLAS_DEPTH = HEIGHT * MODELS;
+    static final int VOXELS = WIDTH*WIDTH*HEIGHT;
     private RtCloudTower() {}
 
     private record Lobe(float x, float z, float y, float rx, float rz, float ry) {
@@ -78,9 +81,14 @@ public final class RtCloudTower {
     public static void main(String[] args) throws IOException {
         Path output = Path.of(args[0]).toAbsolutePath();
         Files.createDirectories(output.getParent());
-        byte[] model = bake();
-        Files.write(output, model);
-        Files.write(output.resolveSibling("cloud_clearance.r8"), compress(clearance(model)));
+        try (var models = Files.newOutputStream(output);
+             var distances = Files.newOutputStream(output.resolveSibling("cloud_clearance.r8"))) {
+            for (int kind = 0; kind < MODELS; kind++) {
+                byte[] model = kind == 0 ? bake() : RtCloudFluid.bake(kind);
+                models.write(model);
+                distances.write(compress(clearance(model)));
+            }
+        }
     }
 
     // Euclidean distance to the nearest nonempty or partially replaced texel.
@@ -135,7 +143,7 @@ public final class RtCloudTower {
         try (var input = RtCloudTower.class.getResourceAsStream("/caustica/rt/cloud_clearance.r8")) {
             if (input == null) return null;
             byte[] data = input.readAllBytes();
-            return data.length == WIDTH*WIDTH*HEIGHT/8 ? data : null;
+            return data.length == MODELS*VOXELS/8 ? data : null;
         } catch (IOException ignored) {
             return null;
         }
@@ -145,7 +153,7 @@ public final class RtCloudTower {
         try (var input = RtCloudTower.class.getResourceAsStream("/caustica/rt/cloud_tower.rgba")) {
             if (input == null) return null;
             byte[] data = input.readAllBytes();
-            return data.length == WIDTH*WIDTH*HEIGHT*4 ? data : null;
+            return data.length == MODELS*VOXELS*4 ? data : null;
         } catch (IOException ignored) {
             return null;
         }

@@ -1470,6 +1470,7 @@ public final class RtComposite {
                     | (CausticaConfig.Rt.Composite.CLOUD_SCULPTED_EDGES.value() ? 8 : 0);
             boolean towers = volumeClouds && CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER.value()
                     && cloudVolume.hasTower(ctx);
+            if (towers) cloudFeatures |= CausticaConfig.Rt.Composite.CLOUD_MODEL.value() << 6;
             if (towers && CausticaConfig.Rt.Composite.CLOUD_MULTIPLE_TOWERS.value()) cloudFeatures |= 16;
             if (towers && cloudVolume.hasClearance() && CausticaConfig.Rt.Composite.CLOUD_DISTANCE_SKIP.value())
                 cloudFeatures |= 32;

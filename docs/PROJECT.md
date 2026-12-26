@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-12-26 已安装第五阶段 `nubis5b`，原 `nubis4b` 禁用备份。新增层积云、积云塔和砧状风暴云，默认混合，保留第四阶段原型和原有配置。[实机与验证](weather/nubis5.md) · [离线剖面](weather/cloud-library.html)
+
 - 2026-12-26 已安装 `nubis4b`，修复旧世界云层停顿，增加多塔调度和保守距离场。实机连续 720 帧云塔位置未停住或倒退。距离场减少局部采样，整帧提速未确认。[回放与开销](weather/nubis4.md)
 
 - 2026-12-26 已安装第三阶段 `nubis3`。新增大范围云群与一座可穿行的局部云塔，独立开关，保留原三层云设置。原水面性能测试包已禁用备份。[回放和数据](weather/nubis3-stage3.md) · [云群调研](weather/cloud-clusters-research.md) · [交互剖面](weather/cloud-tower.html)
