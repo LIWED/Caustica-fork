@@ -13,6 +13,8 @@ struct AirTestWorld {
     float4 airVolume;
     float4 airLayer;
     float4 weatherColor;
+    float4 daylight;
+    float4 cloudClimate;
     float4 weather;
     float4 sunDir;
     float3 camOffset;

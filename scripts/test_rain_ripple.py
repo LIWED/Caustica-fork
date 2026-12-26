@@ -30,13 +30,20 @@ water = (ROOT / "shaders/world/water.slang").read_text(encoding="utf-8")
 # ray-tracing frame bindings. Execute their production source verbatim as well.
 water = water[:water.index("// ---- Water caustics.")]
 water = water.replace("import world_core;", "").replace("import rain_surface;", "")
+# The current surface samples a periodic 3D texture. Bind the same atlas
+# and CPU sampler as the air/water tests instead of a null GPU sampler.
+adapter = (ROOT / "src/test/slang/air_volume_test.slang").read_text(encoding="utf-8")
+adapter = adapter[adapter.index("RWStructuredBuffer<float4> results;"):adapter.index("// PRODUCTION_PACKETS")]
+test = test.replace("RWStructuredBuffer<float4> results;", "")
+packets = (ROOT / "shaders/world/water_packets.slang").read_text(encoding="utf-8")
+water = water.replace("import water_packets;", packets[packets.index("float4 waterBand("):])
 core = (ROOT / "shaders/world/world_core.slang").read_text(encoding="utf-8")
 pi = re.search(r"public static const float PI = .*?;", core).group(0)
 previous_wrapper = ("float3 testedRainPreviousNormal(float3 n, float3 currentOffset, float3 oldOffset) { "
                     + ("return rainPreviousNormal(n, currentOffset, oldOffset);" if "rainPreviousNormal(" in source
                        else "return n;") + " }")
 harness.write_text(source.replace("module rain_surface;", "").replace("import math;", pcg)
-                   + "\n" + pi + "\n" + previous_wrapper
+                   + "\n" + pi + "\n" + previous_wrapper + "\n" + adapter
                    + "\n" + (water if "--baseline" not in sys.argv else "")
                    + "\n" + test, encoding="utf-8")
 cpp = OUT / "rain-ripple-test.cpp"
@@ -56,12 +63,15 @@ class Dispatch(ctypes.Structure):
 
 
 class Globals(ctypes.Structure):
-    _fields_ = [("data", ctypes.POINTER(Float4)), ("count", ctypes.c_size_t)]
+    _fields_ = [("data", ctypes.POINTER(Float4)), ("count", ctypes.c_size_t),
+                ("spectrum", ctypes.POINTER(ctypes.c_uint32)), ("texels", ctypes.c_size_t)]
 
 
 count = 65536
 values = (Float4 * count)()
-globals_ = Globals(values, count)
+atlas = (ROOT / "src/main/resources/caustica/rt/waves.bin").read_bytes()
+texels = (ctypes.c_uint32 * (128 * 128 * 64)).from_buffer_copy(atlas)
+globals_ = Globals(values, count, texels, len(texels))
 dispatch = Dispatch((0, 0, 0), (count, 1, 1))
 library = ctypes.CDLL(str(dll))
 entry = library.rainRippleSamples

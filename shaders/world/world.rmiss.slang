@@ -218,6 +218,7 @@ void main(inout Payload payload) {
     // Night fill is independent of the western afterglow.
     col *= downFade;
     col *= weatherSky;
+    float sunDay = smoothstep(0.20,0.63,SdotU) * (1.0 - saturate(worldPush.weather.x + worldPush.weather.y));
     float3 starLight = float3(0.0);
     if (showCelestial && unpackHalf2(payload.rayCone).y < 0.008)
         starLight = stars(dir, starBrightness, VdotS, worldPush.celestial) * weatherDirect;
@@ -271,11 +272,23 @@ void main(inout Payload payload) {
         col *= lerp(float3(1), lerp(float3(1.0, 0.88, 0.73), float3(1.0, 0.54, 0.57), late), tint);
         col += glow * downFade;
     }
+    // Directional daylight contrast. Reduce diffuse sky fill alone, keeping
+    // visible sky, moon, sunset and emissive lamps on their own paths.
+    if (!showCelestial) col *= 1.0 - 0.26 * saturate(sunDay * worldPush.daylight.x);
+    if (showCelestial && sunDay > 0.0 && VdotS > 0.90) {
+        float d2 = max(0.0,2.0*(1.0-VdotS));
+        float glow = 17.0*exp2(-d2*305.0) + 2.65*exp2(-d2*53.0);
+        float visibility = cloud.transmittance * cloud.transmittance;
+        float strength = sunDay * worldPush.daylight.y * smoothstep(.90,.98,VdotS);
+        col += float3(1.0,.965,.875) * (glow * strength * visibility);
+        celestialRadiance *= 1.0 + 5.5 * strength;
+    }
+    if (worldPush.cloudClimate.w > 0.0)
+        col += float3(.39,.48,.64) * worldPush.cloudClimate.w * cloud.transmittance * downFade;
     col += starLight * cloud.transmittance + celestialRadiance * discTransmittance;
 
     // albedo is a half3 lane, so the sky's HDR radiance is clamped to half's finite range rather than
-    // allowed to round up to +inf and propagate as NaN through the path throughput. This is a guard, not
-    // a correction: the brightest term here is SUN_DISC_RADIANCE at 24.0, far under the 65504 ceiling.
+    // allowed to round up to +inf and propagate as NaN through the path throughput.
     payload.albedo = half3(clamp(col, float3(0.0, 0.0, 0.0), float3(HALF_MAX, HALF_MAX, HALF_MAX)));
     payload.hitT = -1.0;
     payload.normal = half3(0.0h, 0.0h, 0.0h);

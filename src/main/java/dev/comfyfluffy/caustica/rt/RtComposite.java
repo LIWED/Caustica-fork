@@ -210,6 +210,7 @@ public final class RtComposite {
     private final RtNativeSurface nativeSurface=new RtNativeSurface();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume cloudVolume =
             new dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume();
+    private final RtCloudForecast cloudForecast = new RtCloudForecast();
     private final RtCloudClock cloudClock = new RtCloudClock();
     private final RtCloudPlacement cloudPlacement = new RtCloudPlacement();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory cloudHistory =
@@ -827,6 +828,7 @@ public final class RtComposite {
         cloudHistory.clear();
         cloudPlacement.clear();
         cloudClock.clear();
+        cloudForecast.clear();
         lightPresampler.destroy();
         radianceCache.destroy();
         skyLut.destroy();
@@ -1396,11 +1398,23 @@ public final class RtComposite {
             // resolved slot rides along with the uploadPending() call right below.
             BreakEntry[] breaking = breakingEntries(terrain);
             SkyPush sky = skyPush(terrain);
+            var client = Minecraft.getInstance();
+            float amount = CausticaConfig.Rt.Composite.CLOUD_COVERAGE.value();
+            var forecast = cloudForecast.update(level, level == null ? 0L : level.getGameTime(),
+                    client.getDeltaTracker().getGameTimeDeltaPartialTick(false), amount,
+                    sky.weather().x(), sky.weather().y(), volumeClouds && CausticaConfig.Rt.Composite.VARIABLE_CLOUDS.value(),
+                    volumeClouds ? CausticaConfig.Rt.Composite.CLEARING_SECONDS.value() : 0,
+                    sky.weather().z(), client.options.hideLightningFlash().get() || level == null || !level.canHaveWeather());
+            Float4 climate = new Float4(forecast.rainOffset(), forecast.thunderOffset(),
+                    forecast.opening() * CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS.value(),
+                    forecast.flash() * CausticaConfig.Rt.Composite.STORM_FLASH.value());
+            Float4 daylight = new Float4(CausticaConfig.Rt.Composite.DAY_CONTRAST.value(),
+                    CausticaConfig.Rt.Composite.SUN_GLARE.value(),
+                    CausticaConfig.Rt.Composite.CLOUD_SUNLIGHT.value(), forecast.azimuth());
             // Full X/Z rebase keeps the non-periodic cloud field continuous across terrain rebases.
             // Float integer precision becomes coarse only at extreme coordinates beyond ~16M blocks.
             Float4 cloudAnchor = new Float4(terrain.blockX, terrain.blockZ,
-                    CausticaConfig.Rt.Composite.CLOUD_COVERAGE.value(),
-                    CausticaConfig.Rt.Composite.CLOUD_SPEED.value());
+                    forecast.coverage(), CausticaConfig.Rt.Composite.CLOUD_SPEED.value());
             // One CPU profile drives ambient extinction and directional shafts, including both user
             // density multipliers. The low layer is analytic too; it needs no raymarch or extra images.
             var fogLevel = Minecraft.getInstance().level;
@@ -1496,10 +1510,11 @@ public final class RtComposite {
                         CausticaConfig.Rt.Composite.CLOUD_SAMPLES.value(), CausticaConfig.Rt.Composite.CLOUD_QUALITY.value(),
                         CausticaConfig.Rt.Composite.CLOUD_COVERAGE.value(), CausticaConfig.Rt.Composite.CLOUD_DENSITY.value(),
                         CausticaConfig.Rt.Composite.CLOUD_SPEED.value(), sky.weatherColor().w() + terrain.blockY,
-                        cloudShape, cloudStyle, cloudLighting, cloudShadow, towers, cloudTower.w(), CausticaConfig.Rt.Composite.SUNSET_HALO.value());
+                        CausticaConfig.Rt.Composite.VARIABLE_CLOUDS.value(), CausticaConfig.Rt.Composite.CLEARING_SECONDS.value(),
+                        daylight.z(), cloudShape, cloudStyle, cloudLighting, cloudShadow, towers, cloudTower.w(), CausticaConfig.Rt.Composite.SUNSET_HALO.value());
                 cloudFrame = cloudHistory.update(new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.State(
                         level, cloudSettings, camX, camY, camZ, sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(),
-                        sky.weather().x(), sky.weather().y(), sky.weather().z(), sky.weather().w()), frameCounter, System.nanoTime());
+                        sky.weather().x(), sky.weather().y(), Math.max(sky.weather().z(),climate.w()), sky.weather().w()), frameCounter, System.nanoTime());
             } else {
                 cloudHistory.clear();
                 cloudFrame = new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.Frame(true, 1.0f / 60.0f);
@@ -1628,7 +1643,7 @@ public final class RtComposite {
                     cloudShape, cloudStyle, cloudLighting,
                     RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 0, cloudLighting.z()),
                     RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 1, cloudLighting.z()),
-                    RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 2, cloudLighting.z()), cloudShadow, cloudTower
+                    RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 2, cloudLighting.z()), cloudShadow, cloudTower, climate, daylight
             );
             framePush.write(push);
             gpuTimings.frameContext(terrain.lightCount(),framePush.risCandidates(),framePush.spp(),framePush.maxBounces(),flags&0xf0);
@@ -2286,6 +2301,7 @@ public final class RtComposite {
         cloudHistory.clear();
         cloudPlacement.clear();
         cloudClock.clear();
+        cloudForecast.clear();
         lightPresampler.destroy();
         radianceCache.destroy();
         skyLut.destroy();

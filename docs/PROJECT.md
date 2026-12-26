@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-12-26 已安装 `weather7c`，旧版 `nubis6b` 禁用备份。修复干旱区雨丝，加入动态晴雨云量、雨后消散与云隙光柱、雷暴云闪和白天直射增强。保留常用实例 107% 云量及光追实体关闭状态。[设置与实机对照](weather/weather7.md)
+
 - 2026-12-26 已安装 `nubis6b`，新增区域天气和云层柔和度，缓解缩放还原后的碎云颗粒。原 water-perf-r2-nsight 包已禁用备份。[回放、对照和开销](weather/nubis6.md)
 
 - 2026-12-26 已安装第五阶段 `nubis5b`，原 `nubis4b` 禁用备份。新增层积云、积云塔和砧状风暴云，默认混合，保留第四阶段原型和原有配置。[实机与验证](weather/nubis5.md) · [离线剖面](weather/cloud-library.html)

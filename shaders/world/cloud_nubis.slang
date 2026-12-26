@@ -28,10 +28,10 @@ public struct VolumeCloudResult {
 };
 
 float cloudBase(WorldPush push, int layer) {
-    return volumeCloudLayerBounds(push.weatherColor.w, layer, push.weather.x, push.weather.y).x;
+    return volumeCloudLayerBounds(push.weatherColor.w, layer, saturate(push.weather.x + push.cloudClimate.x), saturate(push.weather.y + push.cloudClimate.y)).x;
 }
 float cloudHeight(WorldPush push, int layer) {
-    return volumeCloudLayerBounds(push.weatherColor.w, layer, push.weather.x, push.weather.y).y;
+    return volumeCloudLayerBounds(push.weatherColor.w, layer, saturate(push.weather.x + push.cloudClimate.x), saturate(push.weather.y + push.cloudClimate.y)).y;
 }
 float cloudExtinction(WorldPush push, int layer) {
     float strength = float((push.flags >> 24u) & 255u) * 0.01;
@@ -71,7 +71,7 @@ float4 lowCloudWeather(WorldPush push, float2 world) {
     float4 gap = volumeCloudNoise.SampleLevel(float3(bend.x / 1640.0, 0.124, bend.y / 1220.0), 0.0);
     float moist = smoothstep(0.35, 0.61, band.r);
     float front = groups ? lerp(gap.r, band.r, 0.62 + 0.19 * moist) : 0.68 * band.r + 0.32 * gap.r;
-    float rain = saturate(push.weather.x + 0.45 * push.weather.y);
+    float rain = saturate(saturate(push.weather.x + push.cloudClimate.x) + 0.45 * saturate(push.weather.y + push.cloudClimate.y));
     // Automatic, fair cumulus, stratocumulus, towering cumulus and stratus.
     // Evaluate the regional mix once per weather texel, including for shadows.
     int family = int(push.cloudShape.y);
@@ -156,7 +156,7 @@ CloudColumn cloudColumn(WorldPush push, float3 p, int layer) {
     q += (weather.ba - 0.5) * 0.13;
     float4 cells = volumeCloudNoise.SampleLevel(float3(q.x, 0.61, q.y), 0.0);
     float cluster = 0.40 * weather.r + 0.25 * cells.r + 0.35 * cells.g;
-    float rain = saturate(push.weather.x + push.weather.y * 0.45);
+    float rain = saturate(saturate(push.weather.x + push.cloudClimate.x) + saturate(push.weather.y + push.cloudClimate.y) * 0.45);
     float amount = push.cloudAnchor.z * 0.32;
     float lift = smoothstep(0.28, 0.74, 0.62 * weather.g + 0.38 * cells.r);
     col.coverage = saturate(amount + rain * 0.34 + (cluster - 0.51) * 1.55 + (lift - 0.5) * 0.13)
@@ -214,7 +214,7 @@ float4 towerSpace(WorldPush push, float3 p, out int modelIndex, out float2 blend
         float4 region = volumeCloudNoise.SampleLevel(float3(center.x/8100.0,0.355,center.y/5700.0),0.0);
         float lift = 0.58*region.r + 0.42*region.g;
         modelIndex = lift > 0.49 ? 2 : 1;
-        float moisture = saturate(push.weather.x + 0.45 * push.weather.y);
+        float moisture = saturate(saturate(push.weather.x + push.cloudClimate.x) + 0.45 * saturate(push.weather.y + push.cloudClimate.y));
         float onset = lerp(0.68, 0.06, smoothstep(0.28,0.75,lift));
         blend.y = smoothstep(onset, onset + 0.45, moisture);
         blend.x *= smoothstep(0.06,0.46,region.r + 0.30*moisture);
@@ -649,6 +649,34 @@ public float cloudShaftTransmission(WorldPush push, float3 p, float contrast) {
     return shaft * (1.0 + 1.6 * weight * push.cloudShadow.w * gap);
 }
 
+public float rainBreakCeiling(WorldPush push) {
+    return cloudBase(push,0) + .24 * cloudHeight(push,0);
+}
+
+// Project the air sample into the existing world-space shadow map. A broad
+// opening must be both lit at the center and enclosed by darker cloud.
+public float rainBreakLight(WorldPush push, float3 p) {
+    if (push.cloudClimate.z <= 0.0 || (uint(push.cloudShadow.x) & 1u) == 0u ||
+        push.cloudShadow.y <= 0.0 || push.cloudAnchor.z <= 0.0 || push.sunDir.y <= 0.10) return 0.0;
+    float2 uv = shadowUv(push,p);
+    float rim = max(abs(uv.x-.5),abs(uv.y-.5));
+    // The conservative slab starts well below the visible base. Feather the
+    // upper end through the lowest part of the slab rather than cutting it off.
+    float h = (p.y - cloudBase(push,0)) / cloudHeight(push,0);
+    float valid = (1.0 - smoothstep(.34,.43,rim)) * smoothstep(.10,.27,push.sunDir.y)
+                * (1.0 - smoothstep(0.02,0.24,h));
+    if (valid <= 0.0) return 0.0;
+    float center = cloudShadowMap.SampleLevel(uv,0.0).a;
+    if (center < .04) return 0.0;
+    float2 u = float2(14.0 / float(CLOUD_SHADOW_SIZE),0);
+    float surrounding = 0.25 * (cloudShadowMap.SampleLevel(uv+u,0.0).a
+                            + cloudShadowMap.SampleLevel(uv-u,0.0).a
+                            + cloudShadowMap.SampleLevel(uv+u.yx,0.0).a
+                            + cloudShadowMap.SampleLevel(uv-u.yx,0.0).a);
+    float opening = smoothstep(.04,.63,center) * smoothstep(.04,.48,center-surrounding);
+    return push.cloudClimate.z * valid * opening * saturate(push.cloudShadow.y);
+}
+
 float upperLayerTransmission(WorldPush push, float3 p, int layer, float3 direction) {
     if ((uint(push.cloudShadow.x) & 1u) == 0u || push.cloudShadow.z <= 0.0 ||
         layer + 1 >= int(push.cloudTuning.x) || dot(direction, push.lightDir.xyz) < 0.999)
@@ -749,11 +777,13 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
     if ((push.flags & (1u << 9u)) == 0u || push.cloudAnchor.z <= 0.0) return result;
     int layers = clamp(int(push.cloudTuning.x), 1, 3);
     int probes = quality == 0 ? 2 : (quality == 1 ? 3 : 5);
-    float rain = saturate(push.weather.x + 0.45 * push.weather.y);
+    float rain = saturate(push.weather.x + 0.45 * push.weather.y + 0.48 * max(0.0, push.cloudClimate.x));
     float dusk = twilightWeights(push.sunDir.xyz, push.weather.x, push.fogFeatures.y).y;
     // Apply the evening exposure once for every path, including terrain hits.
     float exposure = eveningSkyTransmission(push.sunDir.xyz, push.weather.x) *
                      exp2(-4.68 * saturate(dusk));
+    float daySun = smoothstep(0.16, 0.57, push.sunDir.y) * (1.0 - rain);
+    float flash = push.cloudClimate.w;
     float3 skyFill = max(push.weatherColor.xyz, float3(0.0)) * weatherSky
                     * (1.0 - 0.35 * push.weather.x - 0.30 * push.weather.y);
     for (int order = 0; order < layers; ++order) {
@@ -886,6 +916,18 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
             float skyVisibility = lerp(0.80, 0.62 + 0.48 * localSun, lightActive);
             float3 ambient = skyFill * (0.20 + 0.52 * h) * skyVisibility
                            + bounce * upper * (1.0 - h) * (0.25 + 0.75 * lit);
+            // Whiten a sun-facing lobe without lifting the cloud underside.
+            float sunFace = daySun * light.w * push.daylight.z
+                          * saturate(upper * sameLayer) * sqrt(lit * localSun);
+            float3 neutral = float3(dot(direct, float3(0.2126,0.7152,0.0722)));
+            direct = lerp(direct, neutral, saturate(0.64 * sunFace));
+            direct += sunFace * (0.64 * neutral + 0.28 * irradiance * 0.032);
+            if (flash > 0.0) {
+                float2 axis = float2(cos(push.daylight.w), sin(push.daylight.w));
+                float2 ray = dir.xz * rsqrt(max(1e-5,dot(dir.xz,dir.xz)));
+                float glow = 0.22 + 0.78 * smoothstep(0.48,1.0,dot(axis,ray));
+                ambient += float3(1.8,2.12,2.65) * (flash * glow * (0.52+0.48*h));
+            }
             // Contrast follows the local light path, never the screen color.
             float bias = cloudSoftnessBias(uint(push.cloudShadow.x));
             float relief = 1.0 - bias * (0.42 * lit - 0.20) * resolved;

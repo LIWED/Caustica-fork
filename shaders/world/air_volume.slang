@@ -251,6 +251,43 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     float nearHorizon = 1.0 - smoothstep(0.025, 0.28, rd.y);
     shaftScale *= 1.0 - (0.68 - 0.22 * west * forward) * saturate(twilight.y);
     shaftScale *= 1.0 - 0.80 * west * (1.0 - nearHorizon * (0.4 + 0.6 * forward));
+#ifdef CAUSTICA_VOLUME_CLOUDS
+    // Transient mist beams extend to the cloud base. Integrate the moving
+    // aperture along the view ray, then trace terrain visibility at the
+    // weighted center of each occupied span. Keep the near camera clear.
+    if (worldPush.cloudClimate.z > 0.0 && worldPush.sunDir.y > 0.10 && mu > 0.12 &&
+        (uint(worldPush.cloudShadow.x) & 1u) != 0u && safeDistance > 40.0) {
+        float reach = min(safeDistance, min(960.0, 3.0*shaftDistance));
+        // Limit the integration interval to the mist beneath the cloud.
+        // Keep samples closer than the narrow projected aperture to avoid
+        // transverse bands at low view angles.
+        float ceiling = rainBreakCeiling(worldPush);
+        if (rd.y > .001) reach = min(reach, max(0.0,(ceiling-ro.y)/rd.y));
+        const int steps = 16;
+        float width = reach / float(3*steps);
+        float phaseGain = smoothstep(0.12,0.83,mu) * (1.0 - 0.55*smoothstep(.92,1.0,mu));
+        float3 transmitted = float3(0.0);
+        [loop] for (int group=0; group<3 && width>0.0; group++) {
+            float sum = 0.0, moment = 0.0;
+            [loop] for (int j=0; j<steps; j++) {
+                float d = (float(group*steps+j)+0.5) * width;
+                float3 p = ro + d*rd;
+                float light = rainBreakLight(worldPush,p);
+                float envelope = smoothstep(20.0,120.0,d) * smoothstep(-.16,.04,rd.y)
+                               * exp(-d*.0012 - opticalDepth*d/max(1.0,safeDistance));
+                float value = light * envelope;
+                sum += value;
+                moment += d * value;
+            }
+            if (sum > .002) {
+                float3 pos = ro + rd * (moment/sum);
+                VisibilityResult clear = visibility(pos,lightDir,10000.0);
+                transmitted += saturate(clear.transmittance) * sum;
+            }
+        }
+        result.radiance += shaftScale * float3(1.0,.99,.90) * (0.039 * width * phaseGain) * transmitted;
+    }
+#endif
     result.radiance += shaftScale * lit;
     return result;
 }

@@ -123,6 +123,8 @@ public struct WorldPush {
     public float4 cloudHighLight;
     public float4 cloudShadow; // flags (1 shared shadow, 2 low light volume, 4 far visibility, 8 sculpted edges, 16 multiple towers, 32 distance skip, 6..8 model, 9 regional weather, 10..17 softness), receiver strength, interlayer strength, gap rays
     public float4 cloudTower; // rebased tower center XZ, enabled, larger banks enabled
+    public float4 cloudClimate; // cloud rain and thunder offsets, post-rain shafts, sheet flash
+    public float4 daylight; // direct contrast, solar glare, cloud sun response, flash azimuth
 };
 
 // 32-byte hot area-light record. Radiance uses packed R11G11B10 and the grid-relative owner section
@@ -485,7 +487,8 @@ public float3 surfaceSunlight(WorldPush world) {
     // Only a fraction of the solar disc reaches horizontal terrain at dusk.
     // Never release the sunset attenuation back to full strength below zero.
     float solar = smoothstep(-0.014, 0.058, y);
-    return world.lightRadiance.xyz * (y > -0.05 ? solar * transmission : 1.0);
+    float noon = smoothstep(0.20, 0.63, y) * (1.0 - saturate(world.weather.x + world.weather.y));
+    return world.lightRadiance.xyz * (y > -0.05 ? solar * transmission * (1.0 + 0.54 * noon * world.daylight.x) : 1.0);
 }
 
 // Decode live water wave-density (0..2, default 1.0) and vertical heave amplitude (0..2.5,

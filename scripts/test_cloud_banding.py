@@ -535,6 +535,16 @@ if args.grazing_only:
         assert delta.max() < .20 and np.percentile(delta, 99.9) < .10
     raise SystemExit(0)
 
+# Only a bright opening with dark surroundings admits the extra source.
+shadows = np.zeros((256,256,4),np.float32)
+assert not render(64,0,-28,width=1,height=1).any()
+shadows[121:135,121:135] = 1
+opening = render(64,0,-28,width=1,height=1)[0,0]
+assert opening[0] > .90 and not opening[1:].any()
+shadows.fill(1)
+assert not render(64,0,-28,width=1,height=1).any()
+print("PASS: rain-break opening, overcast, clear, off, night and no-cache gates",flush=True)
+
 # Upload the production shadow integral in exactly the GPU channel format.
 shadows = render(90, 0, -15, width=256, height=256).astype(np.float16).astype(np.float32)
 assert np.max(abs(shadows[..., :3].prod(axis=2) - shadows[..., 3])) < .001
@@ -662,6 +672,10 @@ for variant in (no_diffuse, no_silver, unlit):
     assert np.all(lit[..., :3] >= variant[..., :3] - 1e-6)
     assert np.max(lit[..., :3] - variant[..., :3]) > 0.001, "inactive cloud light control"
 assert not unlit[..., :3].any(), "clouds emitted light in darkness"
+for mode in (4,5):
+    brighter = render(90,mode,-14,width=96,height=64)
+    assert np.array_equal(brighter[...,3],lit[...,3])
+    assert brighter[...,:3].mean() > lit[...,:3].mean(), "sun/flash failed to light the cloud"
 print("PASS: diffuse and silver response, identical opacity, zero emission without light", flush=True)
 
 seam_delta = render(0, 0, -5)

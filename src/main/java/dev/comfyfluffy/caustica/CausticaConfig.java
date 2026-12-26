@@ -65,7 +65,9 @@ public final class CausticaConfig {
             Rt.Composite.CLOUD_TOWERS, Rt.Composite.CLOUD_FRACTUS, Rt.Composite.CLOUD_SHEAR,
             Rt.Composite.CLOUD_RELIEF, Rt.Composite.CLOUD_MIDDLE, Rt.Composite.CLOUD_CIRRUS,
             Rt.Composite.CLOUD_DIFFUSE, Rt.Composite.CLOUD_SILVER, Rt.Composite.CLOUD_WARMTH, Rt.Composite.SKY_BLUE,
-            Rt.Composite.DRY_BIOME_RAIN,
+            Rt.Composite.DRY_BIOME_RAIN, Rt.Composite.VARIABLE_CLOUDS, Rt.Composite.CLEARING_SECONDS,
+            Rt.Composite.RAIN_BREAK_RAYS, Rt.Composite.STORM_FLASH, Rt.Composite.DAY_CONTRAST,
+            Rt.Composite.SUN_GLARE, Rt.Composite.CLOUD_SUNLIGHT,
             Rt.Composite.CLOUD_WEATHER, Rt.Composite.CLOUD_SOFTNESS, Rt.Composite.CLOUD_MODEL, Rt.Composite.CLOUD_MULTIPLE_TOWERS, Rt.Composite.CLOUD_DISTANCE_SKIP,
             Rt.Composite.CLOUD_GROUPS, Rt.Composite.CLOUD_VOXEL_TOWER,
             Rt.Composite.CLOUD_SCULPTED_EDGES, Rt.Composite.CLOUD_LIGHT_VOLUME, Rt.Composite.CLOUD_FAR_DETAIL,
@@ -740,6 +742,20 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.cloudWarmth", "composite.cloud-warmth", 1f, 0f, 2f);
             public static final FloatSetting SKY_BLUE =
                     clampedFloat("caustica.rt.skyBlue", "composite.sky-blue", 1f, 0f, 2f);
+            public static final BooleanSetting VARIABLE_CLOUDS =
+                    bool("caustica.rt.variableClouds", "composite.variable-clouds", true);
+            public static final IntSetting CLEARING_SECONDS =
+                    clampedInt("caustica.rt.clearingSeconds", "composite.clearing-seconds", 120, 0, 360);
+            public static final FloatSetting RAIN_BREAK_RAYS =
+                    clampedFloat("caustica.rt.rainBreakRays", "composite.rain-break-rays", 1f, 0f, 2f);
+            public static final FloatSetting STORM_FLASH =
+                    clampedFloat("caustica.rt.stormFlash", "composite.storm-flash", 1f, 0f, 2f);
+            public static final FloatSetting DAY_CONTRAST =
+                    clampedFloat("caustica.rt.dayContrast", "composite.day-contrast", 1f, 0f, 2f);
+            public static final FloatSetting SUN_GLARE =
+                    clampedFloat("caustica.rt.sunGlare", "composite.sun-glare", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_SUNLIGHT =
+                    clampedFloat("caustica.rt.cloudSunlight", "composite.cloud-sunlight", 1f, 0f, 2f);
             public static final BooleanSetting DRY_BIOME_RAIN =
                     bool("caustica.rt.dryBiomeRain", "composite.dry-biome-rain", true);
             public static final BooleanSetting CLOUD_WEATHER =

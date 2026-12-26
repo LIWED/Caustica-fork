@@ -83,6 +83,9 @@ public final class RtVideoOptions {
             }),
             new Section("caustica.options.rt.group.atmosphere", new OptionInstance<?>[] {
                 bool("caustica.options.rt.dryBiomeRain", CausticaConfig.Rt.Composite.DRY_BIOME_RAIN),
+                cloudPercent("caustica.options.rt.dayContrast", CausticaConfig.Rt.Composite.DAY_CONTRAST),
+                cloudPercent("caustica.options.rt.sunGlare", CausticaConfig.Rt.Composite.SUN_GLARE),
+                cloudPercent("caustica.options.rt.stormFlash", CausticaConfig.Rt.Composite.STORM_FLASH),
                 airFog(), fogQuality("airFogQuality", CausticaConfig.Rt.Composite.AIR_FOG_QUALITY),
                 airFogStrength(), airFogVisibility(), airFogBase(),
                 fogFactor("airFogDepth", CausticaConfig.Rt.Composite.AIR_FOG_DEPTH, 300),
@@ -109,6 +112,10 @@ public final class RtVideoOptions {
                 cloudSamples(), cloudCoverage(),
                 cloudDensity(), cloudSpeed(),
                 cloudType(),
+                bool("caustica.options.rt.variableClouds", CausticaConfig.Rt.Composite.VARIABLE_CLOUDS),
+                clearingSeconds(),
+                cloudPercent("caustica.options.rt.rainBreakRays", CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS),
+                cloudPercent("caustica.options.rt.cloudSunlight", CausticaConfig.Rt.Composite.CLOUD_SUNLIGHT),
                 cloudPercent("caustica.options.rt.cloudSoftness", CausticaConfig.Rt.Composite.CLOUD_SOFTNESS),
                 cloudPercent("caustica.options.rt.cloudRelief", CausticaConfig.Rt.Composite.CLOUD_RELIEF),
                 cloudPercent("caustica.options.rt.cloudTowers", CausticaConfig.Rt.Composite.CLOUD_TOWERS),
@@ -608,6 +615,15 @@ public final class RtVideoOptions {
             new OptionInstance.Enum<>(List.of("planar", "volume"), Codec.STRING),
             setting.get(),
             setting::set);
+    }
+
+    private static OptionInstance<Integer> clearingSeconds() {
+        IntSetting setting = CausticaConfig.Rt.Composite.CLEARING_SECONDS;
+        String key = "caustica.options.rt.clearingSeconds";
+        return new OptionInstance<>(key,
+            OptionInstance.cachedConstantTooltip(Component.translatable(key + ".tooltip")),
+            (caption, v) -> Options.genericValueLabel(caption, Component.translatable(key + ".value", v)),
+            new OptionInstance.IntRange(0, 360), setting.value(), setting::set);
     }
 
     private static OptionInstance<Integer> cloudType() {

@@ -31,6 +31,20 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     const uint edgeFlag = TEST_CLOUD_EDGES != 0 ? 8u : 0u;
     push.cloudShadow.x += float(edgeFlag);
     push.cloudTower.w = TEST_CLOUD_GROUPS != 0 ? 1.0 : 0.0;
+    if (dimensions.w == -28) {
+        float3 p = float3(96,64,96);
+        push.cloudClimate.z = 1;
+        float openBeam = rainBreakLight(push,p);
+        push.cloudClimate.z = 0;
+        float ordinary = rainBreakLight(push,p);
+        push.cloudClimate.z = 1;
+        push.sunDir.y = -.5;
+        float night = rainBreakLight(push,p);
+        push.sunDir.y = .6;
+        push.cloudShadow.x = 0;
+        results[0] = float4(openBeam,ordinary,night,rainBreakLight(push,p));
+        return;
+    }
     if (dimensions.w == -27) {
         float2 uv = (float2(tid.xy)+0.5) / dimensions.xy;
         results[tid.y*uint(dimensions.x)+tid.x] = probeSchedule(push, uv, camera.y);
@@ -133,6 +147,8 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
         // Same rays, phase and medium for all source controls.
         float2 uv = (float2(tid.xy) + 0.5) / dimensions.xy - 0.5;
         float3 dir = normalize(push.sunDir.xyz + float3(uv.x, uv.y, 0));
+        if (push.frameIndex == 4u) push.daylight.z = 1;
+        if (push.frameIndex == 5u) push.cloudClimate.w = 1;
         if (push.frameIndex == 1u) push.cloudLighting.x = 0;
         if (push.frameIndex == 2u) push.cloudLighting.y = 0;
         if (push.frameIndex == 3u) {
