@@ -89,10 +89,17 @@ void main(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID, uint3 
 
     float4 center = sColorDepth[lds.y][lds.x];
     float centerLum = dot(center.rgb, float3(0.2126, 0.7152, 0.0722));
-    // Adaptive spatial kernel: smooth Gaussian (0.25 center) in low-energy troughs to remove
-    // sparse-photon moire dots; tight center-dominant (0.72 center) on bright lacy filaments.
-    float ridgeSharp = smoothstep(0.80, 1.35, centerLum);
-    float centerW = lerp(0.25, 0.72, ridgeSharp);
+    // Isolated splats are undersampled, not ridges. Require a pair of
+    // supporting neighbors along an axis or diagonal before sharpening.
+    float support = 0.0;
+    [unroll] for (int i = 0; i < 4; ++i) {
+        int2 axis = i == 0 ? int2(1,0) : i == 1 ? int2(0,1) : i == 2 ? int2(1,1) : int2(1,-1);
+        float a = sColorDepth[lds.y+axis.y][lds.x+axis.x].g;
+        float b = sColorDepth[lds.y-axis.y][lds.x-axis.x].g;
+        support = max(support, min(a,b));
+    }
+    float ridgeSharp = smoothstep(1.0, 1.7, min(support, centerLum));
+    float centerW = lerp(0.25, 0.48, ridgeSharp);
     float outerW = (1.0 - centerW) * (1.0 / 12.0);
 
     float3 sumRgb = float3(0.0, 0.0, 0.0);
@@ -111,7 +118,7 @@ void main(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID, uint3 
             float sLum = dot(s.rgb, float3(0.2126, 0.7152, 0.0722));
             float edgeW = hpComputeEdgeWeight(centerLum, sLum, pc.luminanceWeight);
             float kw = (dx == 0 && dy == 0) ? centerW : ((dx == 0 || dy == 0) ? (2.0 * outerW) : outerW);
-            float w = kw * lerp(edgeW, 1.0, 0.02);
+            float w = kw * lerp(1.0, edgeW, 0.65 * ridgeSharp);
             sumRgb += s.rgb * w;
             wSum += w;
         }

@@ -1572,6 +1572,33 @@ public final class RtComposite {
                     ? radianceCache.ensureConfigAddress(ctx) : 0L;
             boolean hpWaterEnabled = waterProfile.needsHpWater();
             long hpWaterConfigAddr = hpWaterEnabled ? hpWater.ensureConfigAddress(ctx) : 0L;
+            float windStrength = waterWaveStrength();
+            boolean windWaves = (flags & 16) != 0 && windStrength > 0f;
+            if (hpWaterEnabled && hpWaterConfigAddr != 0L) {
+                // Camera world forward direction = -positiveZ(viewRotation)
+                float hpLookX = -frameViewRotation.m02();
+                float hpLookZ = -frameViewRotation.m22();
+                hpWater.prepare(ctx, cmd, level, camX, camY, camZ,
+                        hpLookX, hpLookZ,
+                        terrain.blockX, terrain.blockY, terrain.blockZ,
+                        frameCounter, waterWaveTime,
+                        sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(), sky.sunDir().w(),
+                        windWaves,
+                        waterProfile.ripples() ? CausticaConfig.Rt.Composite.HPWATER_RIPPLE_STRENGTH.value() : 0f,
+                        waterProfile.caustics() == RtWaterProfile.PHOTONS
+                                ? CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_STRENGTH.value() : 0f,
+                        CausticaConfig.Rt.Composite.HPWATER_DISPERSION.value(),
+                        CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_DEPTH.value(),
+                        waterSystem == CausticaConfig.Rt.Composite.WATER_HP ? CausticaConfig.Rt.Composite.HPWATER_FOAM.value() : 0f,
+                        CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_MODE.value() == 0,
+                        waterFogStrength(), sky.weather().x());
+            } else {
+                hpWater.invalidate();
+            }
+            boolean waveMotion = windWaves || hpWater.hasRipples();
+            int activeCaustics = waterProfile.caustics();
+            if (activeCaustics == RtWaterProfile.PHOTONS && !hpWater.causticsActiveThisFrame())
+                activeCaustics = RtWaterProfile.OFF;
             // B1 rejects mirrors before writing the bounce-1 handoff. PSR
             // can therefore coexist with B1 on the other primary surfaces.
             boolean runDirectCompute = Boolean.parseBoolean(System.getProperty("caustica.rt.directCompute", "true"))
@@ -1612,10 +1639,10 @@ public final class RtComposite {
                     airVolume,
                     waterParams,
                     waterAnchor,
-                    new Float4(waterWaveStrength(), waterTransparency(), sky.surfaceWetness(), volumetricAbsorption()),
+                    new Float4(windStrength, waterTransparency(), sky.surfaceWetness(), volumetricAbsorption()),
                     mvCurProjView,
                     breaking.length,
-                    waterProfile.caustics(), waterProfile.ripples() ? 1 : 0,
+                    activeCaustics, waterProfile.ripples() && waveMotion ? 1 : 0,
                     breaking,
                     // RIS emitter NEE: candidate count (0 = emitter NEE off; the shader also requires
                     // lightCount > 0, so an empty buffer degrades to legacy gather). The light buffer
@@ -1664,7 +1691,8 @@ public final class RtComposite {
                                     ? 1.0f : 0.0f),
                     new Float4(16f * Math.max(1, Minecraft.getInstance().options.getEffectiveRenderDistance()),
                             // The 0.5 profile uses the traced solar reflection without the extra sparkle pass.
-                            waterSystem == CausticaConfig.Rt.Composite.WATER_V05 ? 0f : CausticaConfig.Rt.Composite.WATER_GLITTER.value(),
+                            waterSystem == CausticaConfig.Rt.Composite.WATER_V05 || !waveMotion
+                                    ? 0f : CausticaConfig.Rt.Composite.WATER_GLITTER.value(),
                             CausticaConfig.Rt.Composite.MOON_GLOW.value(),
                             CausticaConfig.Rt.Composite.STAR_TWINKLE.value()),
                     droppedLights.count(),
@@ -1703,27 +1731,6 @@ public final class RtComposite {
                 radianceCache.invalidate();
             }
             skyLut.prepare(ctx, cmd, sky.sunDir().x(), sky.sunDir().y(), sky.sunDir().z());
-            if (hpWaterEnabled && hpWaterConfigAddr != 0L) {
-                // Camera world forward direction = -positiveZ(viewRotation)
-                float hpLookX = -frameViewRotation.m02();
-                float hpLookZ = -frameViewRotation.m22();
-                hpWater.prepare(ctx, cmd, level, camX, camY, camZ,
-                        hpLookX, hpLookZ,
-                        terrain.blockX, terrain.blockY, terrain.blockZ,
-                        frameCounter, waterWaveTime,
-                        sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(), sky.sunDir().w(),
-                        waterWaves(),
-                        waterProfile.ripples() ? CausticaConfig.Rt.Composite.HPWATER_RIPPLE_STRENGTH.value() : 0f,
-                        waterProfile.caustics() == RtWaterProfile.PHOTONS
-                                ? CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_STRENGTH.value() : 0f,
-                        CausticaConfig.Rt.Composite.HPWATER_DISPERSION.value(),
-                        CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_DEPTH.value(),
-                        waterSystem == CausticaConfig.Rt.Composite.WATER_HP ? CausticaConfig.Rt.Composite.HPWATER_FOAM.value() : 0f,
-                        CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_MODE.value() == 0,
-                        waterFogStrength(), sky.weather().x());
-            } else {
-                hpWater.invalidate();
-            }
             long cloudSet = 0L;
             if (volumeClouds) {
                 gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
@@ -1773,11 +1780,17 @@ public final class RtComposite {
                     terrain.lightGridSpanBufferAddress(), continuationQueue.deviceAddress,
                     (int) frameCounter, debugView).write(pushConstants);
             if (hpWaterEnabled && hpWaterConfigAddr != 0L) {
-                hpWater.dispatchWave(cmd);
+                if (hpWater.hasRipples()) {
+                    gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.WAVE_STAGE);
+                    hpWater.dispatchWave(cmd);
+                    gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.WAVE_STAGE);
+                }
                 if (hpWater.causticsActiveThisFrame()) {
+                    gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.PHOTON_STAGE);
                     hpWater.prepareCaustics(cmd);
                     active.dispatchHpWaterCaustics(cmd, pushConstants);
                     hpWater.filterAndBuildMips(cmd);
+                    gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.PHOTON_STAGE);
                 }
             }
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world primary trace");

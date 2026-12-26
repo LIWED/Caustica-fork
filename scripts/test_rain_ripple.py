@@ -37,6 +37,25 @@ adapter = adapter[adapter.index("RWStructuredBuffer<float4> results;"):adapter.i
 test = test.replace("RWStructuredBuffer<float4> results;", "")
 packets = (ROOT / "shaders/world/water_packets.slang").read_text(encoding="utf-8")
 water = water.replace("import water_packets;", packets[packets.index("float4 waterBand("):])
+# Exercise the exact photon and surface gradient with the real wave texture.
+# Only the BDA ripple sampler is replaced, with a known current/previous impulse.
+if "--baseline" not in sys.argv:
+    hp = (ROOT / "shaders/world/hpwater.slang").read_text(encoding="utf-8")
+    photon = (ROOT / "shaders/world/hpwater_caustic.comp.slang").read_text(encoding="utf-8")
+    assert "hpWaterSurfaceGrad(" in photon and "hpWaterCausticBand(" not in hp
+    water += """
+struct TestWaterState { uint waterSystem; };
+static TestWaterState worldPush;
+public struct HpWaterConfig { public uint64_t waveCurrAddr; public uint64_t wavePrevAddr; public float2 prevSimOrigin;
+                       public float4 simOrigin; public float4 simParams; };
+static const float HPWATER_MAX_SLOPE = .44;
+float4 waterFieldSample(float3 uv) { return waveTexel(uv); }
+float2 hpWaterSampleWaveGrad(uint64_t addr, float4 origin, float2 pos, float strength) {
+    return addr == 1 ? float2(.02, -.01)*strength : float2(0.0);
+}
+"""
+    water += hp[hp.index("float4 hpWaterFourierBand("):hp.index("// View-aware HPWater")]
+    water += hp[hp.index("float3 hpWaterShapeCaustic("):hp.index("// Outside the photon atlas")]
 core = (ROOT / "shaders/world/world_core.slang").read_text(encoding="utf-8")
 pi = re.search(r"public static const float PI = .*?;", core).group(0)
 previous_wrapper = ("float3 testedRainPreviousNormal(float3 n, float3 currentOffset, float3 oldOffset) { "
@@ -187,6 +206,13 @@ for age_min, age_max in ((0.14, 0.17), (0.33, 0.36)):
     peak_sample = max(near, key=lambda v: abs(v.w))
     assert abs(peak_sample.x - 0.72 * peak_sample.y) < 0.02, "ring does not travel outwards"
 print(f"PASS: compact expanding height derivative oracle error={profile_error:.8f}, smooth birth/death")
+
+run("photonSurfaceInvariants")
+assert max(v.x for v in values) < 1e-6, "photon and surface wind slope mismatch"
+assert max(v.y for v in values) < 1e-6, "physical wake is not added once"
+assert max(v.z for v in values) < 1e-6, "flat water must preserve neutral photon energy"
+assert all(1 <= v.w <= 4.501 for v in values), "unbounded photon peak"
+print("PASS: shared HPWater and 0.5 photon slope, wake, flat energy and peak bounds")
 
 run("rainWaterSurfaceInvariants")
 assert max(v.x for v in values) == 0.0, "dry/sheltered wave behavior changed"

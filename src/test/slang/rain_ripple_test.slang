@@ -150,3 +150,23 @@ void rainAnchorInvariants(uint3 tid : SV_DispatchThreadID) {
             length(rainRipple(cloudDomain, currentT, 1.0) - rainRipple(waterDomain, currentT, 1.0)),
             length(rainRipple(cloudDomain, currentT, 1.0) - rainRipple(rebased, currentT, 1.0)), 0);
 }
+
+[shader("compute")]
+[numthreads(1,1,1)]
+void photonSurfaceInvariants(uint3 tid : SV_DispatchThreadID) {
+    uint i = tid.x;
+    float2 p = float2(i % 256, i / 256) * .37;
+    float fp = .108 + .02 * float(i % 5);
+    float t = 3.2;
+    worldPush.waterSystem = (i & 1u) == 0u ? 1u : WATER_SYSTEM_V05;
+    HpWaterConfig cfg = {};
+    cfg.waveCurrAddr = 1;
+    cfg.simParams.x = 1;
+    float2 expected = worldPush.waterSystem == WATER_SYSTEM_V05
+            ? waterSurfaceGrad(p,t,fp,1.0,true) : hpWaterFourierSlope(p,t,fp,1.13);
+    float2 now = hpWaterSurfaceGrad(cfg,p,p,t,fp,1,0,1,false,1.13);
+    float2 prev = hpWaterSurfaceGrad(cfg,p,p,t,fp,1,0,1,true,1.13);
+    float3 focused = hpWaterShapeCaustic(float3(1, 1, 1+float(i%80)),1.5);
+    results[i] = float4(length(prev-expected),length(now-hpWaterClampSlope(expected+float2(.02,-.01),.44)),
+                        abs(focused.x-1.0), focused.z);
+}

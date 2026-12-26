@@ -142,6 +142,25 @@ public final class RtHpWater {
     // Per-frame planned dispatch state between prepare() and dispatch()
     private boolean frameActive;
     private boolean frameCaustics;
+    private int rippleStepsLeft;
+
+    // Keep a decaying wake after the last actual disturbance, measured in
+    // integrated steps so a slow frame or pause cannot erase a live wave.
+    static final int WAKE_STEPS = 600;
+    static int wakeSteps(int remaining, int steps, int emitters, boolean reset, float strength) {
+        if (reset || strength <= .001f) return 0;
+        if (emitters != 0) return WAKE_STEPS;
+        return Math.max(0, remaining - steps);
+    }
+
+    public boolean hasRipples() {
+        return frameActive && rippleStepsLeft > 0;
+    }
+
+    static boolean hasCausticDriver(boolean wind, int wake, float rain) {
+        return wind || wake > 0 || rain > 0.01f;
+    }
+
     private boolean framePhysicalRgb;
     private int frameSubsteps;
     private boolean frameClearWave;
@@ -353,6 +372,9 @@ public final class RtHpWater {
         lastStepNanos = 0L;
         frameActive = false;
         frameCaustics = false;
+        rippleStepsLeft = 0;
+        frameSubsteps = 0;
+        emitterCount = 0;
     }
 
     public boolean causticsActiveThisFrame() {
@@ -443,6 +465,13 @@ public final class RtHpWater {
             collectEmitters(level, simTexelX, simTexelZ, waveTime, rainIntensity, frameCounter);
         }
 
+        int previousWake = rippleStepsLeft;
+        rippleStepsLeft = wakeSteps(previousWake, substeps, emitterCount, needsWaveClear, rippleStrength);
+        if (rippleStepsLeft == 0) {
+            // Still detect emitters on future ticks, but never integrate an empty grid.
+            substeps = 0;
+            if (previousWake > 0) needsWaveClear = true;
+        }
         // Plan exact per-substep ring indices and per-buffer world-origin shifts so uCurr and uPrev
         // ALWAYS read the identical world texel regardless of continuous flight speed or substep count.
         frameClearWave = needsWaveClear;
@@ -501,7 +530,7 @@ public final class RtHpWater {
         boolean sunlit = dayFactor > 0.0f && lightDirY > 0.06f;
         // Decouple HPWater caustics from ambient Dynamic Water Waves so interactive ripples (player,
         // boat, mobs, items, raindrops) STILL cast crisp physical caustics when ambient waves are off.
-        boolean hasWaveDriver = waterWavesEnabled || rippleStrength > 0.001f || rainIntensity > 0.01f;
+        boolean hasWaveDriver = hasCausticDriver(waterWavesEnabled, rippleStepsLeft, rainIntensity);
         frameCaustics = sunlit && causticStrength > 0.001f && hasWaveDriver;
         framePhysicalRgb = physicalRgbMode;
 
@@ -556,8 +585,8 @@ public final class RtHpWater {
 
             // Write 208-byte HpWaterConfig header matching hpwater_types.slang verbatim.
             ByteBuffer cfg = stack.malloc((int) CONFIG_BYTES);
-            cfg.putLong(waveBufs[currWaveIdx].deviceAddress);
-            cfg.putLong(waveBufs[motionPrevIdx].deviceAddress);
+            cfg.putLong(hasRipples() ? waveBufs[currWaveIdx].deviceAddress : 0L);
+            cfg.putLong(hasRipples() ? waveBufs[motionPrevIdx].deviceAddress : 0L);
             cfg.putFloat((float) (motionPrevTexelX * (double) WAVE_TEXEL_SIZE - rebaseX));
             cfg.putFloat((float) (motionPrevTexelZ * (double) WAVE_TEXEL_SIZE - rebaseZ));
             cfg.putLong(obstacleBuf.deviceAddress);
@@ -574,7 +603,8 @@ public final class RtHpWater {
             cfg.putFloat(WAVE_TEXEL_SIZE);
             cfg.putFloat(1.0f / WAVE_BOX_SIZE);
             // simParams (96..111): ripple, caustic, dispersion, shoreFoam
-            cfg.putFloat(Math.clamp(rippleStrength, 0.0f, 2.0f));
+            float envelope = Math.min(1f, rippleStepsLeft / 120f);
+            cfg.putFloat(Math.clamp(rippleStrength, 0.0f, 2.0f) * envelope);
             cfg.putFloat(Math.clamp(causticStrength, 0.0f, 2.0f));
             cfg.putFloat(Math.clamp(dispersionStrength, 0.0f, 2.0f));
             cfg.putFloat(Math.clamp(foamStrength, 0.0f, 2.0f));
@@ -869,6 +899,13 @@ public final class RtHpWater {
 
     // ---- Interactive Wave Emitters (player, nearby entities, rain) ----
 
+    // The obstacle height is quantized to half precision on the GPU, but
+    // this CPU test reads the original height. Do not treat a hovering camera
+    // or a fully submerged player as a persistent surface-wave source.
+    static boolean touchesWaterSurface(double bottom, double top, float surface, boolean spectator) {
+        return !spectator && bottom <= surface + 0.015 && top >= surface - 0.35;
+    }
+
     private void collectEmitters(ClientLevel level, int originTexelX, int originTexelZ,
                                  float waveTime, float rainIntensity, long frameCounter) {
         Player player = Minecraft.getInstance().player;
@@ -881,8 +918,7 @@ public final class RtHpWater {
             float waterY = sampleObstacleWaterY(tx, tz);
             if (waterY > -1.0e4f) {
                 AABB bb = player.getBoundingBox();
-                boolean touchesSurface = (bb.minY <= waterY + 0.25 && bb.maxY >= waterY - 0.35)
-                        || player.isInWater();
+                boolean touchesSurface = touchesWaterSurface(bb.minY, bb.maxY, waterY, player.isSpectator());
                 if (touchesSurface && hasPrevPlayer) {
                     double dx = px - prevPlayerX;
                     double dy = py - prevPlayerY;
@@ -907,7 +943,7 @@ public final class RtHpWater {
             prevPlayerX = px;
             prevPlayerY = py;
             prevPlayerZ = pz;
-            hasPrevPlayer = true;
+            hasPrevPlayer = !player.isSpectator();
         }
 
         // Nearby entities in water (mobs, boats, items, arrows, fishing bobbers, etc.)
@@ -915,7 +951,7 @@ public final class RtHpWater {
         double centerX = (originTexelX + WAVE_RES * 0.5) * WAVE_TEXEL_SIZE;
         double centerZ = (originTexelZ + WAVE_RES * 0.5) * WAVE_TEXEL_SIZE;
         for (Entity entity : level.entitiesForRendering()) {
-            if (entity == player || entity.isRemoved()) continue;
+            if (entity == player || entity.isRemoved() || entity.isSpectator()) continue;
             double ex = entity.getX();
             double ey = entity.getY();
             double ez = entity.getZ();

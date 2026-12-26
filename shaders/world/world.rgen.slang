@@ -1158,7 +1158,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                 // the wave-refraction caustic at the exit point. Focusing scales the incident irradiance,
                 // so it applies to the whole NEE term (diffuse + specular).
                 if (curWater && (worldWaterWavesEnabled() || hpWaterActive(worldPush.hpWaterConfigAddr))
-                        && worldPush.waterCaustics != 0u && shadow.waterHitT > 0.0) {
+                        && worldPush.waterCaustics != 0u && shadow.waterHitT > 0.0
+                        && max(vis.x,max(vis.y,vis.z)) > 0.0) {
                     float causticDepth = shadow.waterHitT * max(lightDir.y, 0.0);
                     float3 stableCausticDir = normalize(worldPush.lightDir.xyz);
                     if (worldPush.waterCaustics == WATER_CAUSTICS_PHOTONS && hpWaterActive(worldPush.hpWaterConfigAddr)) {
@@ -1166,7 +1167,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                         vis *= hpWaterCausticLookup(hpWaterLoadConfig(worldPush.hpWaterConfigAddr),
                                 solarOrigin, stableCausticDir,
                                 causticDepth, hpWaveAmp, worldPush.sunDir.w,
-                                worldWaterWaveDensity(worldPush.waterWaveShape));
+                                worldWaterWaveDensity(worldPush.waterWaveShape),
+                                rayConeWidth / max(.25, abs(dot(geoN,rd))));
                     } else if (worldPush.waterCaustics == WATER_CAUSTICS_ANALYTIC) {
                         vis *= waterCaustic(solarOrigin, stableCausticDir,
                                 causticDepth, worldWaterWaveStrength());
@@ -1313,7 +1315,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                             visB *= hpWaterCausticLookup(hpWaterLoadConfig(worldPush.hpWaterConfigAddr),
                                     sssCloudOrigin, stableCausticDirBack,
                                     causticDepthBack, hpWaveAmpBack, worldPush.sunDir.w,
-                                    worldWaterWaveDensity(worldPush.waterWaveShape));
+                                    worldWaterWaveDensity(worldPush.waterWaveShape),
+                                rayConeWidth / max(.25, abs(dot(geoN,rd))));
                         } else if (worldPush.waterCaustics == WATER_CAUSTICS_ANALYTIC) {
                             visB *= waterCaustic(sssCloudOrigin, stableCausticDirBack,
                                     causticDepthBack, worldWaterWaveStrength());
