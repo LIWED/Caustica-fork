@@ -647,6 +647,34 @@ shadows.fill(1)
 assert not render(64,0,-28,width=1,height=1).any()
 print("PASS: rain-break opening, overcast, clear, off, night and no-cache gates",flush=True)
 
+# Three windows, each open through all decks. Follow their parallel
+# solar lines upwards by 32 blocks (+7,+2 texels at this sun direction).
+for value in (0., 1.):
+    shadows.fill(value)
+    assert not render(64,1,-34,width=256,height=256)[...,0].any()
+shadows.fill(0)
+# First close only the low deck. The two upper decks are transparent
+# throughout, including bilinear samples straddling a window boundary.
+shadows[...,1:3] = 1
+columns = np.array([88,128,168])
+for x in columns:
+    shadows[124:133,x-4:x+5] = 1
+windows = render(64,1,-34,width=256,height=256)
+assert np.all(windows[128,columns,0] > .45)
+shadows[124:133,124:133,1] = 0
+blocked = render(64,1,-34,width=256,height=256)
+assert blocked[128,128,0] == 0 and np.all(blocked[128,columns[::2],0] > .45)
+assert render(64,0,-34,width=256,height=256)[128,128,0] == windows[128,128,0]
+shadows = windows.astype(np.float16).astype(np.float32)
+for height, xshift, zshift in ((64,0,0),(96,7,2),(128,14,4)):
+    light, rebased, side, forward = np.moveaxis(render(height,0,-35,width=256,height=256),-1,0)
+    assert np.max(abs(light-rebased)) < 1e-5
+    row = light[128+zshift]
+    assert np.all(row[columns+xshift] > .1) and np.all(row[columns[:2]+xshift+20] == 0)
+    assert np.all(side > 8*forward)
+assert not render(600,0,-35,width=256,height=256)[...,0].any()
+print("PASS: three parallel solar columns, upper blocking, clear/opaque, rebase and ceiling",flush=True)
+
 # Upload the production shadow integral in exactly the GPU channel format.
 shadows = render(90, 0, -15, width=256, height=256).astype(np.float16).astype(np.float32)
 assert np.max(abs(shadows[..., :3].prod(axis=2) - shadows[..., 3])) < .001

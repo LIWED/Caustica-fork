@@ -32,6 +32,25 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     push.cloudShadow.x += float(edgeFlag);
     push.cloudTower.w = TEST_CLOUD_GROUPS != 0 ? 1.0 : 0.0;
     const uint decks = (1u << 21u) | (1u << 22u) | (1u << 23u);
+    if (dimensions.w == -34) {
+        push.cloudShadow.z = config[1].w;
+        float2 aperture = cloudOpeningTexel(push,int2(tid.xy));
+        results[tid.y * uint(dimensions.x) + tid.x] = float4(aperture,0,0);
+        return;
+    }
+    if (dimensions.w == -35) {
+        float2 xz = float2(96) + (float2(tid.xy) + 0.5 - 128.0) * 8.0;
+        float3 p = float3(xz.x, camera.y, xz.y);
+        float v = rainColumnSample(push,p);
+        float3 shift = float3(4096, 32, -2048);
+        push.cloudAnchor.xy += shift.xz;
+        push.camOffset -= shift;
+        push.airVolume.z -= shift.y;
+        push.weatherColor.w -= shift.y;
+        float rebased = rainColumnSample(push,p-shift);
+        results[tid.y * uint(dimensions.x) + tid.x] = float4(v,rebased,rainColumnPhase(0.0,0.7),rainColumnPhase(1.0,0.7));
+        return;
+    }
     if (dimensions.w == -31) {
         float wet = float(tid.x) / (dimensions.x - 1);
         results[tid.x] = float4(cloudDeckMoisture(wet, 0.0), cloudDeckMoisture(wet, 1.0).x);

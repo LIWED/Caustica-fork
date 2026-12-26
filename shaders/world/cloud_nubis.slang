@@ -19,6 +19,7 @@ import twilight;
 [[vk::binding(15, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudTowerModel;
 [[vk::binding(16, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudTowerClearance;
 [[vk::binding(17, CLOUD_DESCRIPTOR_SET)]] Sampler2D cloudTypeProfiles;
+[[vk::binding(18, CLOUD_DESCRIPTOR_SET)]] Sampler2D cloudOpeningMap;
 
 public static const float CLOUD_FAR = 16384.0;
 public struct VolumeCloudResult {
@@ -812,6 +813,62 @@ public float cloudShaftTransmission(WorldPush push, float3 p, float contrast) {
     float surround = shadowStrength((a + b) * 0.5, push.cloudShadow.y);
     float gap = saturate(center - lerp(1.0, surround, smoothstep(0.045, 0.14, push.lightDir.y)));
     return shaft * (1.0 + 1.6 * weight * push.cloudShadow.w * gap);
+}
+
+// Read individual decks to let upper clouds block a low opening. Use
+// neighbourhood contrast at two radii to separate shafts within a bank.
+float openingTransmission(float2 uv, float upperStrength) {
+    float2 edge = float2(0.5 / float(CLOUD_SHADOW_SIZE));
+    float3 t = cloudShadowMap.SampleLevel(clamp(uv, edge, 1.0 - edge), 0.0).rgb;
+    return t.x * shadowStrength(t.y * t.z, upperStrength);
+}
+
+public float2 cloudOpeningTexel(WorldPush push, int2 pixel) {
+    float2 uv = (float2(pixel) + 0.5) / float(CLOUD_SHADOW_SIZE);
+    float strength = push.cloudShadow.z;
+    float center = openingTransmission(uv, strength);
+    // Height is a proxy for the underside around the gap. Sample on the
+    // same sun line as this texel, in the advected low-deck coordinates.
+    float2 ground = shadowCenter(push) + (float2(pixel) + 0.5 - 0.5 * float(CLOUD_SHADOW_SIZE)) * SHADOW_STEP;
+    float plane = cloudBase(push,0) + 0.23 * cloudHeight(push,0);
+    float2 xz = ground + (plane - push.airVolume.z) * push.lightDir.xz / max(push.lightDir.y, 0.10);
+    float2 wind = cloudWind(cloudWindCoordinate(0)) * push.weather.w * push.cloudAnchor.w;
+    float2 deck = sampleLowWeather(push, xz + push.cloudAnchor.xy + wind).ba;
+    float top = deck.x + 0.10 * deck.y;
+    if (center <= 0.025) return float2(0.0, top);
+
+    float nearRing = 0.0, farRing = 0.0;
+    [unroll] for (int i = 0; i < 8; i++) {
+        float angle = float(i) * 0.7853981634;
+        float2 step = float2(cos(angle),sin(angle)) / float(CLOUD_SHADOW_SIZE);
+        nearRing += openingTransmission(uv + step * 4.5, strength);
+        farRing += openingTransmission(uv + step * 13.0, strength);
+    }
+    float core = smoothstep(0.035, 0.42, center - nearRing * 0.125);
+    float bank = smoothstep(0.045, 0.49, center - farRing * 0.125);
+    float aperture = smoothstep(0.025, 0.67, center) * (0.24 * bank + core * (0.42 + 0.34 * bank));
+    return float2(aperture, top);
+}
+
+// All points on one solar ray have identical shadow UV. Perspective still
+// foreshortens the columns when looking into the light. Favour lateral views.
+public float rainColumnPhase(float mu, float sunY) {
+    return smoothstep(0.10, 0.32, sunY) * (0.76 + 0.24 * smoothstep(-0.75, 0.42, mu))
+         * (1.0 - 0.95 * smoothstep(0.70, 0.98, abs(mu)));
+}
+
+public float rainColumnCeiling(WorldPush push) {
+    return cloudBase(push,0) + 0.60 * cloudHeight(push,0) + 22.0;
+}
+
+public float rainColumnSample(WorldPush push, float3 p) {
+    float2 uv = shadowUv(push, p);
+    float rim = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    if (rim >= 0.475) return 0.0;
+    float2 gap = cloudOpeningMap.SampleLevel(uv, 0.0).rg;
+    float drop = cloudBase(push,0) + gap.y * cloudHeight(push,0) - p.y;
+    float head = smoothstep(-22.0, 20.0, drop) * (0.34 + 0.92 * exp(-max(drop, 0.0) * 0.005));
+    return gap.x * head * (1.0 - smoothstep(0.37, 0.475, rim));
 }
 
 public float rainBreakCeiling(WorldPush push) {

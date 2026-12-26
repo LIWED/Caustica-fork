@@ -68,7 +68,7 @@ public final class CausticaConfig {
             Rt.Composite.AMBIENT_LIGHT, Rt.Composite.DIRECT_LIGHT,
             Rt.Composite.INDIRECT_LIGHT, Rt.Composite.EMISSIVE_LIGHT,
             Rt.Composite.DRY_BIOME_RAIN, Rt.Composite.VARIABLE_CLOUDS, Rt.Composite.CLEARING_SECONDS,
-            Rt.Composite.RAIN_BREAK_RAYS, Rt.Composite.STORM_FLASH, Rt.Composite.DAY_CONTRAST,
+            Rt.Composite.PARALLEL_RAIN_COLUMNS, Rt.Composite.RAIN_BREAK_RAYS, Rt.Composite.STORM_FLASH, Rt.Composite.DAY_CONTRAST,
             Rt.Composite.SUN_GLARE, Rt.Composite.CLOUD_SUNLIGHT,
             Rt.Composite.CLOUD_WEATHER, Rt.Composite.CLOUD_SOFTNESS, Rt.Composite.CLOUD_MODEL, Rt.Composite.CLOUD_MULTIPLE_TOWERS, Rt.Composite.CLOUD_DISTANCE_SKIP,
             Rt.Composite.CLOUD_GROUPS, Rt.Composite.CLOUD_VOXEL_TOWER,
@@ -772,6 +772,8 @@ public final class CausticaConfig {
                     bool("caustica.rt.variableClouds", "composite.variable-clouds", true);
             public static final IntSetting CLEARING_SECONDS =
                     clampedInt("caustica.rt.clearingSeconds", "composite.clearing-seconds", 120, 0, 360);
+            public static final BooleanSetting PARALLEL_RAIN_COLUMNS =
+                    bool("caustica.rt.parallelRainColumns", "composite.parallel-rain-columns", true);
             public static final FloatSetting RAIN_BREAK_RAYS =
                     clampedFloat("caustica.rt.rainBreakRays", "composite.rain-break-rays", 1f, 0f, 2f);
             public static final FloatSetting STORM_FLASH =

@@ -104,6 +104,7 @@ public final class RtVideoOptions {
                             bool("caustica.options.rt.variableClouds", CausticaConfig.Rt.Composite.VARIABLE_CLOUDS),
                             bool("caustica.options.rt.cloudLayerWeather", CausticaConfig.Rt.Composite.CLOUD_LAYER_WEATHER),
                             clearingSeconds(),
+                            bool("caustica.options.rt.parallelRainColumns", CausticaConfig.Rt.Composite.PARALLEL_RAIN_COLUMNS),
                             cloudPercent("caustica.options.rt.rainBreakRays", CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS)
                     }),
                     section("sun", () -> new OptionInstance<?>[] {

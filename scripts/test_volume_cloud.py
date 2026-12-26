@@ -173,7 +173,7 @@ assert fields == {"worldPushAddr": (0, 8), "frameIndex": (8, 4), "historyValid":
 assert reflected["entryPoints"][0]["threadGroupSize"] == [8, 8, 1]
 print("PASS: cloud compute push ABI 16 bytes, offsets 0/8/12; workgroup 8x8")
 
-for stage in ("cloud_weather", "cloud_shadow", "cloud_light", "cloud_view", "cloud_resolve"):
+for stage in ("cloud_weather", "cloud_shadow", "cloud_openings", "cloud_light", "cloud_view", "cloud_resolve"):
     reflection = OUT / (stage + ".json")
     subprocess.run([str(SDK / "Bin/slangc.exe"), str(ROOT / "shaders/world" / (stage + ".comp.slang")),
                     "-target", "spirv", "-profile", "spirv_1_5", "-matrix-layout-column-major",
@@ -191,6 +191,11 @@ for stage in ("cloud_weather", "cloud_shadow", "cloud_light", "cloud_view", "clo
         size = 8
         offsets = {"worldPushAddr": 0}
         bindings = {"volumeCloudNoise": 0, "cloudWeatherMap": 8, "cloudShadowOut": 11}
+    elif stage == "cloud_openings":
+        push = params["openingPc"]["type"]
+        size = 8
+        offsets = {"worldPushAddr": 0}
+        bindings = {"volumeCloudNoise": 0, "cloudWeatherMap": 8, "cloudShadowMap": 10, "openingOut": 19}
     elif stage == "cloud_weather":
         push = params["weatherPc"]["type"]
         size = 8

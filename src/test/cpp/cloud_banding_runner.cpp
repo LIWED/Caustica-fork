@@ -146,6 +146,10 @@ extern "C" __declspec(dllexport) void runCloudImage(const unsigned char* noise, 
     map.texture = &weatherTexture;
     auto& [shadow, shadowSampler] = globals.cloudShadowMap_0;
     shadow.texture = &shadowTexture;
+    // The two test dispatches bind their respective input through the same
+    // runner argument. The aperture pass reads shadows, the air pass reads RG.
+    auto& [opening, openingSampler] = globals.cloudOpeningMap_0;
+    opening.texture = &shadowTexture;
     ComputeVaryingInput dispatch = {};
     dispatch.endGroupID = {unsigned(width), unsigned(height), 1};
     cloudBandingTest(&dispatch, nullptr, &globals);

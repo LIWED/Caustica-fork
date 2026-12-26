@@ -372,6 +372,8 @@
 	"caustica.options.rt.variableClouds.tooltip": "Vary cloud cover over several minutes in both clear and wet weather. Zero coverage stays clear.",
 	"caustica.options.rt.clearingSeconds": "Rain Cloud Clearing Time",
 	"caustica.options.rt.clearingSeconds.tooltip": "Time in game seconds for lingering clouds to disperse. Zero disables lingering clouds and special shafts.",
+	"caustica.options.rt.parallelRainColumns": "Parallel Rain Shafts",
+	"caustica.options.rt.parallelRainColumns.tooltip": "Project columns from cloud openings along sunlight. Best viewed from the side. Requires volumetric light and shared cloud shadows. Disable for the original forward shafts.",
 	"caustica.options.rt.rainBreakRays": "Post-Rain Sunbeams",
 	"caustica.options.rt.rainBreakRays.tooltip": "Wide beams through openings in lingering rain clouds. Requires volume clouds, shared cloud shadows, shadow strength and light shafts. Zero disables the boost.",
 	"caustica.options.rt.stormFlash": "Storm Cloud Flashes",

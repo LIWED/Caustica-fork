@@ -1429,8 +1429,18 @@ public final class RtComposite {
                     sky.weather().x(), sky.weather().y(), volumeClouds && CausticaConfig.Rt.Composite.VARIABLE_CLOUDS.value(),
                     volumeClouds ? CausticaConfig.Rt.Composite.CLEARING_SECONDS.value() : 0,
                     sky.weather().z(), client.options.hideLightningFlash().get() || level == null || !level.canHaveWeather());
+            // Sign selects the post-rain integration path. Zero disables both.
+            float rainBeams = forecast.opening() * CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS.value();
+            if (CausticaConfig.Rt.Composite.PARALLEL_RAIN_COLUMNS.value()) {
+                boolean columnsEnabled = volumeClouds && skyClouds && volumetricLight()
+                        && CausticaConfig.Rt.Composite.CLOUD_SHADOW_CACHE.value()
+                        && CausticaConfig.Rt.Composite.CLOUD_SHADOW_STRENGTH.value() > 0
+                        && CausticaConfig.Rt.Composite.SHAFT_STRENGTH.value() > 0
+                        && sky.sunDir().y() > 0.10f && sky.lightDir().y() > 0.10f;
+                rainBeams = columnsEnabled ? -rainBeams : 0f;
+            }
             Float4 climate = new Float4(forecast.rainOffset(), forecast.thunderOffset(),
-                    forecast.opening() * CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS.value(),
+                    rainBeams,
                     forecast.flash() * CausticaConfig.Rt.Composite.STORM_FLASH.value());
             Float4 lighting = new Float4(CausticaConfig.Rt.Composite.AMBIENT_LIGHT.value(),
                     CausticaConfig.Rt.Composite.DIRECT_LIGHT.value(),
@@ -1753,7 +1763,7 @@ public final class RtComposite {
             if (volumeClouds) {
                 gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
                 cloudSet = cloudVolume.prepare(ctx, cmd, pushBuf.deviceAddress, (int) frameCounter, cloudFrame.reset(),
-                        renderW, renderH, cloudFeatures);
+                        renderW, renderH, cloudFeatures, climate.z() < 0.0f);
                 gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
             }
             // Upload any entity textures registered this frame into the bindless set before the trace.

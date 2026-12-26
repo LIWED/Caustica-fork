@@ -107,6 +107,25 @@ final class RtCloudConfigTest {
     }
 
     @Test
+    void rainColumnStyleIsIndependentOfStrength() {
+        CausticaConfig.ensureRegistered();
+        var parallel = CausticaConfig.Rt.Composite.PARALLEL_RAIN_COLUMNS;
+        boolean saved = parallel.value();
+        float gain = CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS.value();
+        try {
+            assertTrue(parallel.defaultValue());
+            assertTrue(CausticaConfig.settings().contains(parallel));
+            parallel.set(false);
+            var file = CommentedConfig.inMemory();
+            parallel.writeToFile(file);
+            assertEquals(Boolean.FALSE, file.get("composite.parallel-rain-columns"));
+            assertEquals(gain, CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS.value());
+        } finally {
+            parallel.set(saved);
+        }
+    }
+
+    @Test
     void layeredCloudControlsPersistWithoutChangingLayerCount() {
         CausticaConfig.ensureRegistered();
         int layers = CausticaConfig.Rt.Composite.CLOUD_LAYERS.value();

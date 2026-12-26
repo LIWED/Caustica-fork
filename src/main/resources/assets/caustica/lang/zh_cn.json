@@ -372,6 +372,8 @@
 	"caustica.options.rt.variableClouds.tooltip": "晴天和雨天都会在几分钟内逐渐改变云量。以云量滑块为基准，设为零仍然无云。",
 	"caustica.options.rt.clearingSeconds": "雨云消散时间",
 	"caustica.options.rt.clearingSeconds.tooltip": "实际降水停止后，残余体积云消散的游戏时间。0 关闭延迟和特殊雨后光柱。",
+	"caustica.options.rt.parallelRainColumns": "雨后平行光柱",
+	"caustica.options.rt.parallelRainColumns.tooltip": "从多个云隙沿日光方向投射光柱，侧看更明显。需要体积光和共享云影。关闭后恢复原来的向阳光束。",
 	"caustica.options.rt.rainBreakRays": "雨后云隙光柱",
 	"caustica.options.rt.rainBreakRays.tooltip": "多云雨后太阳穿过云隙时，增强宽光柱。需要体积云、共享云影、非零云影强度与体积光。0 关闭特殊增强。",
 	"caustica.options.rt.stormFlash": "雷暴云闪",
