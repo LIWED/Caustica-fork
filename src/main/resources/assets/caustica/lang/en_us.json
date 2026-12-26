@@ -394,6 +394,8 @@
 	"caustica.options.rt.cloudModel.4": "Anvil Storm",
 	"caustica.options.rt.cloudVoxelTower": "Local Voxel Cloud Tower",
 	"caustica.options.rt.cloudVoxelTower.tooltip": "Enable local voxel models. Regional weather places towers by location. Disable regional weather to restore the first tower about 960 blocks west.",
+	"caustica.options.rt.cloudProfiles": "HP Cloud Profiles",
+	"caustica.options.rt.cloudProfiles.tooltip": "Blend cumulus, towering cumulus and cumulonimbus shapes with convection and weather. Disable for HPC2 shapes without changing lighting.",
 	"caustica.options.rt.cloudSculptedEdges": "Cloud Billows and Wisps",
 	"caustica.options.rt.cloudSculptedEdges.tooltip": "Shape low and middle cloud edges by local density and convection. Disable for the original erosion. The lowest volumetric quality skips fine view detail.",
 	"caustica.options.rt.cloudFarDetail": "Distant Cloud Visibility",

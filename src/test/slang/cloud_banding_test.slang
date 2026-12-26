@@ -31,6 +31,11 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     const uint edgeFlag = TEST_CLOUD_EDGES != 0 ? 8u : 0u;
     push.cloudShadow.x += float(edgeFlag);
     push.cloudTower.w = TEST_CLOUD_GROUPS != 0 ? 1.0 : 0.0;
+    if (dimensions.w == -30) {
+        float2 xz = (float2(tid.xy) - 0.5 * dimensions.xy) * 27.0;
+        results[tid.y * uint(dimensions.x) + tid.x] = probeProfiles(push, xz, camera.y, int(push.frameIndex));
+        return;
+    }
     if (dimensions.w == -29) {
         push.camOffset.xz = float2(0);
         float x = float(tid.x) * 24.0;
@@ -267,6 +272,8 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     float2 uv = (float2(tid.xy) + 0.5) / dimensions.xy;
     float3 direction = normalize(float3((uv.x - 0.5) * 1.8,
                                         (0.5 - uv.y) * dimensions.z, 1.0));
+    if (TEST_CLOUD_PROFILES != 0)
+        push.cloudShadow.x += float((1u << 20u) | (1u << 19u) | (1u << 18u));
     float phase = volumeCloudRayPhase(tid.xy, push.frameIndex, 0u);
     VolumeCloudResult cloud = dimensions.w > 0.0
             ? cloudBandingReference(push, camera, direction, int(dimensions.w), phase)

@@ -126,7 +126,7 @@ public struct WorldPush {
     public float4 cloudLowLight; // linear irradiance, w = 1 sun / 0 moon
     public float4 cloudMidLight;
     public float4 cloudHighLight;
-    public float4 cloudShadow; // flags (1 shared shadow, 2 low light volume, 4 far visibility, 8 sculpted edges, 16 multiple towers, 32 distance skip, 6..8 model, 9 regional weather, 10..17 softness, 18 low-cloud phi_fwd, 19 boundary lighting), receiver strength, interlayer strength, gap rays
+    public float4 cloudShadow; // flags (1 shared shadow, 2 low light volume, 4 far visibility, 8 sculpted edges, 16 multiple towers, 32 distance skip, 6..8 model, 9 regional weather, 10..17 softness, 18 low-cloud phi_fwd, 19 boundary lighting, 20 cloud profiles), receiver strength, interlayer strength, gap rays
     public float4 cloudTower; // rebased tower center XZ, enabled, larger banks enabled
     public float4 cloudClimate; // cloud rain and thunder offsets, post-rain shafts, sheet flash
     public float4 daylight; // direct contrast, solar glare, cloud sun response, flash azimuth

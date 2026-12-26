@@ -18,6 +18,7 @@ import twilight;
 [[vk::binding(14, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudDetailNoise;
 [[vk::binding(15, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudTowerModel;
 [[vk::binding(16, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudTowerClearance;
+[[vk::binding(17, CLOUD_DESCRIPTOR_SET)]] Sampler2D cloudTypeProfiles;
 
 public static const float CLOUD_FAR = 16384.0;
 public struct VolumeCloudResult {
@@ -291,6 +292,55 @@ float sculptCloudEdge(float3 uv, float4 mass, float depth, float rise, float hei
     return saturate(0.44 - 2.12 * structure);
 }
 
+// A local cell coordinate works across an unbounded moving weather field.
+// The radial proxy follows the same low-frequency seed at every height;
+// the 3D field perturbs the outline without turning columns into cylinders.
+float profiledLowCloud(WorldPush push, CloudColumn col, float h, float3 domain, float3 massDomain,
+                       bool detail, float fineWeight, float detailWeight) {
+    float4 cell = volumeCloudNoise.SampleLevel(float3(col.xz.x, 0.371, col.xz.y) * 1.39, 0.0);
+    float2 bend = (cell.ba - 0.5) * (0.035 + 0.043 * h);
+    float3 warped = massDomain + float3(bend.x, 0.0, bend.y);
+    float4 mass = volumeCloudNoise.SampleLevel(warped * 2.17, 0.0);
+    float radius = saturate(0.55 - 0.63 * (col.coverage - 0.46) - 0.91 * (cell.g - 0.53)
+                          - 0.54 * (cell.r - 0.50) - 0.34 * (mass.g - 0.53));
+    // HanPi's height/radius axes and Cu/Tcu/Cb ordering, using our own
+    // profiles. Stay inside texel centres even with a repeating U sampler.
+    float2 uv = (saturate(float2(h, radius)) * 127.0 + 0.5) / 128.0;
+    float4 table = cloudTypeProfiles.SampleLevel(uv, 0.0);
+    float rain = saturate(push.weather.x + push.cloudClimate.x);
+    float thunder = saturate(push.weather.y + push.cloudClimate.y);
+    float growth = smoothstep(0.16, 0.86, col.convection + 0.15 * rain);
+    float storm = growth * smoothstep(0.36, 1.0, 0.52 * rain + 0.68 * thunder);
+    float deck = push.cloudShape.y == 4.0 ? 1.0 : (push.cloudShape.y == 2.0 ? 0.58 : 0.0);
+    float profile = lerp(lerp(table.r, table.g, growth), table.b, storm);
+    profile = lerp(profile, volumeCloudProfile(h), deck);
+    if (profile <= 0.0) return 0.0;
+
+    // Connected bases, then clustered lobes. Keep a separate frequency for
+    // shoulders so a large cell can carry several offset peaks.
+    float crown = smoothstep(0.18, 0.75, h);
+    float body = lerp(mass.r, mass.g, 0.39 + 0.24 * crown);
+    if (h > 0.18) {
+        float3 lobes = domain * 3.83 + 0.095 * (mass.brg - 0.5);
+        float peak = volumeCloudNoise.SampleLevel(lobes + float3(0.21, 0.63, 0.12), 0.0).g;
+        body += crown * ((peak - 0.52) * (0.36 + 0.30 * growth) + 0.047 * growth);
+    }
+    body = lerp(body, 0.56, lerp(0.42 * (1.0 - smoothstep(0.08, 0.36, h)), 0.80, deck));
+    float score = body + 0.68 * col.coverage - 0.76 + 0.055 * col.convection
+                - 0.17 * (1.0 - profile) - 0.053 * h * h;
+    float base = smoothstep(0.012, 0.161, score) * profile;
+    if (!detail || base <= 0.0 || base >= 0.98) return base;
+
+    float2 curl = (mass.ba - 0.5) * lerp(0.062, 0.027, h);
+    float3 edge = domain + float3(curl.x + bend.x, 0.0, curl.y + bend.y);
+    float cut = (uint(push.cloudShadow.x) & 8u) != 0u
+              ? sculptCloudEdge(edge, mass, base, growth, h, fineWeight)
+              : 1.0 - volumeCloudNoise.SampleLevel(edge * 7.13, 0.0).g;
+    // The table protects the foot of the bank and exposes the upper rim.
+    float rim = 1.0 - smoothstep(0.38, 0.98, base);
+    return max(0.0, base - cut * rim * profile * (0.32 + 0.52 * table.a) * detailWeight);
+}
+
 float proceduralDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
                         float fineWeight, float detailWeight) {
     localHeight = 0.0;
@@ -335,6 +385,8 @@ float proceduralDensity(WorldPush push, float3 p, int layer, bool detail, out fl
     float3 massDomain = domain;
     if (layer == 0 && push.cloudTower.w > 0.5 && push.cloudShape.y != 1.0)
         massDomain.xz *= 0.68;
+    if (layer == 0 && (uint(push.cloudShadow.x) & (1u << 20u)) != 0u)
+        return profiledLowCloud(push, col, localHeight, domain, massDomain, detail, fineWeight, detailWeight);
     float4 mass = volumeCloudNoise.SampleLevel(massDomain * 2.17, 0.0);
     // Broad gradient noise connects smaller Worley lobes. Carve shoulders
     // progressively higher on the tower while preserving a broad, flat base.
@@ -872,6 +924,13 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
         float close = layer == 0 && quality > 0 ? 1.0 - smoothstep(0.0, 160.0, enterT) : 0.0;
         float logSpan = log2(1.0 + (exitT - enterT) / 104.0);
         float logSteps = logSpan * (3.0 * float(baseCount) / log2(1.0 + CLOUD_FAR / 104.0));
+        // Thinner, scattered crowns need shorter intervals when flying through
+        // them. The existing close blend confines this to the nearby low deck.
+        // Preserve the reference integrator and the normal ground-view grid.
+        if (layer == 0 && budget <= 40 && (uint(push.cloudShadow.x) & (1u << 20u)) != 0u) {
+            float altitude = (origin.y - cloudBase(push, 0)) / cloudHeight(push, 0);
+            logSteps *= 1.0 + 0.62 * smoothstep(0.18, 0.60, altitude);
+        }
         segments = max(1.0, lerp(segments, logSteps, close));
         int count = int(ceil(segments));
         float warp = 0.60 * smoothstep(400.0, 2200.0, span);

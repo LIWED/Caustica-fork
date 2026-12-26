@@ -205,6 +205,8 @@ for stage in ("cloud_weather", "cloud_shadow", "cloud_light", "cloud_view", "clo
                         if stage == "cloud_view" else {"previousCloud": 5})
     assert push["elementVarLayout"]["binding"]["size"] == size
     assert {f["name"]: f["binding"]["offset"] for f in push["elementType"]["fields"]} == offsets
+    if stage in ("cloud_shadow", "cloud_light", "cloud_view"):
+        bindings["cloudTypeProfiles"] = 17
     for name, index in bindings.items():
         binding = params[name]["binding"]
         assert binding.get("space", 0) == 0 and binding["index"] == index, (name, binding)

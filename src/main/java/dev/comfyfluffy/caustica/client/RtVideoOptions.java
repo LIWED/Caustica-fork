@@ -130,6 +130,7 @@ public final class RtVideoOptions {
                     })),
                 new Page("shape",
                     section("shape", () -> new OptionInstance<?>[] {
+                            bool("caustica.options.rt.cloudProfiles", CausticaConfig.Rt.Composite.CLOUD_PROFILES),
                             cloudPercent("caustica.options.rt.cloudSoftness", CausticaConfig.Rt.Composite.CLOUD_SOFTNESS),
                             cloudPercent("caustica.options.rt.cloudRelief", CausticaConfig.Rt.Composite.CLOUD_RELIEF),
                             cloudPercent("caustica.options.rt.cloudTowers", CausticaConfig.Rt.Composite.CLOUD_TOWERS),

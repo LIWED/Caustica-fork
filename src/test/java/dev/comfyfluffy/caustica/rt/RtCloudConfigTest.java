@@ -107,6 +107,27 @@ final class RtCloudConfigTest {
     }
 
     @Test
+    void profilesCanBeDisabledWithoutChangingLighting() {
+        CausticaConfig.ensureRegistered();
+        var profiles = CausticaConfig.Rt.Composite.CLOUD_PROFILES;
+        boolean saved = profiles.value();
+        boolean hp = CausticaConfig.Rt.Composite.CLOUD_PHI_FWD.value();
+        boolean boundary = CausticaConfig.Rt.Composite.CLOUD_BOUNDARY.value();
+        try {
+            assertTrue(profiles.defaultValue());
+            assertTrue(CausticaConfig.settings().contains(profiles));
+            var file = CommentedConfig.inMemory();
+            profiles.set(false);
+            profiles.writeToFile(file);
+            assertEquals(Boolean.FALSE, file.get("composite.cloud-profiles"));
+            assertEquals(hp, CausticaConfig.Rt.Composite.CLOUD_PHI_FWD.value());
+            assertEquals(boundary, CausticaConfig.Rt.Composite.CLOUD_BOUNDARY.value());
+        } finally {
+            profiles.set(saved);
+        }
+    }
+
+    @Test
     void boundaryLightingCanReturnToPhiFwdAlone() {
         CausticaConfig.ensureRegistered();
         var boundary = CausticaConfig.Rt.Composite.CLOUD_BOUNDARY;

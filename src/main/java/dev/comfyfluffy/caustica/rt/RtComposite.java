@@ -1518,6 +1518,7 @@ public final class RtComposite {
                 cloudFeatures |= 1 << 18;
                 if (CausticaConfig.Rt.Composite.CLOUD_BOUNDARY.value()) cloudFeatures |= 1 << 19;
             }
+            if (volumeClouds && CausticaConfig.Rt.Composite.CLOUD_PROFILES.value()) cloudFeatures |= 1 << 20;
             if (!skyClouds) cloudFeatures = 0;
             boolean towers = volumeClouds && cloudVolume.hasTower(ctx,
                     skyClouds && CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER.value());

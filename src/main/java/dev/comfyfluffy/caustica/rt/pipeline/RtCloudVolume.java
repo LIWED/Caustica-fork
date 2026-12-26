@@ -53,11 +53,11 @@ public final class RtCloudVolume {
     private RtImage blocks, distances;
     private float previousJitterX, previousJitterY, previousCloudTime;
     private boolean historyValid;
-    private static final int BINDINGS = 17;
+    private static final int BINDINGS = 18;
     private static final int SCREEN_PUSH_BYTES = 32;
     private long noiseSampler;
     private long environmentSampler;
-    private RtImage noise, detailNoise, tower, clearance;
+    private RtImage noise, detailNoise, profiles, tower, clearance;
     private record Atlas(byte[] model, byte[] radii) {}
     private CompletableFuture<Atlas> pendingAtlas;
     private boolean atlasMissing, overBudget;
@@ -69,7 +69,7 @@ public final class RtCloudVolume {
 
     private static int descriptorType(int binding) {
         return switch (binding) {
-            case 0, 1, 3, 5, 8, 10, 12, 14, 15, 16 -> VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            case 0, 1, 3, 5, 8, 10, 12, 14, 15, 16, 17 -> VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             default -> VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         };
     }
@@ -245,6 +245,8 @@ public final class RtCloudVolume {
                         VK_FORMAT_R16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT, "low cloud sunlight depth");
                 noise = RtPeriodicVolume.create(ctx, stack, RtCloudNoise.SIZE, RtCloudNoise.SIZE, "original periodic cloud noise");
                 detailNoise = RtPeriodicVolume.create(ctx, stack, RtCloudNoise.SIZE, RtCloudNoise.SIZE, "cloud edge noise");
+                profiles = ctx.createStorageImageDeferred(RtCloudProfiles.SIZE, RtCloudProfiles.SIZE,
+                        VK_FORMAT_R8G8B8A8_UNORM, "low cloud type profiles");
                 weather = ctx.createStorageImageDeferred(WEATHER_SIZE, WEATHER_SIZE,
                         VK_FORMAT_R16G16B16A16_SFLOAT, "regional cloud weather");
                 shadow = ctx.createStorageImageDeferred(SHADOW_SIZE, SHADOW_SIZE,
@@ -363,8 +365,12 @@ public final class RtCloudVolume {
 
     private void createDescriptors(MemoryStack stack) {
         VkDescriptorPoolSize.Buffer sizes = VkDescriptorPoolSize.calloc(2, stack);
-        sizes.get(0).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(2 * 10);
-        sizes.get(1).type(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(BINDINGS);
+        int sampled = 0;
+        for (int b = 0; b < BINDINGS; b++) {
+            if (descriptorType(b) == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) sampled++;
+        }
+        sizes.get(0).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(2 * sampled);
+        sizes.get(1).type(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(2 * (BINDINGS - sampled));
         LongBuffer out = stack.mallocLong(2);
         check(vkCreateDescriptorPool(ctx.vk(), VkDescriptorPoolCreateInfo.calloc(stack).sType$Default()
                 .maxSets(2).pPoolSizes(sizes), null, out), "vkCreateDescriptorPool(clouds)");
@@ -397,6 +403,7 @@ public final class RtCloudVolume {
                     .imageLayout(VK_IMAGE_LAYOUT_GENERAL);
             image.get(16).sampler(environmentSampler).imageView(clearance != null ? clearance.view : noise.view)
                     .imageLayout(VK_IMAGE_LAYOUT_GENERAL);
+            image.get(17).sampler(environmentSampler).imageView(profiles.view).imageLayout(VK_IMAGE_LAYOUT_GENERAL);
             VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(BINDINGS, stack);
             for (int b = 0; b < BINDINGS; b++) {
                 VkDescriptorImageInfo.Buffer single = VkDescriptorImageInfo.create(image.get(b).address(), 1);
@@ -427,19 +434,21 @@ public final class RtCloudVolume {
     }
 
     private void uploadTextures(byte[] data, byte[] detail, byte[] model, byte[] radii) {
-        int modelOffset = data.length + detail.length;
+        byte[] table = model == null ? RtCloudProfiles.generate() : new byte[0];
+        int tableOffset = data.length + detail.length;
+        int modelOffset = tableOffset + table.length;
         int radiusOffset = modelOffset + (model == null ? 0 : model.length);
         int uploadSize = radiusOffset + (radii == null ? 0 : radii.length);
         RtBuffer upload = ctx.createUploadBuffer(uploadSize, "cloud noise upload");
         try {
-            ByteBuffer bytes = MemoryUtil.memByteBuffer(upload.mapped, uploadSize).put(data).put(detail);
+            ByteBuffer bytes = MemoryUtil.memByteBuffer(upload.mapped, uploadSize).put(data).put(detail).put(table);
             if (model != null) bytes.put(model);
             if (radii != null) bytes.put(radii);
             upload.flush();
             ctx.submitSync(cmd -> {
                 try (MemoryStack stack = MemoryStack.stackPush()) {
                     RtImage[] images = model == null
-                            ? new RtImage[]{noise, environment[0], environment[1], weather, shadow, lightVolume, detailNoise}
+                            ? new RtImage[]{noise, environment[0], environment[1], weather, shadow, lightVolume, detailNoise, profiles}
                             : new RtImage[]{tower, clearance};
                     int count = images.length;
                     while (images[count-1] == null) count--;
@@ -460,6 +469,9 @@ public final class RtCloudVolume {
                         vkCmdCopyBufferToImage(cmd, upload.handle, noise.image, VK_IMAGE_LAYOUT_GENERAL, copy);
                         copy.get(0).bufferOffset(data.length);
                         vkCmdCopyBufferToImage(cmd, upload.handle, detailNoise.image, VK_IMAGE_LAYOUT_GENERAL, copy);
+                        copy.get(0).bufferOffset(tableOffset);
+                        copy.get(0).imageExtent().set(RtCloudProfiles.SIZE, RtCloudProfiles.SIZE, 1);
+                        vkCmdCopyBufferToImage(cmd, upload.handle, profiles.image, VK_IMAGE_LAYOUT_GENERAL, copy);
                     }
                     if (tower != null) {
                         copy.get(0).bufferOffset(modelOffset);
@@ -535,6 +547,8 @@ public final class RtCloudVolume {
         if (noise != null) noise.destroy();
         if (detailNoise != null) detailNoise.destroy();
         detailNoise = null;
+        if (profiles != null) profiles.destroy();
+        profiles = null;
         releaseAtlas();
         pendingAtlas = null;
         atlasMissing = overBudget = false;

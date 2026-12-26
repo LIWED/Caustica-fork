@@ -394,6 +394,8 @@
 	"caustica.options.rt.cloudModel.4": "砧状风暴云",
 	"caustica.options.rt.cloudVoxelTower": "局部体素云塔",
 	"caustica.options.rt.cloudVoxelTower.tooltip": "启用局部体素模型。使用区域天气时云塔位置随区域变化。关闭区域天气后可重新定位到西侧约 960 格。",
+	"caustica.options.rt.cloudProfiles": "HP 云型轮廓",
+	"caustica.options.rt.cloudProfiles.tooltip": "低云随对流和天气在积云、浓积云和积雨云间过渡。关闭恢复 HPC2 云形，漫射和边界受光设置不变。",
 	"caustica.options.rt.cloudSculptedEdges": "云边翻滚与丝缕",
 	"caustica.options.rt.cloudSculptedEdges.tooltip": "低云和中云按对流与局部密度显示翻滚的云冠和丝状薄边。关闭后恢复原有细节。体积云最低质量不显示精细侵蚀。",
 	"caustica.options.rt.cloudFarDetail": "远云增强",

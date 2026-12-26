@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--original-edges", action="store_true",
                     help="run the same survey with the previous cloud erosion")
+parser.add_argument("--profiles", action="store_true", help="use HPC3 profiles for the image and fragment sweeps")
 parser.add_argument("--legacy", action="store_true")
 parser.add_argument("--grazing-only", action="store_true")
 parser.add_argument("--survey-light-depth", action="store_true",
@@ -54,6 +55,7 @@ started = time.perf_counter()
 
 source_digests = {}
 for relative in ("src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudNoise.java",
+                 "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudProfiles.java",
                  "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudTower.java",
                  "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudFluid.java",
                  "src/test/slang/cloud_banding_test.slang", "src/test/cpp/cloud_banding_runner.cpp"):
@@ -81,6 +83,22 @@ assert cloud.count(pair_start) == 1
 cloud = cloud.replace(pair_start, "result.pairs += 1; " + pair_start)
 # Appending inside the module keeps private helpers private in production.
 cloud += """
+public float4 probeProfiles(WorldPush push, float2 xz, float h, int layer) {
+    float3 p = float3(xz.x, 0, xz.y);
+    float2 column = cloudColumn(push, p, layer).bounds;
+    p.y = cloudBase(push, layer) + (column.x + column.y * h) * cloudHeight(push, layer);
+    float localHeight;
+    float previous = cloudDensity(push, p, layer, true, localHeight, 1);
+    push.cloudShadow.x += float(1u << 20u);
+    float coarse = cloudDensity(push, p, layer, false);
+    float fine = cloudDensity(push, p, layer, true, localHeight, 1);
+    float2 shift = float2(4096, -2048);
+    p.xz -= shift;
+    push.camOffset.xz -= shift;
+    push.cloudAnchor.xy += shift;
+    return float4(previous, coarse, fine, cloudDensity(push, p, layer, true, localHeight, 1));
+}
+
 public float4 probeTopSlope(WorldPush push, float x, float z) {
     float3 p = float3(x, 270, z);
     float2 slope = lowCloudTopSlope(push, p, 0.0);
@@ -142,6 +160,7 @@ public float4 probeSkip(WorldPush push, float2 uv, float altitude) {
     push.cloudTuning.x = 1;
     uint mode = push.frameIndex % 3u;
     push.cloudShadow.x = float((mode == 0u ? 8u : 24u) + (push.frameIndex / 3u)*64u);
+    if (mode == 1u) push.cloudShadow.x += float(1u << 20u);
     // Exercise the full boundary path on the translated, scaled instances.
     if (mode == 2u) push.cloudShadow.x += float((1u << 18u) | (1u << 19u));
     float3 eye = float3(420, cloudBase(push,0) + altitude, 0);
@@ -276,6 +295,7 @@ cloud_path.write_text(cloud, encoding="utf-8")
 
 generated = OUT / "cloud_generated.cpp"
 subprocess.run([str(SDK / "Bin/slangc.exe"), str(ROOT / "src/test/slang/cloud_banding_test.slang"),
+                "-DTEST_CLOUD_PROFILES=" + ("1" if args.profiles else "0"),
                 "-DTEST_CLOUD_GROUPS=" + ("1" if args.larger_banks else "0"),
                 "-DTEST_CLOUD_EDGES=" + ("0" if args.original_edges else "1"),
                 "-I", str(MODULES), "-target", "cpp", "-o", str(generated)], check=True)
@@ -292,6 +312,7 @@ public final class DumpCloudNoise {
     public static void main(String[] args) throws Exception {
         var path = java.nio.file.Path.of(args[0]);
         java.nio.file.Files.write(path, RtCloudNoise.generate());
+        java.nio.file.Files.write(path.resolveSibling("cloud_profiles.rgba"), RtCloudProfiles.generate());
         java.nio.file.Files.write(path.resolveSibling("cloud_detail.rgba"), RtCloudNoise.generateDetail());
         RtCloudTower.main(new String[]{path.resolveSibling("cloud_tower.rgba").toString()});
     }
@@ -301,6 +322,7 @@ java_classes = OUT / "java-classes"
 java_classes.mkdir(exist_ok=True)
 subprocess.run([str(JAVA / "bin/javac.exe"), "-d", str(java_classes),
                 str(ROOT / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudNoise.java"),
+                str(ROOT / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudProfiles.java"),
                 str(ROOT / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudTower.java"),
                 str(ROOT / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudFluid.java"),
                 str(exporter)], check=True)
@@ -313,7 +335,9 @@ tower_bytes = (OUT / "cloud_tower.rgba").read_bytes()
 assert len(tower_bytes) == 128*128*256*4
 clearance = (OUT / "cloud_clearance.r8").read_bytes()
 assert len(clearance) == 64*64*128
-noise_bytes += tower_bytes + clearance
+profiles = (OUT / "cloud_profiles.rgba").read_bytes()
+assert len(profiles) == 128*128*4
+noise_bytes += tower_bytes + clearance + profiles
 noise = (ctypes.c_ubyte * len(noise_bytes)).from_buffer_copy(noise_bytes)
 library = ctypes.CDLL(str(library_path))
 entry = library.runCloudImage
@@ -485,6 +509,20 @@ if args.survey_light_depth:
 weather = weather_map(.74)
 survey_weather = weather_map(.83)
 shifted_weather = weather_map(.74, shift=24)
+# Same density query for camera/light taps, with and without the LUT.
+for layer in range(3):
+    data = np.stack([field(96,80,-30,h,.74,layer,weather) for h in (.09,.25,.50,.72,.88)])
+    previous, coarse, fine, rebased = np.moveaxis(data, -1, 0)
+    assert np.all((fine >= 0) & (fine <= coarse + 1e-6) & (coarse <= 1.00001))
+    assert np.allclose(fine, rebased, atol=1e-5)
+    if layer == 0:
+        print("HPC3 mean density by height",previous.mean((1,2)),fine.mean((1,2)),flush=True)
+        assert np.abs(fine-previous).mean() > .01 and (coarse-fine).mean() > .001
+        assert .55 < fine.mean()/previous.mean() < 1.45
+    else:
+        assert np.array_equal(previous, fine), "profile changed a higher deck"
+assert not field(96,80,-30,.48,0,0,weather_map(0)).any()
+print("PASS: HPC3 rebase, coarse bound, empty weather and isolated low deck",flush=True)
 # A flat coverage ramp with known x and z slopes. Full tower samples
 # must drop weather normals. The last three cache cells must never wrap.
 grid = np.zeros_like(weather)
@@ -770,6 +808,7 @@ for altitude in (180, 420, 640):
 report = {"legacy_midpoint_probe": args.legacy, "source_sha256": source_digests,
           "step_boundary_p99": seam_p99,
           "low_cloud_survey": {"coverage": 0.83, "occupied": len(nonempty), "base_top_p10_p50_p90": heights.tolist()},
+          "profiles": args.profiles, "profile_sha256": hashlib.sha256(profiles).hexdigest(),
           "larger_banks": args.larger_banks, "sculpted_edges": not args.original_edges,
           "noise_sha256": hashlib.sha256(noise_path.read_bytes()).hexdigest(),
           "tower_sha256": hashlib.sha256(tower_bytes).hexdigest(),
