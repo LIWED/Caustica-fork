@@ -286,6 +286,7 @@ void main(inout Payload payload) {
     if (worldPush.cloudClimate.w > 0.0)
         col += float3(.39,.48,.64) * worldPush.cloudClimate.w * cloud.transmittance * downFade;
     col += starLight * cloud.transmittance + celestialRadiance * discTransmittance;
+    if (!showCelestial) col *= worldPush.lightingScale.x;
 
     // albedo is a half3 lane, so the sky's HDR radiance is clamped to half's finite range rather than
     // allowed to round up to +inf and propagate as NaN through the path throughput.

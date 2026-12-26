@@ -490,9 +490,9 @@ final class RtTerrainMesher {
                 float maxLocalY = Math.max(Math.max(q.y[0], q.y[1]), Math.max(q.y[2], q.y[3])) - originY;
                 submergedSelf = ny <= 0.85f || maxLocalY <= selfFluid.getOwnHeight() + 1.0e-3f;
             }
-            q.rainBiome = !submergedSelf && ny > -0.25f && !q.translucent && (!q.cutout || state.canOcclude())
-                    && view instanceof RtSectionSnapshots.Region region && region.rainBiomeAt(pos);
-            if (q.rainBiome) {
+            q.rainFlag = !submergedSelf && ny > -0.25f && !q.translucent && (!q.cutout || state.canOcclude())
+                    && view instanceof RtSectionSnapshots.Region region ? region.rainFlagAt(pos) : 0;
+            if (q.rainFlag != 0) {
                 RtSectionSnapshots.Region region = (RtSectionSnapshots.Region) view;
                 if (ny > 0.85f) {
                     region.rainExposureCorners(pos, rainSkyScratch, rainCornerScratch);
@@ -519,8 +519,8 @@ final class RtTerrainMesher {
                                 rainSkyScratch[1], rainSkyScratch[2], along);
                     }
                 }
-                q.rainBiome = q.rainExposure[0] > 0.0f || q.rainExposure[1] > 0.0f
-                        || q.rainExposure[2] > 0.0f || q.rainExposure[3] > 0.0f;
+                if (q.rainExposure[0] <= 0 && q.rainExposure[1] <= 0
+                        && q.rainExposure[2] <= 0 && q.rainExposure[3] <= 0) q.rainFlag = 0;
             }
 
             // Fabric colors are authored albedo. Continuity uses them for already-resolved overlay tint;
@@ -708,8 +708,8 @@ final class RtTerrainMesher {
                 prim.add(q.tb);
                 prim.add(0f);
                 prim.add(Float.intBitsToFloat(q.materialId)); // TerrainPrim.materialId uint bits
-                prim.add(Float.intBitsToFloat((q.rainBiome ? 2 : 0) | q.outsideMediumFlags));
-                int aux0 = q.translucent ? q.outsideWaterAux0 : (q.rainBiome ? (t == 0
+                prim.add(Float.intBitsToFloat(q.rainFlag | q.outsideMediumFlags));
+                int aux0 = q.translucent ? q.outsideWaterAux0 : (q.rainFlag != 0 ? (t == 0
                         ? RtRainExposure.packTriangle(q.rainExposure[0], q.rainExposure[1], q.rainExposure[2])
                         : RtRainExposure.packTriangle(q.rainExposure[0], q.rainExposure[2], q.rainExposure[3])) : 0);
                 prim.add(Float.intBitsToFloat(aux0)); // aux0: rain-exposure bytes (opaque) or outside-water height+RGB (translucent)
@@ -727,7 +727,7 @@ final class RtTerrainMesher {
         boolean cutout; // non-SOLID render layer (alpha-tested) — also an overlay candidate
         boolean translucent; // TRANSLUCENT layer (stained glass / ice): colored-transmission dielectric
         boolean tinted; // tintIndex >= 0 — the tinted member of a base+overlay pair
-        boolean rainBiome;
+        int rainFlag;
         final float[] rainExposure = new float[4];
         int outsideMediumFlags;
         int outsideWaterAux0;
@@ -840,18 +840,17 @@ final class RtTerrainMesher {
                 nz /= len;
             }
             int materialId = water ? materials.waterId() : materials.lavaId();
-            int rainFlags = 0;
-            if (water && ny >= 0.5f && view instanceof RtSectionSnapshots.Region region
-                    && region.rainBiomeAt(pos)) {
+            int rainFlags = water && ny >= 0.5f && view instanceof RtSectionSnapshots.Region region
+                    ? region.rainFlagAt(pos) : 0;
+            if (rainFlags != 0) {
+                RtSectionSnapshots.Region region = (RtSectionSnapshots.Region) view;
                 region.rainExposureCorners(pos, rainSkyScratch, rainCornerScratch);
                 for (int i = 0; i < 4; i++) {
                     rainExposure[i] = RtRainExposure.at(rainCornerScratch,
                             qx[i] - (pos.getX() & 15), qz[i] - (pos.getZ() & 15));
                 }
-                if (rainExposure[0] > 0.0f || rainExposure[1] > 0.0f
-                        || rainExposure[2] > 0.0f || rainExposure[3] > 0.0f) {
-                    rainFlags = 2; // TerrainPrim.flags: rain-eligible biome, bit 1
-                }
+                if (rainExposure[0] <= 0 && rainExposure[1] <= 0
+                        && rainExposure[2] <= 0 && rainExposure[3] <= 0) rainFlags = 0;
             }
             // Biome water tint: vanilla's FluidRenderer bakes BiomeColors.getAverageWaterColor into the
             // per-vertex colour, so the average of the quad's four colours is this water body's tint. The

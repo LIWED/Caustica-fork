@@ -85,6 +85,7 @@ public struct WorldPush {
     public int4     lightGridDims;       // xyz dense grid dimensions, w reserved
     public uint     lightCount;       // packed Light records in pc.lightBufAddr
     public uint     risCandidates;    // RIS candidate count M per diffuse vertex (0 = emitter NEE off)
+    public uint     rainBiomeMask;    // RtRainExposure flags enabled this frame (bit 1 rain, bit 4 dry)
     public float4   airLayer;         // static low-layer peak, inverse thickness, rebased centre Y, independent drifting-fog peak
     public float4   fogWave0;         // noise coordinate row, rebased offset (512-cell period)
     public float4   fogWave1;
@@ -125,6 +126,7 @@ public struct WorldPush {
     public float4 cloudTower; // rebased tower center XZ, enabled, larger banks enabled
     public float4 cloudClimate; // cloud rain and thunder offsets, post-rain shafts, sheet flash
     public float4 daylight; // direct contrast, solar glare, cloud sun response, flash azimuth
+    public float4 lightingScale; // diffuse sky, surface sun/moon, bounced light, local emission
 };
 
 // 32-byte hot area-light record. Radiance uses packed R11G11B10 and the grid-relative owner section
@@ -211,7 +213,9 @@ public struct SharcConfig {
 
 // TerrainPrim.flags bit 0: this emissive quad is in the light buffer (RtLightCollector membership).
 public static const uint TERRAIN_PRIM_IN_LIGHT_BUFFER = 1u;
+// Exposure is baked independently of the live dry-biome preference.
 public static const uint TERRAIN_PRIM_RAIN_BIOME = 2u;
+public static const uint TERRAIN_PRIM_DRY_BIOME = 16u;
 // Translucent dielectric faces (glass/ice/etc.): outward neighbor medium when RtFluidMesher culled
 // the adjacent water face (aux0 low 24 bits = biome water RGB, bits 24..31 = neighbor water height).
 public static const uint TERRAIN_PRIM_OUTSIDE_WATER = 4u;
@@ -488,7 +492,7 @@ public float3 surfaceSunlight(WorldPush world) {
     // Never release the sunset attenuation back to full strength below zero.
     float solar = smoothstep(-0.014, 0.058, y);
     float noon = smoothstep(0.20, 0.63, y) * (1.0 - saturate(world.weather.x + world.weather.y));
-    return world.lightRadiance.xyz * (y > -0.05 ? solar * transmission * (1.0 + 0.54 * noon * world.daylight.x) : 1.0);
+    return world.lightRadiance.xyz * world.lightingScale.y * (y > -0.05 ? solar * transmission * (1.0 + 0.54 * noon * world.daylight.x) : 1.0);
 }
 
 // Decode live water wave-density (0..2, default 1.0) and vertical heave amplitude (0..2.5,

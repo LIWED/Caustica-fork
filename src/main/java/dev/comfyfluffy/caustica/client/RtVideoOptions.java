@@ -8,12 +8,13 @@ import dev.comfyfluffy.caustica.CausticaConfig.IntSetting;
 import dev.comfyfluffy.caustica.CausticaConfig.StringSetting;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Supplier;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
 import net.minecraft.network.chat.Component;
 
 /**
- * Builds the {@link OptionInstance} widgets shown in the RT section of the vanilla Video Settings screen
+ * Builds the {@link OptionInstance} widgets displayed on the Caustica video pages
  * (injected by {@code VideoSettingsScreenMixin}). Each option is bound straight to a {@link CausticaConfig}
  * runtime setting: the initial value is read from the current config, and the value-update listener writes
  * back through {@code set(...)} so changes take effect on the next frame.
@@ -29,122 +30,211 @@ public final class RtVideoOptions {
     private RtVideoOptions() {
     }
 
-    /** One inline group on the video settings page; each group starts a fresh pair of option columns. */
-    public record Section(String titleKey, OptionInstance<?>[] options) {
+    // Build widgets only for the current page, so returning after a config change
+    // always reflects the live values and does not allocate offscreen controls.
+    public record Section(String titleKey, Supplier<OptionInstance<?>[]> build) {
+        public OptionInstance<?>[] options() { return build.get(); }
     }
 
-    public static final String PSR_DIAGNOSTICS = "caustica.options.rt.group.psrDiagnostics";
+    public record Page(String id, Section... sections) {}
+    public record Category(String id, Page... pages) {}
+
+    private static Section section(String id, Supplier<OptionInstance<?>[]> build) {
+        return new Section("caustica.options.rt.section." + id, build);
+    }
+
+    public static final List<Category> CATEGORIES = List.of(
+            new Category("rendering",
+                new Page("render",
+                    section("rays", () -> new OptionInstance<?>[] {
+                            spp(), maxBounces(), checkerboardDiffuseGi()
+                    }),
+                    section("scene", () -> new OptionInstance<?>[] {
+                            entities(), particles()
+                    }),
+                    section("terrain", () -> new OptionInstance<?>[] {
+                            distantHorizons(), distantRayTracing(), distantLowResolution()
+                    })),
+                new Page("dlss",
+                    section("rr", () -> new OptionInstance<?>[] {
+                            dlssRrEnabled(), dlssQuality(), dlssPreset()
+                    }),
+                    section("fg", () -> new OptionInstance<?>[] {
+                            fgEnabled(), fgFramePacing(), reflexMode()
+                    })),
+                new Page("light",
+                    section("surface", () -> new OptionInstance<?>[] {
+                            fogFactor("ambientLight", CausticaConfig.Rt.Composite.AMBIENT_LIGHT, 300),
+                            fogFactor("directLight", CausticaConfig.Rt.Composite.DIRECT_LIGHT, 300)
+                    }),
+                    section("bounce", () -> new OptionInstance<?>[] {
+                            fogFactor("indirectLight", CausticaConfig.Rt.Composite.INDIRECT_LIGHT, 300),
+                            fogFactor("emissiveLight", CausticaConfig.Rt.Composite.EMISSIVE_LIGHT, 300)
+                    })),
+                new Page("display",
+                    section("ev", () -> new OptionInstance<?>[] {
+                            exposureMode(), manualEv()
+                    }),
+                    section("hdr", () -> new OptionInstance<?>[] {
+                            hdrEnabled(), hdrPaperWhite(), hdrPeak()
+                    })),
+                new Page("camera",
+                    section("lens", () -> new OptionInstance<?>[] {
+                            zoomFactor(), motionBlur(), motionBlurStrength()
+                    }),
+                    section("bloom", () -> new OptionInstance<?>[] {
+                            bloom(), bloomStrength(), bloomQuality()
+                    }),
+                    section("focus", () -> new OptionInstance<?>[] {
+                            depthOfField(), depthOfFieldMode(), depthOfFieldFocusDistance(),
+                            depthOfFieldStrength(), depthOfFieldQuality(), depthOfFieldForegroundQuality()
+                    })),
+                new Page("materials",
+                    section("pom", () -> new OptionInstance<?>[] {
+                            parallax(), parallaxDepth(), cutoutCoverage(), opacityMicromap()
+                    }),
+                    section("sss", () -> new OptionInstance<?>[] {
+                            sss(), sssStrength(), sssQuality()
+                    }))),
+            new Category("atmosphere",
+                new Page("weather",
+                    section("rain", () -> new OptionInstance<?>[] {
+                            bool("caustica.options.rt.dryBiomeRain", CausticaConfig.Rt.Composite.DRY_BIOME_RAIN),
+                            cloudPercent("caustica.options.rt.stormFlash", CausticaConfig.Rt.Composite.STORM_FLASH),
+                            bool("caustica.options.rt.variableClouds", CausticaConfig.Rt.Composite.VARIABLE_CLOUDS),
+                            clearingSeconds(),
+                            cloudPercent("caustica.options.rt.rainBreakRays", CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS)
+                    }),
+                    section("sun", () -> new OptionInstance<?>[] {
+                            cloudPercent("caustica.options.rt.dayContrast", CausticaConfig.Rt.Composite.DAY_CONTRAST),
+                            cloudPercent("caustica.options.rt.sunGlare", CausticaConfig.Rt.Composite.SUN_GLARE),
+                            sunSize(),
+                            cloudPercent("caustica.options.rt.skyBlue", CausticaConfig.Rt.Composite.SKY_BLUE)
+                    }),
+                    section("twilight", () -> new OptionInstance<?>[] {
+                            sunsetHalo(),
+                            fogFactor("sunsetWidth", CausticaConfig.Rt.Composite.SUNSET_WIDTH, 20, 130),
+                            fogFactor("moonGlow", CausticaConfig.Rt.Composite.MOON_GLOW, 200),
+                            fogFactor("starTwinkle", CausticaConfig.Rt.Composite.STAR_TWINKLE, 200)
+                    })),
+                new Page("clouds",
+                    section("coverage", () -> new OptionInstance<?>[] {
+                            planarClouds(), cloudMode(), cloudType(), cloudCoverage(), cloudDensity(),
+                            cloudSpeed()
+                    }),
+                    section("quality", () -> new OptionInstance<?>[] {
+                            fogBlocks("cloudHeightOffset", CausticaConfig.Rt.Composite.CLOUD_HEIGHT_OFFSET, -64, 512),
+                            fogBlocks("cloudDistance", CausticaConfig.Rt.Composite.CLOUD_DISTANCE, 512, 16384),
+                            cloudLayers(), cloudQuality(), cloudSamples(),
+                            bool("caustica.options.rt.cloudFarDetail", CausticaConfig.Rt.Composite.CLOUD_FAR_DETAIL)
+                    })),
+                new Page("shape",
+                    section("shape", () -> new OptionInstance<?>[] {
+                            cloudPercent("caustica.options.rt.cloudSoftness", CausticaConfig.Rt.Composite.CLOUD_SOFTNESS),
+                            cloudPercent("caustica.options.rt.cloudRelief", CausticaConfig.Rt.Composite.CLOUD_RELIEF),
+                            cloudPercent("caustica.options.rt.cloudTowers", CausticaConfig.Rt.Composite.CLOUD_TOWERS),
+                            cloudPercent("caustica.options.rt.cloudFractus", CausticaConfig.Rt.Composite.CLOUD_FRACTUS),
+                            cloudPercent("caustica.options.rt.cloudShear", CausticaConfig.Rt.Composite.CLOUD_SHEAR),
+                            cloudPercent("caustica.options.rt.cloudMiddle", CausticaConfig.Rt.Composite.CLOUD_MIDDLE),
+                            cloudPercent("caustica.options.rt.cloudCirrus", CausticaConfig.Rt.Composite.CLOUD_CIRRUS),
+                            bool("caustica.options.rt.cloudSculptedEdges", CausticaConfig.Rt.Composite.CLOUD_SCULPTED_EDGES)
+                    }),
+                    section("volumes", () -> new OptionInstance<?>[] {
+                            bool("caustica.options.rt.cloudVoxelTower", CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER),
+                            cloudModel(),
+                            bool("caustica.options.rt.cloudGroups", CausticaConfig.Rt.Composite.CLOUD_GROUPS),
+                            bool("caustica.options.rt.cloudMultipleTowers", CausticaConfig.Rt.Composite.CLOUD_MULTIPLE_TOWERS),
+                            bool("caustica.options.rt.cloudWeather", CausticaConfig.Rt.Composite.CLOUD_WEATHER),
+                            bool("caustica.options.rt.cloudDistanceSkip", CausticaConfig.Rt.Composite.CLOUD_DISTANCE_SKIP)
+                    })),
+                new Page("shadows",
+                    section("cloudLight", () -> new OptionInstance<?>[] {
+                            cloudPercent("caustica.options.rt.cloudSunlight", CausticaConfig.Rt.Composite.CLOUD_SUNLIGHT),
+                            cloudPercent("caustica.options.rt.cloudDiffuse", CausticaConfig.Rt.Composite.CLOUD_DIFFUSE),
+                            cloudPercent("caustica.options.rt.cloudSilver", CausticaConfig.Rt.Composite.CLOUD_SILVER),
+                            cloudPercent("caustica.options.rt.cloudWarmth", CausticaConfig.Rt.Composite.CLOUD_WARMTH)
+                    }),
+                    section("cloudShadows", () -> new OptionInstance<?>[] {
+                            bool("caustica.options.rt.cloudShadowCache", CausticaConfig.Rt.Composite.CLOUD_SHADOW_CACHE),
+                            cloudPercent("caustica.options.rt.cloudShadowStrength", CausticaConfig.Rt.Composite.CLOUD_SHADOW_STRENGTH),
+                            cloudPercent("caustica.options.rt.cloudLayerShadow", CausticaConfig.Rt.Composite.CLOUD_LAYER_SHADOW),
+                            cloudPercent("caustica.options.rt.cloudGapRays", CausticaConfig.Rt.Composite.CLOUD_GAP_RAYS),
+                            bool("caustica.options.rt.cloudLightVolume", CausticaConfig.Rt.Composite.CLOUD_LIGHT_VOLUME)
+                    })),
+                new Page("fog",
+                    section("fog", () -> new OptionInstance<?>[] {
+                            airFog(), airFogStrength(), airFogVisibility(), airFogBase(),
+                            fogFactor("airFogDepth", CausticaConfig.Rt.Composite.AIR_FOG_DEPTH, 300),
+                            fogFactor("airFogAmbient", CausticaConfig.Rt.Composite.AIR_FOG_AMBIENT, 200),
+                            fogQuality("airFogQuality", CausticaConfig.Rt.Composite.AIR_FOG_QUALITY),
+                            airFogIndirectQuality()
+                    }),
+                    section("time", () -> new OptionInstance<?>[] {
+                            airFogMorning(), airFogNoon(), airFogEvening(), airFogNight(), airFogRain(),
+                            airFogThunder()
+                    })),
+                new Page("shafts",
+                    section("beams", () -> new OptionInstance<?>[] {
+                            volumetricLight(),
+                            fogFactor("shaftStrength", CausticaConfig.Rt.Composite.SHAFT_STRENGTH, 400),
+                            fogFactor("shaftWarmth", CausticaConfig.Rt.Composite.SHAFT_WARMTH, 100),
+                            fogBlocks("shaftDistance", CausticaConfig.Rt.Composite.SHAFT_DISTANCE, 32, 512),
+                            fogFactor("shaftFocus", CausticaConfig.Rt.Composite.SHAFT_FOCUS, 90),
+                            fogFactor("shaftCloudContrast", CausticaConfig.Rt.Composite.SHAFT_CLOUD_CONTRAST, 300),
+                            volumetricAbsorption()
+                    }),
+                    section("mist", () -> new OptionInstance<?>[] {
+                            airFogLowLayer(), airFogLayerStrength(), airFogLayerHeight(), airFogLayerThickness(),
+                            airFogShelter()
+                    }),
+                    section("patch", () -> new OptionInstance<?>[] {
+                            airFogPatches(), airFogPatchStrength(), airFogPatchScale(), airFogPatchSpeed()
+                    }))),
+            new Category("optics",
+                new Page("water",
+                    section("water", () -> new OptionInstance<?>[] {
+                            waterSystem(), waterTransparency(),
+                            fogFactor("waterGlitter", CausticaConfig.Rt.Composite.WATER_GLITTER, 200),
+                            fogFactor("hpWaterFoam", CausticaConfig.Rt.Composite.HPWATER_FOAM, 200)
+                    }),
+                    section("waves", () -> new OptionInstance<?>[] {
+                            waterWaves(), waterWaveStrength(),
+                            fogFactor("waterWaveDensity", CausticaConfig.Rt.Composite.WATER_WAVE_DENSITY, 200),
+                            fogFactor("waterWaveHeave", CausticaConfig.Rt.Composite.WATER_WAVE_HEAVE, 250),
+                            fogFactor("hpWaterRippleStrength", CausticaConfig.Rt.Composite.HPWATER_RIPPLE_STRENGTH, 200)
+                    })),
+                new Page("underwater",
+                    section("underwater", () -> new OptionInstance<?>[] {
+                            waterFog(), waterFogStrength(),
+                            fogQuality("waterFogQuality", CausticaConfig.Rt.Composite.WATER_FOG_QUALITY),
+                            fogFactor("waterFogTurquoise", CausticaConfig.Rt.Composite.WATER_FOG_TURQUOISE, 100),
+                            fogFactor("waterShaftStrength", CausticaConfig.Rt.Composite.WATER_SHAFT_STRENGTH, 300)
+                    }),
+                    section("caustics", () -> new OptionInstance<?>[] {
+                            hpWaterCausticMode(),
+                            fogFactor("hpWaterCausticStrength", CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_STRENGTH, 200),
+                            fogFactor("hpWaterDispersion", CausticaConfig.Rt.Composite.HPWATER_DISPERSION, 200),
+                            hpWaterCausticDepth()
+                    })),
+                new Page("psr",
+                    section("mirror", () -> new OptionInstance<?>[] {
+                            mirrorPsr(), multiMirrorPsr(), psrMirrorLimit(), emissivePsr()
+                    }),
+                    section("glass", () -> new OptionInstance<?>[] {
+                            directGlassPsr(), flatGlassOptics(), glassTirPsr(), glassDisocclusionMask()
+                    }),
+                    section("experimental", () -> new OptionInstance<?>[] {
+                            glassPsr(), transmittedMirrorPsr(), glassWedgePsr(), glassEdgeFallback()
+                    })),
+                new Page("debug",
+                    section("diagnostics", () -> new OptionInstance<?>[] {
+                            debugView(), rrResetEveryFrame()
+                    })))
+    );
 
     public static List<Section> runtimeSections() {
-        return List.of(
-            new Section("caustica.options.rt.group.render", new OptionInstance<?>[] {
-                spp(), maxBounces(), entities(), particles(), dlssRrEnabled(), dlssQuality(), dlssPreset(),
-                checkerboardDiffuseGi(), fgEnabled(), fgFramePacing(), reflexMode(),
-                distantHorizons(), distantRayTracing(), distantLowResolution(),
-            }),
-            new Section("caustica.options.rt.group.psrCandidates", new OptionInstance<?>[] {
-                mirrorPsr(), multiMirrorPsr(), psrMirrorLimit(), emissivePsr(),
-                directGlassPsr(), flatGlassOptics(), glassTirPsr(), glassDisocclusionMask(),
-            }),
-            new Section("caustica.options.rt.group.psrExperiments", new OptionInstance<?>[] {
-                glassPsr(), transmittedMirrorPsr(), glassWedgePsr(), glassEdgeFallback(),
-            }),
-            new Section(PSR_DIAGNOSTICS, new OptionInstance<?>[] {
-                rrResetEveryFrame(),
-            }),
-            new Section("caustica.options.rt.group.materials", new OptionInstance<?>[] {
-                parallax(), parallaxDepth(), sss(), sssStrength(), sssQuality(),
-                sunSize(), cutoutCoverage(), opacityMicromap(),
-            }),
-            new Section("caustica.options.rt.group.display", new OptionInstance<?>[] {
-                exposureMode(), manualEv(), hdrEnabled(), hdrPaperWhite(), hdrPeak(),
-            }),
-            new Section("caustica.options.rt.group.camera", new OptionInstance<?>[] {
-                bloom(), bloomStrength(), bloomQuality(),
-                motionBlur(), motionBlurStrength(),
-                depthOfField(), depthOfFieldMode(), depthOfFieldFocusDistance(), depthOfFieldStrength(),
-                depthOfFieldQuality(), depthOfFieldForegroundQuality(), zoomFactor(),
-            }),
-            new Section("caustica.options.rt.group.water", new OptionInstance<?>[] {
-                waterSystem(), hpWaterCausticMode(),
-                fogFactor("hpWaterRippleStrength", CausticaConfig.Rt.Composite.HPWATER_RIPPLE_STRENGTH, 200),
-                fogFactor("hpWaterCausticStrength", CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_STRENGTH, 200),
-                fogFactor("hpWaterDispersion", CausticaConfig.Rt.Composite.HPWATER_DISPERSION, 200),
-                hpWaterCausticDepth(),
-                fogFactor("hpWaterFoam", CausticaConfig.Rt.Composite.HPWATER_FOAM, 200),
-                waterWaves(), waterWaveStrength(),
-                fogFactor("waterWaveDensity", CausticaConfig.Rt.Composite.WATER_WAVE_DENSITY, 200),
-                fogFactor("waterWaveHeave", CausticaConfig.Rt.Composite.WATER_WAVE_HEAVE, 250),
-                waterFog(), waterFogStrength(), waterTransparency(),
-                fogFactor("waterGlitter", CausticaConfig.Rt.Composite.WATER_GLITTER, 200),
-                fogQuality("waterFogQuality", CausticaConfig.Rt.Composite.WATER_FOG_QUALITY),
-                fogFactor("waterShaftStrength", CausticaConfig.Rt.Composite.WATER_SHAFT_STRENGTH, 300),
-                fogFactor("waterFogTurquoise", CausticaConfig.Rt.Composite.WATER_FOG_TURQUOISE, 100),
-            }),
-            new Section("caustica.options.rt.group.atmosphere", new OptionInstance<?>[] {
-                bool("caustica.options.rt.dryBiomeRain", CausticaConfig.Rt.Composite.DRY_BIOME_RAIN),
-                cloudPercent("caustica.options.rt.dayContrast", CausticaConfig.Rt.Composite.DAY_CONTRAST),
-                cloudPercent("caustica.options.rt.sunGlare", CausticaConfig.Rt.Composite.SUN_GLARE),
-                cloudPercent("caustica.options.rt.stormFlash", CausticaConfig.Rt.Composite.STORM_FLASH),
-                airFog(), fogQuality("airFogQuality", CausticaConfig.Rt.Composite.AIR_FOG_QUALITY),
-                airFogStrength(), airFogVisibility(), airFogBase(),
-                fogFactor("airFogDepth", CausticaConfig.Rt.Composite.AIR_FOG_DEPTH, 300),
-                fogFactor("airFogAmbient", CausticaConfig.Rt.Composite.AIR_FOG_AMBIENT, 200),
-                airFogMorning(), airFogNoon(), airFogEvening(), airFogNight(), airFogRain(), airFogThunder(),
-                airFogLowLayer(), airFogLayerStrength(), airFogLayerHeight(), airFogLayerThickness(),
-                airFogPatches(), airFogIndirectQuality(), airFogPatchStrength(), airFogPatchScale(), airFogPatchSpeed(),
-                airFogShelter(), sunsetHalo(),
-                fogFactor("sunsetWidth", CausticaConfig.Rt.Composite.SUNSET_WIDTH, 20, 130),
-                fogFactor("moonGlow", CausticaConfig.Rt.Composite.MOON_GLOW, 200),
-                fogFactor("starTwinkle", CausticaConfig.Rt.Composite.STAR_TWINKLE, 200),
-                volumetricLight(),
-                fogFactor("shaftStrength", CausticaConfig.Rt.Composite.SHAFT_STRENGTH, 400),
-                fogFactor("shaftWarmth", CausticaConfig.Rt.Composite.SHAFT_WARMTH, 100),
-                fogBlocks("shaftDistance", CausticaConfig.Rt.Composite.SHAFT_DISTANCE, 32, 512),
-                fogFactor("shaftFocus", CausticaConfig.Rt.Composite.SHAFT_FOCUS, 90),
-                fogFactor("shaftCloudContrast", CausticaConfig.Rt.Composite.SHAFT_CLOUD_CONTRAST, 300),
-                volumetricAbsorption(),
-            }),
-            new Section("caustica.options.rt.group.clouds", new OptionInstance<?>[] {
-                planarClouds(), cloudMode(), cloudQuality(), cloudLayers(),
-                fogBlocks("cloudDistance", CausticaConfig.Rt.Composite.CLOUD_DISTANCE, 512, 16384),
-                fogBlocks("cloudHeightOffset", CausticaConfig.Rt.Composite.CLOUD_HEIGHT_OFFSET, -64, 512),
-                cloudSamples(), cloudCoverage(),
-                cloudDensity(), cloudSpeed(),
-                cloudType(),
-                bool("caustica.options.rt.variableClouds", CausticaConfig.Rt.Composite.VARIABLE_CLOUDS),
-                clearingSeconds(),
-                cloudPercent("caustica.options.rt.rainBreakRays", CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS),
-                cloudPercent("caustica.options.rt.cloudSunlight", CausticaConfig.Rt.Composite.CLOUD_SUNLIGHT),
-                cloudPercent("caustica.options.rt.cloudSoftness", CausticaConfig.Rt.Composite.CLOUD_SOFTNESS),
-                cloudPercent("caustica.options.rt.cloudRelief", CausticaConfig.Rt.Composite.CLOUD_RELIEF),
-                cloudPercent("caustica.options.rt.cloudTowers", CausticaConfig.Rt.Composite.CLOUD_TOWERS),
-                cloudPercent("caustica.options.rt.cloudFractus", CausticaConfig.Rt.Composite.CLOUD_FRACTUS),
-                cloudPercent("caustica.options.rt.cloudShear", CausticaConfig.Rt.Composite.CLOUD_SHEAR),
-                cloudPercent("caustica.options.rt.cloudMiddle", CausticaConfig.Rt.Composite.CLOUD_MIDDLE),
-                cloudPercent("caustica.options.rt.cloudCirrus", CausticaConfig.Rt.Composite.CLOUD_CIRRUS),
-                cloudPercent("caustica.options.rt.cloudDiffuse", CausticaConfig.Rt.Composite.CLOUD_DIFFUSE),
-                cloudPercent("caustica.options.rt.cloudSilver", CausticaConfig.Rt.Composite.CLOUD_SILVER),
-                cloudPercent("caustica.options.rt.cloudWarmth", CausticaConfig.Rt.Composite.CLOUD_WARMTH),
-                cloudPercent("caustica.options.rt.skyBlue", CausticaConfig.Rt.Composite.SKY_BLUE),
-                bool("caustica.options.rt.cloudGroups", CausticaConfig.Rt.Composite.CLOUD_GROUPS),
-                bool("caustica.options.rt.cloudVoxelTower", CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER),
-                cloudModel(),
-                bool("caustica.options.rt.cloudWeather", CausticaConfig.Rt.Composite.CLOUD_WEATHER),
-                bool("caustica.options.rt.cloudMultipleTowers", CausticaConfig.Rt.Composite.CLOUD_MULTIPLE_TOWERS),
-                bool("caustica.options.rt.cloudDistanceSkip", CausticaConfig.Rt.Composite.CLOUD_DISTANCE_SKIP),
-                bool("caustica.options.rt.cloudSculptedEdges", CausticaConfig.Rt.Composite.CLOUD_SCULPTED_EDGES),
-                bool("caustica.options.rt.cloudFarDetail", CausticaConfig.Rt.Composite.CLOUD_FAR_DETAIL),
-                bool("caustica.options.rt.cloudLightVolume", CausticaConfig.Rt.Composite.CLOUD_LIGHT_VOLUME),
-                bool("caustica.options.rt.cloudShadowCache", CausticaConfig.Rt.Composite.CLOUD_SHADOW_CACHE),
-                cloudPercent("caustica.options.rt.cloudShadowStrength", CausticaConfig.Rt.Composite.CLOUD_SHADOW_STRENGTH),
-                cloudPercent("caustica.options.rt.cloudLayerShadow", CausticaConfig.Rt.Composite.CLOUD_LAYER_SHADOW),
-                cloudPercent("caustica.options.rt.cloudGapRays", CausticaConfig.Rt.Composite.CLOUD_GAP_RAYS),
-            }),
-            new Section("caustica.options.rt.group.debug", new OptionInstance<?>[] {
-                debugView(),
-            })
-        );
+        return CATEGORIES.stream().flatMap(c -> java.util.Arrays.stream(c.pages()))
+                .flatMap(p -> java.util.Arrays.stream(p.sections())).toList();
     }
 
     /** Flat view retained for callers that do not display group headings. */

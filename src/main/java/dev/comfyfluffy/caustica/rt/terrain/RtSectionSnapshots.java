@@ -160,6 +160,7 @@ final class RtSectionSnapshots {
         private final CardinalLighting cardinalLighting;
         private final LevelLightEngine lightEngine;
         private final boolean debug;
+        private final boolean dryRegionAllowed;
 
         Region(ClientLevel level, int minSectionX, int minSectionY, int minSectionZ,
                Object[] sections, int[][] rainHeightChunks) {
@@ -172,6 +173,7 @@ final class RtSectionSnapshots {
             this.cardinalLighting = level.cardinalLighting();
             this.lightEngine = level.getLightEngine();
             this.debug = level.isDebug();
+            this.dryRegionAllowed = RtRainExposure.dryRegionAllowed(level);
         }
 
         @Override
@@ -235,9 +237,8 @@ final class RtSectionSnapshots {
             return level.getBiomeFabric(pos);
         }
 
-        boolean rainBiomeAt(BlockPos pos) {
-            return level.getBiome(pos).value().getPrecipitationAt(pos, level.getSeaLevel())
-                    == Biome.Precipitation.RAIN;
+        int rainFlagAt(BlockPos pos) {
+            return RtRainExposure.biomeFlag(level.getPrecipitationAt(pos), dryRegionAllowed);
         }
 
         void rainExposureCorners(BlockPos pos, int[] sky, float[] out) {

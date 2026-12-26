@@ -5,6 +5,8 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
@@ -22,6 +24,27 @@ public final class RtRainExposure {
     private static final double[] EDGE_OFFSETS = {0.5, 0.125, 0.875};
 
     private RtRainExposure() {}
+
+    // TerrainPrim.flags in world_common.slang. Keep dry faces classified even
+    // with rain disabled so toggling the preference never remeshes the world.
+    private static final int RAIN = 2;
+    private static final int DRY = 16;
+
+    public static boolean dryRegionAllowed(Level level) {
+        return Level.OVERWORLD.equals(level.dimension()) && level.canHaveWeather();
+    }
+
+    public static int biomeFlag(Biome.Precipitation precipitation, boolean dryRegionAllowed) {
+        return switch (precipitation) {
+            case RAIN -> RAIN;
+            case NONE -> dryRegionAllowed ? DRY : 0;
+            case SNOW -> 0;
+        };
+    }
+
+    public static int biomeMask(boolean dryRain) {
+        return dryRain ? RAIN | DRY : RAIN;
+    }
 
     @FunctionalInterface interface ColumnHeights { int at(int dx, int dz); }
     @FunctionalInterface interface CollisionShapes { VoxelShape at(int dx, int y, int dz); }

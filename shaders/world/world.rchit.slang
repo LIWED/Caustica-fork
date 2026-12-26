@@ -41,7 +41,7 @@ void payloadSetDielectric(inout Payload payload, uint material, bool entering) {
 }
 
 float terrainRainExposure(TerrainPrim pr, float3 bary) {
-    if ((pr.flags & TERRAIN_PRIM_RAIN_BIOME) == 0u) return 0.0;
+    if ((pr.flags & worldPush.rainBiomeMask) == 0u) return 0.0;
     float3 corners = float3(float(pr.aux0 & 255u), float((pr.aux0 >> 8u) & 255u),
             float((pr.aux0 >> 16u) & 255u)) * (1.0 / 255.0);
     return saturate(dot(bary, corners));
@@ -606,7 +606,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     if (wallNoV < 0.02) n = normalize(n + vdir * (0.02 - wallNoV));
     float wallNoG = dot(n, terrainGeoN);
     if (wallNoG < 0.04) n = normalize(n + terrainGeoN * (0.04 - wallNoG));
-    if (material == MATERIAL_OPAQUE && (pr.flags & TERRAIN_PRIM_RAIN_BIOME) != 0u
+    if (material == MATERIAL_OPAQUE && (pr.flags & (TERRAIN_PRIM_RAIN_BIOME | TERRAIN_PRIM_DRY_BIOME)) != 0u
             && pr.normal.y >= -0.05 && dot(pr.normal.xyz, vdir) > 0.0
             && surface.emission < 0.01 && surface.metalness < 0.5) {
         // Three packed corner samples are interpolated using the hit barycentrics. Neighboring

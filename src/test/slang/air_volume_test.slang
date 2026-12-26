@@ -14,6 +14,7 @@ struct AirTestWorld {
     float4 airLayer;
     float4 weatherColor;
     float4 daylight;
+    float4 lightingScale;
     float4 cloudClimate;
     float4 weather;
     float4 sunDir;
@@ -42,11 +43,16 @@ static AirTestWorld worldPush;
 void surfaceSweep(uint3 tid : SV_DispatchThreadID) {
     AirTestWorld world = {};
     world.lightRadiance = float4(1);
+    world.lightingScale = float4(1);
     float y = 0.6 - 0.001 * float(tid.x);
     world.sunDir = float4(-sqrt(1.0 - y*y), y, 0, 0);
     float west = surfaceSunlight(world).x;
     world.sunDir.x *= -1;
-    results[tid.x] = float4(west, surfaceSunlight(world).x, 0, 0);
+    float east = surfaceSunlight(world).x;
+    world.lightingScale.y = 0;
+    float off = surfaceSunlight(world).x;
+    world.lightingScale.y = 3;
+    results[tid.x] = float4(west, east, off, surfaceSunlight(world).x);
 }
 static uint airTestVisibilityCalls;
 static float airTestCloudShade;

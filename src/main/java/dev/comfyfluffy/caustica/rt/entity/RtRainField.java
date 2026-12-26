@@ -2,7 +2,6 @@ package dev.comfyfluffy.caustica.rt.entity;
 
 import dev.comfyfluffy.caustica.rt.terrain.RtRainExposure;
 import dev.comfyfluffy.caustica.CausticaConfig;
-import net.minecraft.world.level.Level;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.LightCoordsUtil;
@@ -34,13 +33,13 @@ public final class RtRainField {
     }
 
     static boolean showRain(Biome.Precipitation kind, boolean allowDry) {
-        return kind == Biome.Precipitation.RAIN || (allowDry && kind == Biome.Precipitation.NONE);
+        return RtRainExposure.biomeFlag(kind, allowDry) != 0;
     }
 
     public static RtWeatherSnapshot capture(RtWeatherSnapshot vanilla, ClientLevel level, RtWeatherSnapshot.View camera) {
         if(level==null || vanilla.intensity()<=0f) return vanilla;
         boolean allowDry = CausticaConfig.Rt.Composite.DRY_BIOME_RAIN.value()
-                && Level.OVERWORLD.equals(level.dimension()) && level.canHaveWeather();
+                && RtRainExposure.dryRegionAllowed(level);
         Map<Long,LevelChunk> chunks=new HashMap<>();
         BlockPos.MutableBlockPos sample=new BlockPos.MutableBlockPos();
         BlockPos.MutableBlockPos rainScratch=new BlockPos.MutableBlockPos();

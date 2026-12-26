@@ -65,6 +65,8 @@ public final class CausticaConfig {
             Rt.Composite.CLOUD_TOWERS, Rt.Composite.CLOUD_FRACTUS, Rt.Composite.CLOUD_SHEAR,
             Rt.Composite.CLOUD_RELIEF, Rt.Composite.CLOUD_MIDDLE, Rt.Composite.CLOUD_CIRRUS,
             Rt.Composite.CLOUD_DIFFUSE, Rt.Composite.CLOUD_SILVER, Rt.Composite.CLOUD_WARMTH, Rt.Composite.SKY_BLUE,
+            Rt.Composite.AMBIENT_LIGHT, Rt.Composite.DIRECT_LIGHT,
+            Rt.Composite.INDIRECT_LIGHT, Rt.Composite.EMISSIVE_LIGHT,
             Rt.Composite.DRY_BIOME_RAIN, Rt.Composite.VARIABLE_CLOUDS, Rt.Composite.CLEARING_SECONDS,
             Rt.Composite.RAIN_BREAK_RAYS, Rt.Composite.STORM_FLASH, Rt.Composite.DAY_CONTRAST,
             Rt.Composite.SUN_GLARE, Rt.Composite.CLOUD_SUNLIGHT,
@@ -742,6 +744,14 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.cloudWarmth", "composite.cloud-warmth", 1f, 0f, 2f);
             public static final FloatSetting SKY_BLUE =
                     clampedFloat("caustica.rt.skyBlue", "composite.sky-blue", 1f, 0f, 2f);
+            public static final FloatSetting AMBIENT_LIGHT =
+                    clampedFloat("caustica.rt.ambientLight", "composite.ambient-light", 1f, 0f, 3f);
+            public static final FloatSetting DIRECT_LIGHT =
+                    clampedFloat("caustica.rt.directLight", "composite.direct-light", 1f, 0f, 3f);
+            public static final FloatSetting INDIRECT_LIGHT =
+                    clampedFloat("caustica.rt.indirectLight", "composite.indirect-light", 1f, 0f, 3f);
+            public static final FloatSetting EMISSIVE_LIGHT =
+                    clampedFloat("caustica.rt.emissiveLight", "composite.emissive-light", 1f, 0f, 3f);
             public static final BooleanSetting VARIABLE_CLOUDS =
                     bool("caustica.rt.variableClouds", "composite.variable-clouds", true);
             public static final IntSetting CLEARING_SECONDS =

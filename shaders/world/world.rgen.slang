@@ -78,6 +78,7 @@ static const uint LOOP_TWO_POINT_PUFFS = 1u << 22u;
 static const uint LOOP_PSR_PREFIX      = 1u << 23u;
 static const uint LOOP_CAPTURE_PSR     = 1u << 24u;
 static const uint LOOP_OPTICAL_PENDING = 1u << 25u;
+static const uint LOOP_BOUNCE_SCALED = 1u << 26u;
 
 static const float MAX_INDIRECT_CONTRIB_LUM = 20.0;
 static const float NIGHT_INDIRECT_CONTRIB_LUM = 4.5;
@@ -247,7 +248,7 @@ float3 shadeParticleVertex(float3 hitPos, float3 n, float3 rd, float3 throughput
         float3 v = -rd;
         Reservoir r = risInitial(hitPos, n, v, rd, albedo, float3(0.0, 0.0, 0.0), 1.0,
                                  true, 0.0, seed, proposalSeed);
-        float3 contribution = throughput * shadeReservoir(r, hitPos, n);
+        float3 contribution = throughput * shadeReservoir(r, hitPos, n) * worldPush.lightingScale.w;
         contribution = clampLuminance(contribution, indirectContribLimit() * 2.0);
         particleL += contribution;
         lightingProbeAdd(3u, contribution);
@@ -307,6 +308,7 @@ float3 shadeParticleVertex(float3 hitPos, float3 n, float3 rd, float3 throughput
                 if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
                     float3 contribution = throughput * albedo * INV_PI * abs(selSignedNdl)
                             * selColor * (selAtten * risWeight) * vis;
+                    contribution *= worldPush.lightingScale.w;
                     particleL += clampLuminance(contribution, indirectContribLimit() * 1.5);
                     lightingProbeAdd(3u, contribution);
                 }
@@ -953,7 +955,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                 float neeSolidPdf = areaPdf * (dist2 / cosL) * prevRisCtx.risM;
                 misWeight = misPowerWeight(prevBsdfPdf, neeSolidPdf);
             }
-            gatheredEmission = emitted * misWeight;
+            // Scale energy after MIS. Proposal probabilities use the unscaled light table.
+            gatheredEmission = emitted * misWeight * worldPush.lightingScale.w;
             if (bounce > 0 && !sharpMirrorRay && !gateEmitter && !entityEmitter) {
                 float sparseLimit = lerp(1.5, 6.0, clamp(worldPush.sunDir.w, 0.0, 1.0));
                 gatheredEmission = clampLuminance(gatheredEmission, sparseLimit);
@@ -980,6 +983,13 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
         // (showCelestial == true) are strictly excluded from SHaRC termination below so glossy
         // and mirror reflections stay razor-sharp while smooth indoor walls gain full SHaRC GI.
         bool flatForSharc = dot(n, geoN) >= 0.70;
+        // A diffuse ray escaping to sky or terminating at an emitter above
+        // is direct lighting. Only its reflected component is indirect.
+        // Scale camera throughput once, never the irradiance fed back to SHaRC.
+        if (!showCelestial && (pathState & LOOP_BOUNCE_SCALED) == 0u) {
+            throughput *= worldPush.lightingScale.z;
+            pathState |= LOOP_BOUNCE_SCALED;
+        }
         bool sharcSurface = sharcOn && !useNativeLightmap && !firstPerson
                 && metal < 0.5 && !exactSpecular && flatForSharc;
         bool wantSharcSlot = sharcOn && !useNativeLightmap && !firstPerson;
@@ -1155,7 +1165,7 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
         if (useNativeLightmap) {
             float3 fill = nativeDiffuseFill(nativeLight, n.y, worldPush.sunDir.w,
                     worldPush.weather.x, worldPush.weather.y);
-            float3 contribution = throughput * diffAlb * fill;
+            float3 contribution = throughput * diffAlb * fill * worldPush.lightingScale.x;
             L += contribution;
             lightingProbeAdd(5u, contribution);
             break;
@@ -1181,6 +1191,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                 float3 risIrrad = float3(0.0, 0.0, 0.0);
                 float3 contribution = throughput * shadeReservoirMisWithIrrad(r, hitPos, n, geoN, -rd, rough, ps,
                         exactSpecular, emitterMisActive, risIrrad, risShadowFlags);
+                contribution *= worldPush.lightingScale.w;
+                risIrrad *= worldPush.lightingScale.w;
                 bool risUnocc = ((risShadowFlags & 2u) != 0u) && ((risShadowFlags & 4u) == 0u);
                 if (sharcOn && curSharcSlot != SHARC_INVALID_SLOT
                         && (risVisProb < 1.0 || risVisConf < 64u || visRecordSubsample)) {
@@ -1220,6 +1232,7 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
             uint hSeed = seed;
             float3 dynContrib = throughput * shadeDynamicLightsRay(hitPos, n, geoN, -rd, rd, diffAlb, F0, rough,
                     exactSpecular, activeHandSss, sssGlobal, !firstPerson, hSeed);
+            dynContrib *= worldPush.lightingScale.w;
             seed = hSeed;
             if (bounce > 0 && !sharpMirrorRay) {
                 dynContrib = clampIndirectContribution(dynContrib);

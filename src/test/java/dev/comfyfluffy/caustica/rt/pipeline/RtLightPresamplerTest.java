@@ -52,7 +52,7 @@ final class RtLightPresamplerTest {
                 m, f3, 1, m, f3, 1, f2, 0, 8,
                 f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4,
                 m, 0, breaking,
-                f4, f4, i4, 0, 8,
+                f4, f4, i4, 0, 8, 18,
                 f4, f4, f4, f4, f4,
                 0L, f4, i4, f4,
                 0L, 0L, f4, i4, 0L, 0L, f4,
@@ -63,11 +63,15 @@ final class RtLightPresamplerTest {
                 1, expectedWaterWaveShape, expectedHpWaterAddr, new DynamicLight[]{expectedDynamic},
                 new Float4(10240f, 3f, 1.1f, 0.85f), new Float4(.6f, 1.25f, .75f, .9f),
                 new Float4(1f, 1.1f, 1.2f, 1.3f), f4, f4, new Float4(8f, 4f, 2f, 1f),
-                new Float4(1f, 0.8f, 1.2f, 1.4f), new Float4(-960, 32, 1, 0), new Float4(.4f,0f,1f,0f), new Float4(1.5f,1f,.5f,0f));
+                new Float4(1f, 0.8f, 1.2f, 1.4f), new Float4(-960, 32, 1, 0), new Float4(.4f,0f,1f,0f), new Float4(1.5f,1f,.5f,0f),
+                new Float4(.5f,1f,2f,3f));
 
         ByteBuffer buf = ByteBuffer.allocateDirect(WorldPushData.BYTE_SIZE).order(ByteOrder.nativeOrder());
         data.write(buf);
-        assertEquals(1728, WorldPushData.BYTE_SIZE);
+        assertEquals(1744, WorldPushData.BYTE_SIZE);
+        assertEquals(.5f, buf.getFloat(1728));
+        assertEquals(3f, buf.getFloat(1740));
+        assertEquals(18, buf.getInt(680));
         assertEquals(.4f, buf.getFloat(1696));
         assertEquals(1.5f, buf.getFloat(1712));
         assertEquals(-960f, buf.getFloat(1680));

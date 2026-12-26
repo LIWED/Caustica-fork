@@ -71,6 +71,7 @@ import dev.comfyfluffy.caustica.rt.pipeline.RtSdrPresentPipeline;
 import dev.comfyfluffy.caustica.rt.pipeline.RtExposure;
 import dev.comfyfluffy.caustica.rt.pipeline.RtPipeline;
 import dev.comfyfluffy.caustica.rt.terrain.RtTerrain;
+import dev.comfyfluffy.caustica.rt.terrain.RtRainExposure;
 import dev.comfyfluffy.caustica.rt.terrain.RtFogExposure;
 import dev.comfyfluffy.caustica.rt.terrain.RtFogExposureField;
 
@@ -210,6 +211,7 @@ public final class RtComposite {
     private final RtNativeSurface nativeSurface=new RtNativeSurface();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume cloudVolume =
             new dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume();
+    private Float4 previousLighting;
     private final RtCloudForecast cloudForecast = new RtCloudForecast();
     private final RtCloudClock cloudClock = new RtCloudClock();
     private final RtCloudPlacement cloudPlacement = new RtCloudPlacement();
@@ -1408,6 +1410,14 @@ public final class RtComposite {
             Float4 climate = new Float4(forecast.rainOffset(), forecast.thunderOffset(),
                     forecast.opening() * CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS.value(),
                     forecast.flash() * CausticaConfig.Rt.Composite.STORM_FLASH.value());
+            Float4 lighting = new Float4(CausticaConfig.Rt.Composite.AMBIENT_LIGHT.value(),
+                    CausticaConfig.Rt.Composite.DIRECT_LIGHT.value(),
+                    CausticaConfig.Rt.Composite.INDIRECT_LIGHT.value(),
+                    CausticaConfig.Rt.Composite.EMISSIVE_LIGHT.value());
+            if (!lighting.equals(previousLighting)) {
+                radianceCache.invalidate();
+                previousLighting = lighting;
+            }
             Float4 daylight = new Float4(CausticaConfig.Rt.Composite.DAY_CONTRAST.value(),
                     CausticaConfig.Rt.Composite.SUN_GLARE.value(),
                     CausticaConfig.Rt.Composite.CLOUD_SUNLIGHT.value(), forecast.azimuth());
@@ -1599,6 +1609,7 @@ public final class RtComposite {
                             RtIndoorDiag.INSTANCE.diagFlags()),
                     terrain.lightCount(),
                     risCandidates,
+                    RtRainExposure.biomeMask(CausticaConfig.Rt.Composite.DRY_BIOME_RAIN.value()),
                     airLayer,
                     fogWaves[0], fogWaves[1], fogWaves[2],
                     new Float4(patchAmount, CausticaConfig.Rt.Composite.SUNSET_HALO.value(),
@@ -1643,7 +1654,7 @@ public final class RtComposite {
                     cloudShape, cloudStyle, cloudLighting,
                     RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 0, cloudLighting.z()),
                     RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 1, cloudLighting.z()),
-                    RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 2, cloudLighting.z()), cloudShadow, cloudTower, climate, daylight
+                    RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 2, cloudLighting.z()), cloudShadow, cloudTower, climate, daylight, lighting
             );
             framePush.write(push);
             gpuTimings.frameContext(terrain.lightCount(),framePush.risCandidates(),framePush.spp(),framePush.maxBounces(),flags&0xf0);
@@ -1657,7 +1668,9 @@ public final class RtComposite {
             if (pathStatsActive) {
                 RtIndoorDiag.INSTANCE.prepareStats(ctx, cmd);
             }
-            boolean checkerboardGi = sharcActive && runDirectCompute
+            // The primary shortcut combines sky misses and reflected irradiance.
+            // Separate them with the normal continuation when GI is adjusted.
+            boolean checkerboardGi = sharcActive && runDirectCompute && lighting.z() == 1.0f
                     && CausticaConfig.Rt.Lights.CHECKERBOARD_DIFFUSE_GI.value();
             if ((sharcActive || pathStatsActive) && sharcConfigAddr != 0L) {
                 radianceCache.prepare(ctx, cmd, level, terrain.blockX, terrain.blockY, terrain.blockZ,

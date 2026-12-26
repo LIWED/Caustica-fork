@@ -329,7 +329,8 @@ assert sky_curve[480].x < .17 and sky_curve[480].y == 1  # y=0.12
 assert sky_curve[550].x < .05 and sky_curve[600].x < .005
 assert all(sky_curve[i].x >= sky_curve[i+1].x for i in range(648))
 assert sky_curve[700].x == sky_curve[700].y == 1  # moon
-print("West-facing direct attenuation, noon, eastern sun and moon passed")
+assert all(v.z == 0 and abs(v.w - 3*v.y) < 1e-5 for v in sky_curve[:1001])
+print("West-facing attenuation, noon, east and moon, direct light 0/100/300% passed")
 
 patch_count = 64 * 64
 glints = (Float4 * (2 * patch_count))()

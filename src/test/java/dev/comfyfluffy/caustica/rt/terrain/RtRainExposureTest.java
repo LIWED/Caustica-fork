@@ -1,12 +1,29 @@
 package dev.comfyfluffy.caustica.rt.terrain;
 
 import org.junit.jupiter.api.Test;
+import net.minecraft.world.level.biome.Biome.Precipitation;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 final class RtRainExposureTest {
+    @Test
+    void cachedExposureRespondsToTheLiveRainMaskWithoutRemeshing() {
+        int dry = RtRainExposure.biomeFlag(Precipitation.NONE, true);
+        int normal = RtRainExposure.biomeFlag(Precipitation.RAIN, true);
+        assertEquals(16, dry);
+        assertEquals(2, normal);
+        assertEquals(0, RtRainExposure.biomeFlag(Precipitation.SNOW, true));
+        assertEquals(0, RtRainExposure.biomeFlag(Precipitation.NONE, false));
+        for (boolean enabled : new boolean[]{false, true, false}) {
+            int mask = RtRainExposure.biomeMask(enabled);
+            assertEquals(enabled, (dry & mask) != 0);
+            assertEquals(normal, normal & mask);
+            assertEquals(0, mask & (1 | 4 | 8)); // light membership and outside medium
+        }
+    }
+
     @Test
     void unobstructedColumnIsNotDriedByHigherNeighbours() {
         int[] sky = new int[9];

@@ -168,7 +168,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
     float waveStrength = (worldPush.flags & 16u) != 0u ? clamp(worldPush.waterTuning.x, 0.0, 2.0) : 0.0;
     float waveDensity = worldWaterWaveDensity(worldPush.waterWaveShape);
     float rain = (cfg.meta.x & HPWATER_FLAG_RAIN_ACTIVE) != 0u ? worldPush.weather.x : 0.0;
-    float rainExposure = (wPrim.flags & TERRAIN_PRIM_RAIN_BIOME) != 0u ? 1.0 : 0.0;
+    float rainExposure = (wPrim.flags & worldPush.rainBiomeMask) != 0u ? 1.0 : 0.0;
     float2 grad = hpWaterCausticSurfaceGrad(cfg, waterDomain, waterPos.xz, worldPush.waterParams.w,
             cascadeIdx, waveStrength, rain, rainExposure, waveDensity);
     float lensGain = (cascadeIdx == 0u) ? 1.15 : 1.25;

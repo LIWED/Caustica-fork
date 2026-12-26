@@ -311,7 +311,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
     float3 L = float3(0.0, 0.0, 0.0);
     // Bounce 0 always gathers full direct emission (showCelestial == true).
     if (emission > 0.0) {
-        L += throughput * (albedo * emission);
+        L += throughput * (albedo * emission) * worldPush.lightingScale.w;
     }
 
     SharcConfig sharcCfg = sharcLoadConfig(worldPush.sharcConfigAddr);
@@ -447,6 +447,8 @@ void main(uint3 tid : SV_DispatchThreadID) {
             float3 risIrrad = float3(0.0, 0.0, 0.0);
             float3 contribution = throughput * shadeReservoirInline(r, hitPos, n, geoN, -rd, diffAlb, rough, ps,
                     exactSpecular, emitterMisActive, activeSssEncoded, sssQuality, tid.xy, risIrrad, risShadowFlags);
+            contribution *= worldPush.lightingScale.w;
+            risIrrad *= worldPush.lightingScale.w;
             bool risUnocc = ((risShadowFlags & 2u) != 0u) && ((risShadowFlags & 4u) == 0u);
             if (sharcOn && curSharcSlot != SHARC_INVALID_SLOT
                     && (risVisProb < 1.0 || risVisConf < 64u || visRecordSubsample)) {
@@ -469,7 +471,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
     if ((!firstPerson && worldPush.handLightPos.w > 0.0) || worldPush.dynamicLightCount > 0u) {
         float3 dynContrib = throughput * shadeDynamicLightsInline(hitPos, n, geoN, -rd, rd, diffAlb, F0, rough,
                 exactSpecular, activeSssEncoded, sssGlobal, sssQuality, !firstPerson, tid.xy, seed);
-        L += clampDirectLuminance(dynContrib, directFireflyLimit() * 1.5);
+        L += clampDirectLuminance(dynContrib * worldPush.lightingScale.w, directFireflyLimit() * 1.5);
     }
     float3 directDiffuseIrrad = solarDiffuseIrrad + risDiffuseIrrad;
 
