@@ -37,6 +37,56 @@ final class RtCloudNoise {
         return Math.clamp(n, 0, 1);
     }
 
+    // Build-time RGBA8 detail volume. RG are rounded lobes, BA are curled
+    // filaments. Each pair has a broad and a fine octave in one filtered tap.
+    public static void main(String[] args) throws java.io.IOException {
+        var target = java.nio.file.Path.of(args[0]).toAbsolutePath();
+        java.nio.file.Files.createDirectories(target.getParent());
+        java.nio.file.Files.write(target, generateDetail());
+    }
+
+    static byte[] generateDetail() {
+        byte[] volume = new byte[SIZE * SIZE * SIZE * 4];
+        int i = 0;
+        for (int z = 0; z < SIZE; z++) for (int y = 0; y < SIZE; y++) for (int x = 0; x < SIZE; x++) {
+            float u = (x + .5f) / SIZE, v = (y + .5f) / SIZE, w = (z + .5f) / SIZE;
+            for (int c = 0; c < 4; c++) volume[i++] = (byte) Math.round(detail(u, v, w, c) * 255);
+        }
+        return volume;
+    }
+
+    static float detail(float u, float v, float w, int channel) {
+        boolean filament = channel >= 2;
+        int period = (channel & 1) == 0 ? 5 : 13;
+        if (filament) {
+            // A curl in the vertical plane turns inverted seams into wisps.
+            float d = 1f / SIZE;
+            float du = potential(u, v + d, w) - potential(u, v - d, w);
+            float dv = potential(u - d, v, w) - potential(u + d, v, w);
+            u += du * 0.21f;
+            v += dv * 0.14f;
+        }
+        float x = u * period, y = v * period, z = w * period;
+        int ix = (int) Math.floor(x), iy = (int) Math.floor(y), iz = (int) Math.floor(z);
+        float peak = 0, runner = 0;
+        // Compact kernels vanish before leaving the 3x3x3 neighborhood.
+        // Subtract the competing peak to cut a crease where lobes meet.
+        int seed = 16001 + 101 * channel;
+        for (int dz = -1; dz <= 1; dz++) for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+            int a = ix + dx, b = iy + dy, c = iz + dz;
+            float rx = a + hash(a, b, c, period, seed) - x;
+            float ry = b + hash(a, b, c, period, seed + 1) - y;
+            float rz = c + hash(a, b, c, period, seed + 2) - z;
+            float r = 1 - (rx*rx + ry*ry + rz*rz);
+            if (r <= 0) continue;
+            float strength = r*r * (0.65f + 0.35f * hash(a, b, c, period, seed + 3));
+            runner = Math.max(runner, Math.min(peak, strength));
+            peak = Math.max(peak, strength);
+        }
+        float lobe = (float) Math.sqrt(peak - 0.82f * runner);
+        return filament ? 1 - lobe : lobe;
+    }
+
     private static float perlin(float u, float v, float w, int period, int seed) {
         float x = u * period, y = v * period, z = w * period;
         int ix = (int) Math.floor(x), iy = (int) Math.floor(y), iz = (int) Math.floor(z);

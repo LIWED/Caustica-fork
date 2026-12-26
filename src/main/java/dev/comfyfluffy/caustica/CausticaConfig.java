@@ -65,7 +65,7 @@ public final class CausticaConfig {
             Rt.Composite.CLOUD_TOWERS, Rt.Composite.CLOUD_FRACTUS, Rt.Composite.CLOUD_SHEAR,
             Rt.Composite.CLOUD_RELIEF, Rt.Composite.CLOUD_MIDDLE, Rt.Composite.CLOUD_CIRRUS,
             Rt.Composite.CLOUD_DIFFUSE, Rt.Composite.CLOUD_SILVER, Rt.Composite.CLOUD_WARMTH, Rt.Composite.SKY_BLUE,
-            Rt.Composite.CLOUD_LIGHT_VOLUME, Rt.Composite.CLOUD_FAR_DETAIL,
+            Rt.Composite.CLOUD_SCULPTED_EDGES, Rt.Composite.CLOUD_LIGHT_VOLUME, Rt.Composite.CLOUD_FAR_DETAIL,
             Rt.Composite.CLOUD_SHADOW_CACHE, Rt.Composite.CLOUD_SHADOW_STRENGTH, Rt.Composite.CLOUD_LAYER_SHADOW, Rt.Composite.CLOUD_GAP_RAYS,
             Rt.Hdr.ENABLED, Ngx.PATH,
         };
@@ -737,6 +737,8 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.cloudWarmth", "composite.cloud-warmth", 1f, 0f, 2f);
             public static final FloatSetting SKY_BLUE =
                     clampedFloat("caustica.rt.skyBlue", "composite.sky-blue", 1f, 0f, 2f);
+            public static final BooleanSetting CLOUD_SCULPTED_EDGES =
+                    bool("caustica.rt.cloudSculptedEdges", "composite.cloud-sculpted-edges", true);
             public static final BooleanSetting CLOUD_LIGHT_VOLUME =
                     bool("caustica.rt.cloudLightVolume", "composite.cloud-light-volume", true);
             public static final BooleanSetting CLOUD_FAR_DETAIL =

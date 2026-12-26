@@ -256,6 +256,17 @@ sourceSets.main.java.srcDir(files(layout.buildDirectory.dir("generated/sources/s
 // same /caustica/rt/ path the loader (RtPipeline/RtBlendPipeline) reads. builtBy wires the dependency.
 sourceSets.main.resources.srcDir(files(shaderGenRoot).builtBy(compileShaders))
 
+// Bake the independent cloud detail tile once, without starting Minecraft.
+def cloudDetailRoot = layout.buildDirectory.dir("generated/cloud-detail")
+def bakeCloudDetail = tasks.register("bakeCloudDetail", JavaExec) {
+    classpath = files(tasks.named("compileJava").flatMap { it.destinationDirectory })
+    mainClass = "dev.comfyfluffy.caustica.rt.pipeline.RtCloudNoise"
+    def tile = cloudDetailRoot.get().file("caustica/rt/cloud_detail.rgba").asFile
+    outputs.file(tile)
+    args tile.absolutePath
+}
+sourceSets.main.resources.srcDir(files(cloudDetailRoot).builtBy(bakeCloudDetail))
+
 def ngxNativeGenRoot = layout.buildDirectory.dir("generated/ngx-natives")
 def requestedTaskNames = gradle.startParameter.taskNames.collect { it.toLowerCase(java.util.Locale.ROOT) }
 def isRunClientInvocation = requestedTaskNames.any { it == "runclient" || it.endsWith(":runclient") }

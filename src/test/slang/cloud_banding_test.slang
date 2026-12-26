@@ -28,6 +28,15 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     push.frameIndex = uint(config[1].w);
     push.airVolume.z = 64.0;
     push.cloudShadow = float4(1);
+    const uint edgeFlag = TEST_CLOUD_EDGES != 0 ? 8u : 0u;
+    push.cloudShadow.x += float(edgeFlag);
+    if (dimensions.w == -23) {
+        // Matched moving-frame origin. Compare actual view erosion against
+        // both the coarse bound and the previous path at the same point.
+        float2 xz = (float2(tid.xy) - dimensions.xy * 0.5) * 16;
+        results[tid.y * uint(dimensions.x) + tid.x] = probeCloudField(push, xz, 8 + int(push.frameIndex));
+        return;
+    }
     if (dimensions.w == -22) {
         float y = float(push.frameIndex) * 0.01;
         push.sunDir.xyz = float3(-sqrt(1.0 - 1.333333333*y*y), y, 0.577350269*y);
@@ -142,7 +151,7 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
         if (push.frameIndex >= 2u) {
             push.cloudTuning = float4(2, 36, 0, 0);
             push.weatherColor.w += 106;
-            push.cloudShadow.x = push.frameIndex == 2u ? 1 : 5;
+            push.cloudShadow.x = float(edgeFlag + (push.frameIndex == 2u ? 1u : 5u));
         }
         float clip = (push.frameIndex == 1u || push.frameIndex == 4u) ? 512.0 : 16384.0;
         VolumeCloudResult v = integrateVolumetricCloud(push, camera, dir, clip, 1.0,

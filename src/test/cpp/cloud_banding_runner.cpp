@@ -88,7 +88,7 @@ public:
 extern "C" __declspec(dllexport) void runCloudImage(const unsigned char* noise, float* output,
         int width, int height, float cameraY, int frame, int referenceBudget,
         float coverage, float vertical, const float* weather, const float* shadows) {
-    CloudTexture texture(noise);
+    CloudTexture texture(noise), detail(noise + 64*64*64*4);
     GridTexture weatherTexture(weather, 512), shadowTexture(shadows, 256);
     Vector<float, 4> parameters[3] = {
         {float(width), float(height), vertical, float(referenceBudget)},
@@ -103,6 +103,8 @@ extern "C" __declspec(dllexport) void runCloudImage(const unsigned char* noise, 
     // Slang numbers the nested texture members in declaration order.
     auto& [volume, volumeSampler] = globals.volumeCloudNoise_0;
     auto& [map, mapSampler] = globals.cloudWeatherMap_0;
+    auto& [edge, edgeSampler] = globals.cloudDetailNoise_0;
+    edge.texture = &detail;
     volume.texture = &texture;
     map.texture = &weatherTexture;
     auto& [shadow, shadowSampler] = globals.cloudShadowMap_0;

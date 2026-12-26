@@ -22,6 +22,8 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--original-edges", action="store_true",
+                    help="run the same survey with the previous cloud erosion")
 parser.add_argument("--legacy", action="store_true")
 parser.add_argument("--grazing-only", action="store_true")
 parser.add_argument("--survey-light-depth", action="store_true",
@@ -84,6 +86,22 @@ public VolumeCloudResult cloudBandingReference(WorldPush push, float3 origin,
 }
 
 public float4 probeCloudField(WorldPush push, float2 xz, int layer) {
+    if (layer >= 8) {
+        int deck = layer - 8;
+        float3 p = float3(xz.x, 0, xz.y);
+        float2 bounds = cloudColumn(push, p, deck).bounds;
+        p.y = cloudBase(push, deck) + (bounds.x + bounds.y * 0.73) * cloudHeight(push, deck);
+        float h;
+        float coarse = cloudDensity(push, p, deck, false);
+        push.cloudShadow.x = 1;
+        float old = cloudDensity(push, p, deck, true, h, 1);
+        push.cloudShadow.x = 9;
+        float current = cloudDensity(push, p, deck, true, h, 1);
+        push.cloudAnchor.xy += float2(4096, -2048);
+        push.camOffset.xz -= float2(4096, -2048);
+        p.xz -= float2(4096, -2048);
+        return float4(coarse, old, current, cloudDensity(push, p, deck, true, h, 1));
+    }
     if (layer == 7) {
         float3 p = float3(xz.x, cloudBase(push, 0) + push.camOffset.y, xz.y);
         float rho = cloudDensity(push, p, 0, true);
@@ -153,6 +171,7 @@ cloud_path.write_text(cloud, encoding="utf-8")
 
 generated = OUT / "cloud_generated.cpp"
 subprocess.run([str(SDK / "Bin/slangc.exe"), str(ROOT / "src/test/slang/cloud_banding_test.slang"),
+                "-DTEST_CLOUD_EDGES=" + ("0" if args.original_edges else "1"),
                 "-I", str(MODULES), "-target", "cpp", "-o", str(generated)], check=True)
 runner = OUT / "cloud_banding_runner.cpp"
 shutil.copy2(ROOT / "src/test/cpp/cloud_banding_runner.cpp", runner)
@@ -165,7 +184,9 @@ exporter = OUT / "DumpCloudNoise.java"
 exporter.write_text("""package dev.comfyfluffy.caustica.rt.pipeline;
 public final class DumpCloudNoise {
     public static void main(String[] args) throws Exception {
-        java.nio.file.Files.write(java.nio.file.Path.of(args[0]), RtCloudNoise.generate());
+        var path = java.nio.file.Path.of(args[0]);
+        java.nio.file.Files.write(path, RtCloudNoise.generate());
+        java.nio.file.Files.write(path.resolveSibling("cloud_detail.rgba"), RtCloudNoise.generateDetail());
     }
 }
 """, encoding="utf-8")
@@ -177,8 +198,8 @@ subprocess.run([str(JAVA / "bin/javac.exe"), "-d", str(java_classes),
 noise_path = OUT / "noise.rgba"
 subprocess.run([str(JAVA / "bin/java.exe"), "-cp", str(java_classes),
                 "dev.comfyfluffy.caustica.rt.pipeline.DumpCloudNoise", str(noise_path)], check=True)
-noise_bytes = noise_path.read_bytes()
-assert len(noise_bytes) == 64 ** 3 * 4
+noise_bytes = noise_path.read_bytes() + (OUT / "cloud_detail.rgba").read_bytes()
+assert len(noise_bytes) == 2 * 64 ** 3 * 4
 noise = (ctypes.c_ubyte * len(noise_bytes)).from_buffer_copy(noise_bytes)
 library = ctypes.CDLL(str(library_path))
 entry = library.runCloudImage
@@ -407,6 +428,16 @@ if args.survey_banks:
     print("Regional means:", rows.mean(axis=0).round(2), flush=True)
 
 for layer in (0, 1, 2):
+    coarse, old, current, rebased = np.moveaxis(render(0, layer, -23), -1, 0)
+    assert np.all(current <= coarse) and np.allclose(current, rebased, atol=1e-5)
+    if layer == 2:
+        assert np.array_equal(current, old), "cirrus should retain its ice profile"
+    else:
+        delta = np.abs(current - old).mean()
+        ratio = current.mean() / old.mean()
+        print(f"Layer {layer} rim change {delta:.6f}, mean density ratio {ratio:.4f}")
+        assert delta > .001 and .85 < ratio < 1.15
+for layer in (0, 1, 2):
     # Negative budgets select a density slice instead of a camera ray.
     field = render(0, 0, -1 - layer)
     coarse, fine, rebased, disabled = np.moveaxis(field, -1, 0)
@@ -474,7 +505,9 @@ for altitude in (180, 420, 640):
 report = {"legacy_midpoint_probe": args.legacy, "source_sha256": source_digests,
           "step_boundary_p99": seam_p99,
           "low_cloud_survey": {"coverage": 0.83, "occupied": len(nonempty), "base_top_p10_p50_p90": heights.tolist()},
-          "noise_sha256": hashlib.sha256(noise_bytes).hexdigest(),
+          "sculpted_edges": not args.original_edges,
+          "noise_sha256": hashlib.sha256(noise_path.read_bytes()).hexdigest(),
+          "detail_sha256": hashlib.sha256((OUT / "cloud_detail.rgba").read_bytes()).hexdigest(),
           "width": WIDTH, "height": HEIGHT, "coverage": 0.74,
           "view_budget": 24, "reference_budget": args.reference_steps,
           "frames": args.frames, "row_threshold": 0.01,

@@ -51,11 +51,11 @@ public final class RtCloudVolume {
     private RtImage blocks, distances;
     private float previousJitterX, previousJitterY, previousCloudTime;
     private boolean historyValid;
-    private static final int BINDINGS = 14;
+    private static final int BINDINGS = 15;
     private static final int SCREEN_PUSH_BYTES = 32;
     private long noiseSampler;
     private long environmentSampler;
-    private RtImage noise;
+    private RtImage noise, detailNoise;
     private final RtImage[] environment = new RtImage[2];
     private final long[] descriptorSets = new long[2];
     private int lastOutput = -1;
@@ -63,7 +63,7 @@ public final class RtCloudVolume {
 
     private static int descriptorType(int binding) {
         return switch (binding) {
-            case 0, 1, 3, 5, 8, 10, 12 -> VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            case 0, 1, 3, 5, 8, 10, 12, 14 -> VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             default -> VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         };
     }
@@ -155,6 +155,7 @@ public final class RtCloudVolume {
                 lightVolume = RtPeriodicVolume.create(ctx, stack, LIGHT_WIDTH, LIGHT_DEPTH,
                         VK_FORMAT_R16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT, "low cloud sunlight depth");
                 noise = RtPeriodicVolume.create(ctx, stack, RtCloudNoise.SIZE, RtCloudNoise.SIZE, "original periodic cloud noise");
+                detailNoise = RtPeriodicVolume.create(ctx, stack, RtCloudNoise.SIZE, RtCloudNoise.SIZE, "cloud edge noise");
                 weather = ctx.createStorageImageDeferred(WEATHER_SIZE, WEATHER_SIZE,
                         VK_FORMAT_R16G16B16A16_SFLOAT, "regional cloud weather");
                 shadow = ctx.createStorageImageDeferred(SHADOW_SIZE, SHADOW_SIZE,
@@ -273,7 +274,7 @@ public final class RtCloudVolume {
 
     private void createDescriptors(MemoryStack stack) {
         VkDescriptorPoolSize.Buffer sizes = VkDescriptorPoolSize.calloc(2, stack);
-        sizes.get(0).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(BINDINGS);
+        sizes.get(0).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(2 * 8);
         sizes.get(1).type(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(BINDINGS);
         LongBuffer out = stack.mallocLong(2);
         check(vkCreateDescriptorPool(ctx.vk(), VkDescriptorPoolCreateInfo.calloc(stack).sType$Default()
@@ -301,6 +302,7 @@ public final class RtCloudVolume {
             image.get(11).imageView(shadow.view).imageLayout(VK_IMAGE_LAYOUT_GENERAL);
             image.get(12).sampler(environmentSampler).imageView(lightVolume.view).imageLayout(VK_IMAGE_LAYOUT_GENERAL);
             image.get(13).imageView(lightVolume.view).imageLayout(VK_IMAGE_LAYOUT_GENERAL);
+            image.get(14).sampler(noiseSampler).imageView(detailNoise.view).imageLayout(VK_IMAGE_LAYOUT_GENERAL);
             VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(BINDINGS, stack);
             for (int b = 0; b < BINDINGS; b++) {
                 VkDescriptorImageInfo.Buffer single = VkDescriptorImageInfo.create(image.get(b).address(), 1);
@@ -314,13 +316,21 @@ public final class RtCloudVolume {
 
     private void initializeTextures() {
         byte[] data = RtCloudNoise.generate();
-        RtBuffer upload = ctx.createUploadBuffer(data.length, "cloud noise upload");
+        byte[] detail;
+        try (InputStream in = RtCloudVolume.class.getResourceAsStream("/caustica/rt/cloud_detail.rgba")) {
+            if (in == null) throw new IllegalStateException("Missing baked cloud detail volume");
+            detail = in.readAllBytes();
+            if (detail.length != data.length) throw new IllegalStateException("Invalid cloud detail extent");
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not read cloud detail volume", e);
+        }
+        RtBuffer upload = ctx.createUploadBuffer(data.length + detail.length, "cloud noise upload");
         try {
-            MemoryUtil.memByteBuffer(upload.mapped, data.length).put(data);
+            MemoryUtil.memByteBuffer(upload.mapped, data.length + detail.length).put(data).put(detail);
             upload.flush();
             ctx.submitSync(cmd -> {
                 try (MemoryStack stack = MemoryStack.stackPush()) {
-                    RtImage[] images = { noise, environment[0], environment[1], weather, shadow, lightVolume };
+                    RtImage[] images = { noise, environment[0], environment[1], weather, shadow, lightVolume, detailNoise };
                     VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(images.length, stack);
                     for (int i = 0; i < images.length; i++) {
                         barriers.get(i).sType$Default().oldLayout(VK_IMAGE_LAYOUT_UNDEFINED).newLayout(VK_IMAGE_LAYOUT_GENERAL)
@@ -335,6 +345,8 @@ public final class RtCloudVolume {
                     copy.get(0).imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
                     copy.get(0).imageExtent().set(RtCloudNoise.SIZE, RtCloudNoise.SIZE, RtCloudNoise.SIZE);
                     vkCmdCopyBufferToImage(cmd, upload.handle, noise.image, VK_IMAGE_LAYOUT_GENERAL, copy);
+                    copy.get(0).bufferOffset(data.length);
+                    vkCmdCopyBufferToImage(cmd, upload.handle, detailNoise.image, VK_IMAGE_LAYOUT_GENERAL, copy);
                     VkClearColorValue clear = VkClearColorValue.calloc(stack);
                     clear.float32(3, 1);
                     VkImageSubresourceRange.Buffer range = VkImageSubresourceRange.calloc(1, stack)
@@ -397,6 +409,8 @@ public final class RtCloudVolume {
         if (noiseSampler != 0) vkDestroySampler(ctx.vk(), noiseSampler, null);
         if (environmentSampler != 0) vkDestroySampler(ctx.vk(), environmentSampler, null);
         if (noise != null) noise.destroy();
+        if (detailNoise != null) detailNoise.destroy();
+        detailNoise = null;
         if (weather != null) weather.destroy();
         weather = null;
         if (shadow != null) shadow.destroy();

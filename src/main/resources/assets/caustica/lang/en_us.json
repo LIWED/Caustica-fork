@@ -274,6 +274,8 @@
 	"caustica.options.rt.cloudWarmth.tooltip": "Adjusts golden and orange light on volumetric clouds at sunrise and sunset. Zero retains atmospheric attenuation.",
 	"caustica.options.rt.skyBlue": "Clear Sky Blue",
 	"caustica.options.rt.skyBlue.tooltip": "Boosts blue in clear daylight, fading near the horizon and in rain. Set to zero for the original sky.",
+	"caustica.options.rt.cloudSculptedEdges": "Cloud Billows and Wisps",
+	"caustica.options.rt.cloudSculptedEdges.tooltip": "Shape low and middle cloud edges by local density and convection. Disable for the original erosion. The lowest volumetric quality skips fine view detail.",
 	"caustica.options.rt.cloudFarDetail": "Distant Cloud Visibility",
 	"caustica.options.rt.cloudFarDetail.tooltip": "Retain distant volumetric cloud silhouettes until closer to the view limit. Disable for the original fade.",
 	"caustica.options.rt.cloudLightVolume": "Same-Layer Cloud Shadows",

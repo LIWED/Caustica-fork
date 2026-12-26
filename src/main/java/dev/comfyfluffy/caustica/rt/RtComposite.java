@@ -1462,7 +1462,8 @@ public final class RtComposite {
             // Keep the feature bits in the existing cloud vector so a toggle also invalidates history.
             int cloudFeatures = (CausticaConfig.Rt.Composite.CLOUD_SHADOW_CACHE.value() ? 1 : 0)
                     | (CausticaConfig.Rt.Composite.CLOUD_LIGHT_VOLUME.value() ? 2 : 0)
-                    | (CausticaConfig.Rt.Composite.CLOUD_FAR_DETAIL.value() ? 4 : 0);
+                    | (CausticaConfig.Rt.Composite.CLOUD_FAR_DETAIL.value() ? 4 : 0)
+                    | (CausticaConfig.Rt.Composite.CLOUD_SCULPTED_EDGES.value() ? 8 : 0);
             Float4 cloudShadow = new Float4(cloudFeatures,
                     CausticaConfig.Rt.Composite.CLOUD_SHADOW_STRENGTH.value(),
                     CausticaConfig.Rt.Composite.CLOUD_LAYER_SHADOW.value(),

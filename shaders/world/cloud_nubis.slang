@@ -15,6 +15,7 @@ import twilight;
 [[vk::binding(10, CLOUD_DESCRIPTOR_SET)]] Sampler2D cloudShadowMap;
 
 [[vk::binding(12, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudLightVolume;
+[[vk::binding(14, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudDetailNoise;
 
 public static const float CLOUD_FAR = 16384.0;
 public struct VolumeCloudResult {
@@ -170,6 +171,32 @@ float2 cloudColumnBounds(WorldPush push, float3 p, int layer) {
     return float2(cloudBase(push, layer) + column.x * height, column.y * height);
 }
 
+// A density-depth proxy keeps the wispy octave at the thin outer rim.
+// The two scales share the moving cloud domain; neither depends on screen UV.
+float sculptCloudEdge(float3 uv, float4 mass, float depth, float rise, float height, float fine) {
+    float core = smoothstep(0.06, 0.91, depth);
+    float billow = smoothstep(0.15, 0.85, 0.54 * rise + 0.43 * height + 0.31 * core
+                                      + 0.42 * (mass.r - 0.5));
+    // Stretch the lower filaments along the shear. Tilt the upper lobes instead
+    // of slicing each horizontal plane with the same pattern.
+    float3 q = float3(uv.x + 0.36 * uv.y, uv.y - 0.19 * uv.z, uv.z + 0.23 * uv.x);
+    // Do not scale coordinates by local cloud type: its derivative would
+    // multiply the unbounded world position and create discontinuous streaks.
+    q.x *= 0.83;
+    float4 tile = cloudDetailNoise.SampleLevel(q * 5.71, 0.0);
+    float crest = lerp(tile.r, tile.g, 0.16 + 0.46 * core);
+    float veil = lerp(tile.b, tile.a, 0.66 - 0.48 * core);
+    float structure = lerp(veil - 0.525, crest - 0.47, billow);
+    if (fine > 0.0) {
+        float3 tuft = q * 16.31 + 0.052 * (tile.brg - 0.5);
+        float4 small = cloudDetailNoise.SampleLevel(tuft, 0.0);
+        structure += (lerp(small.b - 0.53, small.r - 0.47, billow)
+                    + 0.54 * lerp(small.a - 0.52, small.g - 0.48, billow))
+                   * fine * (0.78 - 0.32 * core);
+    }
+    return saturate(0.44 - 2.12 * structure);
+}
+
 float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
                    float fineWeight = 0.0, float detailWeight = 1.0) {
     localHeight = 0.0;
@@ -251,6 +278,13 @@ float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float l
     // so the coarse path is an upper bound even when a light probe skips detail.
     float2 warp = (mass.ba - 0.5) * lerp(0.067, 0.032, localHeight);
     float3 edgeUv = domain + float3(warp.x, 0.0, warp.y);
+    if ((uint(push.cloudShadow.x) & 8u) != 0u) {
+        if (base >= 0.98) return base;
+        float rise = layer == 0 ? col.convection : 0.36;
+        float erosion = sculptCloudEdge(edgeUv, mass, base, rise, localHeight, fineWeight);
+        float rim = 1.0 - smoothstep(0.40, 0.98, base);
+        return max(0.0, base - erosion * rim * profile * (layer == 0 ? 0.63 : 0.32) * detailWeight);
+    }
     float4 edge = volumeCloudNoise.SampleLevel(edgeUv * 7.13 + float3(0.27, 0.13, 0.53), 0.0);
     float erosion = saturate(1.40 - edge.g * 1.32 - edge.r * 0.50);
     // Small tufts on the visible rim only. Keep the average erosion similar

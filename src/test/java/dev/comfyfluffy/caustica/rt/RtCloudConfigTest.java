@@ -12,21 +12,26 @@ final class RtCloudConfigTest {
         CausticaConfig.ensureRegistered();
         var light = CausticaConfig.Rt.Composite.CLOUD_LIGHT_VOLUME;
         var far = CausticaConfig.Rt.Composite.CLOUD_FAR_DETAIL;
-        boolean oldLight = light.value(), oldFar = far.value();
+        var edges = CausticaConfig.Rt.Composite.CLOUD_SCULPTED_EDGES;
+        boolean oldLight = light.value(), oldFar = far.value(), oldEdges = edges.value();
         try {
-            assertTrue(CausticaConfig.settings().containsAll(java.util.List.of(light, far)));
-            for (int i = 0; i < 4; i++) {
+            assertTrue(CausticaConfig.settings().containsAll(java.util.List.of(light, far, edges)));
+            for (int i = 0; i < 8; i++) {
                 light.set((i & 1) != 0);
                 far.set((i & 2) != 0);
                 var file = CommentedConfig.inMemory();
                 light.writeToFile(file);
                 far.writeToFile(file);
+                edges.set((i & 4) != 0);
+                edges.writeToFile(file);
+                assertEquals(Boolean.valueOf((i & 4) != 0), file.get("composite.cloud-sculpted-edges"));
                 assertEquals(Boolean.valueOf((i & 1) != 0), file.get("composite.cloud-light-volume"));
                 assertEquals(Boolean.valueOf((i & 2) != 0), file.get("composite.cloud-far-detail"));
             }
         } finally {
             light.set(oldLight);
             far.set(oldFar);
+            edges.set(oldEdges);
         }
     }
 
