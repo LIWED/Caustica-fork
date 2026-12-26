@@ -72,6 +72,7 @@ public final class CausticaConfig {
             Rt.Composite.SUN_GLARE, Rt.Composite.CLOUD_SUNLIGHT,
             Rt.Composite.CLOUD_WEATHER, Rt.Composite.CLOUD_SOFTNESS, Rt.Composite.CLOUD_MODEL, Rt.Composite.CLOUD_MULTIPLE_TOWERS, Rt.Composite.CLOUD_DISTANCE_SKIP,
             Rt.Composite.CLOUD_GROUPS, Rt.Composite.CLOUD_VOXEL_TOWER,
+            Rt.Composite.CLOUD_STRATOCUMULUS, Rt.Composite.CLOUD_UPPER, Rt.Composite.CLOUD_LAYER_WEATHER,
             Rt.Composite.CLOUD_PROFILES, Rt.Composite.CLOUD_SCULPTED_EDGES, Rt.Composite.CLOUD_LIGHT_VOLUME, Rt.Composite.CLOUD_FAR_DETAIL,
             Rt.Composite.CLOUD_SHADOW_CACHE, Rt.Composite.CLOUD_SHADOW_STRENGTH, Rt.Composite.CLOUD_LAYER_SHADOW, Rt.Composite.CLOUD_GAP_RAYS,
             Rt.Hdr.ENABLED, Ngx.PATH,
@@ -797,6 +798,12 @@ public final class CausticaConfig {
                     bool("caustica.rt.cloudGroups", "composite.cloud-groups", true);
             public static final BooleanSetting CLOUD_VOXEL_TOWER =
                     bool("caustica.rt.cloudVoxelTower", "composite.cloud-voxel-tower", true);
+            public static final BooleanSetting CLOUD_STRATOCUMULUS =
+                    bool("caustica.rt.cloudStratocumulus", "composite.cloud-stratocumulus", true);
+            public static final BooleanSetting CLOUD_UPPER =
+                    bool("caustica.rt.cloudUpper", "composite.cloud-upper", true);
+            public static final BooleanSetting CLOUD_LAYER_WEATHER =
+                    bool("caustica.rt.cloudLayerWeather", "composite.cloud-layer-weather", true);
             public static final BooleanSetting CLOUD_PROFILES =
                     bool("caustica.rt.cloudProfiles", "composite.cloud-profiles", true);
             public static final BooleanSetting CLOUD_SCULPTED_EDGES =

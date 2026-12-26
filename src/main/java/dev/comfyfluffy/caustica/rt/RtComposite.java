@@ -1518,7 +1518,13 @@ public final class RtComposite {
                 cloudFeatures |= 1 << 18;
                 if (CausticaConfig.Rt.Composite.CLOUD_BOUNDARY.value()) cloudFeatures |= 1 << 19;
             }
-            if (volumeClouds && CausticaConfig.Rt.Composite.CLOUD_PROFILES.value()) cloudFeatures |= 1 << 20;
+            if (volumeClouds) {
+                // cloudShadow.x is a float. Bit 23 is the last exact integer flag.
+                if (CausticaConfig.Rt.Composite.CLOUD_PROFILES.value()) cloudFeatures |= 1 << 20;
+                if (CausticaConfig.Rt.Composite.CLOUD_STRATOCUMULUS.value()) cloudFeatures |= 1 << 21;
+                if (CausticaConfig.Rt.Composite.CLOUD_UPPER.value()) cloudFeatures |= 1 << 22;
+                if (CausticaConfig.Rt.Composite.CLOUD_LAYER_WEATHER.value()) cloudFeatures |= 1 << 23;
+            }
             if (!skyClouds) cloudFeatures = 0;
             boolean towers = volumeClouds && cloudVolume.hasTower(ctx,
                     skyClouds && CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER.value());

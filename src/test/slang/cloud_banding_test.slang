@@ -31,6 +31,29 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     const uint edgeFlag = TEST_CLOUD_EDGES != 0 ? 8u : 0u;
     push.cloudShadow.x += float(edgeFlag);
     push.cloudTower.w = TEST_CLOUD_GROUPS != 0 ? 1.0 : 0.0;
+    const uint decks = (1u << 21u) | (1u << 22u) | (1u << 23u);
+    if (dimensions.w == -31) {
+        float wet = float(tid.x) / (dimensions.x - 1);
+        results[tid.x] = float4(cloudDeckMoisture(wet, 0.0), cloudDeckMoisture(wet, 1.0).x);
+        return;
+    }
+    if (dimensions.w == -32 || dimensions.w == -33) {
+        uint mode = push.frameIndex;
+        if ((mode & 4u) != 0u) push.cloudShadow.x += float(decks);
+        push.cloudShape.y = 2.0;
+        if (dimensions.w == -32) {
+            push.cloudClimate.x = camera.y;
+            results[tid.y * uint(dimensions.x) + tid.x] = cloudWeatherTexel(push, int2(tid.xy));
+        } else {
+            push.cloudShadow.x += float(1u << 20u);
+            if ((mode & 8u) != 0u) push.cloudClimate.x = 1.0;
+            float2 xz = (float2(tid.xy) - 0.5 * dimensions.xy) * 29.0;
+            results[tid.y * uint(dimensions.x) + tid.x] = probeDeck(push, xz, camera.y, int(mode & 3u));
+        }
+        return;
+    }
+    if (TEST_CLOUD_DECKS != 0 && (dimensions.w >= 0 || dimensions.w == -6 || dimensions.w == -10 || dimensions.w == -15))
+        push.cloudShadow.x += float(decks);
     if (dimensions.w == -30) {
         float2 xz = (float2(tid.xy) - 0.5 * dimensions.xy) * 27.0;
         results[tid.y * uint(dimensions.x) + tid.x] = probeProfiles(push, xz, camera.y, int(push.frameIndex));

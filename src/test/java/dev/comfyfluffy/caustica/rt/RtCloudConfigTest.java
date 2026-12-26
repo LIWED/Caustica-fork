@@ -107,6 +107,30 @@ final class RtCloudConfigTest {
     }
 
     @Test
+    void layeredCloudControlsPersistWithoutChangingLayerCount() {
+        CausticaConfig.ensureRegistered();
+        int layers = CausticaConfig.Rt.Composite.CLOUD_LAYERS.value();
+        var controls = java.util.List.of(CausticaConfig.Rt.Composite.CLOUD_STRATOCUMULUS,
+                CausticaConfig.Rt.Composite.CLOUD_UPPER, CausticaConfig.Rt.Composite.CLOUD_LAYER_WEATHER);
+        String[] keys = {"cloud-stratocumulus", "cloud-upper", "cloud-layer-weather"};
+        assertTrue(CausticaConfig.settings().containsAll(controls));
+        for (int i = 0; i < controls.size(); i++) {
+            var option = controls.get(i);
+            boolean saved = option.value();
+            try {
+                assertTrue(option.defaultValue());
+                var file = CommentedConfig.inMemory();
+                option.set(false);
+                option.writeToFile(file);
+                assertEquals(Boolean.FALSE, file.get("composite." + keys[i]));
+                assertEquals(layers, CausticaConfig.Rt.Composite.CLOUD_LAYERS.value());
+            } finally {
+                option.set(saved);
+            }
+        }
+    }
+
+    @Test
     void profilesCanBeDisabledWithoutChangingLighting() {
         CausticaConfig.ensureRegistered();
         var profiles = CausticaConfig.Rt.Composite.CLOUD_PROFILES;

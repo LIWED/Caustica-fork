@@ -102,6 +102,7 @@ public final class RtVideoOptions {
                             bool("caustica.options.rt.dryBiomeRain", CausticaConfig.Rt.Composite.DRY_BIOME_RAIN),
                             cloudPercent("caustica.options.rt.stormFlash", CausticaConfig.Rt.Composite.STORM_FLASH),
                             bool("caustica.options.rt.variableClouds", CausticaConfig.Rt.Composite.VARIABLE_CLOUDS),
+                            bool("caustica.options.rt.cloudLayerWeather", CausticaConfig.Rt.Composite.CLOUD_LAYER_WEATHER),
                             clearingSeconds(),
                             cloudPercent("caustica.options.rt.rainBreakRays", CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS)
                     }),
@@ -131,6 +132,8 @@ public final class RtVideoOptions {
                 new Page("shape",
                     section("shape", () -> new OptionInstance<?>[] {
                             bool("caustica.options.rt.cloudProfiles", CausticaConfig.Rt.Composite.CLOUD_PROFILES),
+                            bool("caustica.options.rt.cloudStratocumulus", CausticaConfig.Rt.Composite.CLOUD_STRATOCUMULUS),
+                            bool("caustica.options.rt.cloudUpper", CausticaConfig.Rt.Composite.CLOUD_UPPER),
                             cloudPercent("caustica.options.rt.cloudSoftness", CausticaConfig.Rt.Composite.CLOUD_SOFTNESS),
                             cloudPercent("caustica.options.rt.cloudRelief", CausticaConfig.Rt.Composite.CLOUD_RELIEF),
                             cloudPercent("caustica.options.rt.cloudTowers", CausticaConfig.Rt.Composite.CLOUD_TOWERS),

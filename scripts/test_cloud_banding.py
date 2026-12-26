@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--original-edges", action="store_true",
                     help="run the same survey with the previous cloud erosion")
+parser.add_argument("--decks", action="store_true", help="exercise HPC4 cloud decks and clearing in the image sweeps")
 parser.add_argument("--profiles", action="store_true", help="use HPC3 profiles for the image and fragment sweeps")
 parser.add_argument("--legacy", action="store_true")
 parser.add_argument("--grazing-only", action="store_true")
@@ -97,6 +98,19 @@ public float4 probeProfiles(WorldPush push, float2 xz, float h, int layer) {
     push.camOffset.xz -= shift;
     push.cloudAnchor.xy += shift;
     return float4(previous, coarse, fine, cloudDensity(push, p, layer, true, localHeight, 1));
+}
+
+public float4 probeDeck(WorldPush push, float2 xz, float h, int layer) {
+    float3 p = float3(xz.x, 0, xz.y);
+    float2 col = cloudColumn(push,p,layer).bounds;
+    p.y = cloudBase(push,layer) + (col.x + col.y * h) * cloudHeight(push,layer);
+    float coarse = cloudDensity(push,p,layer,false);
+    float fine = cloudDensity(push,p,layer,true);
+    float2 shift = float2(4096,-2048);
+    p.xz -= shift;
+    push.camOffset.xz -= shift;
+    push.cloudAnchor.xy += shift;
+    return float4(coarse, fine, cloudDensity(push,p,layer,true), col.y);
 }
 
 public float4 probeTopSlope(WorldPush push, float x, float z) {
@@ -295,6 +309,7 @@ cloud_path.write_text(cloud, encoding="utf-8")
 
 generated = OUT / "cloud_generated.cpp"
 subprocess.run([str(SDK / "Bin/slangc.exe"), str(ROOT / "src/test/slang/cloud_banding_test.slang"),
+                "-DTEST_CLOUD_DECKS=" + ("1" if args.decks else "0"),
                 "-DTEST_CLOUD_PROFILES=" + ("1" if args.profiles else "0"),
                 "-DTEST_CLOUD_GROUPS=" + ("1" if args.larger_banks else "0"),
                 "-DTEST_CLOUD_EDGES=" + ("0" if args.original_edges else "1"),
@@ -384,7 +399,7 @@ if args.survey_fragments:
 def field(w, h, mode, altitude, coverage, index, grid):
     a = np.empty((h,w,4), dtype=np.float32)
     entry(noise, a.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), w, h, altitude,
-          index, mode, coverage, 0, grid.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), None)
+          index, mode, coverage, 0, None if grid is None else grid.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), None)
     assert np.isfinite(a).all()
     return a
 
@@ -505,6 +520,35 @@ if args.survey_light_depth:
             assert error < baseline, "same-layer light grid failed to improve on near probes"
             np.save(OUT / f"sample{round(coverage*100)}_{elevation}.npy", samples)
     raise SystemExit(0)
+
+# Layer response must be continuous, bounded and ordered for the entire
+# drying curve, even when variable coverage and live precipitation are off.
+moisture = field(1001,1,-31,0,.74,0,None)[0]
+assert np.all((moisture >= 0) & (moisture <= 1))
+assert np.all(np.diff(moisture,axis=0) >= 0) and np.max(np.diff(moisture,axis=0)) < .003
+assert np.all(np.diff(moisture[:,:3],axis=1) >= -1e-6)
+assert np.all(moisture[0,:3] == 0) and np.all(moisture[-1] == 1)
+assert moisture[500,0] < moisture[500,1] < moisture[500,2]
+print("HPC4 half moisture", moisture[500,:3], flush=True)
+for mode in (0,4):
+    grids = [field(512,512,-32,wet,.74,mode,None).astype(np.float16).astype(np.float32)
+             for wet in (0.,1.)]
+    assert np.all(grids[1][...,0] >= grids[0][...,0]), "storm opened low deck"
+    samples = []
+    for layer in range(3):
+        planes = np.stack([field(96,64,-33,h,.74,mode+layer+8*wet,grids[wet])
+                           for wet in (0,1) for h in (.18,.50,.79)])
+        coarse, fine, rebased, thickness = np.moveaxis(planes,-1,0)
+        assert np.all((fine >= 0) & (fine <= coarse+1e-6) & (coarse <= 1.00001))
+        assert np.allclose(fine,rebased,atol=1e-5) and np.all(thickness > 0)
+        samples.append(fine)
+        if mode:
+            assert np.mean(abs(fine - old_decks[layer])) > .005, ("inactive deck",layer)
+            assert fine[3:].mean() > fine[:3].mean(), ("no wet response",layer)
+            assert not field(32,32,-33,.5,0,mode+layer+8,weather_map(0)).take([0,1],axis=2).any()
+            print("HPC4 layer", layer, "clear/wet", fine[:3].mean(),fine[3:].mean(),flush=True)
+    old_decks = samples
+print("PASS: HPC4 decks, wet response, rebase, empty weather and coarse bound",flush=True)
 
 weather = weather_map(.74)
 survey_weather = weather_map(.83)
@@ -808,7 +852,7 @@ for altitude in (180, 420, 640):
 report = {"legacy_midpoint_probe": args.legacy, "source_sha256": source_digests,
           "step_boundary_p99": seam_p99,
           "low_cloud_survey": {"coverage": 0.83, "occupied": len(nonempty), "base_top_p10_p50_p90": heights.tolist()},
-          "profiles": args.profiles, "profile_sha256": hashlib.sha256(profiles).hexdigest(),
+          "decks": args.decks, "profiles": args.profiles, "profile_sha256": hashlib.sha256(profiles).hexdigest(),
           "larger_banks": args.larger_banks, "sculpted_edges": not args.original_edges,
           "noise_sha256": hashlib.sha256(noise_path.read_bytes()).hexdigest(),
           "tower_sha256": hashlib.sha256(tower_bytes).hexdigest(),

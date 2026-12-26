@@ -62,6 +62,26 @@ class RtCloudForecastTest {
         }
     }
 
+    @Test void retainedMoistureFeedsAllDecksWithoutJumpingAtRainStop() {
+        var storm = forecast.update(world,0,0,1,1,1,false,120,0,false);
+        float previousRain = 1 + storm.rainOffset();
+        float previousStorm = 1 + storm.thunderOffset();
+        for (int i = 0; i <= 2400; i++) {
+            var state = forecast.update(world,i,0,1,0,0,false,120,0,false);
+            assertTrue(state.rainOffset() <= previousRain && previousRain - state.rainOffset() < .001);
+            assertTrue(state.thunderOffset() <= previousStorm && previousStorm - state.thunderOffset() < .002);
+            assertEquals(0f, state.flash());
+            if (i == 1200) {
+                assertEquals(.5f, state.rainOffset(), 1e-5f);
+                assertEquals(0f, state.thunderOffset());
+            }
+            previousRain = state.rainOffset();
+            previousStorm = state.thunderOffset();
+        }
+        assertEquals(0f, previousRain);
+        assertEquals(0f, previousStorm);
+    }
+
     @Test void lightningNeedsThunderAndHonorsVanillaAccessibility() {
         int lit=0;
         for (int i=0;i<960;i++) {

@@ -38,6 +38,15 @@ public float cloudBoundaryWeight(float2 slope, float3 sun, float height, float t
     return lerp(1.0, incident * (1.0 - 0.38 * base), interior);
 }
 
+// Relative response to retained moisture, not the live precipitation flag.
+// Use one clock for all decks so stopping rain, pausing and reopening the
+// sky never reseed the field. Higher decks hold their weather contribution.
+public float3 cloudDeckMoisture(float rain, float storm) {
+    float wet = saturate(rain + 0.45 * storm);
+    return float3(smoothstep(0.25, 1.00, wet), smoothstep(0.12, 0.88, wet),
+                  smoothstep(0.00, 0.64, wet));
+}
+
 // Bits 10..17 encode 0..200 percent plus one. Unset keeps the original profile.
 public float cloudSoftnessBias(uint features) {
     uint encoded = (features >> 10u) & 255u;

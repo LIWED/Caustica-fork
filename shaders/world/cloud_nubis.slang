@@ -52,6 +52,18 @@ struct CloudColumn {
 // camera. Moving the window a texel preserves the overlapping samples.
 public static const int WEATHER_SIZE = 512;
 static const float WEATHER_STEP = 24.0;
+static const uint CLOUD_STRATOCUMULUS = 1u << 21u;
+static const uint CLOUD_UPPER = 1u << 22u;
+static const uint CLOUD_LAYER_WEATHER = 1u << 23u;
+
+float3 cloudWeatherResponse(WorldPush push) {
+    float rain = saturate(push.weather.x + push.cloudClimate.x);
+    float storm = saturate(push.weather.y + push.cloudClimate.y);
+    if ((uint(push.cloudShadow.x) & CLOUD_LAYER_WEATHER) != 0u)
+        return cloudDeckMoisture(rain, storm);
+    float sharedRain = saturate(rain + 0.45 * storm);
+    return float3(sharedRain, sharedRain, 0.0);
+}
 
 float2 lowCloudGridCenter(WorldPush push) {
     float2 camera = push.camOffset.xz + push.cloudAnchor.xy;
@@ -72,11 +84,15 @@ float4 lowCloudWeather(WorldPush push, float2 world) {
     float4 gap = volumeCloudNoise.SampleLevel(float3(bend.x / 1640.0, 0.124, bend.y / 1220.0), 0.0);
     float moist = smoothstep(0.35, 0.61, band.r);
     float front = groups ? lerp(gap.r, band.r, 0.62 + 0.19 * moist) : 0.68 * band.r + 0.32 * gap.r;
-    float rain = saturate(saturate(push.weather.x + push.cloudClimate.x) + 0.45 * saturate(push.weather.y + push.cloudClimate.y));
+    float rain = cloudWeatherResponse(push).x;
     // Automatic, fair cumulus, stratocumulus, towering cumulus and stratus.
     // Evaluate the regional mix once per weather texel, including for shadows.
     int family = int(push.cloudShape.y);
-    float active = smoothstep(0.39, 0.78, 0.58 * gap.r + 0.42 * band.g + 0.06 * rain);
+    float liftSignal = 0.58 * gap.r + 0.42 * band.g;
+    float active = smoothstep(0.39, 0.78, liftSignal + 0.06 * rain);
+    // Keep the layer footprint fixed as the rain front fills existing cells.
+    bool cellular = (uint(push.cloudShadow.x) & CLOUD_STRATOCUMULUS) != 0u && (family == 0 || family == 2);
+    float formation = cellular ? smoothstep(0.39, 0.78, liftSignal) : active;
     float deck = 0.0;
     float convection = active;
     float coverage = push.cloudAnchor.z * 0.45 + (front - 0.5) * 1.45
@@ -96,7 +112,7 @@ float4 lowCloudWeather(WorldPush push, float2 world) {
         convection = 0.0;
     } else {
         // Some banks remain flat while neighbouring updrafts rise into towers.
-        deck = 0.54 * smoothstep(0.34, 0.82, lift.g) * (1.0 - active);
+        deck = 0.54 * smoothstep(0.34, 0.82, lift.g) * (1.0 - formation);
         convection *= 1.0 - deck;
     }
     coverage = saturate(lerp(coverage, 0.55 * push.cloudAnchor.z + 0.84 * (band.r - 0.43)
@@ -106,6 +122,24 @@ float4 lowCloudWeather(WorldPush push, float2 world) {
     float2 bounds = volumeCloudColumn(float4(front, regional, gap.r, convection), 0, rain);
     if (family == 3) bounds.y = lerp(bounds.y, 0.975 - bounds.x, 0.72 * convection);
     bounds.y = lerp(bounds.y, (0.15 + 0.11 * band.r) * (0.98 - bounds.x), deck);
+    // Compute broad cells once per weather texel, including the shadow path.
+    // Break up the sheet at the seams, keeping the underside connected.
+    if (cellular) {
+        float mixSc = family == 2 ? 1.0 : smoothstep(0.04, 0.43, deck) * (1.0 - formation);
+        float2 sc = bend / float2(2220.0, 1540.0) + 0.10 * (gap.ba - 0.5);
+        float4 cell = volumeCloudNoise.SampleLevel(float3(sc.x, 0.43, sc.y), 0.0);
+        float roll = smoothstep(0.30, 0.78, 0.78 * cell.g + 0.22 * cell.r);
+        // The gaps fill in a wet deck and appear first as it dries.
+        float contrast = (roll - 0.50) * mixSc * 0.95;
+        // The offset vanishes at zero and full coverage. Wetting may fill a
+        // gap but must never subtract coverage from the raised centre.
+        contrast = max(contrast, 0.0) + min(contrast, 0.0) * (1.0 - 0.73 * rain);
+        coverage += min(coverage, 1.0 - coverage) * contrast;
+        bounds.x += mixSc * (cell.r - 0.5) * 0.026;
+        float depth = (0.13 + 0.18 * roll + 0.075 * rain) * (0.98 - bounds.x);
+        bounds.y = lerp(bounds.y, depth, mixSc * 0.84);
+        bounds.y = min(bounds.y, 0.98 - bounds.x);
+    }
     return float4(coverage, convection, bounds);
 }
 
@@ -147,8 +181,14 @@ CloudColumn cloudColumn(WorldPush push, float3 p, int layer) {
         col.bounds = volumeCloudColumn(band, layer);
         col.xz = uv / float2(2950.0, 1470.0) + (band.ba - 0.5) * float2(0.16, 0.21);
         col.xz.y += 0.09 * (band.r - 0.5);
+        float wet = cloudWeatherResponse(push).z;
         col.coverage = smoothstep(0.12, 0.84, push.cloudAnchor.z) *
-                       smoothstep(0.36, 0.78, band.r + 0.21 * (push.cloudAnchor.z - 0.75));
+                       smoothstep(0.36, 0.78, band.r + 0.21 * (push.cloudAnchor.z - 0.75) + 0.15 * wet);
+        if ((uint(push.cloudShadow.x) & CLOUD_UPPER) != 0u) {
+            // Regional ice crystals gather into patches between long fall streaks.
+            col.convection = smoothstep(0.34, 0.76, band.g + 0.14 * wet);
+            col.xz += (band.rg - 0.5) * float2(0.08, 0.18);
+        }
         return col;
     }
     // The middle deck moves independently across the openings.
@@ -157,13 +197,24 @@ CloudColumn cloudColumn(WorldPush push, float3 p, int layer) {
     q += (weather.ba - 0.5) * 0.13;
     float4 cells = volumeCloudNoise.SampleLevel(float3(q.x, 0.61, q.y), 0.0);
     float cluster = 0.40 * weather.r + 0.25 * cells.r + 0.35 * cells.g;
-    float rain = saturate(saturate(push.weather.x + push.cloudClimate.x) + saturate(push.weather.y + push.cloudClimate.y) * 0.45);
+    float rain = cloudWeatherResponse(push).y;
     float amount = push.cloudAnchor.z * 0.32;
     float lift = smoothstep(0.28, 0.74, 0.62 * weather.g + 0.38 * cells.r);
     col.coverage = saturate(amount + rain * 0.34 + (cluster - 0.51) * 1.55 + (lift - 0.5) * 0.13)
                  * smoothstep(0.0, 0.45, push.cloudAnchor.z);
     col.bounds = volumeCloudColumn(float4(0.0, 0.76 * weather.r + 0.24 * cells.b,
                                           cells.g, cells.r), layer);
+    if ((uint(push.cloudShadow.x) & CLOUD_UPPER) != 0u) {
+        // Curl the rows in the advected domain. No camera-relative phase.
+        float2 rows = q * float2(1.34, 2.76) + 0.15 * (weather.ba - 0.5);
+        float4 wave = volumeCloudNoise.SampleLevel(float3(rows.x, 0.69, rows.y), 0.0);
+        float roll = smoothstep(0.30, 0.77, lerp(wave.g, wave.r, 0.32));
+        col.convection = roll;
+        col.coverage = saturate(col.coverage + (roll - 0.43) * (0.31 - 0.17 * rain)
+                                * smoothstep(0.0, 0.45, push.cloudAnchor.z));
+        col.bounds.y = min(col.bounds.y * (0.73 + 0.54 * roll), 0.97 - col.bounds.x);
+        q += (wave.ba - 0.5) * 0.038;
+    }
     col.xz = q;
     return col;
 }
@@ -366,6 +417,24 @@ float proceduralDensity(WorldPush push, float3 p, int layer, bool detail, out fl
     if (profile <= 0.0 || col.coverage <= 0.0) return 0.0;
 
     if (layer == 2) {
+        if ((uint(push.cloudShadow.x) & CLOUD_UPPER) != 0u) {
+            // Combine diffuse cirrus tails with higher cirrocumulus flecks.
+            // Broad structure survives lower quality and distant detail fade.
+            float drop = 1.0 - localHeight;
+            float2 uv = col.xz + float2(0.125, 0.023 * drop) * drop * push.cloudStyle.x;
+            float4 curl = volumeCloudNoise.SampleLevel(float3(uv.x, h * 0.11, uv.y), 0.0);
+            float2 bend = uv + (curl.ba - 0.5) * float2(0.11, 0.074);
+            float4 ice = volumeCloudNoise.SampleLevel(float3(bend.x * 2.65, 0.38, bend.y * 3.72), 0.0);
+            float head = smoothstep(0.35, 0.78, lerp(ice.g, curl.g, 0.26));
+            float veil = smoothstep(0.27, 0.74, curl.r + 0.36 * (ice.r - 0.5));
+            float patch = col.convection * smoothstep(0.06, 0.61, localHeight);
+            float baseIce = lerp(veil * (0.47 + 0.53 * localHeight), head, patch) * profile * col.coverage;
+            if (!detail || baseIce <= 0.0) return baseIce;
+            float2 strand = bend * float2(2.35, 8.20) + 0.10 * (ice.ba - 0.5);
+            float4 fibre = volumeCloudNoise.SampleLevel(float3(strand.x, h * 0.17, strand.y), 0.0);
+            float cut = smoothstep(0.24, 0.74, lerp(fibre.r, fibre.g, patch));
+            return baseIce * lerp(1.0, 0.34 + 0.66 * cut, detailWeight);
+        }
         // Falling ice shears away from the crest. The broad head and the
         // trailing fibres are sampled in the same bent volume.
         float tail = 1.0 - localHeight;
@@ -413,6 +482,10 @@ float proceduralDensity(WorldPush push, float3 p, int layer, bool detail, out fl
     } else {
         float grain = volumeCloudNoise.SampleLevel(domain * float3(6.3, 3.1, 4.5), 0.0).g;
         body += (grain - 0.54) * 0.39;
+        if ((uint(push.cloudShadow.x) & CLOUD_UPPER) != 0u) {
+            float caps = smoothstep(0.12, 0.80, localHeight);
+            body = lerp(body, 0.56, 0.34 * (1.0 - caps)) + (col.convection - 0.5) * caps * 0.13;
+        }
     }
     float threshold = 0.76 - col.coverage * 0.68;
     threshold += (layer == 0 ? 0.15 : 0.05) * localHeight * localHeight;
