@@ -14,6 +14,21 @@ public bool volumeCloudInterval(float y, float dy, float bottom, float height,
     return farT > nearT;
 }
 
+// Bits 10..17 encode 0..200 percent plus one. Unset keeps the original profile.
+public float cloudSoftnessBias(uint features) {
+    uint encoded = (features >> 10u) & 255u;
+    return encoded == 0u ? 0.0 : clamp((float(encoded)-101.0)*0.01,-1.0,1.0);
+}
+
+// A monotone transform preserves zero density and the coarse upper bound.
+// Sharpen thin transitions without turning faint cloud into an opaque shell.
+public float cloudEdgeDensity(float density, float bias) {
+    if (bias == 0.0 || density <= 0.0 || density >= 1.0) return density;
+    float shaped = bias < 0.0 ? smoothstep(0.085,0.71,density)
+                              : sqrt(density) * (0.78 + 0.22*density);
+    return lerp(density, shaped, abs(bias) * (bias < 0 ? 0.94 : 0.74));
+}
+
 public float volumeCloudProfile(float h) {
     return smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.68, 1.0, h));
 }

@@ -34,6 +34,7 @@ parser.add_argument("--workers", type=int, default=4,
                     help="independent CPU frames; this is not a GPU timing test")
 parser.add_argument("--out", type=Path)
 parser.add_argument("--larger-banks", action="store_true", help="use the grouped weather and wider bodies")
+parser.add_argument("--survey-fragments", action="store_true", help="low-elevation distant cloud stability")
 parser.add_argument("--survey-tower", action="store_true",
                     help="check the tunnel, rebasing and bank connectivity at matched weather")
 parser.add_argument("--survey-banks", action="store_true",
@@ -91,6 +92,41 @@ public float4 probeUpperTransmission(WorldPush push) {
 public VolumeCloudResult cloudBandingReference(WorldPush push, float3 origin,
         float3 direction, int budget, float phase) {
     return integrateCloudSteps(push, origin, direction, 16384.0, 1.0, 1, budget, phase);
+}
+
+public float4 probeSchedule(WorldPush push, float2 uv, float control) {
+    push.cloudShadow.x = 512+64+16+8;
+    push.cloudTower.z = 1;
+    push.cloudShape.x = 11685;
+    float3 p = float3(3065.5+1280*(uv.x-.5),cloudBase(push,0)+185,512.5+1280*(uv.y-.5));
+    if (push.frameIndex == 0u) {
+        float d = uv.x;
+        float bias = cloudSoftnessBias(uint((control+1)*1024));
+        return float4(cloudEdgeDensity(d,bias),cloudEdgeDensity(d,0),cloudEdgeDensity(0,bias),cloudEdgeDensity(1,bias));
+    }
+    push.weather.x = control;
+    int index;
+    float2 blend;
+    float4 local = towerSpace(push,p,index,blend);
+    if (push.frameIndex == 1u) {
+        float a = cloudDensity(push,p,0,true);
+        float b = cloudDensity(push,p,0,false);
+        float2 offset = float2(4096,-2048);
+        push.camOffset.xz -= offset;
+        push.cloudAnchor.xy += offset;
+        p.xz -= offset;
+        return float4(a,b,cloudDensity(push,p,0,true),towerClearance(push,p));
+    }
+    if (push.frameIndex == 2u) {
+        push.camOffset.x = 3328.0 + 13000.0*uv.x;
+        p.xz = float2(3065.5,512.5);
+        local = towerSpace(push,p,index,blend);
+        return float4(blend,towerClearance(push,p),float(index));
+    }
+    p.x = 1664 + (uv.x-.5)*16;
+    float tower = cloudDensity(push,p,0,true);
+    push.cloudTower.z = 0;
+    return float4(tower,cloudDensity(push,p,0,true),0,0);
 }
 
 public float4 probeSkip(WorldPush push, float2 uv, float altitude) {
@@ -291,6 +327,26 @@ def weather_map(coverage, shift=0, rain=0, region=None, family=None):
     return rgba.astype(np.float16).astype(np.float32)
 
 
+if args.survey_fragments:
+    # Hold geometry and weather still and vary only the quadrature phase.
+    grid = weather_map(.36)
+    shadow = np.ones((256,256,4),dtype=np.float32)
+    def sample_cloud(budget, frame):
+        image = np.empty((32,96,4),dtype=np.float32)
+        entry(noise,image.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+              96,32,70,frame,budget,.36,.36,grid.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+              shadow.ctypes.data_as(ctypes.POINTER(ctypes.c_float)))
+        return image[...,3]
+    ref = sample_cloud(384,0)
+    mask = (ref < .95) & (ref > .15)
+    samples = np.stack([sample_cloud(0,i) for i in range(12)])
+    deviation = samples.std(axis=0)[mask]
+    sigma95 = np.percentile(deviation,95)
+    print("Thin edge rays, mean sigma, p95, missed fraction",mask.sum(),deviation.mean(),
+          sigma95,(samples[:,mask]>.99).mean(),flush=True)
+    assert mask.sum() > 150 and sigma95 < .23, "distant cloud flicker"
+    raise SystemExit(0)
+
 if args.survey_tower:
     from experiments.cloud_morphology import stats
 
@@ -302,6 +358,26 @@ if args.survey_tower:
         return a
 
     grid = weather_map(.59)
+    curves = [field(512,1,-27,soft,.59,0,grid)[0] for soft in [0,100,200]]
+    assert np.array_equal(curves[1][:,0], curves[1][:,1])
+    for a in curves:
+        assert np.all(np.diff(a[:,0]) >= 0) and not a[:,2].any() and np.all(a[:,3] == 1)
+    assert curves[0][32,0] < curves[1][32,0] < curves[2][32,0]
+    for wet in [0,.25,.55,.75,1]:
+        d, coarse, rebased, radius = np.moveaxis(field(64,64,-27,wet,.59,1,grid),-1,0)
+        assert np.max(np.abs(d-rebased)) < .0001 and np.all(d <= coarse+1e-5)
+        # Filtered UNORM alpha can be one float ULP below 1 at fully
+        # replaced texels. The integration cutoff is 0.001.
+        assert not np.any((radius>0) & (d>2e-7))
+        boundary = field(32,32,-27,wet,.59,3,grid)
+        assert np.array_equal(boundary[...,0],boundary[...,1])
+    fade = field(256,1,-27,0,.59,2,grid)[0]
+    assert fade[0,0] > .05 and fade[-1,0] == 0 and np.all(np.diff(fade[:,0]) <= 0)
+    assert np.max(np.abs(np.diff(fade[:,0]))) < .02
+    assert not fade[fade[:,0]<1,2].any()
+    wet = [field(1,1,-27,w,.59,2,grid)[0,0,1] for w in np.linspace(0,1,101)]
+    assert wet[0] == 0 and wet[-1] > .85 and np.max(np.diff(wet)) < .04
+    print("PASS: weather schedule, rebase, far blend, seam, clearance and edge softness")
     for mode in range(5*3):
         for height in (174, 251):
             t, light, before, after = np.moveaxis(field(64,32,-26,height,.59,mode,grid), -1, 0)

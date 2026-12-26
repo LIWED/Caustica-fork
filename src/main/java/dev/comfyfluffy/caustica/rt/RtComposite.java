@@ -1337,9 +1337,9 @@ public final class RtComposite {
             if (volumetricLight()) {
                 flags |= 1 << 7;
             }
-            if (CausticaConfig.Rt.Composite.PLANAR_CLOUDS.value()) {
-                flags |= 1 << 9;
-            }
+            boolean skyClouds = CausticaConfig.Rt.Composite.PLANAR_CLOUDS.value() && level != null
+                    && level.dimensionType().hasSkyLight() && !level.dimensionType().hasCeiling();
+            if (skyClouds) flags |= 1 << 9;
             boolean volumeClouds = variant.volumeClouds();
             if (volumeClouds) flags |= 1 << 12;
             flags |= CausticaConfig.Rt.Composite.CLOUD_QUALITY.value() << 10;
@@ -1468,8 +1468,14 @@ public final class RtComposite {
                     | (CausticaConfig.Rt.Composite.CLOUD_LIGHT_VOLUME.value() ? 2 : 0)
                     | (CausticaConfig.Rt.Composite.CLOUD_FAR_DETAIL.value() ? 4 : 0)
                     | (CausticaConfig.Rt.Composite.CLOUD_SCULPTED_EDGES.value() ? 8 : 0);
-            boolean towers = volumeClouds && CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER.value()
-                    && cloudVolume.hasTower(ctx);
+            if (!skyClouds) cloudFeatures = 0;
+            boolean towers = volumeClouds && cloudVolume.hasTower(ctx,
+                    skyClouds && CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER.value());
+            int softness = Math.round(CausticaConfig.Rt.Composite.CLOUD_SOFTNESS.value() * 100);
+            if (softness != 100) cloudFeatures |= (softness + 1) << 10;
+            if (towers && CausticaConfig.Rt.Composite.CLOUD_WEATHER.value()
+                    && CausticaConfig.Rt.Composite.CLOUD_MULTIPLE_TOWERS.value()
+                    && CausticaConfig.Rt.Composite.CLOUD_MODEL.value() == 1) cloudFeatures |= 512;
             if (towers) cloudFeatures |= CausticaConfig.Rt.Composite.CLOUD_MODEL.value() << 6;
             if (towers && CausticaConfig.Rt.Composite.CLOUD_MULTIPLE_TOWERS.value()) cloudFeatures |= 16;
             if (towers && cloudVolume.hasClearance() && CausticaConfig.Rt.Composite.CLOUD_DISTANCE_SKIP.value())
@@ -1482,6 +1488,7 @@ public final class RtComposite {
                     towers,
                     CausticaConfig.Rt.Composite.CLOUD_GROUPS.value(), camX, camZ, terrain.blockX, terrain.blockZ,
                     sky.weather().w(), cloudAnchor.w());
+            if (towers) cloudTower = new Float4(cloudTower.x(), cloudTower.y(), cloudVolume.towerWeight(), cloudTower.w());
             float cloudBaseY = sky.weatherColor().w() + terrain.blockY;
             dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.Frame cloudFrame;
             if (volumeClouds) {
@@ -1489,7 +1496,7 @@ public final class RtComposite {
                         CausticaConfig.Rt.Composite.CLOUD_SAMPLES.value(), CausticaConfig.Rt.Composite.CLOUD_QUALITY.value(),
                         CausticaConfig.Rt.Composite.CLOUD_COVERAGE.value(), CausticaConfig.Rt.Composite.CLOUD_DENSITY.value(),
                         CausticaConfig.Rt.Composite.CLOUD_SPEED.value(), sky.weatherColor().w() + terrain.blockY,
-                        cloudShape, cloudStyle, cloudLighting, cloudShadow, cloudTower.z(), cloudTower.w(), CausticaConfig.Rt.Composite.SUNSET_HALO.value());
+                        cloudShape, cloudStyle, cloudLighting, cloudShadow, towers, cloudTower.w(), CausticaConfig.Rt.Composite.SUNSET_HALO.value());
                 cloudFrame = cloudHistory.update(new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.State(
                         level, cloudSettings, camX, camY, camZ, sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(),
                         sky.weather().x(), sky.weather().y(), sky.weather().z(), sky.weather().w()), frameCounter, System.nanoTime());

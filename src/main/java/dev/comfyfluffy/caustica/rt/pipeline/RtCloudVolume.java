@@ -1,5 +1,6 @@
 package dev.comfyfluffy.caustica.rt.pipeline;
 
+import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtDebugLabels;
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
@@ -15,6 +16,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
+import java.util.concurrent.CompletableFuture;
 
 import static dev.comfyfluffy.caustica.rt.RtContext.check;
 import static org.lwjgl.vulkan.KHRRayTracingPipeline.*;
@@ -56,6 +58,10 @@ public final class RtCloudVolume {
     private long noiseSampler;
     private long environmentSampler;
     private RtImage noise, detailNoise, tower, clearance;
+    private record Atlas(byte[] model, byte[] radii) {}
+    private CompletableFuture<Atlas> pendingAtlas;
+    private boolean atlasMissing, overBudget;
+    private long nextBudgetPoll, atlasUploaded;
     private final RtImage[] environment = new RtImage[2];
     private final long[] descriptorSets = new long[2];
     private int lastOutput = -1;
@@ -145,10 +151,85 @@ public final class RtCloudVolume {
         return descriptorSets[output];
     }
 
-    public boolean hasTower(RtContext context) {
+    // Only CPU decompression runs in the worker. No Vulkan object escapes
+    // the render thread. Both immutable images belong to a single atlas.
+    public boolean hasTower(RtContext context, boolean requested) {
         ensureLayout(context);
+        long now = System.nanoTime();
+        if (nextBudgetPoll == 0 || now - nextBudgetPoll >= 0) {
+            nextBudgetPoll = now + 2_000_000_000L;
+            overBudget = ctx.isDeviceMemoryTight(tower == null ? .90 : .96);
+            if (overBudget && tower != null) {
+                // Retire the old sets only after their last graphics use.
+                ctx.submitSync(cmd -> {});
+                releaseAtlas();
+                if (screen[0] != null) try (MemoryStack stack = MemoryStack.stackPush()) {
+                    writeDescriptors(stack);
+                }
+                CausticaMod.LOGGER.info("Cloud atlas released under memory pressure");
+            }
+        }
+        if (overBudget || !requested || atlasMissing) {
+            pendingAtlas = null;
+            return false;
+        }
+        if (tower != null) return true;
+        if (pendingAtlas == null) {
+            pendingAtlas = CompletableFuture.supplyAsync(() -> {
+                byte[] model = RtCloudTower.load();
+                return new Atlas(model, model == null ? null : RtCloudTower.loadClearance());
+            });
+        }
         ensureResources();
-        return tower != null;
+        if (!pendingAtlas.isDone()) return false;
+        if (pendingAtlas.isCompletedExceptionally()) {
+            pendingAtlas = null;
+            atlasMissing = true;
+            CausticaMod.LOGGER.warn("Unable to load cloud atlas, using procedural clouds");
+            return false;
+        }
+        Atlas atlas = pendingAtlas.getNow(null);
+        pendingAtlas = null;
+        if (atlas.model() == null) {
+            atlasMissing = true;
+            return false;
+        }
+        if (ctx.isDeviceMemoryTight(.90)) {
+            overBudget = true;
+            return false;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            try {
+                tower = RtPeriodicVolume.create(ctx, stack, RtCloudTower.WIDTH, RtCloudTower.ATLAS_DEPTH, "local cloud tower");
+                if (atlas.radii() != null) {
+                    clearance = RtPeriodicVolume.create(ctx, stack, RtCloudTower.WIDTH/2, RtCloudTower.ATLAS_DEPTH/2,
+                            VK_FORMAT_R8_UNORM, 0, "tower empty space bounds");
+                }
+                initializeTextures(atlas.model(), atlas.radii());
+            } catch (UnsupportedOperationException | IllegalStateException e) {
+                // Do not swallow device loss, synchronization or pipeline errors.
+                if (e instanceof IllegalStateException && !String.valueOf(e.getMessage()).endsWith("failed: " + VK_ERROR_OUT_OF_DEVICE_MEMORY))
+                    throw e;
+                releaseAtlas();
+                atlasMissing = true;
+                CausticaMod.LOGGER.warn("Cloud atlas unavailable, using procedural clouds", e);
+                return false;
+            }
+            // The upload fence covers prior frames. Never rewrite in-flight sets.
+            if (screen[0] != null) writeDescriptors(stack);
+            atlasUploaded = System.nanoTime();
+            return true;
+        }
+    }
+
+    public float towerWeight() {
+        return Math.clamp((System.nanoTime() - atlasUploaded) / 600_000_000f, 0f, 1f);
+    }
+
+    private void releaseAtlas() {
+        if (tower != null) tower.destroy();
+        if (clearance != null) clearance.destroy();
+        tower = clearance = null;
     }
 
     public boolean hasClearance() { return clearance != null; }
@@ -179,16 +260,7 @@ public final class RtCloudVolume {
                 check(vkCreatePipelineLayout(ctx.vk(), VkPipelineLayoutCreateInfo.calloc(stack).sType$Default()
                         .pSetLayouts(stack.longs(descriptorLayout)).pPushConstantRanges(range), null, out), "vkCreatePipelineLayout(clouds)");
                 computeLayout = out.get(0);
-                byte[] model = RtCloudTower.load();
-                if (model != null) {
-                    tower = RtPeriodicVolume.create(ctx, stack, RtCloudTower.WIDTH, RtCloudTower.ATLAS_DEPTH, "local cloud tower");
-                }
-                byte[] radii = model == null ? null : RtCloudTower.loadClearance();
-                if (radii != null) {
-                    clearance = RtPeriodicVolume.create(ctx, stack, RtCloudTower.WIDTH/2, RtCloudTower.ATLAS_DEPTH/2,
-                            VK_FORMAT_R8_UNORM, 0, "tower empty space bounds");
-                }
-                initializeTextures(model, radii);
+                initializeTextures(null, null);
                 weatherPipeline = createPipeline(stack, "cloud_weather");
                 shadowPipeline = createPipeline(stack, "cloud_shadow");
                 lightPipeline = createPipeline(stack, "cloud_light");
@@ -337,15 +409,24 @@ public final class RtCloudVolume {
     }
 
     private void initializeTextures(byte[] model, byte[] radii) {
-        byte[] data = RtCloudNoise.generate();
-        byte[] detail;
+        boolean base = model == null;
+        byte[] data = base ? RtCloudNoise.generate() : new byte[0];
+        byte[] detail = base ? loadDetail(data.length) : new byte[0];
+        uploadTextures(data, detail, model, radii);
+    }
+
+    private static byte[] loadDetail(int expected) {
         try (InputStream in = RtCloudVolume.class.getResourceAsStream("/caustica/rt/cloud_detail.rgba")) {
             if (in == null) throw new IllegalStateException("Missing baked cloud detail volume");
-            detail = in.readAllBytes();
-            if (detail.length != data.length) throw new IllegalStateException("Invalid cloud detail extent");
+            byte[] detail = in.readAllBytes();
+            if (detail.length != expected) throw new IllegalStateException("Invalid cloud detail extent");
+            return detail;
         } catch (IOException e) {
             throw new IllegalStateException("Could not read cloud detail volume", e);
         }
+    }
+
+    private void uploadTextures(byte[] data, byte[] detail, byte[] model, byte[] radii) {
         int modelOffset = data.length + detail.length;
         int radiusOffset = modelOffset + (model == null ? 0 : model.length);
         int uploadSize = radiusOffset + (radii == null ? 0 : radii.length);
@@ -357,7 +438,9 @@ public final class RtCloudVolume {
             upload.flush();
             ctx.submitSync(cmd -> {
                 try (MemoryStack stack = MemoryStack.stackPush()) {
-                    RtImage[] images = { noise, environment[0], environment[1], weather, shadow, lightVolume, detailNoise, tower, clearance };
+                    RtImage[] images = model == null
+                            ? new RtImage[]{noise, environment[0], environment[1], weather, shadow, lightVolume, detailNoise}
+                            : new RtImage[]{tower, clearance};
                     int count = images.length;
                     while (images[count-1] == null) count--;
                     VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(count, stack);
@@ -372,10 +455,12 @@ public final class RtCloudVolume {
                             0, null, null, barriers);
                     VkBufferImageCopy.Buffer copy = VkBufferImageCopy.calloc(1, stack);
                     copy.get(0).imageSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
-                    copy.get(0).imageExtent().set(RtCloudNoise.SIZE, RtCloudNoise.SIZE, RtCloudNoise.SIZE);
-                    vkCmdCopyBufferToImage(cmd, upload.handle, noise.image, VK_IMAGE_LAYOUT_GENERAL, copy);
-                    copy.get(0).bufferOffset(data.length);
-                    vkCmdCopyBufferToImage(cmd, upload.handle, detailNoise.image, VK_IMAGE_LAYOUT_GENERAL, copy);
+                    if (model == null) {
+                        copy.get(0).imageExtent().set(RtCloudNoise.SIZE, RtCloudNoise.SIZE, RtCloudNoise.SIZE);
+                        vkCmdCopyBufferToImage(cmd, upload.handle, noise.image, VK_IMAGE_LAYOUT_GENERAL, copy);
+                        copy.get(0).bufferOffset(data.length);
+                        vkCmdCopyBufferToImage(cmd, upload.handle, detailNoise.image, VK_IMAGE_LAYOUT_GENERAL, copy);
+                    }
                     if (tower != null) {
                         copy.get(0).bufferOffset(modelOffset);
                         copy.get(0).imageExtent().set(RtCloudTower.WIDTH, RtCloudTower.WIDTH, RtCloudTower.ATLAS_DEPTH);
@@ -390,7 +475,7 @@ public final class RtCloudVolume {
                     clear.float32(3, 1);
                     VkImageSubresourceRange.Buffer range = VkImageSubresourceRange.calloc(1, stack)
                             .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
-                    for (RtImage env : environment) vkCmdClearColorImage(cmd, env.image, VK_IMAGE_LAYOUT_GENERAL, clear, range);
+                    if (model == null) for (RtImage env : environment) vkCmdClearColorImage(cmd, env.image, VK_IMAGE_LAYOUT_GENERAL, clear, range);
                     VkMemoryBarrier.Buffer ready = VkMemoryBarrier.calloc(1, stack).sType$Default()
                             .srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
                     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -450,10 +535,10 @@ public final class RtCloudVolume {
         if (noise != null) noise.destroy();
         if (detailNoise != null) detailNoise.destroy();
         detailNoise = null;
-        if (tower != null) tower.destroy();
-        tower = null;
-        if (clearance != null) clearance.destroy();
-        clearance = null;
+        releaseAtlas();
+        pendingAtlas = null;
+        atlasMissing = overBudget = false;
+        nextBudgetPoll = 0;
         if (weather != null) weather.destroy();
         weather = null;
         if (shadow != null) shadow.destroy();

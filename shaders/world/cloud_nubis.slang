@@ -175,14 +175,24 @@ CloudColumn cloudColumn(WorldPush push, float3 p, int layer) {
 // xy are centered model coordinates, z is the bottom and w the vertical scale.
 // Library 0 keeps the previous model. Automatic keeps a navigable cumulus
 // at the initial position and chooses a stable form for each other cell.
-float4 towerSpace(WorldPush push, float3 p, out int modelIndex) {
+bool scheduledBanks(WorldPush push) {
+    return (uint(push.cloudShadow.x) & 512u) != 0u;
+}
+
+// The weather lattice moves with the low deck. Its origin is independent of
+// the player, including on re-entry and when the terrain origin moves.
+float4 towerSpace(WorldPush push, float3 p, out int modelIndex, out float2 blend) {
+    blend = float2(saturate(push.cloudTower.z), 0.0);
     uint choice = (uint(push.cloudShadow.x) >> 6u) & 7u;
     modelIndex = choice == 1u ? 2 : clamp(int(choice) - 1, 0, 3);
     float2 delta = p.xz - push.cloudTower.xy;
     if ((uint(push.cloudShadow.x) & 16u) == 0u)
         return float4(delta / 1280.0, 0.0, 1.0);
+    bool scheduled = scheduledBanks(push);
+    float2 wind = cloudWind(cloudWindCoordinate(0)) * push.weather.w * push.cloudAnchor.w;
+    if (scheduled) delta = p.xz + push.cloudAnchor.xy + wind;
     int2 cell = int2(floor(delta / 3328.0 + 0.5));
-    if (all(cell == 0)) return float4(delta / 1280.0, 0.0, 1.0);
+    if (!scheduled && all(cell == 0)) return float4(delta / 1280.0, 0.0, 1.0);
     uint seed = uint(cell.x) * 0x68bc21ebu ^ uint(cell.y) * 0x02e5be93u;
     seed = (seed ^ (seed >> 16u)) * 0x7feb352du;
     seed = (seed ^ (seed >> 15u)) * 0x846ca68bu;
@@ -190,9 +200,31 @@ float4 towerSpace(WorldPush push, float3 p, out int modelIndex) {
     if ((seed & 7u) == 0u) return float4(2.0, 2.0, 0.0, 1.0);
     if (choice == 1u) modelIndex = 1 + int((seed >> 4u) % 3u);
     float2 jitter = float2((seed >> 3u) & 255u, (seed >> 11u) & 255u) - 127.5;
-    delta -= float2(cell) * 3328.0 + jitter * 5.0;
-    if ((seed & (1u << 19u)) != 0u) delta = delta.yx;
-    if ((seed & (1u << 20u)) != 0u) delta.x = -delta.x;
+    float2 center = float2(cell) * 3328.0 + jitter * 5.0;
+    delta -= center;
+    if (scheduled) {
+        // Cell centers remain attached to the advected weather field. Fade the
+        // whole instance as one unit so shadows and reflections agree.
+        float distanceXZ = length((push.camOffset.xz + push.cloudAnchor.xy + wind) - center);
+        float reach = clamp(push.cloudShape.x, 512.0, CLOUD_FAR);
+        blend.x *= 1.0 - smoothstep(0.40 * reach, 0.82 * reach, distanceXZ);
+        if (blend.x <= 0.0 || dot(delta,delta) > 720.0*720.0) return float4(2,2,0,1);
+        // Pick the fair-weather model from a stable regional sample. Avoid
+        // thresholding the live rain field, which would pop the entire tower.
+        float4 region = volumeCloudNoise.SampleLevel(float3(center.x/8100.0,0.355,center.y/5700.0),0.0);
+        float lift = 0.58*region.r + 0.42*region.g;
+        modelIndex = lift > 0.49 ? 2 : 1;
+        float moisture = saturate(push.weather.x + 0.45 * push.weather.y);
+        float onset = lerp(0.68, 0.06, smoothstep(0.28,0.75,lift));
+        blend.y = smoothstep(onset, onset + 0.45, moisture);
+        blend.x *= smoothstep(0.06,0.46,region.r + 0.30*moisture);
+        // Align the upwind flank with the prevailing wind, with a small
+        // region-specific heading. The orthonormal rotation preserves bounds.
+        float2 along = normalize(float2(0.72, -0.42 + 0.36*(region.b-0.5)));
+        delta = float2(dot(delta,along), dot(delta,float2(-along.y,along.x)));
+    }
+    if (!scheduled && (seed & (1u << 19u)) != 0u) delta = delta.yx;
+    if (!scheduled && (seed & (1u << 20u)) != 0u) delta.x = -delta.x;
     if ((seed & (1u << 21u)) != 0u) delta.y = -delta.y;
     float width = 0.76 + 0.025 * float((seed >> 22u) & 15u);
     float height = 0.70 + 0.04 * float((seed >> 26u) & 7u);
@@ -205,7 +237,11 @@ float4 towerSpace(WorldPush push, float3 p, out int modelIndex) {
 // model boundaries. The shortest scale of any instance is 0.70.
 float towerClearance(WorldPush push, float3 p) {
     int modelIndex;
-    float4 space = towerSpace(push, p, modelIndex);
+    float2 blend;
+    float4 space = towerSpace(push, p, modelIndex, blend);
+    // Both procedural and interpolated clouds can fill a previously empty cell.
+    if (blend.x < 1.0 || (blend.y > 0.0 && blend.y < 1.0)) return 0.0;
+    if (blend.y >= 1.0) modelIndex = 3;
     float h = ((p.y - cloudBase(push, 0)) / cloudHeight(push, 0) - space.z) / space.w;
     float3 uv = float3(space.xy + 0.5, h);
     if (any(uv <= 0.0) || any(uv >= 1.0)) return 0.0;
@@ -217,7 +253,8 @@ float towerClearance(WorldPush push, float3 p) {
 
 float2 cloudColumnBounds(WorldPush push, float3 p, int layer) {
     int modelIndex;
-    if (layer == 0 && push.cloudTower.z > 0.5 && all(abs(towerSpace(push, p, modelIndex).xy) < 0.5))
+    float2 blend;
+    if (layer == 0 && push.cloudTower.z > 0.0 && all(abs(towerSpace(push, p, modelIndex, blend).xy) < 0.5))
         return float2(cloudBase(push, 0), cloudHeight(push, 0));
     float2 column = cloudColumn(push, p, layer).bounds;
     if (layer == 0 && push.cloudShape.w > 0.0) {
@@ -361,22 +398,32 @@ float proceduralDensity(WorldPush push, float3 p, int layer, bool detail, out fl
     return max(0.0, base - erosion * rim * profile * (layer == 0 ? 0.63 : 0.32) * detailWeight);
 }
 
-float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
+float cloudSourceDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
                    float fineWeight = 0.0, float detailWeight = 1.0) {
     float weight = 0.0;
     float tower = 0.0;
     float towerHeight = 0.0;
-    if (layer == 0 && push.cloudTower.z > 0.5 && push.cloudAnchor.z > 0.0) {
+    if (layer == 0 && push.cloudTower.z > 0.0 && push.cloudAnchor.z > 0.0) {
         int modelIndex;
-        float4 space = towerSpace(push, p, modelIndex);
+        float2 blend;
+        float4 space = towerSpace(push, p, modelIndex, blend);
         float2 local = space.xy;
         float h = ((p.y - cloudBase(push, 0)) / cloudHeight(push, 0) - space.z) / space.w;
         if (all(abs(local) < 0.5) && h > 0.0 && h < 1.0) {
             // Limit the filter footprint to this model's first and last texel centers.
+            if (blend.y >= 1.0) modelIndex = 3;
             float atlasH = (float(modelIndex) + clamp(h, 0.5 / 64.0, 63.5 / 64.0)) * 0.25;
             float4 model = cloudTowerModel.SampleLevel(float3(local + 0.5, atlasH), 0.0);
+            if (blend.y > 0.0 && blend.y < 1.0) {
+                float stormH = (3.0 + clamp(h,0.5/64.0,63.5/64.0)) * 0.25;
+                float4 storm = cloudTowerModel.SampleLevel(float3(local + 0.5, stormH),0.0);
+                // Premultiply by replacement weight before mixing the two masks.
+                float a = lerp(model.a,storm.a,blend.y);
+                model.rgb = lerp(model.rgb*model.a,storm.rgb*storm.a,blend.y) / max(a,1e-6);
+                model.a = a;
+            }
             if (model.a > 0.0) {
-                weight = model.a * smoothstep(0.0, 0.40, push.cloudAnchor.z);
+                weight = model.a * blend.x * smoothstep(0.0, 0.40, push.cloudAnchor.z);
                 float depth = model.r;
                 if (detail && depth > 0.0 && depth < 0.99) {
                     float3 uv = float3(local.x, h * 0.33, local.y);
@@ -399,6 +446,13 @@ float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float l
     float density = lerp(old, tower, weight);
     localHeight = lerp(localHeight, towerHeight, tower * weight / max(1e-6, density));
     return density;
+}
+
+float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
+                   float fineWeight = 0.0, float detailWeight = 1.0) {
+    float density = cloudSourceDensity(push,p,layer,detail,localHeight,fineWeight,detailWeight);
+    float bias = cloudSoftnessBias(uint(push.cloudShadow.x));
+    return cloudEdgeDensity(density, layer == 2 ? 0.42*bias : bias);
 }
 
 float cloudDensity(WorldPush push, float3 p, int layer, bool detail) {
@@ -730,8 +784,18 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
         float start = cloudPathCoordinate(enterT);
         float span = cloudPathCoordinate(exitT) - start;
         float segments = float(baseCount);
-        if (quality > 0)
-            segments = clamp(span / 125.0, segments, segments * (layer == 1 ? 5.0 : 3.0));
+        if (quality > 0) {
+            float limitFactor = layer == 1 ? 5.0 : 3.0;
+            segments = clamp(span / 125.0, segments, segments * limitFactor);
+            // A thin, distant tuft may fit between the two samples of a long
+            // interval. Increase density only on long sky paths. Keep the
+            // reference marcher and near, immersed views on their old grids.
+            if (budget <= 40 && layer < 2) {
+                float sparse = smoothstep(32.0, 280.0, enterT) * smoothstep(850.0, 2150.0, span);
+                float distant = clamp(span / 53.0, segments, float(baseCount) * limitFactor * 2.0);
+                segments = lerp(segments, distant, sparse);
+            }
+        }
         // Near an immersed camera the visible samples must not slide when
         // the far end of the path crosses the horizon. Space their endpoints
         // logarithmically in camera distance and clip only the final segment.
@@ -822,7 +886,10 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
             float skyVisibility = lerp(0.80, 0.62 + 0.48 * localSun, lightActive);
             float3 ambient = skyFill * (0.20 + 0.52 * h) * skyVisibility
                            + bounce * upper * (1.0 - h) * (0.25 + 0.75 * lit);
-            result.radiance += result.transmittance * opacity * (ambient + direct);
+            // Contrast follows the local light path, never the screen color.
+            float bias = cloudSoftnessBias(uint(push.cloudShadow.x));
+            float relief = 1.0 - bias * (0.42 * lit - 0.20) * resolved;
+            result.radiance += result.transmittance * opacity * (ambient + direct) * relief;
             result.moments += result.transmittance * opacity
                             * float2(t, cloudWindCoordinate(layer));
             result.transmittance *= 1.0 - opacity;

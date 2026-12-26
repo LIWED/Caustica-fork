@@ -11,6 +11,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (any(p >= size)) return;
     if (cameraCloud[p].a < 0.0) return;
     WorldPush push = ConstPtr<WorldPush>(screenPc.worldPushAddr)[0];
+    float bias = cloudSoftnessBias(uint(push.cloudShadow.x));
     int2 offset = cloudOffset(push.frameIndex);
     int2 block = p / 2;
     int2 last = (size - 1) / 2;
@@ -31,7 +32,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             float4 v = cloudBlocks[q];
             if (v.a < 0.0) continue;
             float2 d = float2(min(2 * q + offset, size - 1) - p);
-            float w = exp2(-0.84 * dot(d, d));
+            float w = exp2(-(0.84 - bias * 0.43) * dot(d, d));
             sum += w * v;
             total += w;
             lo = min(lo, v);
@@ -53,8 +54,18 @@ void main(uint3 id : SV_DispatchThreadID) {
         lo = max(lo, mean - radius);
         hi = min(hi, mean + radius);
     }
+    // Isolated blue pinholes and bright hits on distant broken clouds have
+    // high opacity variance. Mix toward the bounded local estimate only on
+    // those cells, including full-sky misses with no distance moment.
+    float2 moments = cloudDistances[block];
+    float distant = smoothstep(920.0, 2300.0, moments.x);
+    if (center.a >= 0.9999) distant = 1.0;
+    float sparse = distant * smoothstep(0.055, 0.24, sigma.a);
+    if (validCount >= 6.0) {
+        float outlier = smoothstep(0.45, 1.45, abs(value.a - mean.a) / max(0.02, sigma.a));
+        value = lerp(value, clamp(mean,lo,hi), sparse * (0.23 + 0.49*outlier));
+    }
     if (screenPc.valid != 0u && lo.a < 0.9999) {
-        float2 moments = cloudDistances[block];
         float3 nearPoint;
         float3 dir = cloudRay(push, p, nearPoint);
         // Wind is added to the noise coordinates, so the earlier position
@@ -79,6 +90,10 @@ void main(uint3 id : SV_DispatchThreadID) {
                     float motion = length(previousPixel - (float2(p) + 0.5));
                     float trust = (1.0 - smoothstep(0.10, 0.43, delta))
                                 * (1.0 - smoothstep(3.0, 44.0, motion));
+                    // Preserve history at a static speckled edge. Moving
+                    // silhouettes still use the original rejection window.
+                    float stable = sparse * (1.0 - smoothstep(0.5, 3.0, motion));
+                    trust = lerp(trust, 1.0, 0.63 * stable);
                     float4 pad = (hi - lo) * 0.06;
                     value = lerp(value, clamp(history, lo - pad, hi + pad), (exact ? 0.78 : 0.88) * trust);
                 }

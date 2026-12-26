@@ -8,6 +8,34 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class RtCloudConfigTest {
     @Test
+    void softnessAndWeatherAreIndependentOfModelChoice() {
+        CausticaConfig.ensureRegistered();
+        var softness = CausticaConfig.Rt.Composite.CLOUD_SOFTNESS;
+        var weather = CausticaConfig.Rt.Composite.CLOUD_WEATHER;
+        float old = softness.value();
+        boolean enabled = weather.value();
+        int model = CausticaConfig.Rt.Composite.CLOUD_MODEL.value();
+        try {
+            assertTrue(CausticaConfig.settings().containsAll(java.util.List.of(softness, weather)));
+            assertEquals(1f, softness.defaultValue());
+            for (float value : new float[] {-1,0,.35f,1,1.5f,2,3}) {
+                softness.set(value);
+                weather.set(value > 0);
+                var config = CommentedConfig.inMemory();
+                softness.writeToFile(config);
+                weather.writeToFile(config);
+                Number saved = config.get("composite.cloud-softness");
+                assertEquals(Math.clamp(value,0f,2f), saved.floatValue(), .00001f);
+                assertEquals(Boolean.valueOf(value>0), config.get("composite.cloud-weather"));
+                assertEquals(model,CausticaConfig.Rt.Composite.CLOUD_MODEL.value());
+            }
+        } finally {
+            softness.set(old);
+            weather.set(enabled);
+        }
+    }
+
+    @Test
     void volumeModelSelectionIsIndependentOfWeatherFamily() {
         CausticaConfig.ensureRegistered();
         var shape = CausticaConfig.Rt.Composite.CLOUD_MODEL;

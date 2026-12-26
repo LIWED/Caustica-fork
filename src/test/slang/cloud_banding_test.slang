@@ -31,6 +31,11 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     const uint edgeFlag = TEST_CLOUD_EDGES != 0 ? 8u : 0u;
     push.cloudShadow.x += float(edgeFlag);
     push.cloudTower.w = TEST_CLOUD_GROUPS != 0 ? 1.0 : 0.0;
+    if (dimensions.w == -27) {
+        float2 uv = (float2(tid.xy)+0.5) / dimensions.xy;
+        results[tid.y*uint(dimensions.x)+tid.x] = probeSchedule(push, uv, camera.y);
+        return;
+    }
     if (dimensions.w == -26) {
         float2 uv = (float2(tid.xy)+0.5) / dimensions.xy;
         results[tid.y*uint(dimensions.x)+tid.x] = probeSkip(push, uv, camera.y);
