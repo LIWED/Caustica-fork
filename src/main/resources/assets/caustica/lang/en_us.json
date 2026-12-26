@@ -178,6 +178,8 @@
 	"caustica.options.rt.zoomFactor": "Manual Zoom Factor",
 	"caustica.options.rt.zoomFactor.tooltip": "Press Zoom (C by default) to toggle, then press it again to return to normal view. Scroll for magnification or Shift-scroll for distant focus. The Zoom key is rebindable.",
 	"key.caustica.zoom": "Caustica Zoom",
+	"caustica.options.rt.waterHeightCache": "Wave height cache",
+	"caustica.options.rt.waterHeightCache.tooltip": "Share current and previous mesh heights near the camera in HPWater mode. Uses 512 KiB. Disable to evaluate heights per ray.",
 	"caustica.options.rt.waterIndirect": "Water indirect light",
 	"caustica.options.rt.waterIndirect.tooltip": "Adjust diffuse sampling after reflection and refraction at a water surface viewed from air. Requires more than 3 bounces. Balanced and Performance may add noise.",
 	"caustica.options.rt.waterIndirect.0": "Full",

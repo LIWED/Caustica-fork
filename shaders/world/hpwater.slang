@@ -310,10 +310,26 @@ public float hpWaterMeshOffset(HpWaterConfig cfg, float2 flatDomain, float2 anch
         float hi = min(bound, min(edge.x, edge.y));
         float2 q = cell * 0.5;
         float2 qr = q - anchorXZ;
-        float a = scale * hpWaterVertexHeight(cfg, q,                   qr,                   t, strength, false, heave);
-        float b = scale * hpWaterVertexHeight(cfg, q + float2(0.5, 0),  qr + float2(0.5, 0),  t, strength, false, heave);
-        float c = scale * hpWaterVertexHeight(cfg, q + float2(0, 0.5),  qr + float2(0, 0.5),  t, strength, false, heave);
-        float d = scale * hpWaterVertexHeight(cfg, q + float2(0.5,0.5), qr + float2(0.5,0.5), t, strength, false, heave);
+        int base = hpWaterHeightIndex(int2(cell) - int2(anchorXZ * 2.0), cfg.heightOrigin);
+        bool cached = cfg.heightAddr != 0 && base >= 0;
+        float4 h, old = float4(0.0);
+        if (cached) {
+            ConstPtr<float2> heights = ConstPtr<float2>(cfg.heightAddr);
+            float2 a0 = heights[base];
+            float2 a1 = heights[base + 1];
+            float2 a2 = heights[base + HPWATER_HEIGHT_SIZE];
+            float2 a3 = heights[base + HPWATER_HEIGHT_SIZE + 1];
+            h = float4(a0.x, a1.x, a2.x, a3.x);
+            old = float4(a0.y, a1.y, a2.y, a3.y);
+        } else {
+            h.x = hpWaterVertexHeight(cfg, q,                   qr,                   t, strength, false, heave);
+            h.y = hpWaterVertexHeight(cfg, q + float2(0.5, 0),  qr + float2(0.5, 0),  t, strength, false, heave);
+            h.z = hpWaterVertexHeight(cfg, q + float2(0, 0.5),  qr + float2(0, 0.5),  t, strength, false, heave);
+            h.w = hpWaterVertexHeight(cfg, q + float2(0.5,0.5), qr + float2(0.5,0.5), t, strength, false, heave);
+        }
+        // Keep the ray-dependent displacement fade out of the shared grid.
+        h *= scale;
+        float a = h.x, b = h.y, c = h.z, d = h.w;
         float2 uv = 2.0 * flatDomain - cell;
         float front = hpTriangleHit(uv, velocity, ray.y, a, float2(b - a, c - a), lo, hi, false);
         float back  = hpTriangleHit(uv, velocity, ray.y, b + c - d, float2(d - c, d - b), lo, hi, true);
@@ -323,10 +339,13 @@ public float hpWaterMeshOffset(HpWaterConfig cfg, float2 flatDomain, float2 anch
                 bool upper = back < front;
                 float2 xy = uv + velocity * hit;
                 float2 weights = upper ? 1.0 - xy.yx : xy;
-                float2 q0 = q + (upper ? float2(0.5, 0.5) : float2(0.0, 0.0));
-                float h0 = hpWaterVertexHeight(cfg, q0,                  q0 - anchorXZ,        previousTime, strength, true, heave);
-                float hx = hpWaterVertexHeight(cfg, q + float2(0.5, 0),  qr + float2(0.5, 0),  previousTime, strength, true, heave);
-                float hz = hpWaterVertexHeight(cfg, q + float2(0, 0.5),  qr + float2(0, 0.5),  previousTime, strength, true, heave);
+                float h0 = upper ? old.w : old.x, hx = old.y, hz = old.z;
+                if (!cached) {
+                    float2 q0 = q + (upper ? float2(0.5, 0.5) : float2(0.0, 0.0));
+                    h0 = hpWaterVertexHeight(cfg, q0,                  q0 - anchorXZ,        previousTime, strength, true, heave);
+                    hx = hpWaterVertexHeight(cfg, q + float2(0.5, 0),  qr + float2(0.5, 0),  previousTime, strength, true, heave);
+                    hz = hpWaterVertexHeight(cfg, q + float2(0, 0.5),  qr + float2(0, 0.5),  previousTime, strength, true, heave);
+                }
                 float previous = h0 + dot(weights, float2(hx - h0, hz - h0));
                 verticalMotion = ray.y * hit - scale * previous;
             }

@@ -170,3 +170,40 @@ void photonSurfaceInvariants(uint3 tid : SV_DispatchThreadID) {
     results[i] = float4(length(prev-expected),length(now-hpWaterClampSlope(expected+float2(.02,-.01),.44)),
                         abs(focused.x-1.0), focused.z);
 }
+
+// Half-block coordinates straddle zero, the cache border and a 4096-block wrap.
+HpWaterConfig heightTestConfig() {
+    HpWaterConfig cfg = {};
+    cfg.waveCurrAddr = 1;
+    cfg.wavePrevAddr = 2;
+    cfg.simParams.x = 1.2;
+    cfg.heightOrigin = int2(-137, -121);
+    return cfg;
+}
+
+[shader("compute")]
+[numthreads(1,1,1)]
+void fillHpWaterHeights(uint3 tid : SV_DispatchThreadID) {
+    HpWaterConfig cfg = heightTestConfig();
+    float2 p = float2(cfg.heightOrigin + int2(tid.x % 256, tid.x / 256)) * .5;
+    float2 q = p + float2(4095, 0);
+    testHeights[tid.x] = float2(hpWaterVertexHeight(cfg,q,p,14.5,1.03,false,1.27),
+                               hpWaterVertexHeight(cfg,q,p,14.46,1.03,true,1.27));
+}
+
+[shader("compute")]
+[numthreads(1,1,1)]
+void compareHpWaterHeights(uint3 tid : SV_DispatchThreadID) {
+    HpWaterConfig cfg = heightTestConfig();
+    float2 anchor = float2(4095,0);
+    float2 rel = (float2(tid.x % 256, tid.x / 256) - 128.0) * .55 + float2(.073,.285);
+    float2 p = rel + anchor;
+    float a = 2.39996 * float(tid.x);
+    float3 ray = normalize(float3(sin(a), -.02 - float(tid.x % 37)*.04, cos(a)));
+    float prevA, prevB;
+    float ref = hpWaterMeshOffset(cfg,p,anchor,ray,40,14.5,1.03,14.46,prevA,1.27);
+    cfg.heightAddr = 1;
+    float actual = hpWaterMeshOffset(cfg,p,anchor,ray,40,14.5,1.03,14.46,prevB,1.27);
+    int idx = hpWaterHeightIndex(int2(floor(2.0 * rel)), cfg.heightOrigin);
+    results[tid.x] = float4(abs(actual-ref),abs(prevA-prevB),idx>=0?1.0:0.0,abs(prevA));
+}

@@ -106,6 +106,7 @@ public final class RtPipeline {
     private final Map<ProgramKey, ShaderProgram> programs = new HashMap<>();
     private final long[] directPipelines = new long[4]; // (nearOnly ? 2 : 0) | (volumeClouds ? 1 : 0)
     private long hpWaterCausticPipeline;
+    private long hpWaterHeightPipeline;
     private boolean destroyed;
 
     private record ProgramKey(Variant variant, boolean psr) {}
@@ -802,15 +803,28 @@ public final class RtPipeline {
         }
     }
 
-    /**
-     * Dispatch the HPWater 2-cascade photon-splatting caustic compute pass using the active world
-     * descriptor set (TLAS, block albedo atlas, WorldPush, waveField) and push constants.
-     */
+    public void dispatchHpWaterHeights(VkCommandBuffer cmd, ByteBuffer pushConstants) {
+        if (destroyed) throw new IllegalStateException("pipeline is destroyed");
+        if (hpWaterHeightPipeline == 0L) {
+            hpWaterHeightPipeline = createWaterCompute("hpwater_height.comp.spv");
+        }
+        dispatchWater(cmd, pushConstants, hpWaterHeightPipeline, "HPWater shared mesh heights",
+                RtHpWater.HEIGHT_SIZE, RtHpWater.HEIGHT_SIZE);
+    }
+
     public void dispatchHpWaterCaustics(VkCommandBuffer cmd, ByteBuffer pushConstants) {
         if (destroyed) throw new IllegalStateException("pipeline is destroyed");
-        long computePipeline = ensureHpWaterCausticPipeline();
+        if (hpWaterCausticPipeline == 0L) {
+            hpWaterCausticPipeline = createWaterCompute("hpwater_caustic.comp.spv");
+        }
+        dispatchWater(cmd, pushConstants, hpWaterCausticPipeline, "HPWater photon caustics",
+                RtHpWater.ATLAS_WIDTH, RtHpWater.ATLAS_HEIGHT);
+    }
+
+    private void dispatchWater(VkCommandBuffer cmd, ByteBuffer pushConstants, long computePipeline,
+                               String label, int width, int height) {
         try (MemoryStack stack = MemoryStack.stackPush();
-             RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "HPWater photon caustics")) {
+             RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, label)) {
             VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline);
             LongBuffer boundSets = bindlessSet != 0L
                     ? stack.longs(descriptorSets[currentSet], bindlessSet)
@@ -819,16 +833,12 @@ public final class RtPipeline {
             if (pushConstants != null && pushConstantSize > 0) {
                 VK10.vkCmdPushConstants(cmd, pipelineLayout, pushConstantStages, 0, pushConstants);
             }
-            VK10.vkCmdDispatch(cmd, RtHpWater.ATLAS_WIDTH / 16, RtHpWater.ATLAS_HEIGHT / 16, 1);
+            VK10.vkCmdDispatch(cmd, width / 16, height / 16, 1);
         }
     }
 
-    private long ensureHpWaterCausticPipeline() {
-        if (hpWaterCausticPipeline != 0L) {
-            return hpWaterCausticPipeline;
-        }
+    private long createWaterCompute(String shaderName) {
         VkDevice vk = ctx.vk();
-        String shaderName = "hpwater_caustic.comp.spv";
         try (MemoryStack stack = MemoryStack.stackPush()) {
             long module = loadModule(vk, stack, shaderName);
             try {
@@ -842,7 +852,6 @@ public final class RtPipeline {
                         "vkCreateComputePipelines(" + shaderName + ")");
                 long created = p.get(0);
                 RtDebugLabels.name(ctx, VK10.VK_OBJECT_TYPE_PIPELINE, created, shaderName);
-                hpWaterCausticPipeline = created;
                 return created;
             } finally {
                 VK10.vkDestroyShaderModule(vk, module, null);
@@ -855,6 +864,10 @@ public final class RtPipeline {
             return;
         }
         VkDevice vk = ctx.vk();
+        if (hpWaterHeightPipeline != 0L) {
+            VK10.vkDestroyPipeline(vk, hpWaterHeightPipeline, null);
+            hpWaterHeightPipeline = 0L;
+        }
         if (hpWaterCausticPipeline != 0L) {
             VK10.vkDestroyPipeline(vk, hpWaterCausticPipeline, null);
             hpWaterCausticPipeline = 0L;

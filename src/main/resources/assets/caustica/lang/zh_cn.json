@@ -178,6 +178,8 @@
 	"caustica.options.rt.zoomFactor": "手动缩放倍率",
 	"caustica.options.rt.zoomFactor.tooltip": "按一次缩放键（默认 C）开启，再按一次退出；缩放时滚轮调倍率，Shift＋滚轮调远景微缩焦距。缩放键可在控制设置中修改。",
 	"key.caustica.zoom": "Caustica 缩放",
+	"caustica.options.rt.waterHeightCache": "波高缓存",
+	"caustica.options.rt.waterHeightCache.tooltip": "HPWater 在相机附近共享当前帧和上一帧的三维波高，额外占用 512 KiB。关闭后逐射线计算。",
 	"caustica.options.rt.waterIndirect": "水面间接光",
 	"caustica.options.rt.waterIndirect.tooltip": "仅影响从空气看水面时，反射和折射后的漫反射采样。超过 3 次反弹时生效。均衡和性能档可能增加颗粒感。",
 	"caustica.options.rt.waterIndirect.0": "完整",

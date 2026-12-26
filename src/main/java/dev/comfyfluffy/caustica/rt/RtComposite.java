@@ -1578,6 +1578,7 @@ public final class RtComposite {
             long hpWaterConfigAddr = hpWaterEnabled ? hpWater.ensureConfigAddress(ctx) : 0L;
             float windStrength = waterWaveStrength();
             boolean windWaves = (flags & 16) != 0 && windStrength > 0f;
+            float waveHeave = CausticaConfig.Rt.Composite.WATER_WAVE_HEAVE.value();
             if (hpWaterEnabled && hpWaterConfigAddr != 0L) {
                 // Camera world forward direction = -positiveZ(viewRotation)
                 float hpLookX = -frameViewRotation.m02();
@@ -1595,7 +1596,9 @@ public final class RtComposite {
                         CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_DEPTH.value(),
                         waterSystem == CausticaConfig.Rt.Composite.WATER_HP ? CausticaConfig.Rt.Composite.HPWATER_FOAM.value() : 0f,
                         CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_MODE.value() == 0,
-                        waterFogStrength(), sky.weather().x());
+                        waterFogStrength(), sky.weather().x(),
+                        waterSystem == CausticaConfig.Rt.Composite.WATER_HP && !cameraInWater
+                                && waveHeave > 0.001f && CausticaConfig.Rt.Composite.WATER_HEIGHT_CACHE.value());
             } else {
                 hpWater.invalidate();
             }
@@ -1701,7 +1704,7 @@ public final class RtComposite {
                             CausticaConfig.Rt.Composite.STAR_TWINKLE.value()),
                     droppedLights.count(),
                     packWaterWaveShape(CausticaConfig.Rt.Composite.WATER_WAVE_DENSITY.value(),
-                            CausticaConfig.Rt.Composite.WATER_WAVE_HEAVE.value()),
+                            waveHeave),
                     hpWaterConfigAddr,
                     droppedLights.lights(),
                     cloudShape, cloudStyle, cloudLighting,
@@ -1788,6 +1791,12 @@ public final class RtComposite {
                     gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.WAVE_STAGE);
                     hpWater.dispatchWave(cmd);
                     gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.WAVE_STAGE);
+                }
+                if (hpWater.heightsActiveThisFrame()) {
+                    gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.WATER_HEIGHT_STAGE);
+                    active.dispatchHpWaterHeights(cmd, pushConstants);
+                    VulkanCommandEncoder.memoryBarrier(cmd, stack);
+                    gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.WATER_HEIGHT_STAGE);
                 }
                 if (hpWater.causticsActiveThisFrame()) {
                     gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.PHOTON_STAGE);

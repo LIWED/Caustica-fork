@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-12-26 已安装 W14，禁用备份 wavefront-compact-p1，W13 保持禁用，原配置不变。新增「波高缓存」，默认开启，HPWater 主射线共享当前及上一帧的波面顶点高度。Novigrad 四轮交替测试中整帧中位数 23.26 → 23.97 FPS。[W14 数据](weather/water14.md)
+
 - 2026-12-26 已安装 `w13`，禁用备份 P45 shadow2，原配置不变。白天亮度变化主要与晴日直射增强和后期设置有关。新增可选水面间接光采样，默认完整。港口性能档三轮中位数 24.42 FPS，完整 23.47 FPS。[白天排查](weather/daylight13.md) · [水面复测](weather/water13.md)
 
 - 2026-12-26 已安装 `focus12b`，禁用备份 `lite05hp`，保留现有设置。HPWater 焦散改用当前波面，静水无波源时停止模拟与光子派发。Novigrad 同机位交替复测，常用配置 21.75 FPS，起伏 0% 为 24.87 FPS，关风浪为 28.04 FPS。[实机数据和对照](weather/water-focus12.md)

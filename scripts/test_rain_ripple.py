@@ -47,7 +47,12 @@ if "--baseline" not in sys.argv:
 struct TestWaterState { uint waterSystem; };
 static TestWaterState worldPush;
 public struct HpWaterConfig { public uint64_t waveCurrAddr; public uint64_t wavePrevAddr; public float2 prevSimOrigin;
-                       public float4 simOrigin; public float4 simParams; };
+                       public float4 simOrigin; public float4 simParams;
+                       public uint64_t heightAddr; public int2 heightOrigin; };
+RWStructuredBuffer<float2> testHeights;
+float hpWaterSampleWaveHeight(uint64_t addr, float4 origin, float2 pos, float strength) {
+    return 0.008 * strength * sin(pos.x + 1.3 * pos.y + float(addr));
+}
 static const float HPWATER_MAX_SLOPE = .44;
 float4 waterFieldSample(float3 uv) { return waveTexel(uv); }
 float2 hpWaterSampleWaveGrad(uint64_t addr, float4 origin, float2 pos, float strength) {
@@ -56,6 +61,13 @@ float2 hpWaterSampleWaveGrad(uint64_t addr, float4 origin, float2 pos, float str
 """
     water += hp[hp.index("float4 hpWaterFourierBand("):hp.index("// View-aware HPWater")]
     water += hp[hp.index("float3 hpWaterShapeCaustic("):hp.index("// Outside the photon atlas")]
+    types = (ROOT / "shaders/world/hpwater_types.slang").read_text(encoding="utf-8")
+    water += types[types.index("public static const int HPWATER_HEIGHT_SIZE"):types.index("public bool hpWaterActive")]
+    mesh = hp[hp.index("public float hpWaterVertexHeight"):hp.index("// ---- HPWater 2-Cascade RGB")]
+    # Substitute CPU storage for the buffer device address, not the intersection math.
+    mesh = mesh.replace("ConstPtr<float2> heights = ConstPtr<float2>(cfg.heightAddr);", "")
+    water += mesh.replace("heights[", "testHeights[")
+
 core = (ROOT / "shaders/world/world_core.slang").read_text(encoding="utf-8")
 pi = re.search(r"public static const float PI = .*?;", core).group(0)
 previous_wrapper = ("float3 testedRainPreviousNormal(float3 n, float3 currentOffset, float3 oldOffset) { "
@@ -83,14 +95,16 @@ class Dispatch(ctypes.Structure):
 
 class Globals(ctypes.Structure):
     _fields_ = [("data", ctypes.POINTER(Float4)), ("count", ctypes.c_size_t),
-                ("spectrum", ctypes.POINTER(ctypes.c_uint32)), ("texels", ctypes.c_size_t)]
+                ("spectrum", ctypes.POINTER(ctypes.c_uint32)), ("texels", ctypes.c_size_t),
+                ("height_grid", ctypes.POINTER(ctypes.c_float)), ("vertices", ctypes.c_size_t)]
 
 
 count = 65536
 values = (Float4 * count)()
 atlas = (ROOT / "src/main/resources/caustica/rt/waves.bin").read_bytes()
 texels = (ctypes.c_uint32 * (128 * 128 * 64)).from_buffer_copy(atlas)
-globals_ = Globals(values, count, texels, len(texels))
+height_grid = (ctypes.c_float * (count * 2))()
+globals_ = Globals(values, count, texels, len(texels), height_grid, count)
 dispatch = Dispatch((0, 0, 0), (count, 1, 1))
 library = ctypes.CDLL(str(dll))
 entry = library.rainRippleSamples
@@ -207,6 +221,12 @@ for age_min, age_max in ((0.14, 0.17), (0.33, 0.36)):
     assert abs(peak_sample.x - 0.72 * peak_sample.y) < 0.02, "ring does not travel outwards"
 print(f"PASS: compact expanding height derivative oracle error={profile_error:.8f}, smooth birth/death")
 
+run("fillHpWaterHeights")
+run("compareHpWaterHeights")
+assert all(v.x < 1e-6 and v.y < 1e-6 for v in values), "cached hit or motion mismatch"
+assert count // 2 < sum(v.z for v in values) < count, "exercise both cache and fallback"
+assert max(v.w for v in values) > .001, "motion test must be non-trivial"
+print("PASS: 65536 cached and fallback water intersections with previous-frame motion")
 run("photonSurfaceInvariants")
 assert max(v.x for v in values) < 1e-6, "photon and surface wind slope mismatch"
 assert max(v.y for v in values) < 1e-6, "physical wake is not added once"

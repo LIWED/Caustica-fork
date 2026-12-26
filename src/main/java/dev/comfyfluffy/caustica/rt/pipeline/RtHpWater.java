@@ -74,7 +74,17 @@ public final class RtHpWater {
     static final int FLAG_RAIN_ACTIVE = 8;
 
     static final float DRY_SENTINEL = -32768.0f; // exact negative finite fp16 sentinel (< -1e4)
-    private static final long CONFIG_BYTES = 208L;
+    private static final long CONFIG_BYTES = 224L;
+    static final int HEIGHT_SIZE = 256;
+    static final long HEIGHT_BYTES = (long)HEIGHT_SIZE * HEIGHT_SIZE * 2 * Float.BYTES;
+    private RtBuffer heightGrid;
+    private boolean frameHeights;
+
+    public boolean heightsActiveThisFrame() { return frameActive && frameHeights; }
+
+    static int heightOrigin(double camera, int rebase) {
+        return (int)Math.floor((camera - rebase) * 2.0) - HEIGHT_SIZE / 2;
+    }
     private static final long EMITTER_BYTES = (long) MAX_EMITTERS * 16L;
     private static final long WAVE_BYTES = (long) WAVE_TEXELS * 4L;
     private static final long CAUSTIC_ACCUM_BYTES = (long) ATLAS_WIDTH * ATLAS_HEIGHT * 4L;
@@ -394,7 +404,7 @@ public final class RtHpWater {
                         float lightDirX, float lightDirY, float lightDirZ, float dayFactor,
                         boolean waterWavesEnabled, float rippleStrength, float causticStrength,
                         float dispersionStrength, float causticFadeDepth, float foamStrength,
-                        boolean physicalRgbMode, float waterFogStrength, float rainIntensity) {
+                        boolean physicalRgbMode, float waterFogStrength, float rainIntensity, boolean requestHeights) {
         ensureResources(context);
         frameActive = true;
 
@@ -533,6 +543,11 @@ public final class RtHpWater {
         boolean hasWaveDriver = hasCausticDriver(waterWavesEnabled, rippleStepsLeft, rainIntensity);
         frameCaustics = sunlit && causticStrength > 0.001f && hasWaveDriver;
         framePhysicalRgb = physicalRgbMode;
+        frameHeights = requestHeights && (waterWavesEnabled || hasRipples());
+        if (frameHeights && heightGrid == null) {
+            heightGrid = ctx.createBuffer(HEIGHT_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                    false, "hpwater shared mesh heights");
+        }
 
         // Anchor caustic cascades on the actual water plane (not floating camera Y) plus forward look
         // bias so flying high above a bay keeps both cascades centered right over the viewed water.
@@ -583,7 +598,7 @@ public final class RtHpWater {
                 vkCmdUpdateBuffer(cmd, emitterBuf.handle, 0L, eb);
             }
 
-            // Write 208-byte HpWaterConfig header matching hpwater_types.slang verbatim.
+            // Write 224-byte HpWaterConfig header matching hpwater_types.slang verbatim.
             ByteBuffer cfg = stack.malloc((int) CONFIG_BYTES);
             cfg.putLong(hasRipples() ? waveBufs[currWaveIdx].deviceAddress : 0L);
             cfg.putLong(hasRipples() ? waveBufs[motionPrevIdx].deviceAddress : 0L);
@@ -624,6 +639,9 @@ public final class RtHpWater {
             // cascade1Center (192..207): w = user-configurable caustic depth fade distance (blocks)
             cfg.putFloat(basis.c1X()).putFloat(basis.c1Y()).putFloat(basis.c1Z())
                     .putFloat(Math.clamp(causticFadeDepth, 12.0f, 96.0f));
+            // The table and its origin always describe the same frame.
+            cfg.putLong(frameHeights ? heightGrid.deviceAddress : 0L);
+            cfg.putInt(heightOrigin(camX, rebaseX)).putInt(heightOrigin(camZ, rebaseZ));
             cfg.flip();
             vkCmdUpdateBuffer(cmd, configBuf.handle, 0L, cfg);
 
@@ -760,6 +778,7 @@ public final class RtHpWater {
             if (mipPipelineLayout != 0L) { vkDestroyPipelineLayout(vk, mipPipelineLayout, null); mipPipelineLayout = 0L; }
         }
         if (configBuf != null) { configBuf.destroy(); configBuf = null; }
+        if (heightGrid != null) { heightGrid.destroy(); heightGrid = null; }
         if (emitterBuf != null) { emitterBuf.destroy(); emitterBuf = null; }
         if (obstacleBuf != null) { obstacleBuf.destroy(); obstacleBuf = null; }
         for (int i = 0; i < obstacleUpload.length; i++) {

@@ -25,7 +25,7 @@ final class RtVideoOptionsTest {
             }
         }
         assertTrue(keys.contains("caustica.options.rt.page.debug"));
-        for (String id : List.of("menu", "waterIndirect", "water05Caustics", "water05Ripples", "ambientLight", "directLight", "indirectLight", "emissiveLight")) {
+        for (String id : List.of("menu", "waterHeightCache", "waterIndirect", "water05Caustics", "water05Ripples", "ambientLight", "directLight", "indirectLight", "emissiveLight")) {
             keys.add("caustica.options.rt." + id);
             keys.add("caustica.options.rt." + id + ".tooltip");
         }

@@ -194,6 +194,7 @@ public final class RtVideoOptions {
                 new Page("water",
                     section("water", () -> new OptionInstance<?>[] {
                             waterSystem(), waterTransparency(),
+                            bool("caustica.options.rt.waterHeightCache", CausticaConfig.Rt.Composite.WATER_HEIGHT_CACHE),
                             waterMode("waterIndirect", CausticaConfig.Rt.Composite.WATER_INDIRECT, List.of(0, 1, 2)),
                             bool("caustica.options.rt.water05Ripples", CausticaConfig.Rt.Composite.WATER_V05_RIPPLES),
                             waterMode("water05Caustics", CausticaConfig.Rt.Composite.WATER_V05_CAUSTICS, List.of(0, 1, 2)),
