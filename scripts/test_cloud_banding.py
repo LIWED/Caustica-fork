@@ -76,9 +76,17 @@ if args.legacy:
     cloud = mutated
 # Count the paired density calls in the temporary CPU module only.
 cloud = cloud.replace("public struct VolumeCloudResult {", "public struct VolumeCloudResult { float pairs = 0;")
-cloud = cloud.replace("float nearHeight, farHeight;", "result.pairs += 1; float nearHeight, farHeight;")
+pair_start = "float nearHeight, farHeight, nearTower, farTower;"
+assert cloud.count(pair_start) == 1
+cloud = cloud.replace(pair_start, "result.pairs += 1; " + pair_start)
 # Appending inside the module keeps private helpers private in production.
 cloud += """
+public float4 probeTopSlope(WorldPush push, float x, float z) {
+    float3 p = float3(x, 270, z);
+    float2 slope = lowCloudTopSlope(push, p, 0.0);
+    return float4(slope, lowCloudTopSlope(push, p, 1.0));
+}
+
 public float4 probeUpperTransmission(WorldPush push) {
     float3 dir = push.lightDir.xyz;
     float3 p = float3(100, 64, 100);
@@ -134,6 +142,8 @@ public float4 probeSkip(WorldPush push, float2 uv, float altitude) {
     push.cloudTuning.x = 1;
     uint mode = push.frameIndex % 3u;
     push.cloudShadow.x = float((mode == 0u ? 8u : 24u) + (push.frameIndex / 3u)*64u);
+    // Exercise the full boundary path on the translated, scaled instances.
+    if (mode == 2u) push.cloudShadow.x += float((1u << 18u) | (1u << 19u));
     float3 eye = float3(420, cloudBase(push,0) + altitude, 0);
     float3 dir = normalize(float3(-1, (uv.y-.5)*.55, (uv.x-.5)*.9));
     if (mode == 2u) {
@@ -347,15 +357,15 @@ if args.survey_fragments:
     assert mask.sum() > 150 and sigma95 < .23, "distant cloud flicker"
     raise SystemExit(0)
 
+def field(w, h, mode, altitude, coverage, index, grid):
+    a = np.empty((h,w,4), dtype=np.float32)
+    entry(noise, a.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), w, h, altitude,
+          index, mode, coverage, 0, grid.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), None)
+    assert np.isfinite(a).all()
+    return a
+
 if args.survey_tower:
     from experiments.cloud_morphology import stats
-
-    def field(w, h, mode, altitude, coverage, index, grid):
-        a = np.empty((h,w,4), dtype=np.float32)
-        entry(noise, a.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), w, h, altitude,
-              index, mode, coverage, 0, grid.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), None)
-        assert np.isfinite(a).all()
-        return a
 
     grid = weather_map(.59)
     curves = [field(512,1,-27,soft,.59,0,grid)[0] for soft in [0,100,200]]
@@ -475,6 +485,16 @@ if args.survey_light_depth:
 weather = weather_map(.74)
 survey_weather = weather_map(.83)
 shifted_weather = weather_map(.74, shift=24)
+# A flat coverage ramp with known x and z slopes. Full tower samples
+# must drop weather normals. The last three cache cells must never wrap.
+grid = np.zeros_like(weather)
+z, x = np.indices(grid.shape[:2])
+grid[...,2] = x / 2048.
+grid[...,3] = (512-z) / 1024.
+slopes = field(260, 8, -29, 90, .74, 0, grid)
+assert np.allclose(slopes[:, :232, :2], [408/(24*2048), -408/(24*1024)], atol=1e-6)
+assert not slopes[..., 2:].any() and not slopes[:,253:,:].any()
+assert np.all(np.diff(slopes[:,238:,0], axis=1) <= 1e-6)
 assert np.array_equal(weather[:, 1:], shifted_weather[:, :-1])
 assert np.array_equal(weather, weather_map(.74, shift=1))
 assert not weather_map(0, rain=1)[:, :, 0].any()
@@ -679,6 +699,14 @@ assert np.array_equal(hp_moon, moon), "phi_fwd changed moonlit clouds"
 assert np.isfinite(hp).all() and np.all(hp[..., :3] >= hp_zero[..., :3] - 1e-6)
 assert (hp[..., :3] - lit[..., :3]).max() > 0.001, "inactive HP daylight"
 print("PASS: phi_fwd low clouds, unchanged opacity, zero strength and moonlight", flush=True)
+boundary, boundary_zero, boundary_moon, boundary_old = [render(90,i,-14,width=96,height=64) for i in range(10,14)]
+assert np.array_equal(hp[..., 3], boundary[..., 3])
+assert np.array_equal(boundary_zero, no_diffuse) and np.array_equal(boundary_moon, moon)
+assert np.array_equal(boundary_old, lit), "boundary flag affected original diffusion"
+assert (boundary[..., :3] <= hp[..., :3] + 1e-6).all()
+assert (boundary[..., :3] >= no_diffuse[..., :3] - 1e-6).all()
+assert (hp[..., :3] - boundary[..., :3]).max() > .001
+print("PASS: HPC2 opacity, original mode, zero, moon and bounded response", flush=True)
 # Compare linear cloud radiance before exposure on fixed sun-facing rays.
 old_sun, hp_sun = [render(90, i, -14, width=160, height=90) for i in (0, 6)]
 trans = old_sun[..., 3]
@@ -689,6 +717,12 @@ for region, mask in (("thick", trans < .2), ("thin", (trans >= .8) & (trans < .9
     gains.append(hp_y / old_y)
     print(f"phi_fwd {region}: {mask.sum()} rays, linear mean {old_y:.5f} -> {hp_y:.5f}", flush=True)
 assert gains[0] > max(1, gains[1]), "diffusion did not preferentially lift thick clouds"
+bounded_sun = render(90, 10, -14, width=160, height=90)
+mask = trans < .2
+old_y, hp_y, bounded_y = [(v[mask,:3] @ [.2126,.7152,.0722]) for v in (old_sun,hp_sun,bounded_sun)]
+assert old_y.mean() < bounded_y.mean() < hp_y.mean()
+print(f"HPC2 thick mean {bounded_y.mean():.5f}, p90/p10",
+      [round(np.percentile(v,90)/np.percentile(v,10),3) for v in (hp_y,bounded_y)], flush=True)
 for mode in (4,5):
     brighter = render(90,mode,-14,width=96,height=64)
     assert np.array_equal(brighter[...,3],lit[...,3])

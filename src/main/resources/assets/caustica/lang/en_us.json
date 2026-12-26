@@ -348,6 +348,8 @@
 	"caustica.options.rt.cloudCirrus.tooltip": "Controls how much light passes through the third volumetric layer. Set to zero to hide cirrus.",
 	"caustica.options.rt.cloudPhiFwd": "HP Cloud Diffusion",
 	"caustica.options.rt.cloudPhiFwd.tooltip": "Uses HanPi multiple scattering for sunlight in low clouds. Adjust with Cloud Diffusion or disable to restore the original model.",
+	"caustica.options.rt.cloudBoundary": "HP Cloud Boundary Lighting",
+	"caustica.options.rt.cloudBoundary.tooltip": "With HP Cloud Diffusion on, use cloud-top slopes and depth to shade backlit sides and thick cloud bases. Disable to restore HPC1 diffusion.",
 	"caustica.options.rt.cloudDiffuse": "Cloud Diffusion",
 	"caustica.options.rt.cloudDiffuse.tooltip": "Adjusts diffuse light inside thick volumetric clouds. High values flatten shadows.",
 	"caustica.options.rt.cloudSilver": "Cloud Silver Lining",

@@ -26,6 +26,18 @@ public float cloudPhiStep(float tau, float delta, float sigma, float radius) {
     return (0.999 * delta * sigma / radius) * survival * isotropic;
 }
 
+// Apply only to the diffuse daylight source. The wrapped cosine admits
+// lateral diffusion on the dark side. Local optical thickness protects
+// tenuous edges and keeps the base of a thin bank from becoming a dark line.
+public float cloudBoundaryWeight(float2 slope, float3 sun, float height, float tau, float farSun) {
+    float3 normal = normalize(float3(-slope.x, 1.0, -slope.y));
+    float facing = saturate((dot(normal, sun) + 0.35) / 1.35);
+    float incident = lerp(0.57, 1.0, facing) * lerp(0.82, 1.0, saturate(farSun));
+    float base = 1.0 - smoothstep(0.015, 0.53, height);
+    float interior = smoothstep(0.12, 1.16, tau);
+    return lerp(1.0, incident * (1.0 - 0.38 * base), interior);
+}
+
 // Bits 10..17 encode 0..200 percent plus one. Unset keeps the original profile.
 public float cloudSoftnessBias(uint features) {
     uint encoded = (features >> 10u) & 255u;

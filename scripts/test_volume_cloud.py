@@ -137,6 +137,27 @@ print(f"PASS: {len(cases)} production-Slang cases; phi_fwd, horizontal/inside/ou
 print(f"Uniform-medium energy error <= {max_beer_error:.8f} across 1–64 steps; "
       f"sky direction error <= {max_direction_error:.8f}")
 
+# Hold source energy fixed and vary only orientation, height and occlusion.
+heights = (0., .04, .13, .28, .53, 1.)
+inputs = list(itertools.product((0., .25, 1., 4.), (-.5, 0., 1.), (0., .1, .75, 10.), heights))
+output = (Float4 * len(inputs))(*(Float4(*v) for v in inputs))
+boundary = ctypes.CDLL(str(DLL)).cloudBoundaryTests
+boundary.argtypes = entry.argtypes
+boundary.restype = None
+params = Globals(output, len(output))
+groups = Dispatch((0, 0, 0), (len(output), 1, 1))
+boundary(ctypes.byref(groups), None, ctypes.byref(params))
+for i, ((slope_x, _, _, h), row) in enumerate(zip(inputs, output)):
+    assert 0 < row.w < row.x <= row.y <= 1, ("boundary lighting", i)
+    assert row.z == 1, "thin edges should be unaffected"
+    if slope_x > 0:
+        assert row.x < row.y, "backlighting should reduce diffuse input"
+    if h > 0:
+        assert output[i-1].x <= row.x, "base brighter than the top"
+    if h == .53:
+        assert row.x > output[i-4].x, "missing base attenuation"
+print(f"PASS: {len(inputs)} HPC2 slope, sun angle, local height and occlusion cases")
+
 # Verify the actual compiler ABI used by the Java 16-byte compute push writer.
 reflection = OUT / "cloud-environment.json"
 subprocess.run([str(SDK / "Bin/slangc.exe"), str(ROOT / "shaders/world/cloud_environment.comp.slang"),

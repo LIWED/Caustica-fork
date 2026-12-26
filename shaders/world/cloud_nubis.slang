@@ -398,11 +398,12 @@ float proceduralDensity(WorldPush push, float3 p, int layer, bool detail, out fl
     return max(0.0, base - erosion * rim * profile * (layer == 0 ? 0.63 : 0.32) * detailWeight);
 }
 
-float cloudSourceDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
+float cloudSourceDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight, out float towerShare,
                    float fineWeight = 0.0, float detailWeight = 1.0) {
     float weight = 0.0;
     float tower = 0.0;
     float towerHeight = 0.0;
+    towerShare = 0.0;
     if (layer == 0 && push.cloudTower.z > 0.0 && push.cloudAnchor.z > 0.0) {
         int modelIndex;
         float2 blend;
@@ -436,7 +437,10 @@ float cloudSourceDensity(WorldPush push, float3 p, int layer, bool detail, out f
                 }
                 tower = depth * model.b * saturate(push.cloudAnchor.z * 1.6);
                 localHeight = h;
-                if (weight >= 1.0) return tower;
+                if (weight >= 1.0) {
+                    towerShare = 1.0;
+                    return tower;
+                }
                 towerHeight = h;
             }
         }
@@ -444,15 +448,22 @@ float cloudSourceDensity(WorldPush push, float3 p, int layer, bool detail, out f
     float old = proceduralDensity(push, p, layer, detail, localHeight, fineWeight, detailWeight);
     if (weight <= 0.0) return old;
     float density = lerp(old, tower, weight);
-    localHeight = lerp(localHeight, towerHeight, tower * weight / max(1e-6, density));
+    towerShare = tower * weight / max(1e-6, density);
+    localHeight = lerp(localHeight, towerHeight, towerShare);
     return density;
+}
+
+float cloudDensityWithTower(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
+                            out float towerShare, float fineWeight, float detailWeight) {
+    float density = cloudSourceDensity(push,p,layer,detail,localHeight,towerShare,fineWeight,detailWeight);
+    float bias = cloudSoftnessBias(uint(push.cloudShadow.x));
+    return cloudEdgeDensity(density, layer == 2 ? 0.42*bias : bias);
 }
 
 float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
                    float fineWeight = 0.0, float detailWeight = 1.0) {
-    float density = cloudSourceDensity(push,p,layer,detail,localHeight,fineWeight,detailWeight);
-    float bias = cloudSoftnessBias(uint(push.cloudShadow.x));
-    return cloudEdgeDensity(density, layer == 2 ? 0.42*bias : bias);
+    float unusedShare;
+    return cloudDensityWithTower(push,p,layer,detail,localHeight,unusedShare,fineWeight,detailWeight);
 }
 
 float cloudDensity(WorldPush push, float3 p, int layer, bool detail) {
@@ -467,6 +478,24 @@ float cloudHg(float mu, float g) {
 
 bool useCloudPhi(WorldPush push, int layer) {
     return layer == 0 && push.cloudLowLight.w > 0.5 && (uint(push.cloudShadow.x) & (1u << 18u)) != 0u;
+}
+
+// Use the same advected coordinates and cache phase as cloudColumn.
+// Only the procedural share has its top described by the weather map.
+// Outside the cache retain optical-depth shading with a flat top proxy.
+float2 lowCloudTopSlope(WorldPush push, float3 p, float towerShare) {
+    float2 wind = cloudWind(cloudWindCoordinate(0)) * push.weather.w * push.cloudAnchor.w;
+    float2 offset = (p.xz + push.cloudAnchor.xy + wind) / WEATHER_STEP - lowCloudGridCenter(push);
+    float edge = max(abs(offset.x), abs(offset.y));
+    float halfSize = 0.5 * float(WEATHER_SIZE);
+    float weight = (1.0 - saturate(towerShare)) * (1.0 - smoothstep(halfSize - 18.0, halfSize - 3.0, edge));
+    if (weight <= 0.0) return float2(0.0);
+    float2 uv = offset / float(WEATHER_SIZE) + 0.5;
+    float2 dx = float2(1.5 / float(WEATHER_SIZE), 0.0);
+    // B + A = cloud top in normalized low-deck coordinates.
+    float2 x = cloudWeatherMap.SampleLevel(uv + dx, 0.0).ba - cloudWeatherMap.SampleLevel(uv - dx, 0.0).ba;
+    float2 z = cloudWeatherMap.SampleLevel(uv + dx.yx, 0.0).ba - cloudWeatherMap.SampleLevel(uv - dx.yx, 0.0).ba;
+    return float2(x.x + x.y, z.x + z.y) * (weight * cloudHeight(push, 0) / (3.0 * WEATHER_STEP));
 }
 
 // Return total and near extinction plus a scalar diffuse source. Reuse the
@@ -764,7 +793,7 @@ float cloudPathDistance(float u) {
     return min(u, 3600.0) + 2.0 * max(0.0, u - 3600.0);
 }
 
-float viewCloudDensity(WorldPush push, float3 p, float t, int layer, int quality, out float h) {
+float viewCloudDensity(WorldPush push, float3 p, float t, int layer, int quality, out float h, out float towerShare) {
     float reach = cloudRange(push);
     float start = min(480.0, reach * 0.30);
     float x = saturate((t - start) / (reach - start));
@@ -777,7 +806,7 @@ float viewCloudDensity(WorldPush push, float3 p, float t, int layer, int quality
     }
     float fine = quality > 0 ? 1.0 - smoothstep(300.0, 1300.0, t) : 0.0;
     float detail = 1.0 - smoothstep(2800.0, 4200.0, t);
-    return cloudDensity(push, p, layer, quality > 0 && detail > 0.0, h, fine, detail) * fade;
+    return cloudDensityWithTower(push, p, layer, quality > 0 && detail > 0.0, h, towerShare, fine, detail) * fade;
 }
 
 VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
@@ -874,9 +903,9 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
                     if (farT < emptyUntil) continue;
                 }
             }
-            float nearHeight, farHeight;
-            float nearDensity = viewCloudDensity(push, origin + dir * nearT, nearT, layer, quality, nearHeight);
-            float farDensity = viewCloudDensity(push, origin + dir * farT, farT, layer, quality, farHeight);
+            float nearHeight, farHeight, nearTower, farTower;
+            float nearDensity = viewCloudDensity(push, origin + dir * nearT, nearT, layer, quality, nearHeight, nearTower);
+            float farDensity = viewCloudDensity(push, origin + dir * farT, farT, layer, quality, farHeight, farTower);
             // Average the paired density estimates BEFORE the nonlinear Beer
             // attenuation. Averaging single-sample transmittance over frames
             // leaves a systematic bright bias in long, grazing-view strata.
@@ -925,6 +954,10 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
             float upper = upperLayerTransmission(push, p, layer, lightDir);
             float indirectT = lerp(upper, 1.0, 0.55 * (1.0 - lit));
             float sameLayer = layer == 0 ? lowCloudFarTransmission(push, p, probes) : 1.0;
+            if (phi && (uint(push.cloudShadow.x) & (1u << 19u)) != 0u) {
+                float2 slope = lowCloudTopSlope(push, p, lerp(farTower, nearTower, nearWeight));
+                diffuse *= cloudBoundaryWeight(slope, lightDir, h, depth.x, sameLayer);
+            }
             float3 direct = irradiance * ((0.032 * beam + flank) * upper * sameLayer
                                         + (0.032 * broad + (phi ? 0.0 : diffuse)) * indirectT);
             // Avoid switching the ambient occluder abruptly at moon takeover.

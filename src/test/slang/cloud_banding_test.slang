@@ -31,6 +31,13 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     const uint edgeFlag = TEST_CLOUD_EDGES != 0 ? 8u : 0u;
     push.cloudShadow.x += float(edgeFlag);
     push.cloudTower.w = TEST_CLOUD_GROUPS != 0 ? 1.0 : 0.0;
+    if (dimensions.w == -29) {
+        push.camOffset.xz = float2(0);
+        float x = float(tid.x) * 24.0;
+        float z = float(tid.y) * 24.0;
+        results[tid.y * uint(dimensions.x) + tid.x] = probeTopSlope(push, x, z);
+        return;
+    }
     if (dimensions.w == -28) {
         float3 p = float3(96,64,96);
         push.cloudClimate.z = 1;
@@ -149,6 +156,11 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
         float3 dir = normalize(push.sunDir.xyz + float3(uv.x, uv.y, 0));
         if (push.frameIndex == 4u) push.daylight.z = 1;
         if (push.frameIndex == 5u) push.cloudClimate.w = 1;
+        // 10..13 repeat the HP, zero, moon and original probes with the boundary bit.
+        if (push.frameIndex >= 10u) {
+            push.cloudShadow.x += float(1u << 19u);
+            push.frameIndex = push.frameIndex == 13u ? 0u : (push.frameIndex == 12u ? 9u : push.frameIndex - 4u);
+        }
         if (push.frameIndex == 1u || push.frameIndex == 7u) push.cloudLighting.x = 0;
         if (push.frameIndex == 6u || push.frameIndex == 7u || push.frameIndex == 9u)
             push.cloudShadow.x += float(1u << 18u);

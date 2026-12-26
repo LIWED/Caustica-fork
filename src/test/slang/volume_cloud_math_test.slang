@@ -44,3 +44,16 @@ void volumeCloudMathTests(uint3 tid : SV_DispatchThreadID) {
     }
     samples[base + 3u] = float4(uv, length(direction), field);
 }
+
+// Inputs contain a slope, a solar elevation, and a position within the bank.
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void cloudBoundaryTests(uint3 tid : SV_DispatchThreadID) {
+    float4 v = samples[tid.x];
+    float3 sun = normalize(float3(1.0, v.z, 0.0));
+    samples[tid.x] = float4(
+        cloudBoundaryWeight(v.xy, sun, v.w, 2.0, 1.0),
+        cloudBoundaryWeight(-v.xy, sun, v.w, 2.0, 1.0),
+        cloudBoundaryWeight(v.xy, sun, v.w, 0.1, 0.0),
+        cloudBoundaryWeight(v.xy, sun, v.w, 2.0, 0.0));
+}

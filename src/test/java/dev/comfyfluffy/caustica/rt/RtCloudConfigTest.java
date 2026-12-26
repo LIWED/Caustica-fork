@@ -107,6 +107,27 @@ final class RtCloudConfigTest {
     }
 
     @Test
+    void boundaryLightingCanReturnToPhiFwdAlone() {
+        CausticaConfig.ensureRegistered();
+        var boundary = CausticaConfig.Rt.Composite.CLOUD_BOUNDARY;
+        var hp = CausticaConfig.Rt.Composite.CLOUD_PHI_FWD;
+        boolean previous = boundary.value(), wasEnabled = hp.value();
+        try {
+            assertTrue(boundary.defaultValue());
+            assertTrue(CausticaConfig.settings().contains(boundary));
+            var file = CommentedConfig.inMemory();
+            hp.set(true);
+            boundary.set(false);
+            boundary.writeToFile(file);
+            assertEquals(Boolean.FALSE, file.get("composite.cloud-boundary"));
+            assertTrue(hp.value());
+        } finally {
+            boundary.set(previous);
+            hp.set(wasEnabled);
+        }
+    }
+
+    @Test
     void phiFwdTogglePersistsIndependentlyOfDiffuseStrength() {
         CausticaConfig.ensureRegistered();
         var hp = CausticaConfig.Rt.Composite.CLOUD_PHI_FWD;
