@@ -87,6 +87,29 @@ public:
     }
 };
 
+struct Clearance final : ITexture {
+    const unsigned char* data;
+    explicit Clearance(const unsigned char* p) : data(p) {}
+    TextureDimensions GetDimensions(int = -1) override {
+        TextureDimensions d = {};
+        d.width = d.height = 64;
+        d.depth = 32;
+        d.shape = SLANG_TEXTURE_3D;
+        d.numberOfLevels = 1;
+        return d;
+    }
+    void Load(const int32_t* p, void* out, size_t bytes) override {
+        assert(unsigned(p[0]) < 64 && unsigned(p[1]) < 64 && unsigned(p[2]) < 32);
+        float v[4] = {data[(p[2]*64+p[1])*64+p[0]]/255.f, 0, 0, 1};
+        std::memcpy(out, v, bytes);
+    }
+    void Sample(SamplerState, const float*, void*, size_t) override { assert(false); }
+    void SampleLevel(SamplerState, const float* uv, float, void* dst, size_t bytes) override {
+        int32_t p[] = {int(uv[0]*64), int(uv[1]*64), int(uv[2]*32)};
+        Load(p,dst,bytes);
+    }
+};
+
 extern "C" __declspec(dllexport) void runCloudImage(const unsigned char* noise, float* output,
         int width, int height, float cameraY, int frame, int referenceBudget,
         float coverage, float vertical, const float* weather, const float* shadows) {
@@ -110,6 +133,9 @@ extern "C" __declspec(dllexport) void runCloudImage(const unsigned char* noise, 
     CloudTexture tower(noise + 2*64*64*64*4, 128);
     auto& [model, modelSampler] = globals.cloudTowerModel_0;
     model.texture = &tower;
+    Clearance clearance(noise + 2*64*64*64*4 + 128*128*64*4);
+    auto& [distanceField, fieldSampler] = globals.cloudTowerClearance_0;
+    distanceField.texture = &clearance;
     volume.texture = &texture;
     map.texture = &weatherTexture;
     auto& [shadow, shadowSampler] = globals.cloudShadowMap_0;

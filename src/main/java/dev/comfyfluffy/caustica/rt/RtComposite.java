@@ -210,6 +210,7 @@ public final class RtComposite {
     private final RtNativeSurface nativeSurface=new RtNativeSurface();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume cloudVolume =
             new dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume();
+    private final RtCloudClock cloudClock = new RtCloudClock();
     private final RtCloudPlacement cloudPlacement = new RtCloudPlacement();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory cloudHistory =
             new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory();
@@ -825,6 +826,7 @@ public final class RtComposite {
         cloudVolume.destroy();
         cloudHistory.clear();
         cloudPlacement.clear();
+        cloudClock.clear();
         lightPresampler.destroy();
         radianceCache.destroy();
         skyLut.destroy();
@@ -1466,12 +1468,17 @@ public final class RtComposite {
                     | (CausticaConfig.Rt.Composite.CLOUD_LIGHT_VOLUME.value() ? 2 : 0)
                     | (CausticaConfig.Rt.Composite.CLOUD_FAR_DETAIL.value() ? 4 : 0)
                     | (CausticaConfig.Rt.Composite.CLOUD_SCULPTED_EDGES.value() ? 8 : 0);
+            boolean towers = volumeClouds && CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER.value()
+                    && cloudVolume.hasTower(ctx);
+            if (towers && CausticaConfig.Rt.Composite.CLOUD_MULTIPLE_TOWERS.value()) cloudFeatures |= 16;
+            if (towers && cloudVolume.hasClearance() && CausticaConfig.Rt.Composite.CLOUD_DISTANCE_SKIP.value())
+                cloudFeatures |= 32;
             Float4 cloudShadow = new Float4(cloudFeatures,
                     CausticaConfig.Rt.Composite.CLOUD_SHADOW_STRENGTH.value(),
                     CausticaConfig.Rt.Composite.CLOUD_LAYER_SHADOW.value(),
                     CausticaConfig.Rt.Composite.CLOUD_GAP_RAYS.value());
             Float4 cloudTower = cloudPlacement.update(level,
-                    volumeClouds && CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER.value() && cloudVolume.hasTower(ctx),
+                    towers,
                     CausticaConfig.Rt.Composite.CLOUD_GROUPS.value(), camX, camZ, terrain.blockX, terrain.blockZ,
                     sky.weather().w(), cloudAnchor.w());
             float cloudBaseY = sky.weatherColor().w() + terrain.blockY;
@@ -2026,7 +2033,8 @@ public final class RtComposite {
         float thunder = level != null ? level.getThunderLevel(partial) : 0.0f;
         int skyFlashTime = level != null ? ((ClientLevelInvoker) level).caustica$getSkyFlashTime() : 0;
         float lightningFlash = Mth.clamp(skyFlashTime / 2.0f, 0.0f, 1.0f);
-        float cloudTime = level != null ? (float) ((level.getGameTime() + partial) / 20.0 % 3600.0) : 0.0f;
+        float cloudTime = cloudClock.seconds(level, level == null ? 0L : level.getGameTime(), partial,
+                mc.getDeltaTracker().getGameTimeDeltaTicks());
         var fog = probe.getValue(EnvironmentAttributes.FOG_COLOR, partial);
         var cloud = probe.getValue(EnvironmentAttributes.CLOUD_COLOR, partial);
         float cloudHeight = probe.getValue(EnvironmentAttributes.CLOUD_HEIGHT, partial);
@@ -2269,6 +2277,7 @@ public final class RtComposite {
         cloudVolume.destroy();
         cloudHistory.clear();
         cloudPlacement.clear();
+        cloudClock.clear();
         lightPresampler.destroy();
         radianceCache.destroy();
         skyLut.destroy();

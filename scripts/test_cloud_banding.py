@@ -72,6 +72,9 @@ if args.legacy:
     (OUT / "legacy-mutation.patch").write_text("".join(difflib.unified_diff(
         cloud.splitlines(True), mutated.splitlines(True), fromfile="production", tofile="legacy-probe")), encoding="utf-8")
     cloud = mutated
+# Count the paired density calls in the temporary CPU module only.
+cloud = cloud.replace("public struct VolumeCloudResult {", "public struct VolumeCloudResult { float pairs = 0;")
+cloud = cloud.replace("float nearHeight, farHeight;", "result.pairs += 1; float nearHeight, farHeight;")
 # Appending inside the module keeps private helpers private in production.
 cloud += """
 public float4 probeUpperTransmission(WorldPush push) {
@@ -87,6 +90,24 @@ public float4 probeUpperTransmission(WorldPush push) {
 public VolumeCloudResult cloudBandingReference(WorldPush push, float3 origin,
         float3 direction, int budget, float phase) {
     return integrateCloudSteps(push, origin, direction, 16384.0, 1.0, 1, budget, phase);
+}
+
+public float4 probeSkip(WorldPush push, float2 uv, float altitude) {
+    push.cloudTower.z = 1;
+    push.cloudTuning.x = 1;
+    push.cloudShadow.x = push.frameIndex == 0u ? 8 : 24;
+    float3 eye = float3(420, cloudBase(push,0) + altitude, 0);
+    float3 dir = normalize(float3(-1, (uv.y-.5)*.55, (uv.x-.5)*.9));
+    if (push.frameIndex == 2u) {
+        // Cell (+1,0) swaps X and Z. Exercise the scaled tower and its rim.
+        eye = float3(3065.5, cloudBase(push,0) + 408.0*(0.22/3.5) + altitude*.78, 512.5 + 420*.785);
+        dir = dir.zyx;
+    }
+    float phase = volumeCloudRayPhase(uint2(uv*1024),0,0);
+    VolumeCloudResult a = integrateCloudSteps(push, eye, dir, 900, 1, 1, 64, phase);
+    push.cloudShadow.x += 32;
+    VolumeCloudResult b = integrateCloudSteps(push, eye, dir, 900, 1, 1, 64, phase);
+    return float4(abs(a.transmittance-b.transmittance),length(a.radiance-b.radiance),a.pairs,b.pairs);
 }
 
 public float4 probeTowerRay(WorldPush push, float altitude) {
@@ -197,6 +218,10 @@ public float4 probeCloudField(WorldPush push, float2 xz, int layer) {
     return float4(coarse, fine, rebased, cloudDensity(push, p, layer, true));
 }
 """
+# Slang's C++ Sampler3D wrapper lacks Load. The adapter fetches the exact
+# integer texel at its center, with no filtering, just like SPIR-V OpImageFetch.
+cloud = cloud.replace("cloudTowerClearance.Load(int4(block,0))",
+                      "cloudTowerClearance.SampleLevel((float3(block)+0.5)/float3(64,64,32),0)")
 cloud_path.write_text(cloud, encoding="utf-8")
 
 generated = OUT / "cloud_generated.cpp"
@@ -218,7 +243,7 @@ public final class DumpCloudNoise {
         var path = java.nio.file.Path.of(args[0]);
         java.nio.file.Files.write(path, RtCloudNoise.generate());
         java.nio.file.Files.write(path.resolveSibling("cloud_detail.rgba"), RtCloudNoise.generateDetail());
-        java.nio.file.Files.write(path.resolveSibling("cloud_tower.rgba"), RtCloudTower.bake());
+        RtCloudTower.main(new String[]{path.resolveSibling("cloud_tower.rgba").toString()});
     }
 }
 """, encoding="utf-8")
@@ -235,7 +260,9 @@ noise_bytes = noise_path.read_bytes() + (OUT / "cloud_detail.rgba").read_bytes()
 assert len(noise_bytes) == 2 * 64 ** 3 * 4
 tower_bytes = (OUT / "cloud_tower.rgba").read_bytes()
 assert len(tower_bytes) == 128*128*64*4
-noise_bytes += tower_bytes
+clearance = (OUT / "cloud_clearance.r8").read_bytes()
+assert len(clearance) == 64*64*32
+noise_bytes += tower_bytes + clearance
 noise = (ctypes.c_ubyte * len(noise_bytes)).from_buffer_copy(noise_bytes)
 library = ctypes.CDLL(str(library_path))
 entry = library.runCloudImage
@@ -270,6 +297,16 @@ if args.survey_tower:
         return a
 
     grid = weather_map(.59)
+    for mode in range(3):
+        for height in (174, 251):
+            t, light, before, after = np.moveaxis(field(64,32,-26,height,.59,mode,grid), -1, 0)
+            print("skip", mode, height, before.sum(), after.sum(), t.max(), light.max(), flush=True)
+            assert t.max() < 1e-6 and light.max() < 1e-6 and (after <= before).all()
+            if height == 174:
+                assert after.sum() < before.sum()
+    for coverage in (.15,.399):
+        a = field(32,16,-26,174,coverage,1,weather_map(coverage))
+        assert np.array_equal(a[...,2],a[...,3]) and not a[...,:2].any()
     for y in [72, 174, 280, 318]:
         old, fine, coarse, rebased = np.moveaxis(field(160,160,-24,y,.59,0,grid), -1,0)
         assert np.array_equal(old[:16], fine[:16]) and np.array_equal(old[:,144:],fine[:,144:])

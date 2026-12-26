@@ -78,7 +78,67 @@ public final class RtCloudTower {
     public static void main(String[] args) throws IOException {
         Path output = Path.of(args[0]).toAbsolutePath();
         Files.createDirectories(output.getParent());
-        Files.write(output, bake());
+        byte[] model = bake();
+        Files.write(output, model);
+        Files.write(output.resolveSibling("cloud_clearance.r8"), compress(clearance(model)));
+    }
+
+    // Euclidean distance to the nearest nonempty or partially replaced texel.
+    // This is the exterior half of a distance field; inside the cloud use zero.
+    static float[] clearance(byte[] model) {
+        float[] d = new float[WIDTH*WIDTH*HEIGHT];
+        for (int i = 0; i < d.length; i++) {
+            if (model[4*i] == 0 && (model[4*i+3] & 255) == 255) d[i] = Float.POSITIVE_INFINITY;
+        }
+        for (int k = 0; k < HEIGHT; k++) for (int j = 0; j < WIDTH; j++) {
+            transform(d, k*WIDTH*WIDTH + j*WIDTH, 1, WIDTH, 10);
+            // Process the other axes in separate passes, after all X lines.
+        }
+        for (int k = 0; k < HEIGHT; k++) for (int i = 0; i < WIDTH; i++)
+            transform(d, k*WIDTH*WIDTH + i, WIDTH, WIDTH, 10);
+        for (int j = 0; j < WIDTH*WIDTH; j++)
+            transform(d, j, WIDTH*WIDTH, HEIGHT, 408f/HEIGHT);
+        // A ray point is <= half a voxel diagonal from its nearest center.
+        // Trilinear sampling reaches one more diagonal. 1.5 * 15.52 < 24.
+        for (int i = 0; i < d.length; i++) d[i] = Math.max(0, (float)Math.sqrt(d[i]) - 24);
+        return d;
+    }
+
+    private static void transform(float[] d, int start, int stride, int count, float pitch) {
+        float[] line = new float[count];
+        for (int i = 0; i < count; i++) line[i] = d[start + i*stride];
+        for (int i = 0; i < count; i++) {
+            if (line[i] == 0) continue;
+            float best = line[i];
+            for (int j = 0; j < count; j++) {
+                float offset = (i-j) * pitch;
+                best = Math.min(best, line[j] + offset*offset);
+            }
+            d[start + i*stride] = best;
+        }
+    }
+
+    // One conservative whole-block minimum for each 2x2x2 group. Never
+    // interpolate these radii; a larger neighbor may cross a cloud wall.
+    static byte[] compress(float[] d) {
+        byte[] packed = new byte[d.length/8];
+        java.util.Arrays.fill(packed, (byte)255);
+        for (int k = 0; k < HEIGHT; k++) for (int j = 0; j < WIDTH; j++) for (int i = 0; i < WIDTH; i++) {
+            int b = ((k/2 * (WIDTH/2) + j/2) * (WIDTH/2) + i/2);
+            int radius = (int)d[(k*WIDTH + j)*WIDTH + i];
+            packed[b] = (byte)Math.min(packed[b] & 255, radius);
+        }
+        return packed;
+    }
+
+    static byte[] loadClearance() {
+        try (var input = RtCloudTower.class.getResourceAsStream("/caustica/rt/cloud_clearance.r8")) {
+            if (input == null) return null;
+            byte[] data = input.readAllBytes();
+            return data.length == WIDTH*WIDTH*HEIGHT/8 ? data : null;
+        } catch (IOException ignored) {
+            return null;
+        }
     }
 
     static byte[] load() {

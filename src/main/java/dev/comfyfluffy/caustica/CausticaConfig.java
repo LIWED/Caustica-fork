@@ -65,6 +65,7 @@ public final class CausticaConfig {
             Rt.Composite.CLOUD_TOWERS, Rt.Composite.CLOUD_FRACTUS, Rt.Composite.CLOUD_SHEAR,
             Rt.Composite.CLOUD_RELIEF, Rt.Composite.CLOUD_MIDDLE, Rt.Composite.CLOUD_CIRRUS,
             Rt.Composite.CLOUD_DIFFUSE, Rt.Composite.CLOUD_SILVER, Rt.Composite.CLOUD_WARMTH, Rt.Composite.SKY_BLUE,
+            Rt.Composite.CLOUD_MULTIPLE_TOWERS, Rt.Composite.CLOUD_DISTANCE_SKIP,
             Rt.Composite.CLOUD_GROUPS, Rt.Composite.CLOUD_VOXEL_TOWER,
             Rt.Composite.CLOUD_SCULPTED_EDGES, Rt.Composite.CLOUD_LIGHT_VOLUME, Rt.Composite.CLOUD_FAR_DETAIL,
             Rt.Composite.CLOUD_SHADOW_CACHE, Rt.Composite.CLOUD_SHADOW_STRENGTH, Rt.Composite.CLOUD_LAYER_SHADOW, Rt.Composite.CLOUD_GAP_RAYS,
@@ -738,6 +739,10 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.cloudWarmth", "composite.cloud-warmth", 1f, 0f, 2f);
             public static final FloatSetting SKY_BLUE =
                     clampedFloat("caustica.rt.skyBlue", "composite.sky-blue", 1f, 0f, 2f);
+            public static final BooleanSetting CLOUD_MULTIPLE_TOWERS =
+                    bool("caustica.rt.cloudMultipleTowers", "composite.cloud-multiple-towers", true);
+            public static final BooleanSetting CLOUD_DISTANCE_SKIP =
+                    bool("caustica.rt.cloudDistanceSkip", "composite.cloud-distance-skip", true);
             public static final BooleanSetting CLOUD_GROUPS =
                     bool("caustica.rt.cloudGroups", "composite.cloud-groups", true);
             public static final BooleanSetting CLOUD_VOXEL_TOWER =

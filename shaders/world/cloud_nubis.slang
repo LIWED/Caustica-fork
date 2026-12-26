@@ -17,6 +17,7 @@ import twilight;
 [[vk::binding(12, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudLightVolume;
 [[vk::binding(14, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudDetailNoise;
 [[vk::binding(15, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudTowerModel;
+[[vk::binding(16, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudTowerClearance;
 
 public static const float CLOUD_FAR = 16384.0;
 public struct VolumeCloudResult {
@@ -169,12 +170,46 @@ CloudColumn cloudColumn(WorldPush push, float3 p, int layer) {
 // Only the low deck is locally replaced. The model has empty guard texels
 // on all six sides. A conservative whole-height bound also covers overhangs
 // and forces the finite secondary march for origins inside the passage.
-float2 towerLocal(WorldPush push, float3 p) {
-    return (p.xz - push.cloudTower.xy) / 1280.0;
+// One moving lattice, one prototype. Only the cell containing p is evaluated.
+// Its inset leaves a procedural border even at maximum jitter and scale.
+// xy are centered model coordinates, z is the bottom and w the vertical scale.
+float4 towerSpace(WorldPush push, float3 p) {
+    float2 delta = p.xz - push.cloudTower.xy;
+    if ((uint(push.cloudShadow.x) & 16u) == 0u)
+        return float4(delta / 1280.0, 0.0, 1.0);
+    int2 cell = int2(floor(delta / 3328.0 + 0.5));
+    if (all(cell == 0)) return float4(delta / 1280.0, 0.0, 1.0);
+    uint seed = uint(cell.x) * 0x68bc21ebu ^ uint(cell.y) * 0x02e5be93u;
+    seed = (seed ^ (seed >> 16u)) * 0x7feb352du;
+    seed = (seed ^ (seed >> 15u)) * 0x846ca68bu;
+    seed ^= seed >> 16u;
+    if ((seed & 7u) == 0u) return float4(2.0, 2.0, 0.0, 1.0);
+    float2 jitter = float2((seed >> 3u) & 255u, (seed >> 11u) & 255u) - 127.5;
+    delta -= float2(cell) * 3328.0 + jitter * 5.0;
+    if ((seed & (1u << 19u)) != 0u) delta = delta.yx;
+    if ((seed & (1u << 20u)) != 0u) delta.x = -delta.x;
+    if ((seed & (1u << 21u)) != 0u) delta.y = -delta.y;
+    float width = 0.76 + 0.025 * float((seed >> 22u) & 15u);
+    float height = 0.70 + 0.04 * float((seed >> 26u) & 7u);
+    float bottom = (1.0 - height) * (float(seed >> 29u) / 7.0);
+    return float4(delta / (1280.0 * width), bottom, height);
+}
+
+// Coverage below 0.4 blends the procedural cloud back into the opening.
+// The stored bound includes the entire trilinear filter footprint and all
+// model boundaries. The shortest scale of any instance is 0.70.
+float towerClearance(WorldPush push, float3 p) {
+    float4 space = towerSpace(push, p);
+    float h = ((p.y - cloudBase(push, 0)) / cloudHeight(push, 0) - space.z) / space.w;
+    float3 uv = float3(space.xy + 0.5, h);
+    if (any(uv <= 0.0) || any(uv >= 1.0)) return 0.0;
+    int3 block = int3(uv * float3(64,64,32));
+    float radius = cloudTowerClearance.Load(int4(block,0)).r * 255.0;
+    return radius * ((uint(push.cloudShadow.x) & 16u) != 0u ? 0.70 : 1.0);
 }
 
 float2 cloudColumnBounds(WorldPush push, float3 p, int layer) {
-    if (layer == 0 && push.cloudTower.z > 0.5 && all(abs(towerLocal(push, p)) < 0.5))
+    if (layer == 0 && push.cloudTower.z > 0.5 && all(abs(towerSpace(push, p).xy) < 0.5))
         return float2(cloudBase(push, 0), cloudHeight(push, 0));
     float2 column = cloudColumn(push, p, layer).bounds;
     if (layer == 0 && push.cloudShape.w > 0.0) {
@@ -324,8 +359,9 @@ float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float l
     float tower = 0.0;
     float towerHeight = 0.0;
     if (layer == 0 && push.cloudTower.z > 0.5 && push.cloudAnchor.z > 0.0) {
-        float2 local = towerLocal(push, p);
-        float h = (p.y - cloudBase(push, 0)) / cloudHeight(push, 0);
+        float4 space = towerSpace(push, p);
+        float2 local = space.xy;
+        float h = ((p.y - cloudBase(push, 0)) / cloudHeight(push, 0) - space.z) / space.w;
         if (all(abs(local) < 0.5) && h > 0.0 && h < 1.0) {
             float4 model = cloudTowerModel.SampleLevel(float3(local + 0.5, h), 0.0);
             if (model.a > 0.0) {
@@ -694,6 +730,9 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
         segments = max(1.0, lerp(segments, logSteps, close));
         int count = int(ceil(segments));
         float warp = 0.60 * smoothstep(400.0, 2200.0, span);
+        bool skipAir = layer == 0 && push.cloudTower.z > 0.5 && push.cloudAnchor.z >= 0.40
+                    && (uint(push.cloudShadow.x) & 32u) != 0u;
+        float emptyUntil = -1.0;
         for (int i = 0; i < count && result.transmittance > 0.005; ++i) {
             float u0 = float(i) / segments;
             float u1 = min(1.0, float(i + 1) / segments);
@@ -709,6 +748,16 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
             float phaseInCell = volumeCloudStratumPhase(rayPhase, i, layer);
             float nearT = lerp(a, b, 0.5 * phaseInCell);
             float farT = lerp(a, b, 0.5 * (phaseInCell + 1.0));
+            // Never change the integration grid or jitter sequence. Bypass both
+            // expensive density evaluations only if both taps are certified empty.
+            if (skipAir) {
+                if (farT < emptyUntil) continue;
+                if (nearT >= emptyUntil) {
+                    float radius = towerClearance(push, origin + dir * nearT);
+                    emptyUntil = nearT + radius;
+                    if (farT < emptyUntil) continue;
+                }
+            }
             float nearHeight, farHeight;
             float nearDensity = viewCloudDensity(push, origin + dir * nearT, nearT, layer, quality, nearHeight);
             float farDensity = viewCloudDensity(push, origin + dir * farT, farT, layer, quality, farHeight);

@@ -273,6 +273,7 @@ def bakeCloudTower = tasks.register("bakeCloudTower", JavaExec) {
     mainClass = "dev.comfyfluffy.caustica.rt.pipeline.RtCloudTower"
     def model = towerRoot.get().file("caustica/rt/cloud_tower.rgba").asFile
     outputs.file(model)
+    outputs.file(towerRoot.get().file("caustica/rt/cloud_clearance.r8"))
     args model.absolutePath
 }
 sourceSets.main.resources.srcDir(files(towerRoot).builtBy(bakeCloudTower))

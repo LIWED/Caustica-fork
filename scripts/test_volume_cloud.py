@@ -169,7 +169,7 @@ for stage in ("cloud_weather", "cloud_shadow", "cloud_light", "cloud_view", "clo
         size = 32
         offsets = {"worldPushAddr": 0, "size": 8, "previousJitter": 16, "elapsed": 24, "valid": 28}
         bindings = {"cameraCloud": 4, "cloudBlocks": 6, "cloudDistances": 7}
-        bindings.update({"volumeCloudNoise": 0, "cloudWeatherMap": 8, "cloudShadowMap": 10, "cloudLightVolume": 12, "cloudDetailNoise": 14, "cloudTowerModel": 15}
+        bindings.update({"volumeCloudNoise": 0, "cloudWeatherMap": 8, "cloudShadowMap": 10, "cloudLightVolume": 12, "cloudDetailNoise": 14, "cloudTowerModel": 15, "cloudTowerClearance": 16}
                         if stage == "cloud_view" else {"previousCloud": 5})
     assert push["elementVarLayout"]["binding"]["size"] == size
     assert {f["name"]: f["binding"]["offset"] for f in push["elementType"]["fields"]} == offsets

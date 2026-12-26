@@ -51,11 +51,11 @@ public final class RtCloudVolume {
     private RtImage blocks, distances;
     private float previousJitterX, previousJitterY, previousCloudTime;
     private boolean historyValid;
-    private static final int BINDINGS = 16;
+    private static final int BINDINGS = 17;
     private static final int SCREEN_PUSH_BYTES = 32;
     private long noiseSampler;
     private long environmentSampler;
-    private RtImage noise, detailNoise, tower;
+    private RtImage noise, detailNoise, tower, clearance;
     private final RtImage[] environment = new RtImage[2];
     private final long[] descriptorSets = new long[2];
     private int lastOutput = -1;
@@ -63,7 +63,7 @@ public final class RtCloudVolume {
 
     private static int descriptorType(int binding) {
         return switch (binding) {
-            case 0, 1, 3, 5, 8, 10, 12, 14, 15 -> VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            case 0, 1, 3, 5, 8, 10, 12, 14, 15, 16 -> VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             default -> VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         };
     }
@@ -151,6 +151,8 @@ public final class RtCloudVolume {
         return tower != null;
     }
 
+    public boolean hasClearance() { return clearance != null; }
+
     private void ensureResources() {
         if (computePipeline != 0) return;
         try {
@@ -181,7 +183,12 @@ public final class RtCloudVolume {
                 if (model != null) {
                     tower = RtPeriodicVolume.create(ctx, stack, RtCloudTower.WIDTH, RtCloudTower.HEIGHT, "local cloud tower");
                 }
-                initializeTextures(model);
+                byte[] radii = model == null ? null : RtCloudTower.loadClearance();
+                if (radii != null) {
+                    clearance = RtPeriodicVolume.create(ctx, stack, RtCloudTower.WIDTH/2, RtCloudTower.HEIGHT/2,
+                            VK_FORMAT_R8_UNORM, 0, "tower empty space bounds");
+                }
+                initializeTextures(model, radii);
                 weatherPipeline = createPipeline(stack, "cloud_weather");
                 shadowPipeline = createPipeline(stack, "cloud_shadow");
                 lightPipeline = createPipeline(stack, "cloud_light");
@@ -284,7 +291,7 @@ public final class RtCloudVolume {
 
     private void createDescriptors(MemoryStack stack) {
         VkDescriptorPoolSize.Buffer sizes = VkDescriptorPoolSize.calloc(2, stack);
-        sizes.get(0).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(2 * 9);
+        sizes.get(0).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(2 * 10);
         sizes.get(1).type(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(BINDINGS);
         LongBuffer out = stack.mallocLong(2);
         check(vkCreateDescriptorPool(ctx.vk(), VkDescriptorPoolCreateInfo.calloc(stack).sType$Default()
@@ -316,6 +323,8 @@ public final class RtCloudVolume {
             // Keep a valid 3D descriptor even if the optional model is unavailable.
             image.get(15).sampler(environmentSampler).imageView(tower != null ? tower.view : noise.view)
                     .imageLayout(VK_IMAGE_LAYOUT_GENERAL);
+            image.get(16).sampler(environmentSampler).imageView(clearance != null ? clearance.view : noise.view)
+                    .imageLayout(VK_IMAGE_LAYOUT_GENERAL);
             VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(BINDINGS, stack);
             for (int b = 0; b < BINDINGS; b++) {
                 VkDescriptorImageInfo.Buffer single = VkDescriptorImageInfo.create(image.get(b).address(), 1);
@@ -327,7 +336,7 @@ public final class RtCloudVolume {
         }
     }
 
-    private void initializeTextures(byte[] model) {
+    private void initializeTextures(byte[] model, byte[] radii) {
         byte[] data = RtCloudNoise.generate();
         byte[] detail;
         try (InputStream in = RtCloudVolume.class.getResourceAsStream("/caustica/rt/cloud_detail.rgba")) {
@@ -338,16 +347,19 @@ public final class RtCloudVolume {
             throw new IllegalStateException("Could not read cloud detail volume", e);
         }
         int modelOffset = data.length + detail.length;
-        int uploadSize = modelOffset + (model == null ? 0 : model.length);
+        int radiusOffset = modelOffset + (model == null ? 0 : model.length);
+        int uploadSize = radiusOffset + (radii == null ? 0 : radii.length);
         RtBuffer upload = ctx.createUploadBuffer(uploadSize, "cloud noise upload");
         try {
             ByteBuffer bytes = MemoryUtil.memByteBuffer(upload.mapped, uploadSize).put(data).put(detail);
             if (model != null) bytes.put(model);
+            if (radii != null) bytes.put(radii);
             upload.flush();
             ctx.submitSync(cmd -> {
                 try (MemoryStack stack = MemoryStack.stackPush()) {
-                    RtImage[] images = { noise, environment[0], environment[1], weather, shadow, lightVolume, detailNoise, tower };
-                    int count = tower == null ? images.length - 1 : images.length;
+                    RtImage[] images = { noise, environment[0], environment[1], weather, shadow, lightVolume, detailNoise, tower, clearance };
+                    int count = images.length;
+                    while (images[count-1] == null) count--;
                     VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(count, stack);
                     for (int i = 0; i < count; i++) {
                         barriers.get(i).sType$Default().oldLayout(VK_IMAGE_LAYOUT_UNDEFINED).newLayout(VK_IMAGE_LAYOUT_GENERAL)
@@ -368,6 +380,11 @@ public final class RtCloudVolume {
                         copy.get(0).bufferOffset(modelOffset);
                         copy.get(0).imageExtent().set(RtCloudTower.WIDTH, RtCloudTower.WIDTH, RtCloudTower.HEIGHT);
                         vkCmdCopyBufferToImage(cmd, upload.handle, tower.image, VK_IMAGE_LAYOUT_GENERAL, copy);
+                    }
+                    if (clearance != null) {
+                        copy.get(0).bufferOffset(radiusOffset);
+                        copy.get(0).imageExtent().set(RtCloudTower.WIDTH/2, RtCloudTower.WIDTH/2, RtCloudTower.HEIGHT/2);
+                        vkCmdCopyBufferToImage(cmd, upload.handle, clearance.image, VK_IMAGE_LAYOUT_GENERAL, copy);
                     }
                     VkClearColorValue clear = VkClearColorValue.calloc(stack);
                     clear.float32(3, 1);
@@ -435,6 +452,8 @@ public final class RtCloudVolume {
         detailNoise = null;
         if (tower != null) tower.destroy();
         tower = null;
+        if (clearance != null) clearance.destroy();
+        clearance = null;
         if (weather != null) weather.destroy();
         weather = null;
         if (shadow != null) shadow.destroy();

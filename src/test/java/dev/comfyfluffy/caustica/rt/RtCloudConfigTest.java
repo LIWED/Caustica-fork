@@ -15,11 +15,14 @@ final class RtCloudConfigTest {
         var edges = CausticaConfig.Rt.Composite.CLOUD_SCULPTED_EDGES;
         var groups = CausticaConfig.Rt.Composite.CLOUD_GROUPS;
         var tower = CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER;
+        var multiple = CausticaConfig.Rt.Composite.CLOUD_MULTIPLE_TOWERS;
+        var skip = CausticaConfig.Rt.Composite.CLOUD_DISTANCE_SKIP;
+        boolean oldMultiple = multiple.value(), oldSkip = skip.value();
         boolean oldGroups = groups.value(), oldTower = tower.value();
         boolean oldLight = light.value(), oldFar = far.value(), oldEdges = edges.value();
         try {
-            assertTrue(CausticaConfig.settings().containsAll(java.util.List.of(light, far, edges, groups, tower)));
-            for (int i = 0; i < 32; i++) {
+            assertTrue(CausticaConfig.settings().containsAll(java.util.List.of(light, far, edges, groups, tower, multiple, skip)));
+            for (int i = 0; i < 128; i++) {
                 light.set((i & 1) != 0);
                 far.set((i & 2) != 0);
                 var file = CommentedConfig.inMemory();
@@ -31,6 +34,12 @@ final class RtCloudConfigTest {
                 tower.set((i & 16) != 0);
                 groups.writeToFile(file);
                 tower.writeToFile(file);
+                multiple.set((i & 32) != 0);
+                skip.set((i & 64) != 0);
+                multiple.writeToFile(file);
+                skip.writeToFile(file);
+                assertEquals(Boolean.valueOf((i & 32) != 0), file.get("composite.cloud-multiple-towers"));
+                assertEquals(Boolean.valueOf((i & 64) != 0), file.get("composite.cloud-distance-skip"));
                 assertEquals(Boolean.valueOf((i & 8) != 0), file.get("composite.cloud-groups"));
                 assertEquals(Boolean.valueOf((i & 16) != 0), file.get("composite.cloud-voxel-tower"));
                 assertEquals(Boolean.valueOf((i & 4) != 0), file.get("composite.cloud-sculpted-edges"));
@@ -39,6 +48,8 @@ final class RtCloudConfigTest {
             }
         } finally {
             light.set(oldLight);
+            multiple.set(oldMultiple);
+            skip.set(oldSkip);
             groups.set(oldGroups);
             tower.set(oldTower);
             far.set(oldFar);
