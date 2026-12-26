@@ -51,6 +51,7 @@ public PathSegment tracePrimary(PathSegment seg,
                                 uint splitRecord,
                                 uint pixelIndex,
                                 out uint nextRecord,
+                                out bool waterSplit,
                                 out float waterGlintWeight,
                                 out float cameraDistance,
                                 out float3 prefixRadiance) {
@@ -63,6 +64,7 @@ public PathSegment tracePrimary(PathSegment seg,
     uint seed = seg.seed;
     bool showCelestial = seg.showCelestial;
     nextRecord = PATH_NO_NEXT;
+    waterSplit = false;
     prefixRadiance = float3(0.0, 0.0, 0.0);
     waterGlintWeight = -1.0; // distinguish non-water from shaded water at silhouette edges
 
@@ -595,6 +597,10 @@ public PathSegment tracePrimary(PathSegment seg,
                     true, firstPerson);
             PackedPathSegment packedDeferred = packPathSegment(deferred, PATH_NO_NEXT);
             packedDeferred.pathFlags |= PATH_AIR_VOLUME_CONSUMED;
+            waterSplit = isWater && entering && mediumIsAir(medium.current) && !firstPerson
+                    && bounce == 0 && geometricNormal.y > 0.5 && worldPush.waterIndirect != 0u
+                    && worldPush.maxBounces > 3u && pc.debugView == 0u;
+            if (waterSplit) packedDeferred.pathFlags |= PATH_SURFACE_WATER;
             queue[splitRecord] = packedDeferred;
             nextRecord = splitRecord;
             float3 reflectedDir = mappedGlassQueueDirection(reflect(rd,n),mappedFace,1.0);
@@ -678,8 +684,9 @@ void main() {
     float3 prefixRadiance;
     float waterGlintWeight;
     float cameraDistance;
+    bool waterSplit;
     PathSegment terminal = tracePrimary(
-            current, queue, splitRecord, pixelIndex, nextRecord, waterGlintWeight, cameraDistance, prefixRadiance);
+            current, queue, splitRecord, pixelIndex, nextRecord, waterSplit, waterGlintWeight, cameraDistance, prefixRadiance);
 #ifdef CAUSTICA_VOLUME_CLOUDS
     // The cloud pass runs before B1 can overwrite the path records. Only
     // unobstructed camera rays are eligible for screen-space reconstruction.
@@ -688,6 +695,7 @@ void main() {
 #endif
     PackedPathSegment packedTerminal = packPathSegment(terminal, nextRecord);
     packedTerminal.pathFlags |= PATH_AIR_VOLUME_CONSUMED;
+    if (waterSplit) packedTerminal.pathFlags |= PATH_SURFACE_WATER;
     if (terminal.bounce == 0 && payload.hitT >= 0.0 && worldPush.primaryHitAddr != 0) {
         PackedPrimaryHit primaryHit = packPrimaryHit(payload);
 #ifdef CAUSTICA_FG_MIRROR

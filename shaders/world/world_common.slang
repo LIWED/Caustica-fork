@@ -81,6 +81,7 @@ public struct WorldPush {
     public uint     breakCount;
     public uint     waterCaustics;    // 0 off, 1 HPWater photons, 2 analytic
     public uint     waterRipples;     // sample the HPWater simulation in the optical paths
+    public uint     waterIndirect;    // 0 full, 1 balanced, 2 performance (surface water splits only)
     public BreakEntry breaking[8];    // Java capacity and breakCount serialization are generated from this
     public float4   lightRebase;      // xyz hierarchy-to-current rebase, w inverse total light power
     public float4   lightGridOrigin;     // xyz minimum cell origin in rebased blocks, w cell size

@@ -116,6 +116,9 @@ volume_source = re.sub(r'^import .*?;\s*$', '', volume_source, flags=re.M)
 volume_source = volume_source.replace('ConstPtr<uint>(address)[index]', '0u')
 volume_test = (ROOT / 'src/test/slang/air_volume_test.slang').read_text(encoding='utf-8')
 world = (ROOT / 'shaders/world/world_common.slang').read_text(encoding='utf-8')
+path_source = (ROOT / 'shaders/world/world.rgen.slang').read_text(encoding='utf-8')
+survival = re.search(r'float waterDiffuseSurvival\(.*?\n\}', path_source, re.S).group(0)
+volume_test = volume_test.replace('// PRODUCTION_WATER_SURVIVAL', survival)
 surface_light = re.search(r'public float3 surfaceSunlight\(.*?\n\}', world, re.S).group(0)
 volume_test = volume_test.replace('// PRODUCTION_SURFACE_LIGHT', surface_light.replace('public ', '', 1).replace('WorldPush ', 'AirTestWorld '))
 surface = (ROOT / 'shaders/world/water.slang').read_text(encoding='utf-8')
@@ -351,6 +354,15 @@ assert max(s.z for s in patches) < 0.15, "filter unresolved capillary waves"
 assert sum(abs(s.w - s.x) for s in patches) > 0.01 * patch_count, "live wave phase"
 print("4096 water glint samples passed for normal, time, anchor, footprint and flat water")
 
+survive = volume_library.waterDiffuseProfiles
+survive.argtypes, survive.restype = gates.argtypes, None
+survive(ctypes.byref(glint_dispatch), None, ctypes.byref(glint_globals))
+for i, sample in enumerate(glints[:patch_count]):
+    assert sample.x == 1 and .5 <= sample.y <= 1 and .25 <= sample.z <= sample.y
+    assert abs(sample.w - 1.0) < 1e-6
+    if i: assert glints[i-1].y <= sample.y and glints[i-1].z <= sample.z
+assert glints[0].y == .5 and glints[0].z == .25 and glints[patch_count-1].z == 1
+print("4096 water continuation samples: full fallback, bounded monotone PDF and inverse weights passed")
 waves = volume_library.waterPacketProfiles
 atlas = (ROOT / 'src/main/resources/caustica/rt/waves.bin').read_bytes()
 texels = (ctypes.c_uint32 * (128 * 128 * 64)).from_buffer_copy(atlas)

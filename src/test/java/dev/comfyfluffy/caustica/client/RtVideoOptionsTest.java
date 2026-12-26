@@ -25,12 +25,13 @@ final class RtVideoOptionsTest {
             }
         }
         assertTrue(keys.contains("caustica.options.rt.page.debug"));
-        for (String id : List.of("menu", "water05Caustics", "water05Ripples", "ambientLight", "directLight", "indirectLight", "emissiveLight")) {
+        for (String id : List.of("menu", "waterIndirect", "water05Caustics", "water05Ripples", "ambientLight", "directLight", "indirectLight", "emissiveLight")) {
             keys.add("caustica.options.rt." + id);
             keys.add("caustica.options.rt." + id + ".tooltip");
         }
         for (int id = 0; id <= 2; id++) {
             keys.add("caustica.options.rt.waterSystem." + id);
+            keys.add("caustica.options.rt.waterIndirect." + id);
             keys.add("caustica.options.rt.water05Caustics." + id);
         }
         for (String lang : List.of("zh_cn", "en_us")) {
@@ -49,6 +50,7 @@ final class RtVideoOptionsTest {
     void waterSystemsKeepExistingIdsAndAllowLiveSwitching() {
         var setting = Composite.WATER_SYSTEM;
         assertEquals(1, setting.defaultValue().intValue());
+        assertEquals(0, Composite.WATER_INDIRECT.defaultValue().intValue());
         assertEquals("composite.water-system", setting.tomlPath());
         assertEquals(0, Composite.WATER_V05_CAUSTICS.defaultValue().intValue());
         assertFalse(Composite.WATER_V05_RIPPLES.defaultValue());

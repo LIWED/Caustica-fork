@@ -391,6 +391,7 @@ public final class RtComposite {
     private float previousWaterWaveTime;
     private boolean waterWaveTimeValid;
     private RtWaterProfile previousWaterProfile;
+    private int previousWaterIndirect;
     private long atlasSampler;
     private long materialPageSampler;
     private boolean failed;
@@ -1328,7 +1329,9 @@ public final class RtComposite {
             RtWaterProfile waterProfile = RtWaterProfile.resolve(waterSystem,
                     CausticaConfig.Rt.Composite.WATER_V05_RIPPLES.value(),
                     CausticaConfig.Rt.Composite.WATER_V05_CAUSTICS.value());
-            if (previousWaterProfile != null && !previousWaterProfile.equals(waterProfile)) {
+            int waterIndirect = CausticaConfig.Rt.Composite.WATER_INDIRECT.value();
+            if (previousWaterProfile != null && (!previousWaterProfile.equals(waterProfile)
+                    || waterIndirect != previousWaterIndirect)) {
                 // Never reproject one wave field or its cached caustics into another.
                 RtDlssRr.INSTANCE.requestHistoryReset();
                 radianceCache.invalidate();
@@ -1338,6 +1341,7 @@ public final class RtComposite {
                 fgReset = true;
             }
             previousWaterProfile = waterProfile;
+            previousWaterIndirect = waterIndirect;
             boolean cameraInWater = (flags & 1) != 0;
             if (cameraInWater != lastCameraInWater) {
                 fgReset = true;
@@ -1643,7 +1647,7 @@ public final class RtComposite {
                     mvCurProjView,
                     breaking.length,
                     activeCaustics, waterProfile.ripples() && waveMotion ? 1 : 0,
-                    breaking,
+                    waterIndirect, breaking,
                     // RIS emitter NEE: candidate count (0 = emitter NEE off; the shader also requires
                     // lightCount > 0, so an empty buffer degrades to legacy gather). The light buffer
                     // device addresses themselves are pc.light*Addr — every 64-bit address lives in the

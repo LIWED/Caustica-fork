@@ -601,6 +601,8 @@ public final class CausticaConfig {
             public static final int WATER_V05 = 2;
             public static final IntSetting WATER_SYSTEM =
                     clampedInt("caustica.rt.waterSystem", "composite.water-system", WATER_HP, WATER_CLASSIC, WATER_V05);
+            public static final IntSetting WATER_INDIRECT =
+                    clampedInt("caustica.rt.waterIndirect", "composite.water-indirect", 0, 0, 2);
             public static final BooleanSetting WATER_V05_RIPPLES =
                     bool("caustica.rt.water05Ripples", "composite.water-05-ripples", false);
             public static final IntSetting WATER_V05_CAUSTICS =
