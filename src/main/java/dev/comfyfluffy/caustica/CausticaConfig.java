@@ -595,9 +595,16 @@ public final class CausticaConfig {
                     clampedInt("caustica.rt.maxBounces", "composite.max-bounces", 4, 1, 8);
             public static final BooleanSetting WATER_WAVES =
                     bool("caustica.rt.waterWaves", "composite.water-waves", true);
-            // 0 = Classic Spectrum (original Caustica spectral water), 1 = HPWater (interactive wave PDE + RGB photon caustics).
+            // Stable IDs shared by the settings menu and world_common.slang.
+            public static final int WATER_CLASSIC = 0;
+            public static final int WATER_HP = 1;
+            public static final int WATER_V05 = 2;
             public static final IntSetting WATER_SYSTEM =
-                    clampedInt("caustica.rt.waterSystem", "composite.water-system", 1, 0, 1);
+                    clampedInt("caustica.rt.waterSystem", "composite.water-system", WATER_HP, WATER_CLASSIC, WATER_V05);
+            public static final BooleanSetting WATER_V05_RIPPLES =
+                    bool("caustica.rt.water05Ripples", "composite.water-05-ripples", false);
+            public static final IntSetting WATER_V05_CAUSTICS =
+                    clampedInt("caustica.rt.water05Caustics", "composite.water-05-caustics", 0, 0, 2);
             // 0 = Physical RGB 3-wavelength photon splatting, 1 = Fast single-channel normal-driven dispersion.
             public static final IntSetting HPWATER_CAUSTIC_MODE =
                     clampedInt("caustica.rt.hpWaterCausticMode", "composite.hpwater-caustic-mode", 0, 0, 1);

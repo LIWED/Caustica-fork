@@ -1556,7 +1556,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                 / max(abs(dot(-direction, geometricNormal)), 0.2);
         float previousWaterFootprint = rayConeWidth
                 / max(abs(dot(-previousDirection, geometricNormal)), 0.2);
-        bool useHpWater = isWater && hpWaterActive(worldPush.hpWaterConfigAddr);
+        bool useHpWater = isWater && worldPush.waterRipples != 0u && hpWaterActive(worldPush.hpWaterConfigAddr);
         if (isWater) {
             if (useHpWater) {
                 HpWaterConfig hpCfg = hpWaterLoadConfig(worldPush.hpWaterConfigAddr);
@@ -1570,7 +1570,8 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                 interfaceNormal = applyWaterWaves(geometricNormal,
                         interfacePos.xz + worldPush.waterAnchor.xy,
                         worldPush.waterParams.w, waterFootprint, waterWaveStrength,
-                        worldPush.weather.x, payloadRainExposure(payload.flags));
+                        worldPush.weather.x, payloadRainExposure(payload.flags),
+                        worldPush.waterSystem == WATER_SYSTEM_V05);
             }
             interfaceNormal = waterReflectionNormal(direction, geometricNormal, interfaceNormal);
         }
@@ -1615,7 +1616,8 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
                         applyWaterWaves(geometricNormal,
                                 previousInterfacePos.xz + worldPush.waterAnchor.xy,
                                 worldPush.waterAnchor.z, previousWaterFootprint, waterWaveStrength,
-                                worldPush.weather.x, payloadRainExposure(payload.flags)));
+                                worldPush.weather.x, payloadRainExposure(payload.flags),
+                                worldPush.waterSystem == WATER_SYSTEM_V05));
             }
         }
         float3 nextDirection = refract(direction, refractionNormal, medium.current.ior / etaT);

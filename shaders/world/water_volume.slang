@@ -63,7 +63,7 @@ public float3 integrateWaterSingleScatter(float3 rayOrigin, float3 rayDir, float
     float2 horizontal = lightDir.xz / WATER_IOR;
     float3 refractedSun = float3(horizontal.x, sqrt(saturate(1.0 - dot(horizontal, horizontal))), horizontal.y);
     float3 phaseVec;
-    if (hpWaterActive(worldPush.hpWaterConfigAddr)) {
+    if (worldPush.waterSystem != WATER_SYSTEM_V05 && hpWaterActive(worldPush.hpWaterConfigAddr)) {
         // HPWater Rayleigh (5%, 1/lambda^4) + Mie (95%, HG) phase with multi-scatter isotropic blend.
         float3 hpPhase = min(hpWaterScatterPhase(dot(rayDir, refractedSun), 0.78), float3(12.0));
         float3 scatterAlbedo3 = (0.03 * strength) / max(baseExtinction + 0.03 * strength, float3(1e-5));

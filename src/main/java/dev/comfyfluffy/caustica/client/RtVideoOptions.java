@@ -194,6 +194,8 @@ public final class RtVideoOptions {
                 new Page("water",
                     section("water", () -> new OptionInstance<?>[] {
                             waterSystem(), waterTransparency(),
+                            bool("caustica.options.rt.water05Ripples", CausticaConfig.Rt.Composite.WATER_V05_RIPPLES),
+                            waterMode("water05Caustics", CausticaConfig.Rt.Composite.WATER_V05_CAUSTICS, List.of(0, 1, 2)),
                             fogFactor("waterGlitter", CausticaConfig.Rt.Composite.WATER_GLITTER, 200),
                             fogFactor("hpWaterFoam", CausticaConfig.Rt.Composite.HPWATER_FOAM, 200)
                     }),
@@ -473,11 +475,13 @@ public final class RtVideoOptions {
     }
 
     private static OptionInstance<Integer> waterSystem() {
-        return binaryMode("waterSystem", CausticaConfig.Rt.Composite.WATER_SYSTEM);
+        return waterMode("waterSystem", CausticaConfig.Rt.Composite.WATER_SYSTEM,
+                List.of(CausticaConfig.Rt.Composite.WATER_CLASSIC, CausticaConfig.Rt.Composite.WATER_HP,
+                        CausticaConfig.Rt.Composite.WATER_V05));
     }
 
     private static OptionInstance<Integer> hpWaterCausticMode() {
-        return binaryMode("hpWaterCausticMode", CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_MODE);
+        return waterMode("hpWaterCausticMode", CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_MODE, List.of(0, 1));
     }
 
     private static OptionInstance<Integer> hpWaterCausticDepth() {
@@ -492,13 +496,12 @@ public final class RtVideoOptions {
             setting::set);
     }
 
-    private static OptionInstance<Integer> binaryMode(String name, IntSetting setting) {
+    private static OptionInstance<Integer> waterMode(String name, IntSetting setting, List<Integer> modes) {
         String key = "caustica.options.rt." + name;
         return new OptionInstance<>(key,
             OptionInstance.cachedConstantTooltip(Component.translatable(key + ".tooltip")),
-            (caption, value) -> Options.genericValueLabel(caption, Component.translatable(key + "." + value)),
-            new OptionInstance.Enum<>(List.of(0, 1), Codec.INT),
-            Math.clamp(setting.value(), 0, 1), setting::set);
+            (caption, value) -> Component.translatable(key + "." + value),
+            new OptionInstance.Enum<>(modes, Codec.INT), setting.value(), setting::set);
     }
 
     private static OptionInstance<Boolean> waterWaves() {

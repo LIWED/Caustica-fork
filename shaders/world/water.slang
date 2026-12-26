@@ -159,18 +159,34 @@ public float2 waterBoundRoleGrad(float2 grad, float roleScale, float maxSlope) {
     return slope > maxSlope ? scaledGrad * (maxSlope / slope) : scaledGrad;
 }
 
-// Visible surface uses the animated height/slope field. Keep the separate
-// low-frequency transmission and caustic profiles below.
-public float2 waterSurfaceGrad(float2 p, float t, float footprint, float strength) {
+// v0.5 uses the same non-harmonic spectrum as refraction, but with all
+// twelve components. Ignore the newer packet-density and mesh-heave controls.
+public float2 waterSurfaceGrad(float2 p, float t, float footprint, float strength,
+                               bool analytic = false, float density = 1.0) {
     if (strength <= 0.0) return float2(0.0);
-    return waterBoundRoleGrad(waterPacketSlope(p,t,footprint),
-            clamp(strength, 0.0, 2.0), WATER_SURFACE_MAX_SLOPE);
+    float gain = clamp(strength, 0.0, 2.0);
+    if (analytic) {
+        return waterBoundRoleGrad(waterWaveGrad(p, t, footprint),
+                gain * WATER_SURFACE_GAIN, WATER_SURFACE_MAX_SLOPE);
+    }
+    return waterBoundRoleGrad(waterPacketSlope(p, t, footprint, density),
+            gain, WATER_SURFACE_MAX_SLOPE);
 }
 
 public void waterSurfaceGradTemporal(float2 p, float currentT, float previousT,
-        float footprint, float strength, out float2 currentGrad, out float2 previousGrad) {
-    currentGrad = waterSurfaceGrad(p,currentT,footprint,strength);
-    previousGrad = currentT == previousT ? currentGrad : waterSurfaceGrad(p,previousT,footprint,strength);
+        float footprint, float strength, out float2 currentGrad, out float2 previousGrad,
+        bool analytic = false, float density = 1.0) {
+    if (analytic && strength > 0.0) {
+        float2 now, prior;
+        waterWaveGradTemporal(p, currentT, previousT, footprint, now, prior);
+        float gain = clamp(strength, 0.0, 2.0) * WATER_SURFACE_GAIN;
+        currentGrad = waterBoundRoleGrad(now, gain, WATER_SURFACE_MAX_SLOPE);
+        previousGrad = waterBoundRoleGrad(prior, gain, WATER_SURFACE_MAX_SLOPE);
+        return;
+    }
+    currentGrad = waterSurfaceGrad(p, currentT, footprint, strength, false, density);
+    previousGrad = currentT == previousT ? currentGrad
+            : waterSurfaceGrad(p, previousT, footprint, strength, false, density);
 }
 
 public float2 waterRefractionGrad(float2 p, float t, float footprint, float strength) {
@@ -271,26 +287,19 @@ public float2 waterRainGrad(float2 worldXZ, float t, float footprint, float rain
 }
 
 public float2 waterSurfaceGradWithRain(float2 p, float t, float footprint, float strength,
-                                    float rain, float exposure) {
-    if (rain <= 0.0 || exposure <= 0.0) return waterSurfaceGrad(p, t, footprint, strength);
-    float2 waveGrad = strength > 0.0 ? waterSurfaceGrad(p, t, footprint, strength) : float2(0.0);
+                                    float rain, float exposure, bool analytic = false, float density = 1.0) {
+    float2 waveGrad = waterSurfaceGrad(p, t, footprint, strength, analytic, density);
+    if (rain <= 0.0 || exposure <= 0.0) return waveGrad;
     return waterBoundRoleGrad(waveGrad + waterRainGrad(p, t, footprint, rain, exposure),
             1.0, WATER_SURFACE_MAX_SLOPE);
 }
 
 public void waterSurfaceGradTemporalWithRain(float2 p, float currentT, float previousT,
         float footprint, float strength, float rain, float exposure,
-        out float2 currentGrad, out float2 previousGrad) {
-    if (rain <= 0.0 || exposure <= 0.0) {
-        waterSurfaceGradTemporal(p, currentT, previousT, footprint, strength, currentGrad, previousGrad);
-        return;
-    }
-    if (strength > 0.0) {
-        waterSurfaceGradTemporal(p, currentT, previousT, footprint, strength, currentGrad, previousGrad);
-    } else {
-        currentGrad = float2(0.0);
-        previousGrad = float2(0.0);
-    }
+        out float2 currentGrad, out float2 previousGrad, bool analytic = false, float density = 1.0) {
+    waterSurfaceGradTemporal(p, currentT, previousT, footprint, strength,
+            currentGrad, previousGrad, analytic, density);
+    if (rain <= 0.0 || exposure <= 0.0) return;
     // Compact impacts change too quickly for the swell spectrum's derivative rewind.
     // Evaluate both event ages exactly for reflection motion and reconstruction guides.
     currentGrad = waterBoundRoleGrad(currentGrad
@@ -301,11 +310,10 @@ public void waterSurfaceGradTemporalWithRain(float2 p, float currentT, float pre
 
 [noinline]
 public float3 applyWaterWaves(float3 nGeo, float2 worldXZ, float t, float footprint,
-                            float strength, float rain, float exposure) {
-    if (rain <= 0.0 || exposure <= 0.0) return applyWaterWaves(nGeo, worldXZ, t, footprint, strength);
+                            float strength, float rain, float exposure, bool analytic = false, float density = 1.0) {
     if (abs(nGeo.y) < 0.5) return nGeo;
     return waterNormalFromGrad(nGeo,
-            waterSurfaceGradWithRain(worldXZ, t, footprint, strength, rain, exposure));
+            waterSurfaceGradWithRain(worldXZ, t, footprint, strength, rain, exposure, analytic, density));
 }
 
 // ---- Water caustics. Sunlight refracting through the waved surface converges/diverges before it

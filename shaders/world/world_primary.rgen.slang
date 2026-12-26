@@ -85,6 +85,7 @@ public PathSegment tracePrimary(PathSegment seg,
             }
         }
         if (payload.hitT > 0.0 && payloadMaterial() == MATERIAL_WATER && payloadDielectricEntering()
+                && worldPush.waterSystem != WATER_SYSTEM_V05
                 && ((worldPush.flags & 17u) == 16u
                     || ((worldPush.flags & 1u) == 0u && hpWaterActive(worldPush.hpWaterConfigAddr)))
                 && payload.normal.y > 0.999
@@ -359,7 +360,7 @@ public PathSegment tracePrimary(PathSegment seg,
         float3 previousRefractionNormal = n;
         float waterWaveDensity = worldWaterWaveDensity(worldPush.waterWaveShape);
         if (isWater) {
-            bool useHpWater = hpWaterActive(worldPush.hpWaterConfigAddr);
+            bool useHpWater = worldPush.waterRipples != 0u && hpWaterActive(worldPush.hpWaterConfigAddr);
             if (useHpWater) {
                 HpWaterConfig hpCfg = hpWaterLoadConfig(worldPush.hpWaterConfigAddr);
                 float rainExp = payloadRainExposure(payload.flags);
@@ -394,50 +395,18 @@ public PathSegment tracePrimary(PathSegment seg,
                 }
             } else {
                 float rainExp = payloadRainExposure(payload.flags);
+                bool analytic = worldPush.waterSystem == WATER_SYSTEM_V05;
                 if (bounce == 0 && abs(geometricNormal.y) >= 0.5) {
-                    float2 currentGrad;
-                    float2 previousGrad;
-                    if (abs(waterWaveDensity - 1.0) <= 0.001) {
-                        waterSurfaceGradTemporalWithRain(waterDomain, worldPush.waterParams.w,
-                                worldPush.waterAnchor.z, waterFootprint, waterWaveStrength,
-                                worldPush.weather.x, rainExp,
-                                currentGrad, previousGrad);
-                    } else {
-                        float2 curWave = waterWaveStrength > 0.0
-                                ? waterBoundRoleGrad(waterPacketSlope(waterDomain, worldPush.waterParams.w,
-                                        waterFootprint, waterWaveDensity), waterWaveStrength, WATER_SURFACE_MAX_SLOPE)
-                                : float2(0.0);
-                        float2 prevWave = waterWaveStrength > 0.0
-                                ? waterBoundRoleGrad(waterPacketSlope(waterDomain, worldPush.waterAnchor.z,
-                                        waterFootprint, waterWaveDensity), waterWaveStrength, WATER_SURFACE_MAX_SLOPE)
-                                : float2(0.0);
-                        if (worldPush.weather.x > 0.0 && rainExp > 0.0) {
-                            curWave = waterBoundRoleGrad(curWave + waterRainGrad(waterDomain, worldPush.waterParams.w,
-                                    waterFootprint, worldPush.weather.x, rainExp), 1.0, WATER_SURFACE_MAX_SLOPE);
-                            prevWave = waterBoundRoleGrad(prevWave + waterRainGrad(waterDomain, worldPush.waterAnchor.z,
-                                    waterFootprint, worldPush.weather.x, rainExp), 1.0, WATER_SURFACE_MAX_SLOPE);
-                        }
-                        currentGrad = curWave;
-                        previousGrad = prevWave;
-                    }
+                    float2 currentGrad, previousGrad;
+                    waterSurfaceGradTemporalWithRain(waterDomain, worldPush.waterParams.w,
+                            worldPush.waterAnchor.z, waterFootprint, waterWaveStrength,
+                            worldPush.weather.x, rainExp, currentGrad, previousGrad, analytic, waterWaveDensity);
                     n = waterNormalFromGrad(geometricNormal, currentGrad);
                     previousNormal = waterNormalFromGrad(geometricNormal, previousGrad);
                 } else {
-                    if (abs(waterWaveDensity - 1.0) <= 0.001) {
-                        n = applyWaterWaves(geometricNormal, waterDomain,
-                                worldPush.waterParams.w, waterFootprint, waterWaveStrength,
-                                worldPush.weather.x, rainExp);
-                    } else if (abs(geometricNormal.y) >= 0.5) {
-                        float2 curWave = waterWaveStrength > 0.0
-                                ? waterBoundRoleGrad(waterPacketSlope(waterDomain, worldPush.waterParams.w,
-                                        waterFootprint, waterWaveDensity), waterWaveStrength, WATER_SURFACE_MAX_SLOPE)
-                                : float2(0.0);
-                        if (worldPush.weather.x > 0.0 && rainExp > 0.0) {
-                            curWave = waterBoundRoleGrad(curWave + waterRainGrad(waterDomain, worldPush.waterParams.w,
-                                    waterFootprint, worldPush.weather.x, rainExp), 1.0, WATER_SURFACE_MAX_SLOPE);
-                        }
-                        n = waterNormalFromGrad(geometricNormal, curWave);
-                    }
+                    n = applyWaterWaves(geometricNormal, waterDomain,
+                            worldPush.waterParams.w, waterFootprint, waterWaveStrength,
+                            worldPush.weather.x, rainExp, analytic, waterWaveDensity);
                     previousNormal = n;
                 }
                 n = waterReflectionNormal(rd, geometricNormal, n);
@@ -486,7 +455,7 @@ public PathSegment tracePrimary(PathSegment seg,
         float F = fresnelDielectric(clamp(dot(-rd, n), 0.0, 1.0), etaI, etaT);
         gv_flatWaterReflection = isWater && !entering && medium.current.water && !firstPerson
                 && waterWaveStrength == 0.0 && worldPush.weather.x <= 0.0
-                && !hpWaterActive(worldPush.hpWaterConfigAddr)
+                && worldPush.waterRipples == 0u
                 && geometricNormal.y < -0.999 && dot(transmittedDir, transmittedDir) == 0.0;
         if (dot(transmittedDir, transmittedDir) <= 0.0) {
             F = 1.0;
@@ -502,6 +471,7 @@ public PathSegment tracePrimary(PathSegment seg,
             waterGlintWeight = response * F * throughput.x * worldPush.skyTuning.y;
         }
         if (isWater && entering && mediumIsAir(medium.current) && geometricNormal.y > 0.5
+                && worldPush.waterSystem != WATER_SYSTEM_V05
                 && hpWaterActive(worldPush.hpWaterConfigAddr) && (worldPush.flags & 32u) != 0u) {
             prefixRadiance += throughput * (1.0 - F) * hpWaterWaveCrestGlow(
                     n, -rd, normalize(worldPush.lightDir.xyz), worldPush.lightRadiance.xyz,
@@ -572,6 +542,7 @@ public PathSegment tracePrimary(PathSegment seg,
                 // HPWater soft tropical shoreline foam, shallow surf ripples, and wake spray:
                 // reuses the underwater hit already resolved above (zero extra rays on open water).
                 if (isWater && entering && mediumIsAir(medium.current) && geometricNormal.y > 0.5
+                        && worldPush.waterSystem != WATER_SYSTEM_V05
                         && hpWaterActive(worldPush.hpWaterConfigAddr) && !firstPerson) {
                     HpWaterConfig foamCfg = hpWaterLoadConfig(worldPush.hpWaterConfigAddr);
                     float3 underHit = gv_physicalProjection.position + worldPush.camOffset;

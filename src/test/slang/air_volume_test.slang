@@ -6,7 +6,9 @@ import sky_atmosphere;
 import water_glint;
 import air_field;
 
+static const uint WATER_SYSTEM_V05 = 2u;
 struct AirTestWorld {
+    uint waterSystem;
     uint flags;
     uint frameIndex;
     float4 cloudTuning;
@@ -151,6 +153,31 @@ void waterPacketProfiles(uint3 tid : SV_DispatchThreadID) {
     results[2*i+1] = float4(length(now - surface), length(prev - waterSurfaceGrad(p,t-0.016,0.02,1.0)),
         length(stalledPrev - waterSurfaceGrad(p,t-0.2,0.02,1.0)),
         length(waterPacketSlope(p+float2(4096,-4096),t,0.02)-waterPacketSlope(p,t,0.02)));
+}
+
+// The v0.5 surface integrates all twelve analytic waves, irrespective of
+// mesh density, and rewinds up to 50 ms with the time derivative.
+[shader("compute")]
+[numthreads(1,1,1)]
+void water05Profiles(uint3 tid : SV_DispatchThreadID) {
+    uint i = tid.x;
+    float2 p = float2(i % 64, i / 64) * .375;
+    float t = 12.75;
+    float fp = float(i%17) * .03;
+    float strength = float(i%21) * .1;
+    float gain = strength * 1.50;
+    float2 raw, derivative;
+    waterWaveSpectrum<1>(p,t,fp,12,raw,derivative);
+    float2 expected = waterBoundRoleGrad(raw,gain,.35);
+    float2 expectedPrev = waterBoundRoleGrad(raw - (t-(t-.016))*.8*derivative,gain,.35);
+    float2 current, previous, slowCurrent, slowPrevious;
+    waterSurfaceGradTemporal(p,t,t-.016,fp,strength,current,previous,true,2.0);
+    waterSurfaceGradTemporal(p,t,t-.2,fp,strength,slowCurrent,slowPrevious,true,0.0);
+    results[2*i] = float4(length(current-expected),length(previous-expectedPrev),
+            length(slowCurrent-expected),length(slowPrevious-waterSurfaceGrad(p,t-.2,fp,strength,true)));
+    results[2*i+1] = float4(length(waterSurfaceGrad(p,t,fp,strength,true,0.0)-expected),
+            length(waterSurfaceGrad(p,t,fp,strength,true,2.0)-expected),
+            length(waterSurfaceGrad(p,t,fp,0.0,true)),length(previous-current));
 }
 
 // Sample the same patch with fixed light and camera. Vary the resolved

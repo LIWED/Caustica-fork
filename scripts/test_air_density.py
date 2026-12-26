@@ -366,6 +366,14 @@ for sample, errors in zip(glints[::2], glints[1::2]):
     assert errors.x < 0.0001 and errors.y < 0.0025, "current and previous shading/guide normals"
     assert errors.z < 0.0001 and errors.w < 0.0001, "phase reset and anchored packet field"
 print(f"Water slopes RMS: original {base_rms:.4f}, packets {surface_rms:.4f}, distant {far_rms:.4f}")
+legacy = volume_library.water05Profiles
+legacy.argtypes, legacy.restype = gates.argtypes, None
+legacy(ctypes.byref(glint_dispatch), None, ctypes.byref(glint_globals))
+for sample, controls in zip(glints[::2], glints[1::2]):
+    assert max(sample.x, sample.y, sample.z, sample.w) < 1e-6, "v0.5 gradient / temporal phase"
+    assert controls.x < 1e-6 and controls.y < 1e-6 and controls.z == 0, "independent of mesh settings"
+assert max(s.w for s in glints[1::2]) > .001, "v0.5 waves must move"
+print("4096 v0.5 analytic profiles passed: 12 waves, motion rewind, pause, density and zero amplitude")
 mesh = volume_library.waterMeshProfiles
 mesh.argtypes, mesh.restype = gates.argtypes, None
 mesh(ctypes.byref(glint_dispatch), None, ctypes.byref(glint_globals))

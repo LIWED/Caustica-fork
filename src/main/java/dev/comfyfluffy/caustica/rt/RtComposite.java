@@ -390,6 +390,7 @@ public final class RtComposite {
     private boolean mvHasPrev;
     private float previousWaterWaveTime;
     private boolean waterWaveTimeValid;
+    private RtWaterProfile previousWaterProfile;
     private long atlasSampler;
     private long materialPageSampler;
     private boolean failed;
@@ -1323,6 +1324,20 @@ public final class RtComposite {
                     flags |= 0b01;
                 }
             }
+            int waterSystem = CausticaConfig.Rt.Composite.WATER_SYSTEM.value();
+            RtWaterProfile waterProfile = RtWaterProfile.resolve(waterSystem,
+                    CausticaConfig.Rt.Composite.WATER_V05_RIPPLES.value(),
+                    CausticaConfig.Rt.Composite.WATER_V05_CAUSTICS.value());
+            if (previousWaterProfile != null && !previousWaterProfile.equals(waterProfile)) {
+                // Never reproject one wave field or its cached caustics into another.
+                RtDlssRr.INSTANCE.requestHistoryReset();
+                radianceCache.invalidate();
+                if (waterProfile.ripples() != previousWaterProfile.ripples()) hpWater.invalidate();
+                waterShaftHistoryValid = false;
+                waterWaveTimeValid = false;
+                fgReset = true;
+            }
+            previousWaterProfile = waterProfile;
             boolean cameraInWater = (flags & 1) != 0;
             if (cameraInWater != lastCameraInWater) {
                 fgReset = true;
@@ -1555,7 +1570,7 @@ public final class RtComposite {
             long diagStatsAddr = pathStatsActive ? RtIndoorDiag.INSTANCE.ensureStatsAddress(ctx) : 0L;
             long sharcConfigAddr = (sharcActive || pathStatsActive)
                     ? radianceCache.ensureConfigAddress(ctx) : 0L;
-            boolean hpWaterEnabled = CausticaConfig.Rt.Composite.WATER_SYSTEM.value() == 1;
+            boolean hpWaterEnabled = waterProfile.needsHpWater();
             long hpWaterConfigAddr = hpWaterEnabled ? hpWater.ensureConfigAddress(ctx) : 0L;
             // B1 rejects mirrors before writing the bounce-1 handoff. PSR
             // can therefore coexist with B1 on the other primary surfaces.
@@ -1600,6 +1615,7 @@ public final class RtComposite {
                     new Float4(waterWaveStrength(), waterTransparency(), sky.surfaceWetness(), volumetricAbsorption()),
                     mvCurProjView,
                     breaking.length,
+                    waterProfile.caustics(), waterProfile.ripples() ? 1 : 0,
                     breaking,
                     // RIS emitter NEE: candidate count (0 = emitter NEE off; the shader also requires
                     // lightCount > 0, so an empty buffer degrades to legacy gather). The light buffer
@@ -1613,6 +1629,7 @@ public final class RtComposite {
                     terrain.lightCount(),
                     risCandidates,
                     RtRainExposure.biomeMask(CausticaConfig.Rt.Composite.DRY_BIOME_RAIN.value()),
+                    waterSystem,
                     airLayer,
                     fogWaves[0], fogWaves[1], fogWaves[2],
                     new Float4(patchAmount, CausticaConfig.Rt.Composite.SUNSET_HALO.value(),
@@ -1646,7 +1663,8 @@ public final class RtComposite {
                                     && (mvCamDeltaX * mvCamDeltaX + mvCamDeltaY * mvCamDeltaY + mvCamDeltaZ * mvCamDeltaZ) < 16f * 16f)
                                     ? 1.0f : 0.0f),
                     new Float4(16f * Math.max(1, Minecraft.getInstance().options.getEffectiveRenderDistance()),
-                            CausticaConfig.Rt.Composite.WATER_GLITTER.value(),
+                            // The 0.5 profile uses the traced solar reflection without the extra sparkle pass.
+                            waterSystem == CausticaConfig.Rt.Composite.WATER_V05 ? 0f : CausticaConfig.Rt.Composite.WATER_GLITTER.value(),
                             CausticaConfig.Rt.Composite.MOON_GLOW.value(),
                             CausticaConfig.Rt.Composite.STAR_TWINKLE.value()),
                     droppedLights.count(),
@@ -1695,11 +1713,12 @@ public final class RtComposite {
                         frameCounter, waterWaveTime,
                         sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(), sky.sunDir().w(),
                         waterWaves(),
-                        CausticaConfig.Rt.Composite.HPWATER_RIPPLE_STRENGTH.value(),
-                        CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_STRENGTH.value(),
+                        waterProfile.ripples() ? CausticaConfig.Rt.Composite.HPWATER_RIPPLE_STRENGTH.value() : 0f,
+                        waterProfile.caustics() == RtWaterProfile.PHOTONS
+                                ? CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_STRENGTH.value() : 0f,
                         CausticaConfig.Rt.Composite.HPWATER_DISPERSION.value(),
                         CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_DEPTH.value(),
-                        CausticaConfig.Rt.Composite.HPWATER_FOAM.value(),
+                        waterSystem == CausticaConfig.Rt.Composite.WATER_HP ? CausticaConfig.Rt.Composite.HPWATER_FOAM.value() : 0f,
                         CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_MODE.value() == 0,
                         waterFogStrength(), sky.weather().x());
             } else {

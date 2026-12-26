@@ -79,6 +79,8 @@ public struct WorldPush {
     public float4   waterTuning;      // x wave strength 0..2, y transparency 0..2, z ground wetness 0..1, w volumetric absorption 0..2
     public float4x4 curViewProj;      // forward camera-relative view-projection
     public uint     breakCount;
+    public uint     waterCaustics;    // 0 off, 1 HPWater photons, 2 analytic
+    public uint     waterRipples;     // sample the HPWater simulation in the optical paths
     public BreakEntry breaking[8];    // Java capacity and breakCount serialization are generated from this
     public float4   lightRebase;      // xyz hierarchy-to-current rebase, w inverse total light power
     public float4   lightGridOrigin;     // xyz minimum cell origin in rebased blocks, w cell size
@@ -86,6 +88,7 @@ public struct WorldPush {
     public uint     lightCount;       // packed Light records in pc.lightBufAddr
     public uint     risCandidates;    // RIS candidate count M per diffuse vertex (0 = emitter NEE off)
     public uint     rainBiomeMask;    // RtRainExposure flags enabled this frame (bit 1 rain, bit 4 dry)
+    public uint     waterSystem;      // 0 mesh spectrum, 1 HPWater, 2 v0.5 analytical normals
     public float4   airLayer;         // static low-layer peak, inverse thickness, rebased centre Y, independent drifting-fog peak
     public float4   fogWave0;         // noise coordinate row, rebased offset (512-cell period)
     public float4   fogWave1;
@@ -494,6 +497,10 @@ public float3 surfaceSunlight(WorldPush world) {
     float noon = smoothstep(0.20, 0.63, y) * (1.0 - saturate(world.weather.x + world.weather.y));
     return world.lightRadiance.xyz * world.lightingScale.y * (y > -0.05 ? solar * transmission * (1.0 + 0.54 * noon * world.daylight.x) : 1.0);
 }
+
+public static const uint WATER_SYSTEM_V05 = 2u;
+public static const uint WATER_CAUSTICS_PHOTONS = 1u;
+public static const uint WATER_CAUSTICS_ANALYTIC = 2u;
 
 // Decode live water wave-density (0..2, default 1.0) and vertical heave amplitude (0..2.5,
 // default 1.0) from WorldPush.waterWaveShape. Bit 31 marks an explicit value so (0.0, 0.0)

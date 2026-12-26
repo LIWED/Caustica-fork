@@ -51,8 +51,8 @@ final class RtLightPresamplerTest {
         WorldPushData data = new WorldPushData(
                 m, f3, 1, m, f3, 1, f2, 0, 8,
                 f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4, f4,
-                m, 0, breaking,
-                f4, f4, i4, 0, 8, 18,
+                m, 0, 2, 1, breaking,
+                f4, f4, i4, 0, 8, 18, 2,
                 f4, f4, f4, f4, f4,
                 0L, f4, i4, f4,
                 0L, 0L, f4, i4, 0L, 0L, f4,
@@ -71,7 +71,10 @@ final class RtLightPresamplerTest {
         assertEquals(1744, WorldPushData.BYTE_SIZE);
         assertEquals(.5f, buf.getFloat(1728));
         assertEquals(3f, buf.getFloat(1740));
+        assertEquals(2, buf.getInt(484));
+        assertEquals(1, buf.getInt(488));
         assertEquals(18, buf.getInt(680));
+        assertEquals(2, buf.getInt(684));
         assertEquals(.4f, buf.getFloat(1696));
         assertEquals(1.5f, buf.getFloat(1712));
         assertEquals(-960f, buf.getFloat(1680));

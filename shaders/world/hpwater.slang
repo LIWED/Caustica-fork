@@ -13,6 +13,7 @@ import world_core;
 import math;
 import rain_surface;
 import water_packets;
+import water;
 __exported import hpwater_types;
 
 // ---- Wave Equation Height & Normal Sampling (adapted from HPWaterFluidSample.hlsl) ----
@@ -196,6 +197,18 @@ public float2 hpWaterViewSurfaceGrad(HpWaterConfig cfg, float2 waterDomain, floa
                                      float t, float waveStrength, float rain, float rainExposure,
                                      bool usePrevious, float waveDensity = 1.0) {
     float cosTheta = abs(dot(-rayDir, geometricNormal));
+    // The 0.5 profile only borrows the simulated disturbance. Its wind
+    // spectrum stays analytic, and the rain term must only be applied once.
+    if (worldPush.waterSystem == WATER_SYSTEM_V05) {
+        if (abs(geometricNormal.y) < 0.5) return float2(0.0);
+        float footprint = rayConeWidth / max(abs(dot(-rayDir, geometricNormal)), 0.2);
+        float2 base = waterSurfaceGradWithRain(waterDomain, t, footprint, waveStrength,
+                rain, rainExposure, true);
+        uint64_t addr = usePrevious ? cfg.wavePrevAddr : cfg.waveCurrAddr;
+        float4 origin = usePrevious ? float4(cfg.prevSimOrigin, cfg.simOrigin.zw) : cfg.simOrigin;
+        return hpWaterClampSlope(base + hpWaterSampleWaveGrad(addr, origin, rebasedXZ, cfg.simParams.x),
+                HPWATER_MAX_SLOPE);
+    }
     if (abs(geometricNormal.y) < 0.5) {
         return hpWaterSurfaceGrad(cfg, waterDomain, rebasedXZ, t,
                 rayConeWidth / max(cosTheta, 0.2), waveStrength, rain, rainExposure, usePrevious,
@@ -297,9 +310,13 @@ public float2 hpWaterRefractionGrad(HpWaterConfig cfg, float2 waterDomain, float
                                     float waveDensity = 1.0) {
     float amp = clamp(waveStrength, 0.0, 2.0);
     float filteredFootprint = max(footprint, 0.14);
-    float2 ambient = amp > 0.0
-            ? hpWaterFourierSlope(waterDomain, t, filteredFootprint, waveDensity) * (0.62 * amp)
-            : float2(0.0, 0.0);
+    float2 ambient = float2(0.0);
+    if (amp > 0.0) {
+        if (worldPush.waterSystem == WATER_SYSTEM_V05)
+            ambient = waterRefractionGrad(waterDomain, t, footprint, amp);
+        else
+            ambient = hpWaterFourierSlope(waterDomain, t, filteredFootprint, waveDensity) * (0.62 * amp);
+    }
     uint64_t waveAddr = usePrevious ? cfg.wavePrevAddr : cfg.waveCurrAddr;
     float4 waveOrigin = usePrevious ? float4(cfg.prevSimOrigin, cfg.simOrigin.zw) : cfg.simOrigin;
     float2 simGrad = hpWaterSampleWaveGrad(waveAddr, waveOrigin, rebasedXZ, cfg.simParams.x) * 0.70;
