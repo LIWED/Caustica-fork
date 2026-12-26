@@ -118,6 +118,8 @@ public final class RtVideoOptions {
                 cloudPercent("caustica.options.rt.cloudSilver", CausticaConfig.Rt.Composite.CLOUD_SILVER),
                 cloudPercent("caustica.options.rt.cloudWarmth", CausticaConfig.Rt.Composite.CLOUD_WARMTH),
                 cloudPercent("caustica.options.rt.skyBlue", CausticaConfig.Rt.Composite.SKY_BLUE),
+                bool("caustica.options.rt.cloudGroups", CausticaConfig.Rt.Composite.CLOUD_GROUPS),
+                bool("caustica.options.rt.cloudVoxelTower", CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER),
                 bool("caustica.options.rt.cloudSculptedEdges", CausticaConfig.Rt.Composite.CLOUD_SCULPTED_EDGES),
                 bool("caustica.options.rt.cloudFarDetail", CausticaConfig.Rt.Composite.CLOUD_FAR_DETAIL),
                 bool("caustica.options.rt.cloudLightVolume", CausticaConfig.Rt.Composite.CLOUD_LIGHT_VOLUME),

@@ -33,6 +33,9 @@ parser.add_argument("--frames", type=int, default=32)
 parser.add_argument("--workers", type=int, default=4,
                     help="independent CPU frames; this is not a GPU timing test")
 parser.add_argument("--out", type=Path)
+parser.add_argument("--larger-banks", action="store_true", help="use the grouped weather and wider bodies")
+parser.add_argument("--survey-tower", action="store_true",
+                    help="check the tunnel, rebasing and bank connectivity at matched weather")
 parser.add_argument("--survey-banks", action="store_true",
                     help="measure connected low clouds over the four P42 study regions")
 args = parser.parse_args()
@@ -50,6 +53,7 @@ started = time.perf_counter()
 
 source_digests = {}
 for relative in ("src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudNoise.java",
+                 "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudTower.java",
                  "src/test/slang/cloud_banding_test.slang", "src/test/cpp/cloud_banding_runner.cpp"):
     source_digests[relative] = hashlib.sha256((ROOT / relative).read_bytes()).hexdigest()
 for name in ("world_common.slang", "cloud_nubis_math.slang", "twilight.slang", "cloud_nubis.slang"):
@@ -83,6 +87,32 @@ public float4 probeUpperTransmission(WorldPush push) {
 public VolumeCloudResult cloudBandingReference(WorldPush push, float3 origin,
         float3 direction, int budget, float phase) {
     return integrateCloudSteps(push, origin, direction, 16384.0, 1.0, 1, budget, phase);
+}
+
+public float4 probeTowerRay(WorldPush push, float altitude) {
+    push.cloudTower.z = 1;
+    push.cloudTuning.x = 1;
+    float3 eye = float3(420,cloudBase(push,0)+altitude,0);
+    float3 dir = float3(-1,0,0);
+    float t = integrateVolumetricCloud(push,eye,dir,840,1.0).transmittance;
+    float reflection = sampleCloudEnvironment(push,eye,dir).transmittance;
+    float expected = integrateCloudCoarse(push,eye,dir,CLOUD_FAR).transmittance;
+    float shadow = shadowColumn(push,float2(0),float3(0,1,0)).x;
+    return float4(t,reflection,expected,shadow);
+}
+
+public float4 probeTower(WorldPush push, float2 local, float altitude) {
+    float3 p = float3(local.x, cloudBase(push, 0) + altitude, local.y);
+    float original = cloudDensity(push,p,0,true);
+    push.cloudTower.z = 1;
+    float fine = cloudDensity(push,p,0,true);
+    float coarse = cloudDensity(push,p,0,false);
+    float2 offset = float2(4096,-2048);
+    push.cloudAnchor.xy += offset;
+    push.camOffset.xz -= offset;
+    push.cloudTower.xy -= offset;
+    p.xz -= offset;
+    return float4(original, fine, coarse, cloudDensity(push,p,0,true));
 }
 
 public float4 probeCloudField(WorldPush push, float2 xz, int layer) {
@@ -143,7 +173,7 @@ public float4 probeCloudField(WorldPush push, float2 xz, int layer) {
         // Vertical survey of actual low cloud, independent of the bounding
         // envelope. Exclude empty columns when reporting the percentiles.
         float bottom = 1e5, top = -1e5, weight = 0.0;
-        push.cloudAnchor.z = 0.83;
+        if (layer == 3) push.cloudAnchor.z = 0.83;
         int count = layer == 3 ? 96 : 80;
         for (int i = 0; i < count; ++i) {
             float y = cloudBase(push, 0) + (float(i) + 0.5) * cloudHeight(push, 0) / float(count);
@@ -171,6 +201,7 @@ cloud_path.write_text(cloud, encoding="utf-8")
 
 generated = OUT / "cloud_generated.cpp"
 subprocess.run([str(SDK / "Bin/slangc.exe"), str(ROOT / "src/test/slang/cloud_banding_test.slang"),
+                "-DTEST_CLOUD_GROUPS=" + ("1" if args.larger_banks else "0"),
                 "-DTEST_CLOUD_EDGES=" + ("0" if args.original_edges else "1"),
                 "-I", str(MODULES), "-target", "cpp", "-o", str(generated)], check=True)
 runner = OUT / "cloud_banding_runner.cpp"
@@ -187,6 +218,7 @@ public final class DumpCloudNoise {
         var path = java.nio.file.Path.of(args[0]);
         java.nio.file.Files.write(path, RtCloudNoise.generate());
         java.nio.file.Files.write(path.resolveSibling("cloud_detail.rgba"), RtCloudNoise.generateDetail());
+        java.nio.file.Files.write(path.resolveSibling("cloud_tower.rgba"), RtCloudTower.bake());
     }
 }
 """, encoding="utf-8")
@@ -194,12 +226,16 @@ java_classes = OUT / "java-classes"
 java_classes.mkdir(exist_ok=True)
 subprocess.run([str(JAVA / "bin/javac.exe"), "-d", str(java_classes),
                 str(ROOT / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudNoise.java"),
+                str(ROOT / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudTower.java"),
                 str(exporter)], check=True)
 noise_path = OUT / "noise.rgba"
 subprocess.run([str(JAVA / "bin/java.exe"), "-cp", str(java_classes),
                 "dev.comfyfluffy.caustica.rt.pipeline.DumpCloudNoise", str(noise_path)], check=True)
 noise_bytes = noise_path.read_bytes() + (OUT / "cloud_detail.rgba").read_bytes()
 assert len(noise_bytes) == 2 * 64 ** 3 * 4
+tower_bytes = (OUT / "cloud_tower.rgba").read_bytes()
+assert len(tower_bytes) == 128*128*64*4
+noise_bytes += tower_bytes
 noise = (ctypes.c_ubyte * len(noise_bytes)).from_buffer_copy(noise_bytes)
 library = ctypes.CDLL(str(library_path))
 entry = library.runCloudImage
@@ -222,6 +258,48 @@ def weather_map(coverage, shift=0, rain=0, region=None, family=None):
     assert np.max(rgba[:, :, 2] + rgba[:, :, 3]) < 1
     return rgba.astype(np.float16).astype(np.float32)
 
+
+if args.survey_tower:
+    from experiments.cloud_morphology import stats
+
+    def field(w, h, mode, altitude, coverage, index, grid):
+        a = np.empty((h,w,4), dtype=np.float32)
+        entry(noise, a.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), w, h, altitude,
+              index, mode, coverage, 0, grid.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), None)
+        assert np.isfinite(a).all()
+        return a
+
+    grid = weather_map(.59)
+    for y in [72, 174, 280, 318]:
+        old, fine, coarse, rebased = np.moveaxis(field(160,160,-24,y,.59,0,grid), -1,0)
+        assert np.array_equal(old[:16], fine[:16]) and np.array_equal(old[:,144:],fine[:,144:])
+        assert np.allclose(fine, rebased, atol=1e-5) and np.all(fine <= coarse+1e-6)
+        if y == 174:
+            assert not coarse[79:82,36:125].any(), "passage blocked"
+            assert coarse[65:70,70:90].max() > .25
+            tunnel = coarse
+        if y == 280:
+            assert np.sum((coarse > .3) & (tunnel == 0)) > 100, "no overhang"
+    assert not field(32,32,-24,280,0,0,weather_map(0)).any()
+    tunnel_ray, ceiling_ray = [field(1,1,-25,y,.59,0,grid)[0,0] for y in (174,280)]
+    print("Tower direct/reflection/coarse/shadow", tunnel_ray, ceiling_ray)
+    assert tunnel_ray[0] > .99 and ceiling_ray[0] < .1 and ceiling_ray[3] < .1
+    assert all(abs(v[1]-v[2]) < 1e-6 for v in (tunnel_ray, ceiling_ray))
+    print("PASS: opening, overhang, rebase, coarse bound, disabled and outside fallback")
+    for coverage, family in ((.59, 0), (.83, 0), (.59, 4)):
+        def measure(index):
+            index += 8 if family == 4 else 0
+            grid = weather_map(coverage, region=index)
+            a = field(320,224,-8,0,coverage,index,grid)
+            return stats(a, .15 if coverage < .7 else .30)
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            data = np.array(list(pool.map(measure,range(8))))
+        print("Bank survey", coverage, "family", family, data.round(2), flush=True)
+        baseline, grouped = data.reshape(2,4,-1).mean(axis=1)
+        print("Means original / grouped", baseline.round(2), grouped.round(2), flush=True)
+        if family == 0:
+            assert grouped[1] > baseline[1] * 1.15 and abs(grouped[0] - baseline[0]) < 3
+    raise SystemExit(0)
 
 if args.survey_light_depth:
     for coverage in (.59, .83):
@@ -505,8 +583,9 @@ for altitude in (180, 420, 640):
 report = {"legacy_midpoint_probe": args.legacy, "source_sha256": source_digests,
           "step_boundary_p99": seam_p99,
           "low_cloud_survey": {"coverage": 0.83, "occupied": len(nonempty), "base_top_p10_p50_p90": heights.tolist()},
-          "sculpted_edges": not args.original_edges,
+          "larger_banks": args.larger_banks, "sculpted_edges": not args.original_edges,
           "noise_sha256": hashlib.sha256(noise_path.read_bytes()).hexdigest(),
+          "tower_sha256": hashlib.sha256(tower_bytes).hexdigest(),
           "detail_sha256": hashlib.sha256((OUT / "cloud_detail.rgba").read_bytes()).hexdigest(),
           "width": WIDTH, "height": HEIGHT, "coverage": 0.74,
           "view_budget": 24, "reference_budget": args.reference_steps,

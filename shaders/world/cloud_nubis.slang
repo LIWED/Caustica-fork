@@ -16,6 +16,7 @@ import twilight;
 
 [[vk::binding(12, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudLightVolume;
 [[vk::binding(14, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudDetailNoise;
+[[vk::binding(15, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudTowerModel;
 
 public static const float CLOUD_FAR = 16384.0;
 public struct VolumeCloudResult {
@@ -62,9 +63,13 @@ float4 lowCloudWeather(WorldPush push, float2 world) {
     float2 uv = float2(dot(world, float2(0.82, -0.57)), dot(world, float2(0.57, 0.82)));
     float4 lift = volumeCloudNoise.SampleLevel(float3(uv.x / 8280.0, 0.713, uv.y / 6320.0), 0.0);
     float2 bend = uv + (lift.ba - 0.5) * float2(1710.0, 1390.0);
-    float4 band = volumeCloudNoise.SampleLevel(float3(bend.x / 5220.0, 0.355, bend.y / 2360.0), 0.0);
+    // Widen the moisture field without scaling the wind, gaps or erosion.
+    bool groups = push.cloudTower.w > 0.5 && push.cloudShape.y != 1.0;
+    float2 scale = groups ? float2(8000.0, 3800.0) : float2(5220.0, 2360.0);
+    float4 band = volumeCloudNoise.SampleLevel(float3(bend.x / scale.x, 0.355, bend.y / scale.y), 0.0);
     float4 gap = volumeCloudNoise.SampleLevel(float3(bend.x / 1640.0, 0.124, bend.y / 1220.0), 0.0);
-    float front = 0.68 * band.r + 0.32 * gap.r;
+    float moist = smoothstep(0.35, 0.61, band.r);
+    float front = groups ? lerp(gap.r, band.r, 0.62 + 0.19 * moist) : 0.68 * band.r + 0.32 * gap.r;
     float rain = saturate(push.weather.x + 0.45 * push.weather.y);
     // Automatic, fair cumulus, stratocumulus, towering cumulus and stratus.
     // Evaluate the regional mix once per weather texel, including for shadows.
@@ -73,7 +78,7 @@ float4 lowCloudWeather(WorldPush push, float2 world) {
     float deck = 0.0;
     float convection = active;
     float coverage = push.cloudAnchor.z * 0.45 + (front - 0.5) * 1.45
-                   + (gap.g - 0.54) * 0.20 + rain * 0.29;
+                   + (gap.g - 0.54) * (groups ? 0.24 - 0.12 * moist : 0.20) + rain * 0.29;
     if (family == 1) {
         // Fair-weather cells form small detached domes with clear gaps.
         coverage += 0.63 * (gap.r - band.r) - 0.105;
@@ -161,7 +166,16 @@ CloudColumn cloudColumn(WorldPush push, float3 p, int layer) {
     return col;
 }
 
+// Only the low deck is locally replaced. The model has empty guard texels
+// on all six sides. A conservative whole-height bound also covers overhangs
+// and forces the finite secondary march for origins inside the passage.
+float2 towerLocal(WorldPush push, float3 p) {
+    return (p.xz - push.cloudTower.xy) / 1280.0;
+}
+
 float2 cloudColumnBounds(WorldPush push, float3 p, int layer) {
+    if (layer == 0 && push.cloudTower.z > 0.5 && all(abs(towerLocal(push, p)) < 0.5))
+        return float2(cloudBase(push, 0), cloudHeight(push, 0));
     float2 column = cloudColumn(push, p, layer).bounds;
     if (layer == 0 && push.cloudShape.w > 0.0) {
         float extension = min(column.x, 0.16);
@@ -197,8 +211,8 @@ float sculptCloudEdge(float3 uv, float4 mass, float depth, float rise, float hei
     return saturate(0.44 - 2.12 * structure);
 }
 
-float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
-                   float fineWeight = 0.0, float detailWeight = 1.0) {
+float proceduralDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
+                        float fineWeight, float detailWeight) {
     localHeight = 0.0;
     float h = (p.y - cloudBase(push, layer)) / cloudHeight(push, layer);
     if (h <= 0.0 || h >= 1.0 || push.cloudAnchor.z <= 0.0) return 0.0;
@@ -238,7 +252,10 @@ float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float l
     float2 shear = layer == 0 ? float2(0.041, -0.018) : float2(0.026, 0.014);
     float2 xz = col.xz + shear * h * (0.55 + h) * push.cloudStyle.x;
     float3 domain = float3(xz.x, h * (layer == 0 ? 0.27 : 0.095), xz.y);
-    float4 mass = volumeCloudNoise.SampleLevel(domain * 2.17, 0.0);
+    float3 massDomain = domain;
+    if (layer == 0 && push.cloudTower.w > 0.5 && push.cloudShape.y != 1.0)
+        massDomain.xz *= 0.68;
+    float4 mass = volumeCloudNoise.SampleLevel(massDomain * 2.17, 0.0);
     // Broad gradient noise connects smaller Worley lobes. Carve shoulders
     // progressively higher on the tower while preserving a broad, flat base.
     float body = lerp(mass.r, mass.g, layer == 0 ? 0.48 : 0.25);
@@ -299,6 +316,42 @@ float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float l
     }
     float rim = 1.0 - smoothstep(0.40, 0.98, base);
     return max(0.0, base - erosion * rim * profile * (layer == 0 ? 0.63 : 0.32) * detailWeight);
+}
+
+float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
+                   float fineWeight = 0.0, float detailWeight = 1.0) {
+    float weight = 0.0;
+    float tower = 0.0;
+    float towerHeight = 0.0;
+    if (layer == 0 && push.cloudTower.z > 0.5 && push.cloudAnchor.z > 0.0) {
+        float2 local = towerLocal(push, p);
+        float h = (p.y - cloudBase(push, 0)) / cloudHeight(push, 0);
+        if (all(abs(local) < 0.5) && h > 0.0 && h < 1.0) {
+            float4 model = cloudTowerModel.SampleLevel(float3(local + 0.5, h), 0.0);
+            if (model.a > 0.0) {
+                weight = model.a * smoothstep(0.0, 0.40, push.cloudAnchor.z);
+                float depth = model.r;
+                if (detail && depth > 0.0 && depth < 0.99) {
+                    float3 uv = float3(local.x, h * 0.33, local.y);
+                    float4 crest = volumeCloudNoise.SampleLevel(uv * 2.7, 0.0);
+                    uv.xz += (crest.ba - 0.5) * 0.038;
+                    float cut = (uint(push.cloudShadow.x) & 8u) != 0u
+                              ? sculptCloudEdge(uv, crest, depth, model.g, h, fineWeight)
+                              : 1.0 - volumeCloudNoise.SampleLevel(uv * 7.13, 0.0).g;
+                    depth = max(0.0, depth - cut * (1.0 - smoothstep(0.32, 0.99, depth)) * 0.62 * detailWeight);
+                }
+                tower = depth * model.b * saturate(push.cloudAnchor.z * 1.6);
+                localHeight = h;
+                if (weight >= 1.0) return tower;
+                towerHeight = h;
+            }
+        }
+    }
+    float old = proceduralDensity(push, p, layer, detail, localHeight, fineWeight, detailWeight);
+    if (weight <= 0.0) return old;
+    float density = lerp(old, tower, weight);
+    localHeight = lerp(localHeight, towerHeight, tower * weight / max(1e-6, density));
+    return density;
 }
 
 float cloudDensity(WorldPush push, float3 p, int layer, bool detail) {

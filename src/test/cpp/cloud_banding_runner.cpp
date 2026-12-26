@@ -7,13 +7,15 @@
 
 class CloudTexture final : public ITexture {
     const unsigned char* data;
+    int width;
 
 public:
-    explicit CloudTexture(const unsigned char* pixels) : data(pixels) {}
+    explicit CloudTexture(const unsigned char* pixels, int n = 64) : data(pixels), width(n) {}
 
     TextureDimensions GetDimensions(int = -1) override {
         TextureDimensions dimensions = {};
-        dimensions.width = dimensions.height = dimensions.depth = 64;
+        dimensions.width = dimensions.height = width;
+        dimensions.depth = 64;
         dimensions.numberOfLevels = 1;
         dimensions.shape = SLANG_TEXTURE_3D;
         return dimensions;
@@ -21,8 +23,8 @@ public:
 
     void Load(const int32_t* position, void* destination, size_t bytes) override {
         float color[4];
-        const unsigned char* pixel = data + (((position[2] & 63) * 64
-                + (position[1] & 63)) * 64 + (position[0] & 63)) * 4;
+        const unsigned char* pixel = data + (((position[2] & 63) * width
+                + (position[1] & (width-1))) * width + (position[0] & (width-1))) * 4;
         for (int channel = 0; channel < 4; ++channel) color[channel] = pixel[channel] / 255.0f;
         std::memcpy(destination, color, bytes);
     }
@@ -32,8 +34,8 @@ public:
     }
 
     void SampleLevel(SamplerState, const float* position, float, void* destination, size_t bytes) override {
-        float x = position[0] * 64 - 0.5f;
-        float y = position[1] * 64 - 0.5f;
+        float x = position[0] * width - 0.5f;
+        float y = position[1] * width - 0.5f;
         float z = position[2] * 64 - 0.5f;
         int ix = int(std::floor(x)), iy = int(std::floor(y)), iz = int(std::floor(z));
         float fraction[3] = {x - ix, y - iy, z - iz};
@@ -44,8 +46,8 @@ public:
                     float weight = (dx ? fraction[0] : 1 - fraction[0])
                             * (dy ? fraction[1] : 1 - fraction[1])
                             * (dz ? fraction[2] : 1 - fraction[2]);
-                    const unsigned char* pixel = data + ((((iz + dz) & 63) * 64
-                            + ((iy + dy) & 63)) * 64 + ((ix + dx) & 63)) * 4;
+                    const unsigned char* pixel = data + ((((iz + dz) & 63) * width
+                            + ((iy + dy) & (width-1))) * width + ((ix + dx) & (width-1))) * 4;
                     for (int channel = 0; channel < 4; ++channel)
                         result[channel] += weight * pixel[channel] / 255.0f;
                 }
@@ -105,6 +107,9 @@ extern "C" __declspec(dllexport) void runCloudImage(const unsigned char* noise, 
     auto& [map, mapSampler] = globals.cloudWeatherMap_0;
     auto& [edge, edgeSampler] = globals.cloudDetailNoise_0;
     edge.texture = &detail;
+    CloudTexture tower(noise + 2*64*64*64*4, 128);
+    auto& [model, modelSampler] = globals.cloudTowerModel_0;
+    model.texture = &tower;
     volume.texture = &texture;
     map.texture = &weatherTexture;
     auto& [shadow, shadowSampler] = globals.cloudShadowMap_0;

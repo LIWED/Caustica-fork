@@ -210,6 +210,7 @@ public final class RtComposite {
     private final RtNativeSurface nativeSurface=new RtNativeSurface();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume cloudVolume =
             new dev.comfyfluffy.caustica.rt.pipeline.RtCloudVolume();
+    private final RtCloudPlacement cloudPlacement = new RtCloudPlacement();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory cloudHistory =
             new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtLightPresampler lightPresampler =
@@ -823,6 +824,7 @@ public final class RtComposite {
         DistantHorizonsCompat.release();
         cloudVolume.destroy();
         cloudHistory.clear();
+        cloudPlacement.clear();
         lightPresampler.destroy();
         radianceCache.destroy();
         skyLut.destroy();
@@ -1468,6 +1470,10 @@ public final class RtComposite {
                     CausticaConfig.Rt.Composite.CLOUD_SHADOW_STRENGTH.value(),
                     CausticaConfig.Rt.Composite.CLOUD_LAYER_SHADOW.value(),
                     CausticaConfig.Rt.Composite.CLOUD_GAP_RAYS.value());
+            Float4 cloudTower = cloudPlacement.update(level,
+                    volumeClouds && CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER.value() && cloudVolume.hasTower(ctx),
+                    CausticaConfig.Rt.Composite.CLOUD_GROUPS.value(), camX, camZ, terrain.blockX, terrain.blockZ,
+                    sky.weather().w(), cloudAnchor.w());
             float cloudBaseY = sky.weatherColor().w() + terrain.blockY;
             dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.Frame cloudFrame;
             if (volumeClouds) {
@@ -1475,7 +1481,7 @@ public final class RtComposite {
                         CausticaConfig.Rt.Composite.CLOUD_SAMPLES.value(), CausticaConfig.Rt.Composite.CLOUD_QUALITY.value(),
                         CausticaConfig.Rt.Composite.CLOUD_COVERAGE.value(), CausticaConfig.Rt.Composite.CLOUD_DENSITY.value(),
                         CausticaConfig.Rt.Composite.CLOUD_SPEED.value(), sky.weatherColor().w() + terrain.blockY,
-                        cloudShape, cloudStyle, cloudLighting, cloudShadow, CausticaConfig.Rt.Composite.SUNSET_HALO.value());
+                        cloudShape, cloudStyle, cloudLighting, cloudShadow, cloudTower.z(), cloudTower.w(), CausticaConfig.Rt.Composite.SUNSET_HALO.value());
                 cloudFrame = cloudHistory.update(new dev.comfyfluffy.caustica.rt.pipeline.RtCloudHistory.State(
                         level, cloudSettings, camX, camY, camZ, sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(),
                         sky.weather().x(), sky.weather().y(), sky.weather().z(), sky.weather().w()), frameCounter, System.nanoTime());
@@ -1607,7 +1613,7 @@ public final class RtComposite {
                     cloudShape, cloudStyle, cloudLighting,
                     RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 0, cloudLighting.z()),
                     RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 1, cloudLighting.z()),
-                    RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 2, cloudLighting.z()), cloudShadow
+                    RtCloudLighting.layer(sky.sunDir(), sky.moonDir(), cloudBaseY, 2, cloudLighting.z()), cloudShadow, cloudTower
             );
             framePush.write(push);
             gpuTimings.frameContext(terrain.lightCount(),framePush.risCandidates(),framePush.spp(),framePush.maxBounces(),flags&0xf0);
@@ -2262,6 +2268,7 @@ public final class RtComposite {
         DistantHorizonsCompat.release();
         cloudVolume.destroy();
         cloudHistory.clear();
+        cloudPlacement.clear();
         lightPresampler.destroy();
         radianceCache.destroy();
         skyLut.destroy();

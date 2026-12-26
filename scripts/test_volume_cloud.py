@@ -153,7 +153,7 @@ for stage in ("cloud_weather", "cloud_shadow", "cloud_light", "cloud_view", "clo
         push = params["lightPc"]["type"]
         size = 8
         offsets = {"worldPushAddr": 0}
-        bindings = {"volumeCloudNoise": 0, "cloudWeatherMap": 8, "cloudLightOut": 13, "cloudDetailNoise": 14}
+        bindings = {"volumeCloudNoise": 0, "cloudWeatherMap": 8, "cloudLightOut": 13, "cloudDetailNoise": 14, "cloudTowerModel": 15}
     elif stage == "cloud_shadow":
         push = params["shadowPc"]["type"]
         size = 8
@@ -169,7 +169,7 @@ for stage in ("cloud_weather", "cloud_shadow", "cloud_light", "cloud_view", "clo
         size = 32
         offsets = {"worldPushAddr": 0, "size": 8, "previousJitter": 16, "elapsed": 24, "valid": 28}
         bindings = {"cameraCloud": 4, "cloudBlocks": 6, "cloudDistances": 7}
-        bindings.update({"volumeCloudNoise": 0, "cloudWeatherMap": 8, "cloudShadowMap": 10, "cloudLightVolume": 12, "cloudDetailNoise": 14}
+        bindings.update({"volumeCloudNoise": 0, "cloudWeatherMap": 8, "cloudShadowMap": 10, "cloudLightVolume": 12, "cloudDetailNoise": 14, "cloudTowerModel": 15}
                         if stage == "cloud_view" else {"previousCloud": 5})
     assert push["elementVarLayout"]["binding"]["size"] == size
     assert {f["name"]: f["binding"]["offset"] for f in push["elementType"]["fields"]} == offsets

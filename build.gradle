@@ -267,6 +267,16 @@ def bakeCloudDetail = tasks.register("bakeCloudDetail", JavaExec) {
 }
 sourceSets.main.resources.srcDir(files(cloudDetailRoot).builtBy(bakeCloudDetail))
 
+def towerRoot = layout.buildDirectory.dir("generated/cloud-tower")
+def bakeCloudTower = tasks.register("bakeCloudTower", JavaExec) {
+    classpath = files(tasks.named("compileJava").flatMap { it.destinationDirectory })
+    mainClass = "dev.comfyfluffy.caustica.rt.pipeline.RtCloudTower"
+    def model = towerRoot.get().file("caustica/rt/cloud_tower.rgba").asFile
+    outputs.file(model)
+    args model.absolutePath
+}
+sourceSets.main.resources.srcDir(files(towerRoot).builtBy(bakeCloudTower))
+
 def ngxNativeGenRoot = layout.buildDirectory.dir("generated/ngx-natives")
 def requestedTaskNames = gradle.startParameter.taskNames.collect { it.toLowerCase(java.util.Locale.ROOT) }
 def isRunClientInvocation = requestedTaskNames.any { it == "runclient" || it.endsWith(":runclient") }

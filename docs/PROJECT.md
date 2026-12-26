@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-12-26 已安装第三阶段 `nubis3`。新增大范围云群与一座可穿行的局部云塔，独立开关，保留原三层云设置。原水面性能测试包已禁用备份。[回放和数据](weather/nubis3-stage3.md) · [云群调研](weather/cloud-clusters-research.md) · [交互剖面](weather/cloud-tower.html)
+
 - 2026-12-26 已安装 `nubis2`，低云和中云增加可关闭的翻滚与丝缕细节。常用实例仍为三层、层云、59% 云量、6465 格。水面性能包已禁用备份，未合入 P46。[实机与限制](weather/nubis2.md)
 
 - 2026-12-25 已安装 `nubis1b`，保留现有程序云，新增远云增强和低云同层遮光。常用实例 6465 格、59% 云量、两层，配置未改。另一分支 water-perf-lossless 已禁用备份。[六阶段计划](superpowers/plans/2026-12-25-nubis3.md) · [第一阶段实测](weather/nubis1.md)

@@ -63,11 +63,13 @@ final class RtLightPresamplerTest {
                 1, expectedWaterWaveShape, expectedHpWaterAddr, new DynamicLight[]{expectedDynamic},
                 new Float4(10240f, 3f, 1.1f, 0.85f), new Float4(.6f, 1.25f, .75f, .9f),
                 new Float4(1f, 1.1f, 1.2f, 1.3f), f4, f4, new Float4(8f, 4f, 2f, 1f),
-                new Float4(1f, 0.8f, 1.2f, 1.4f));
+                new Float4(1f, 0.8f, 1.2f, 1.4f), new Float4(-960, 32, 1, 0));
 
         ByteBuffer buf = ByteBuffer.allocateDirect(WorldPushData.BYTE_SIZE).order(ByteOrder.nativeOrder());
         data.write(buf);
-        assertEquals(1680, WorldPushData.BYTE_SIZE);
+        assertEquals(1696, WorldPushData.BYTE_SIZE);
+        assertEquals(-960f, buf.getFloat(1680));
+        assertEquals(1f, buf.getFloat(1688));
         assertEquals(16, WorldPushData.DYNAMIC_LIGHTS_CAPACITY);
         assertEquals(1, buf.getInt(1040));
         assertEquals(expectedWaterWaveShape, buf.getInt(1044));

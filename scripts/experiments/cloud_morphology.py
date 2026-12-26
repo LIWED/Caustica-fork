@@ -103,10 +103,10 @@ def widths(mask):
     return (np.where(transitions < 0)[1] - np.where(transitions > 0)[1]) * STEP
 
 
-def stats(field):
+def stats(field, fraction=0.30):
     base, top, weight, _ = field.transpose(2, 0, 1)
-    core = weight >= np.quantile(weight, 0.70)
-    assert abs(core.mean() - 0.30) < 0.001
+    core = weight >= np.quantile(weight, 1 - fraction)
+    assert abs(core.mean() - fraction) < 0.001
     blobs, _ = ndimage.label(core)
     areas = np.bincount(blobs.ravel())[1:]
     spans = np.concatenate((widths(core), widths(core.T)))

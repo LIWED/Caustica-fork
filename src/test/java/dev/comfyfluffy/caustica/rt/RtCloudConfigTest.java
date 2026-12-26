@@ -13,10 +13,13 @@ final class RtCloudConfigTest {
         var light = CausticaConfig.Rt.Composite.CLOUD_LIGHT_VOLUME;
         var far = CausticaConfig.Rt.Composite.CLOUD_FAR_DETAIL;
         var edges = CausticaConfig.Rt.Composite.CLOUD_SCULPTED_EDGES;
+        var groups = CausticaConfig.Rt.Composite.CLOUD_GROUPS;
+        var tower = CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER;
+        boolean oldGroups = groups.value(), oldTower = tower.value();
         boolean oldLight = light.value(), oldFar = far.value(), oldEdges = edges.value();
         try {
-            assertTrue(CausticaConfig.settings().containsAll(java.util.List.of(light, far, edges)));
-            for (int i = 0; i < 8; i++) {
+            assertTrue(CausticaConfig.settings().containsAll(java.util.List.of(light, far, edges, groups, tower)));
+            for (int i = 0; i < 32; i++) {
                 light.set((i & 1) != 0);
                 far.set((i & 2) != 0);
                 var file = CommentedConfig.inMemory();
@@ -24,12 +27,20 @@ final class RtCloudConfigTest {
                 far.writeToFile(file);
                 edges.set((i & 4) != 0);
                 edges.writeToFile(file);
+                groups.set((i & 8) != 0);
+                tower.set((i & 16) != 0);
+                groups.writeToFile(file);
+                tower.writeToFile(file);
+                assertEquals(Boolean.valueOf((i & 8) != 0), file.get("composite.cloud-groups"));
+                assertEquals(Boolean.valueOf((i & 16) != 0), file.get("composite.cloud-voxel-tower"));
                 assertEquals(Boolean.valueOf((i & 4) != 0), file.get("composite.cloud-sculpted-edges"));
                 assertEquals(Boolean.valueOf((i & 1) != 0), file.get("composite.cloud-light-volume"));
                 assertEquals(Boolean.valueOf((i & 2) != 0), file.get("composite.cloud-far-detail"));
             }
         } finally {
             light.set(oldLight);
+            groups.set(oldGroups);
+            tower.set(oldTower);
             far.set(oldFar);
             edges.set(oldEdges);
         }

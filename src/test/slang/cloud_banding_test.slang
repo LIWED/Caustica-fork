@@ -30,6 +30,16 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     push.cloudShadow = float4(1);
     const uint edgeFlag = TEST_CLOUD_EDGES != 0 ? 8u : 0u;
     push.cloudShadow.x += float(edgeFlag);
+    push.cloudTower.w = TEST_CLOUD_GROUPS != 0 ? 1.0 : 0.0;
+    if (dimensions.w == -25) {
+        results[0] = probeTowerRay(push, camera.y);
+        return;
+    }
+    if (dimensions.w == -24) {
+        float2 local = (float2(tid.xy) - dimensions.xy * 0.5) * 10.0;
+        results[tid.y * uint(dimensions.x) + tid.x] = probeTower(push, local, camera.y);
+        return;
+    }
     if (dimensions.w == -23) {
         // Matched moving-frame origin. Compare actual view erosion against
         // both the coarse bound and the previous path at the same point.
@@ -170,7 +180,9 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
         // Same clear-weather regions and geometry as the P42 offline study.
         float2 regions[4] = {float2(-27807,36594), float2(0,0), float2(17280,-9536), float2(-4312,7304)};
         push.camOffset.xz = float2(0.0);
-        push.cloudAnchor.xy = regions[push.frameIndex];
+        push.cloudAnchor.xy = regions[push.frameIndex % 4u];
+        if ((push.frameIndex & 4u) != 0u) push.cloudTower.w = 1.0;
+        if ((push.frameIndex & 8u) != 0u) push.cloudShape.y = 4.0;
         float2 xz = (float2(tid.xy) - dimensions.xy * 0.5) * 12.0;
         if (dimensions.w == -7.0)
             results[tid.y * uint(dimensions.x) + tid.x] = cloudWeatherTexel(push, int2(tid.xy));

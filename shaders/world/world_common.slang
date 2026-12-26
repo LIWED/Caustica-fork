@@ -122,6 +122,7 @@ public struct WorldPush {
     public float4 cloudMidLight;
     public float4 cloudHighLight;
     public float4 cloudShadow; // flags (1 shared shadow, 2 low light volume, 4 far visibility, 8 sculpted edges), receiver strength, interlayer strength, gap rays
+    public float4 cloudTower; // rebased tower center XZ, enabled, larger banks enabled
 };
 
 // 32-byte hot area-light record. Radiance uses packed R11G11B10 and the grid-relative owner section
