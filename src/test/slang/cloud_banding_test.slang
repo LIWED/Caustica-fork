@@ -149,7 +149,13 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
         float3 dir = normalize(push.sunDir.xyz + float3(uv.x, uv.y, 0));
         if (push.frameIndex == 4u) push.daylight.z = 1;
         if (push.frameIndex == 5u) push.cloudClimate.w = 1;
-        if (push.frameIndex == 1u) push.cloudLighting.x = 0;
+        if (push.frameIndex == 1u || push.frameIndex == 7u) push.cloudLighting.x = 0;
+        if (push.frameIndex == 6u || push.frameIndex == 7u || push.frameIndex == 9u)
+            push.cloudShadow.x += float(1u << 18u);
+        if (push.frameIndex == 8u || push.frameIndex == 9u) {
+            push.moonDir = push.sunDir;
+            push.cloudLowLight.w = 0.0;
+        }
         if (push.frameIndex == 2u) push.cloudLighting.y = 0;
         if (push.frameIndex == 3u) {
             push.cloudLowLight.xyz = push.cloudMidLight.xyz = push.cloudHighLight.xyz = float3(0);

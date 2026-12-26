@@ -346,6 +346,8 @@
 	"caustica.options.rt.cloudMiddle.tooltip": "Controls the second volumetric layer. Set to zero to leave low clouds and any enabled high cirrus.",
 	"caustica.options.rt.cloudCirrus": "Cirrus Density",
 	"caustica.options.rt.cloudCirrus.tooltip": "Controls how much light passes through the third volumetric layer. Set to zero to hide cirrus.",
+	"caustica.options.rt.cloudPhiFwd": "HP Cloud Diffusion",
+	"caustica.options.rt.cloudPhiFwd.tooltip": "Uses HanPi multiple scattering for sunlight in low clouds. Adjust with Cloud Diffusion or disable to restore the original model.",
 	"caustica.options.rt.cloudDiffuse": "Cloud Diffusion",
 	"caustica.options.rt.cloudDiffuse.tooltip": "Adjusts diffuse light inside thick volumetric clouds. High values flatten shadows.",
 	"caustica.options.rt.cloudSilver": "Cloud Silver Lining",

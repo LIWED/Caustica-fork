@@ -150,6 +150,7 @@ public final class RtVideoOptions {
                 new Page("shadows",
                     section("cloudLight", () -> new OptionInstance<?>[] {
                             cloudPercent("caustica.options.rt.cloudSunlight", CausticaConfig.Rt.Composite.CLOUD_SUNLIGHT),
+                            bool("caustica.options.rt.cloudPhiFwd", CausticaConfig.Rt.Composite.CLOUD_PHI_FWD),
                             cloudPercent("caustica.options.rt.cloudDiffuse", CausticaConfig.Rt.Composite.CLOUD_DIFFUSE),
                             cloudPercent("caustica.options.rt.cloudSilver", CausticaConfig.Rt.Composite.CLOUD_SILVER),
                             cloudPercent("caustica.options.rt.cloudWarmth", CausticaConfig.Rt.Composite.CLOUD_WARMTH)

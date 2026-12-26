@@ -672,6 +672,23 @@ for variant in (no_diffuse, no_silver, unlit):
     assert np.all(lit[..., :3] >= variant[..., :3] - 1e-6)
     assert np.max(lit[..., :3] - variant[..., :3]) > 0.001, "inactive cloud light control"
 assert not unlit[..., :3].any(), "clouds emitted light in darkness"
+hp, hp_zero, moon, hp_moon = [render(90, i, -14, width=96, height=64) for i in range(6, 10)]
+assert np.array_equal(hp[..., 3], lit[..., 3]), "phi_fwd changed cloud opacity"
+assert np.array_equal(hp_zero, no_diffuse), "phi_fwd leaked through zero diffusion"
+assert np.array_equal(hp_moon, moon), "phi_fwd changed moonlit clouds"
+assert np.isfinite(hp).all() and np.all(hp[..., :3] >= hp_zero[..., :3] - 1e-6)
+assert (hp[..., :3] - lit[..., :3]).max() > 0.001, "inactive HP daylight"
+print("PASS: phi_fwd low clouds, unchanged opacity, zero strength and moonlight", flush=True)
+# Compare linear cloud radiance before exposure on fixed sun-facing rays.
+old_sun, hp_sun = [render(90, i, -14, width=160, height=90) for i in (0, 6)]
+trans = old_sun[..., 3]
+gains = []
+for region, mask in (("thick", trans < .2), ("thin", (trans >= .8) & (trans < .99))):
+    assert mask.any(), region
+    old_y, hp_y = [(v[mask, :3] @ [.2126, .7152, .0722]).mean() for v in (old_sun, hp_sun)]
+    gains.append(hp_y / old_y)
+    print(f"phi_fwd {region}: {mask.sum()} rays, linear mean {old_y:.5f} -> {hp_y:.5f}", flush=True)
+assert gains[0] > max(1, gains[1]), "diffusion did not preferentially lift thick clouds"
 for mode in (4,5):
     brighter = render(90,mode,-14,width=96,height=64)
     assert np.array_equal(brighter[...,3],lit[...,3])

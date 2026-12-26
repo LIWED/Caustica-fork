@@ -64,7 +64,7 @@ public final class CausticaConfig {
             Rt.Composite.CLOUD_DISTANCE, Rt.Composite.CLOUD_TYPE, Rt.Composite.CLOUD_HEIGHT_OFFSET,
             Rt.Composite.CLOUD_TOWERS, Rt.Composite.CLOUD_FRACTUS, Rt.Composite.CLOUD_SHEAR,
             Rt.Composite.CLOUD_RELIEF, Rt.Composite.CLOUD_MIDDLE, Rt.Composite.CLOUD_CIRRUS,
-            Rt.Composite.CLOUD_DIFFUSE, Rt.Composite.CLOUD_SILVER, Rt.Composite.CLOUD_WARMTH, Rt.Composite.SKY_BLUE,
+            Rt.Composite.CLOUD_PHI_FWD, Rt.Composite.CLOUD_DIFFUSE, Rt.Composite.CLOUD_SILVER, Rt.Composite.CLOUD_WARMTH, Rt.Composite.SKY_BLUE,
             Rt.Composite.AMBIENT_LIGHT, Rt.Composite.DIRECT_LIGHT,
             Rt.Composite.INDIRECT_LIGHT, Rt.Composite.EMISSIVE_LIGHT,
             Rt.Composite.DRY_BIOME_RAIN, Rt.Composite.VARIABLE_CLOUDS, Rt.Composite.CLEARING_SECONDS,
@@ -747,6 +747,8 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.cloudMiddle", "composite.cloud-middle", 1f, 0f, 2f);
             public static final FloatSetting CLOUD_CIRRUS =
                     clampedFloat("caustica.rt.cloudCirrus", "composite.cloud-cirrus", 1f, 0f, 2f);
+            public static final BooleanSetting CLOUD_PHI_FWD =
+                    bool("caustica.rt.cloudPhiFwd", "composite.cloud-phi-fwd", true);
             public static final FloatSetting CLOUD_DIFFUSE =
                     clampedFloat("caustica.rt.cloudDiffuse", "composite.cloud-diffuse", 1f, 0f, 2f);
             public static final FloatSetting CLOUD_SILVER =

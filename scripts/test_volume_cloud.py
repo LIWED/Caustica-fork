@@ -93,6 +93,17 @@ entry(ctypes.byref(dispatch), None, ctypes.byref(globals_))
 max_beer_error = max_direction_error = 0.0
 for i, (a, b, c, d) in enumerate(cases):
     interval, energy, direction, uv = values[i*4:i*4+4]
+    # Independent double-precision Green kernel, including empty segments.
+    field = 0.0
+    depth = 0.0
+    for value, scale, span, radius in zip(c, (.03, .03, .00001), (12, 24, 48), (6, 24, 60)):
+        sigma = max(value, 0.0) * scale
+        delta = sigma * span
+        mid = depth + 0.5 * delta
+        field += (.999 * sigma * delta / radius * math.exp(-.001 * depth)
+                  * math.exp(-math.sqrt(.003) * mid) * -math.expm1(-.2 * mid))
+        depth += delta
+    assert uv.w >= 0 and abs(uv.w - field) <= 1e-10 + field * 2e-5, ("phi_fwd", i, uv.w, field)
     expected_hit, expected_near, expected_far = slab_oracle(*a, b[0])
     assert bool(interval.z) == expected_hit, ("slab classification", i, a, b[0], interval.z)
     if expected_hit:
@@ -121,7 +132,7 @@ for i, (a, b, c, d) in enumerate(cases):
     assert dir_error < 2e-6 and direction.w < 2e-5 and abs(uv.z - 1.0) < 2e-6, ("sky UV/seam roundtrip", i)
     assert all(math.isfinite(value) for row in (interval, energy, direction, uv)
                for value in (row.x, row.y, row.z, row.w)), ("nonfinite output", i)
-print(f"PASS: {len(cases)} production-Slang cases; horizontal/inside/outside/slab clipping, "
+print(f"PASS: {len(cases)} production-Slang cases; phi_fwd, horizontal/inside/outside/slab clipping, "
       f"rebasing, reversed rays, profile, budget bounds and sky UV seam/roundtrip")
 print(f"Uniform-medium energy error <= {max_beer_error:.8f} across 1–64 steps; "
       f"sky direction error <= {max_direction_error:.8f}")

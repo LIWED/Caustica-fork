@@ -346,6 +346,8 @@
 	"caustica.options.rt.cloudMiddle.tooltip": "体积云开启第 2 层后生效。设为 0 可只保留低云与已开启的高空卷云。",
 	"caustica.options.rt.cloudCirrus": "高空卷云浓度",
 	"caustica.options.rt.cloudCirrus.tooltip": "体积云开启第 3 层后生效。调整卷云的透光程度，设为 0 隐藏卷云。",
+	"caustica.options.rt.cloudPhiFwd": "HP 体积云漫射",
+	"caustica.options.rt.cloudPhiFwd.tooltip": "使用 HanPi 的多重散射模型计算低云内的日光。用「云内漫射」调整强度，关闭恢复原算法。",
 	"caustica.options.rt.cloudDiffuse": "云内漫射",
 	"caustica.options.rt.cloudDiffuse.tooltip": "调节体积云内部多次散射的补光。过高会减弱云底的明暗起伏。",
 	"caustica.options.rt.cloudSilver": "逆光银边",

@@ -107,6 +107,25 @@ final class RtCloudConfigTest {
     }
 
     @Test
+    void phiFwdTogglePersistsIndependentlyOfDiffuseStrength() {
+        CausticaConfig.ensureRegistered();
+        var hp = CausticaConfig.Rt.Composite.CLOUD_PHI_FWD;
+        boolean saved = hp.value();
+        float strength = CausticaConfig.Rt.Composite.CLOUD_DIFFUSE.value();
+        try {
+            assertTrue(hp.defaultValue());
+            assertTrue(CausticaConfig.settings().contains(hp));
+            var file = CommentedConfig.inMemory();
+            hp.set(false);
+            hp.writeToFile(file);
+            assertEquals(Boolean.FALSE, file.get("composite.cloud-phi-fwd"));
+            assertEquals(strength, CausticaConfig.Rt.Composite.CLOUD_DIFFUSE.value());
+        } finally {
+            hp.set(saved);
+        }
+    }
+
+    @Test
     void shadowCacheDefaultsOnAndCanBeDisabledIndependently() {
         CausticaConfig.ensureRegistered();
         var cache = CausticaConfig.Rt.Composite.CLOUD_SHADOW_CACHE;

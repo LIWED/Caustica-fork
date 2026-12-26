@@ -465,10 +465,15 @@ float cloudHg(float mu, float g) {
     return (1.0 - g * g) / (d * sqrt(d));
 }
 
+bool useCloudPhi(WorldPush push, int layer) {
+    return layer == 0 && push.cloudLowLight.w > 0.5 && (uint(push.cloudShadow.x) & (1u << 18u)) != 0u;
+}
+
 // Return total and near extinction plus a scalar diffuse source. Reuse the
 // light samples: scattering builds up away from the boundary, while escape
 // favours nearby deposits. This term carries no view phase.
 float3 cloudLightDepth(WorldPush push, float3 p, int layer, int probes, float3 direction) {
+    bool phi = useCloudPhi(push, layer);
     float deposit = 0.0;
     float opticalDepth = 0.0;
     float localDepth = 0.0;
@@ -479,9 +484,15 @@ float3 cloudLightDepth(WorldPush push, float3 p, int layer, int probes, float3 d
         float distance = (layer == 0 ? 12.0 : 8.0) * (exp2(float(i + 1)) - 1.0);
         float density = cloudDensity(push, p + direction * lerp(previous, distance, 0.55), layer, i < 2);
         float delta = density * cloudExtinction(push, layer) * (distance - previous);
-        float center = opticalDepth + 0.5 * delta;
-        float distanceWeight = rcp(1.0 + (previous + distance) * 0.007);
-        deposit += delta * distanceWeight * center / (0.26 + center) * rcp(1.0 + 0.16 * center);
+        if (phi) {
+            // Keep the shared density probe and direct shadow path unchanged.
+            deposit += cloudPhiStep(opticalDepth, delta, density * cloudExtinction(push, layer),
+                                    0.5 * (previous + distance));
+        } else {
+            float center = opticalDepth + 0.5 * delta;
+            float distanceWeight = rcp(1.0 + (previous + distance) * 0.007);
+            deposit += delta * distanceWeight * center / (0.26 + center) * rcp(1.0 + 0.16 * center);
+        }
         opticalDepth += delta;
         if (i == 1) localDepth = opticalDepth;
         previous = distance;
@@ -901,7 +912,11 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
             float beam = phase * lit * (0.70 + 0.72 * localSun)
                        * (1.0 + side * lit + 0.43 * silver * localSun * resolved);
             float broad = (0.68 + 0.32 * phase) * 0.20 * exp(-depth.x * 0.25);
-            float diffuse = depth.z / (0.32 + depth.z) * rcp(1.0 + 0.32 * depth.x + 0.48 * depth.y);
+            bool phi = useCloudPhi(push, layer);
+            // Map the water-cloud diffusion field (block^-2) to our irradiance
+            // scale. Limit dense cores smoothly without applying Beer twice.
+            float diffuse = phi ? 1.20 * (1.0 - exp(-26000.0 * depth.z))
+                                : depth.z / (0.32 + depth.z) * rcp(1.0 + 0.32 * depth.x + 0.48 * depth.y);
             diffuse *= (0.52 + 0.48 * smoothstep(0.01, 0.48, h)) * smoothstep(0.0, 0.19, density);
             diffuse *= push.cloudLighting.x * (layer == 0 ? 0.058 : 0.027) * (1.0 - 0.38 * lowSun);
             float flank = bankLight * lit * (0.32 + 0.68 * localSun) * (0.50 + 0.50 * resolved);
@@ -911,7 +926,7 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
             float indirectT = lerp(upper, 1.0, 0.55 * (1.0 - lit));
             float sameLayer = layer == 0 ? lowCloudFarTransmission(push, p, probes) : 1.0;
             float3 direct = irradiance * ((0.032 * beam + flank) * upper * sameLayer
-                                        + (0.032 * broad + diffuse) * indirectT);
+                                        + (0.032 * broad + (phi ? 0.0 : diffuse)) * indirectT);
             // Avoid switching the ambient occluder abruptly at moon takeover.
             float skyVisibility = lerp(0.80, 0.62 + 0.48 * localSun, lightActive);
             float3 ambient = skyFill * (0.20 + 0.52 * h) * skyVisibility
@@ -922,6 +937,9 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
             float3 neutral = float3(dot(direct, float3(0.2126,0.7152,0.0722)));
             direct = lerp(direct, neutral, saturate(0.64 * sunFace));
             direct += sunFace * (0.64 * neutral + 0.28 * irradiance * 0.032);
+            // The isotropic source has no view phase or sun-facing boost.
+            // The view segment contributes its opacity once, below.
+            if (phi) direct += irradiance * (diffuse * indirectT);
             if (flash > 0.0) {
                 float2 axis = float2(cos(push.daylight.w), sin(push.daylight.w));
                 float2 ray = dir.xz * rsqrt(max(1e-5,dot(dir.xz,dir.xz)));

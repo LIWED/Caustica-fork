@@ -31,5 +31,16 @@ void volumeCloudMathTests(uint3 tid : SV_DispatchThreadID) {
     samples[base + 1u] = float4(volumeCloudOpacity(c.x, c.y, c.z), transmittance,
                                radiance, float(volumeCloudBudget(int(b.y), b.z)));
     samples[base + 2u] = float4(direction, length(recovered - direction));
-    samples[base + 3u] = float4(uv, length(direction), 0.0);
+    // Three nonuniform sunlight intervals with individually varying densities.
+    float tau = 0.0;
+    float field = 0.0;
+    float radius = 0.0;
+    for (int j = 0; j < 3; j++) {
+        float width = 12.0 * float(1 << j);
+        float sigma = max(0.0, c[j]) * (j == 2 ? 0.00001 : 0.03);
+        field += cloudPhiStep(tau, sigma * width, sigma, radius + 0.5 * width);
+        tau += sigma * width;
+        radius += width;
+    }
+    samples[base + 3u] = float4(uv, length(direction), field);
 }

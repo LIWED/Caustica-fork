@@ -14,6 +14,18 @@ public bool volumeCloudInterval(float y, float dy, float bottom, float height,
     return farT > nearT;
 }
 
+// Independent Slang implementation of the HanPi Volume Cloud diffusion model
+// by AshenOneArt. https://github.com/AshenOneArt/HPVolumeCloud
+// tau is the optical depth before the segment, delta its extinction depth.
+// With water albedo 0.999, absorption to the entry and diffusion to the
+// midpoint combine into one exponent. The kernel has units of 1/block^2.
+public float cloudPhiStep(float tau, float delta, float sigma, float radius) {
+    float midpoint = tau + 0.5 * delta;
+    float survival = exp(-0.001 * tau - sqrt(0.003) * midpoint);
+    float isotropic = 1.0 - exp(-0.2 * midpoint);
+    return (0.999 * delta * sigma / radius) * survival * isotropic;
+}
+
 // Bits 10..17 encode 0..200 percent plus one. Unset keeps the original profile.
 public float cloudSoftnessBias(uint features) {
     uint encoded = (features >> 10u) & 255u;

@@ -34,3 +34,12 @@ Bundled NVIDIA SDK runtime libraries may include files matching:
 
 Caustica's `ngxshim` native library is project-owned glue code and follows
 Caustica's project license unless otherwise noted.
+
+## HanPi Volume Cloud
+
+The optional low-cloud daylight diffusion model is an independent Slang
+implementation based on the phi_fwd derivation by
+[HanPi Volume Cloud / AshenOneArt](https://github.com/AshenOneArt/HPVolumeCloud).
+Copyright (c) 2026 AshenOneArt. The attribution and license are included
+in `META-INF/HPVolumeCloud-LICENSE.txt`. No Unity HDRP code or textures
+are bundled for this model.
