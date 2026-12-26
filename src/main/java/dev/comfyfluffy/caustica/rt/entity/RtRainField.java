@@ -1,6 +1,8 @@
 package dev.comfyfluffy.caustica.rt.entity;
 
 import dev.comfyfluffy.caustica.rt.terrain.RtRainExposure;
+import dev.comfyfluffy.caustica.CausticaConfig;
+import net.minecraft.world.level.Level;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.LightCoordsUtil;
@@ -31,8 +33,14 @@ public final class RtRainField {
         return vanilla.withRainField(columns,RANGE);
     }
 
+    static boolean showRain(Biome.Precipitation kind, boolean allowDry) {
+        return kind == Biome.Precipitation.RAIN || (allowDry && kind == Biome.Precipitation.NONE);
+    }
+
     public static RtWeatherSnapshot capture(RtWeatherSnapshot vanilla, ClientLevel level, RtWeatherSnapshot.View camera) {
         if(level==null || vanilla.intensity()<=0f) return vanilla;
+        boolean allowDry = CausticaConfig.Rt.Composite.DRY_BIOME_RAIN.value()
+                && Level.OVERWORLD.equals(level.dimension()) && level.canHaveWeather();
         Map<Long,LevelChunk> chunks=new HashMap<>();
         BlockPos.MutableBlockPos sample=new BlockPos.MutableBlockPos();
         BlockPos.MutableBlockPos rainScratch=new BlockPos.MutableBlockPos();
@@ -40,7 +48,7 @@ public final class RtRainField {
             long key=((long)(x>>4)<<32)|((z>>4)&0xffffffffL);
             if(!chunks.containsKey(key)) chunks.put(key,level.getChunkSource().getChunk(x>>4,z>>4,ChunkStatus.FULL,false));
             LevelChunk chunk=chunks.get(key);
-            if(chunk==null || level.getPrecipitationAt(sample.set(x,cy,z))!=Biome.Precipitation.RAIN) return null;
+            if(chunk==null || !showRain(level.getPrecipitationAt(sample.set(x,cy,z)), allowDry)) return null;
             int height=RtRainExposure.columnRainHeight(chunk,level,x,z,rainScratch);
             int bottom=Math.max(cy-verticalRadius,height), top=Math.max(cy+verticalRadius,height);
             if(bottom>=top) return null;

@@ -284,6 +284,8 @@
 	"caustica.options.rt.cloudSoftness.tooltip": "体积云的轮廓和明暗过渡。调低让轮廓更清楚，调高让边缘更柔和。100% 保留原曲线。",
 	"caustica.options.rt.cloudWeather": "区域天气云",
 	"caustica.options.rt.cloudWeather.tooltip": "混合云形和多云塔同时开启时，按世界位置、降水和距离渐变。关闭后恢复首塔在西侧的原布局。",
+	"caustica.options.rt.dryBiomeRain": "干旱区降雨",
+	"caustica.options.rt.dryBiomeRain.tooltip": "主世界下雨时，也在露天沙漠、恶地等干旱区域绘制雨丝。关闭后按原版群系过滤。只改变客户端画面。",
 	"caustica.options.rt.cloudModel": "体素云形",
 	"caustica.options.rt.cloudModel.tooltip": "混合模式按区域选取云形。固定模式让所有区域使用同一模型，原型和积云塔保留通道。",
 	"caustica.options.rt.cloudModel.0": "原型云塔",

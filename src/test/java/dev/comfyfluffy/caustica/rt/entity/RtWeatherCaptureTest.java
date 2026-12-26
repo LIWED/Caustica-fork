@@ -11,6 +11,15 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class RtWeatherCaptureTest {
     @Test
+    void aridRainDoesNotReplaceSnowOrChangeOrdinaryRain() {
+        for (boolean enabled : new boolean[]{true, false}) {
+            assertTrue(RtRainField.showRain(net.minecraft.world.level.biome.Biome.Precipitation.RAIN, enabled));
+            assertFalse(RtRainField.showRain(net.minecraft.world.level.biome.Biome.Precipitation.SNOW, enabled));
+            assertEquals(enabled, RtRainField.showRain(net.minecraft.world.level.biome.Biome.Precipitation.NONE, enabled));
+        }
+    }
+
+    @Test
     void snapshotDefensivelyCopiesBothColumnKindsAndScalars() {
         WeatherRenderState state = new WeatherRenderState();
         state.intensity = 0.75f;

@@ -82,6 +82,7 @@ public final class RtVideoOptions {
                 fogFactor("waterFogTurquoise", CausticaConfig.Rt.Composite.WATER_FOG_TURQUOISE, 100),
             }),
             new Section("caustica.options.rt.group.atmosphere", new OptionInstance<?>[] {
+                bool("caustica.options.rt.dryBiomeRain", CausticaConfig.Rt.Composite.DRY_BIOME_RAIN),
                 airFog(), fogQuality("airFogQuality", CausticaConfig.Rt.Composite.AIR_FOG_QUALITY),
                 airFogStrength(), airFogVisibility(), airFogBase(),
                 fogFactor("airFogDepth", CausticaConfig.Rt.Composite.AIR_FOG_DEPTH, 300),

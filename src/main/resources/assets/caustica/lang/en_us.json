@@ -284,6 +284,8 @@
 	"caustica.options.rt.cloudSoftness.tooltip": "Lower for clearer edges and stronger light contrast. Higher for softer transitions. 100% preserves the original curve. Volumetric clouds only.",
 	"caustica.options.rt.cloudWeather": "Regional Cloud Weather",
 	"caustica.options.rt.cloudWeather.tooltip": "With Mixed and Multiple Cloud Towers enabled, blend by world region, precipitation and distance. Disable for the original west tower layout.",
+	"caustica.options.rt.dryBiomeRain": "Rain in Dry Biomes",
+	"caustica.options.rt.dryBiomeRain.tooltip": "Render rain outdoors in dry Overworld biomes during global rain. Disable for vanilla biome filtering. Visual only.",
 	"caustica.options.rt.cloudModel": "Voxel Cloud Shape",
 	"caustica.options.rt.cloudModel.tooltip": "Mixed varies models by region. Fixed modes use one shape throughout. The original and cumulus towers have openings.",
 	"caustica.options.rt.cloudModel.0": "Original Tower",

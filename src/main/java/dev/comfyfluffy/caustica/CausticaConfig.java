@@ -65,6 +65,7 @@ public final class CausticaConfig {
             Rt.Composite.CLOUD_TOWERS, Rt.Composite.CLOUD_FRACTUS, Rt.Composite.CLOUD_SHEAR,
             Rt.Composite.CLOUD_RELIEF, Rt.Composite.CLOUD_MIDDLE, Rt.Composite.CLOUD_CIRRUS,
             Rt.Composite.CLOUD_DIFFUSE, Rt.Composite.CLOUD_SILVER, Rt.Composite.CLOUD_WARMTH, Rt.Composite.SKY_BLUE,
+            Rt.Composite.DRY_BIOME_RAIN,
             Rt.Composite.CLOUD_WEATHER, Rt.Composite.CLOUD_SOFTNESS, Rt.Composite.CLOUD_MODEL, Rt.Composite.CLOUD_MULTIPLE_TOWERS, Rt.Composite.CLOUD_DISTANCE_SKIP,
             Rt.Composite.CLOUD_GROUPS, Rt.Composite.CLOUD_VOXEL_TOWER,
             Rt.Composite.CLOUD_SCULPTED_EDGES, Rt.Composite.CLOUD_LIGHT_VOLUME, Rt.Composite.CLOUD_FAR_DETAIL,
@@ -739,6 +740,8 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.cloudWarmth", "composite.cloud-warmth", 1f, 0f, 2f);
             public static final FloatSetting SKY_BLUE =
                     clampedFloat("caustica.rt.skyBlue", "composite.sky-blue", 1f, 0f, 2f);
+            public static final BooleanSetting DRY_BIOME_RAIN =
+                    bool("caustica.rt.dryBiomeRain", "composite.dry-biome-rain", true);
             public static final BooleanSetting CLOUD_WEATHER =
                     bool("caustica.rt.cloudWeather", "composite.cloud-weather", true);
             public static final FloatSetting CLOUD_SOFTNESS =
