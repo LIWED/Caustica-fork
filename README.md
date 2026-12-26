@@ -1,12 +1,12 @@
-> **Original author credit:** This project is based on [ComfyFluffy/Caustica](https://github.com/ComfyFluffy/Caustica). The original mod author is **i**. Thanks to the original author and contributors for their work. **LIWED** maintains this unofficial fork and adds features to the original mod. **0.6** is this fork's version number.
+> **Original author credit:** This project is based on [ComfyFluffy/Caustica](https://github.com/ComfyFluffy/Caustica). The original mod author is **i**. Thanks to the original author and contributors for their work. **LIWED** maintains this unofficial fork and adds features to the original mod. **0.6.1** is this fork's version number.
 
 [English](#english) | [简体中文](#中文)
 
 <a id="english"></a>
 
-# Caustica 0.6
+# Caustica 0.6.1
 
-[Download caustica-0.6.jar](https://github.com/LIWED/Caustica-fork/releases/download/v0.6/caustica-0.6.jar) · [Release notes](https://github.com/LIWED/Caustica-fork/releases/tag/v0.6)
+[Download caustica-0.6.1.jar](https://github.com/LIWED/Caustica-fork/releases/download/v0.6.1/caustica-0.6.1.jar) · [Release notes](https://github.com/LIWED/Caustica-fork/releases/tag/v0.6.1)
 
 Caustica is a ray tracing mod for Minecraft 26.3. This fork keeps the original mod's ray tracing, DLSS Ray Reconstruction, Frame Generation, and HDR features, and adds water, weather, material, and camera effects with more options for everyday play and architectural photography.
 
@@ -49,7 +49,7 @@ These in-game screenshots were taken with this fork. Appearance also depends on 
 
 1. Use **Minecraft 26.3** and **Java 25 or newer**.
 2. Install **Fabric Loader 0.19.5 or newer** and **Fabric API 0.161.0+26.3**.
-3. Put `caustica-0.6.jar` in your 26.3 instance's `mods` folder and disable older Caustica JARs in that instance.
+3. Put `caustica-0.6.1.jar` in your 26.3 instance's `mods` folder and disable older Caustica JARs in that instance.
 4. Launch the game with the **Vulkan graphics backend**.
 5. Open Video Settings to adjust ray tracing, water, weather, and camera options.
 
@@ -85,13 +85,13 @@ NVIDIA DLSS/NGX components bundled with releases are governed by NVIDIA's own li
 
 ## 简体中文
 
-> **原作者声明：** 本项目基于 [ComfyFluffy/Caustica](https://github.com/ComfyFluffy/Caustica)，原 Mod 作者为 **i**。感谢原作者及贡献者的工作。此仓库由 **LIWED** 在原 Mod 基础上添加功能并维护，属于非官方分支，版本 **0.6** 为本分支版本。
+> **原作者声明：** 本项目基于 [ComfyFluffy/Caustica](https://github.com/ComfyFluffy/Caustica)，原 Mod 作者为 **i**。感谢原作者及贡献者的工作。此仓库由 **LIWED** 在原 Mod 基础上添加功能并维护，属于非官方分支，版本 **0.6.1** 为本分支版本。
 
 [English](#english) | [简体中文](#中文)
 
-# Caustica 0.6
+# Caustica 0.6.1
 
-[下载 caustica-0.6.jar](https://github.com/LIWED/Caustica-fork/releases/download/v0.6/caustica-0.6.jar) · [更新说明](https://github.com/LIWED/Caustica-fork/releases/tag/v0.6)
+[下载 caustica-0.6.1.jar](https://github.com/LIWED/Caustica-fork/releases/download/v0.6.1/caustica-0.6.1.jar) · [更新说明](https://github.com/LIWED/Caustica-fork/releases/tag/v0.6.1)
 
 Caustica 是用于 Minecraft 26.3 的光线追踪渲染 Mod。本分支保留原 Mod 的光线追踪、DLSS 光线重建、帧生成和 HDR 功能，在此基础上增加水体、天气、材质和镜头效果，让日常游玩与建筑摄影有更多可调选项。
 
@@ -134,7 +134,7 @@ Caustica 是用于 Minecraft 26.3 的光线追踪渲染 Mod。本分支保留原
 
 1. 使用 **Minecraft 26.3** 和 **Java 25 或更新版本**。
 2. 安装 **Fabric Loader 0.19.5 或更新版本**及 **Fabric API 0.161.0+26.3**。
-3. 将 `caustica-0.6.jar` 放入 26.3 实例的 `mods` 文件夹，禁用该实例中的旧版 Caustica JAR。
+3. 将 `caustica-0.6.1.jar` 放入 26.3 实例的 `mods` 文件夹，禁用该实例中的旧版 Caustica JAR。
 4. 使用 **Vulkan 图形后端**启动游戏。
 5. 在视频设置中调整光线追踪、水体、天气和镜头选项。
 

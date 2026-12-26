@@ -49,6 +49,10 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
@@ -224,6 +228,9 @@ final class RtTerrainMesher {
                         continue;
                     }
                     capture.state = state;
+                    capture.stepShape = state.getBlock() instanceof StairBlock
+                            || (state.getBlock() instanceof SlabBlock && state.getValue(SlabBlock.TYPE) == SlabType.DOUBLE)
+                            ? state.getShape(region, m) : null;
                     capture.pos = m;
                     Vec3 offset = state.getOffset(m);
                     capture.originX = lx + (float) offset.x;
@@ -426,6 +433,8 @@ final class RtTerrainMesher {
         private static final float TRANSLUCENT_INSET = 2.0e-4f; // inward recess (blocks) for glass/ice vs coplanar neighbours
         private static final float COINCIDENT_EPS = 1.0e-4f; // verts this close are "the same" point
         private static final int RESOLVE_CAP = 128;          // skip the O(n^2) resolve for pathological blocks
+        private final RtStepFaces stepFaces = new RtStepFaces();
+        private VoxelShape stepShape;
         private final List<PendingQuad> pending = new ArrayList<>(8);
         private int pendingCount;
         private int[] gidScratch = new int[0];
@@ -434,12 +443,31 @@ final class RtTerrainMesher {
 
         /** Capture a final Fabric Renderer API quad before raster AO/directional lighting is applied. */
         private void putFabric(MutableQuadView quad) {
+            int hidden = stepShape == null ? 0 : stepFaces.hidden(stepShape, quad);
+            if (hidden == 0) {
+                putPart(quad, -1);
+            } else {
+                for (int i = 0; i < 4; i++) {
+                    if ((hidden & (1 << i)) == 0) putPart(quad, i);
+                }
+            }
+        }
+
+        private void putPart(MutableQuadView quad, int corner) {
             PendingQuad q = acquire();
             for (int i = 0; i < 4; i++) {
-                q.x[i] = quad.x(i) + originX;
-                q.y[i] = quad.y(i) + originY;
-                q.z[i] = quad.z(i) + originZ;
-                q.uv[i] = UVPair.pack(quad.u(i), quad.v(i));
+                if (corner < 0) {
+                    q.x[i] = quad.x(i) + originX;
+                    q.y[i] = quad.y(i) + originY;
+                    q.z[i] = quad.z(i) + originZ;
+                    q.uv[i] = UVPair.pack(quad.u(i), quad.v(i));
+                } else {
+                    // Shrink the visible quarter toward its corner in both position and atlas space.
+                    q.x[i] = (quad.x(i) + quad.x(corner)) * .5f + originX;
+                    q.y[i] = (quad.y(i) + quad.y(corner)) * .5f + originY;
+                    q.z[i] = (quad.z(i) + quad.z(corner)) * .5f + originZ;
+                    q.uv[i] = UVPair.pack((quad.u(i) + quad.u(corner)) * .5f, (quad.v(i) + quad.v(corner)) * .5f);
+                }
             }
 
             float ex1 = q.x[1] - q.x[0], ey1 = q.y[1] - q.y[0], ez1 = q.z[1] - q.z[0];
