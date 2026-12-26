@@ -48,7 +48,7 @@ public final class RtOpticalGuideStatus {
         ALLOWED("allowed"), MASK_SUBMITTED("maskSubmitted"), OFF("off"), REQUESTED("requested"),
         NO_WORLD("noWorld"), RR_OFF("rrOff"), RR_UNAVAILABLE("rrUnavailable"),
         DEBUG_VIEW("debugView"), FRAME_GENERATION("frameGeneration"), DISTANT_HORIZONS("distantHorizons"),
-        DEPTH_OF_FIELD("depthOfField"), MOTION_BLUR("motionBlur"), MIRROR_REQUIRED("mirrorRequired"),
+        MIRROR_REQUIRED("mirrorRequired"),
         MORE_BOUNCES_REQUIRED("moreBouncesRequired"), DIRECT_REQUIRED("directRequired"),
         NORMALS_REQUIRED("normalsRequired"), TIR_REQUIRED("tirRequired"),
         OPTICAL_SOLVER_REQUIRED("opticalSolverRequired"), BRIDGE_REQUIRED("bridgeRequired");
@@ -76,7 +76,7 @@ public final class RtOpticalGuideStatus {
         }
 
         State compatibility(boolean distantFrame) {
-            return blocker(rr, incompatibleFg, dh || distantFrame, dof, blur);
+            return blocker(rr, incompatibleFg, dh || distantFrame);
         }
 
         boolean fgMirrorMotionAllowed() {
@@ -146,19 +146,17 @@ public final class RtOpticalGuideStatus {
         return fg && (hdr || generatedFrames != 1);
     }
 
-    private static State blocker(boolean rr, boolean incompatibleFg, boolean dh, boolean dof, boolean blur) {
+    private static State blocker(boolean rr, boolean incompatibleFg, boolean dh) {
         if (!rr) return State.RR_OFF;
         if (incompatibleFg) return State.FRAME_GENERATION;
         if (dh) return State.DISTANT_HORIZONS;
-        if (dof) return State.DEPTH_OF_FIELD;
-        if (blur) return State.MOTION_BLUR;
         return null;
     }
 
     public static boolean psrVariantRequested(int debugView, boolean rr, boolean incompatibleFg, boolean dh,
             boolean dof, boolean blur, boolean mirror, boolean direct) {
         if (debugView == 8 || debugView == 9 || debugView == 10) return true;
-        return blocker(rr, incompatibleFg, dh, dof, blur) == null && (mirror || direct);
+        return blocker(rr, incompatibleFg, dh) == null && (mirror || direct);
     }
 
     static Inputs readInputs(int debugView, boolean incompatibleFg, boolean dh, boolean dof, boolean blur, int maxBounces) {

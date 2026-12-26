@@ -238,11 +238,27 @@ class RtWorldShaderVariantTest {
         assertFalse(RtPipeline.psrVariantRequested(0, false, false, false, false, false, true, true));
         assertFalse(RtPipeline.psrVariantRequested(0, true, true, false, false, false, true, true));
         assertFalse(RtPipeline.psrVariantRequested(0, true, false, true, false, false, true, true));
-        assertFalse(RtPipeline.psrVariantRequested(0, true, false, false, true, false, true, true));
-        assertFalse(RtPipeline.psrVariantRequested(0, true, false, false, false, true, true, true));
+        assertTrue(RtPipeline.psrVariantRequested(0, true, false, false, true, false, true, true));
+        assertTrue(RtPipeline.psrVariantRequested(0, true, false, false, false, true, true, true));
+        assertTrue(RtPipeline.psrVariantRequested(0, true, false, false, true, true, true, false));
+        assertTrue(RtPipeline.psrVariantRequested(0, true, false, false, true, true, false, true));
         for (int view : new int[]{8, 9, 10}) {
             assertTrue(RtPipeline.psrVariantRequested(view, false, true, true, true, true, false, false));
         }
+    }
+
+    @Test
+    void displayShaderBindsOpticalDisocclusionMaskAtBindingTen() throws IOException {
+        ByteBuffer display = shader("display.comp.spv");
+        int depth = idNamed(display, "depthImage");
+        int motion = idNamed(display, "motionImage");
+        int disocclusion = idNamed(display, "disocclusionImage");
+        assertEquals(0, decoration(display, depth, DESCRIPTOR_SET));
+        assertEquals(4, decoration(display, depth, BINDING));
+        assertEquals(0, decoration(display, motion, DESCRIPTOR_SET));
+        assertEquals(7, decoration(display, motion, BINDING));
+        assertEquals(0, decoration(display, disocclusion, DESCRIPTOR_SET));
+        assertEquals(10, decoration(display, disocclusion, BINDING));
     }
 
     private static ByteBuffer shader(String name) throws IOException {

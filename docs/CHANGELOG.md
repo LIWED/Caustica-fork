@@ -1,5 +1,7 @@
 # 更新日志
 
+- 2026-12-26 `psr-dof-motion-blur` 适配动态模糊、景深与全部 PSR（镜面/玻璃/TIR/历史遮罩及 SDR 2× 帧生成）无冲突同开：① `RtOpticalGuideStatus` 解除 `dof`/`blur` 对 PSR 光学 Guide、`psrVariant()` 与 `fgMirrorMotionAllowed()` 的互斥拦截，同步更新中英文设置提示；② `RtComposite` 在 PSR 开关或选项变化时同步重置 `dofHistoryValid` 与 `fgReset`，并将 `gDisocclusionMask`（`R8_UNORM`，零额外显存）绑定至 `RtDisplayPipeline` 的 `binding 10`（`PUSH_BYTES` 保持 `72 B`）；③ `shaders/display/display.comp` 新增 `sanitizeMotion()`、`opticalDisocclusion()` 与深度+速度双边运动采样 `motionBilateral()`，在 `applyMotionBlur()` 中加入 `gDisocclusionMask` 保护与采样点速度一致性过滤（防镜框/玻璃边/同深度反方向 TIR 接缝串色与假速度拖影），在 `resolveTemporal()` 中加入 `gDisocclusionMask` 历史拒绝与 `NaN/Inf` 守卫。更新 `RtOpticalGuideStatusTest` 与 `RtWorldShaderVariantTest`，JUnit 402/402（85 测试类）、`test_rr_guide_math.py` 29/29、PSR 230/230、`test_primary_hit.py` 1024/1024、`test_air_density.py` 100%、`test_lod_rt_shader.py` 246/246、SPIR-V 73/73 全通过。
+
 - 2026-12-26 在「水面与波浪」新增「0.5 轻量」，支持独立开关 HPWater 交互波并在关闭、HPWater 光子和 0.5 解析焦散间切换。原有经典频谱与 HPWater 配置值保持不变。[设置与实测](weather/water05.md)
 
 - 2026-12-26 0.6.1 修复楼梯和拼接双台阶内部重复散射，保留外露踏面、贴图和雨水遮挡。包含自 0.6 以来的天气、分级设置、独立亮度调节、浮船和贴面透光修复。

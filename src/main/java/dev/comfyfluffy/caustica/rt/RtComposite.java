@@ -1190,7 +1190,7 @@ public final class RtComposite {
         }
         displayPipeline.setImages(displayImage.view, rrOutput.view, exposure.image().view,
                 hdrDisplayImage.view, gDepth.view, dofHistoryImage.view, dofHistoryOutImage.view,
-                gMotion.view, waterGlints.view, bloom.outputView());
+                gMotion.view, waterGlints.view, bloom.outputView(), gDisocclusionMask.view);
         RtDlssFg.INSTANCE.outputReconfigured(displayW, displayH, renderW, renderH);
     }
 
@@ -1298,6 +1298,8 @@ public final class RtComposite {
             int psrOptions = guidePlan.options();
             if (mirrorPsr != mirrorPsrLastFrame || psrOptions != psrOptionsLastFrame) {
                 RtDlssRr.INSTANCE.requestHistoryReset();
+                dofHistoryValid = false;
+                fgReset = true;
                 mirrorPsrLastFrame = mirrorPsr;
                 psrOptionsLastFrame = psrOptions;
             }
@@ -1874,7 +1876,7 @@ public final class RtComposite {
             RtImage historyWrite = dofHistoryOutImage;
             displayPipeline.setImages(displayImage.view, displaySource.view, exposure.image().view,
                     hdrDisplayImage.view, gDepth.view, historyRead.view, historyWrite.view,
-                    gMotion.view, waterGlints.view, bloom.outputView());
+                    gMotion.view, waterGlints.view, bloom.outputView(), gDisocclusionMask.view);
             // Use the exact same frame snapshot as the primary shader. A disabled
             // frame leaves the glint image untouched and never samples it.
             boolean waterLight = (framePush.flags() & 1) != 0

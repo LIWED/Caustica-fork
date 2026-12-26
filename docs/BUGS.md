@@ -1,5 +1,14 @@
 # Bug 记录
 
+## 2026-12-26 动态模糊、景深与 PSR 设置互斥冲突（已适配归档，待关游戏部署与实机复测）
+
+- **问题现象**：开启「景深」或「动态模糊」任一项时，`RtOpticalGuideStatus.blocker()` 会强制禁用全部镜面/玻璃 PSR 光学 Guide（设置状态页显示「需关闭景深 / 需关闭动态模糊」并回退非 PSR 着色器变体）。若直接放开限制，显示后处理 `display.comp` 存在四处与 PSR 光学虚拟深度/运动（`gDepth` / `gMotion`）冲突的隐患：① `motionLinear()` 跨镜框、玻璃边缘与 TIR 接缝无保护双线性混合相反或大跳变速度向量，产生假速度动态模糊拖影与景深时域重影；② `applyMotionBlur()` 仅校验深度差，未阻断同深度但运动方向相反的镜面/TIR 接缝跨界采色，且会在 `PSR_TIR_PREVIOUS_PATH` 入口面回退运动上误加拖影；③ `resolveTemporal()` 未读取 `gDisocclusionMask` 且缺少 `NaN/Inf` 守卫；④ 运行时切换 PSR 选项未重置 `dofHistoryValid` 与 `fgReset`。
+- **修复（`psr-dof-motion-blur`，基于 `8916265a`）**：
+  - `RtOpticalGuideStatus` 移除 `dof`/`blur` 阻塞项（保留 RR、非 SDR 2× FG 与 DH 守卫），更新中英文 `mirrorPsr`/`directGlassPsr` 提示；
+  - `RtComposite` 在 PSR 标志或选项变更时同步重置 `dofHistoryValid = false` 与 `fgReset = true`，并将 `gDisocclusionMask` 接入 `RtDisplayPipeline` `binding 10`（0 额外显存，`PUSH_BYTES` 保持 `72 B`）；
+  - `shaders/display/display.comp` 引入 `sanitizeMotion()`、`opticalDisocclusion()` 与深度+速度双边运动采样 `motionBilateral()`，`applyMotionBlur()` 补齐 disocclusion 保护与采样速度一致性权重，`resolveTemporal()` 补齐 disocclusion 即时拒绝与非有限值守卫；
+  - 校验通过：JUnit **85/402**、`test_rr_guide_math.py` **29/29**、`test_psr_actual.py` **230/230**、`test_primary_hit.py` **1024/1024**、`test_air_density.py` **100%**、`test_lod_rt_shader.py` **246/246**、SPIR-V **73/73**。归档包 `caustica-0.6.1-mc26.3-psr-dof-motion-blur-20261226-180454.jar`（SHA-256 `6cb73c28fcd0c6cdd24d5e90412bd82cfe8ff233152f0c6dd2cc8ccd8c8e1a3d`）；因当前运行中的 Minecraft 占用 `caustica-0.6.1+mc26.3.focus12b.jar`，待关闭游戏后部署并实机复测。
+
 ## 2026-12-26 旧版水波与水下开销
 
 首次移植 0.5 时直接沿用解析焦散，每次聚光要计算三个落点，每点 12 个基础波和 6 个细节波。海岸实测间接光阶段约 29 毫秒，抵消了省去三维水面求交的收益。新增独立开关，默认关闭 0.5 下的焦散和交互波，允许按需启用 HPWater。另修复切换按钮重复显示「水面系统」的问题。[选项与对照](weather/water05.md)
