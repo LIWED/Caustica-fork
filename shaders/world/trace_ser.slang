@@ -18,14 +18,21 @@ import trace;
 // leaves only these two words spanning the reorder.
 public void traceRadianceReordered(uint cullMask, float3 ro, float tmin, float3 rd, float tmax,
                             bool showCelestial, float rayConeWidth, float rayConeSpread,
-                            uint pathPhaseHint, bool includeDistant = true, bool cameraCloud = false) {
+                            uint pathPhaseHint, bool includeDistant = true, bool cameraCloud = false,
+                            uint cloudPackedPix = 0u, bool hasCloudPix = false) {
     uint flags = showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u;
     if ((cullMask & CULL_SECONDARY) != 0u && !showCelestial) flags |= PAYLOAD_SKIP_PARALLAX;
 #ifdef CAUSTICA_VOLUME_CLOUDS
-    if (cameraCloud || (cullMask & CULL_PRIMARY) != 0u) flags |= PAYLOAD_CAMERA_CLOUD;
+    if (cameraCloud || (cullMask & CULL_PRIMARY) != 0u) {
+        flags |= PAYLOAD_CAMERA_CLOUD;
+        if (hasCloudPix) flags |= PAYLOAD_CAMERA_CLOUD_PIX;
+    }
 #endif
     uint rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
     Payload tracePayload = makeRadiancePayload(flags, rayCone);
+#ifdef CAUSTICA_VOLUME_CLOUDS
+    if (hasCloudPix) tracePayload.emissionSss = cloudPackedPix;
+#endif
     HitObject hObj = HitObject::TraceRay(topLevelAS, RAY_FLAG_NONE, worldTraceMask(cullMask, includeDistant),
             SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_RADIANCE,
             makeRay(ro, tmin, rd, tmax), tracePayload);
@@ -37,5 +44,8 @@ public void traceRadianceReordered(uint cullMask, float3 ro, float tmin, float3 
     uint coherenceHint = (pathPhaseHint << 2u) | materialHint;
     ReorderThread(hObj, coherenceHint, 4u);
     payload = makeRadiancePayload(flags, rayCone);
+#ifdef CAUSTICA_VOLUME_CLOUDS
+    if (hasCloudPix) payload.emissionSss = cloudPackedPix;
+#endif
     HitObject::Invoke(topLevelAS, hObj, payload);
 }

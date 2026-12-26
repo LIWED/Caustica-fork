@@ -272,6 +272,10 @@ public static const uint PAYLOAD_FIRST_PERSON = 1u << 25u;
 // misses use the directional cache. Not a material flag, only read by miss.
 #ifdef CAUSTICA_VOLUME_CLOUDS
 public static const uint PAYLOAD_CAMERA_CLOUD = 1u << 26u;
+// Input-only bit paired with PAYLOAD_CAMERA_CLOUD: tells world.rmiss to read cloudCamera at the
+// screen pixel packed into payload.emissionSss (y<<16 | x) instead of DispatchRaysIndex().xy,
+// allowing 1D compacted indirect dispatches to match 2D cloud reconstruction pixel-for-pixel.
+public static const uint PAYLOAD_CAMERA_CLOUD_PIX = 1u << 8u;
 #endif
 // Surface source survives hit shading until the primary guide captures ownership.
 public static const uint PAYLOAD_LOD = 1u << 27u;

@@ -74,6 +74,33 @@ public static const uint PATH_DONE = 1u << 15u;
 // while surf1.z stays 0u so Pass B can select the visually dominant layer for DLSS-FG.
 public static const uint PATH_FG_DIELECTRIC = 1u << 16u;
 
+// Wavefront Pass B2 stream-compaction layout appended at the 64-byte-aligned tail of primaryHitBuffer
+// (worldPush.primaryHitAddr): 0 extra WorldPush bytes, 0 extra descriptor bindings.
+// Bit 30 of worldPush.lightGridDims.w gates compaction so legacy 2D Pass B2 stays bit-identical
+// when spp > 1, debugView != 0, pathStatsActive, or traceRaysIndirect is unavailable.
+public static const uint COMPACT_INDIRECT_FLAG = 1u << 30u;
+public static const uint COMPACT_CMD_BOUNCE  = 0u;
+public static const uint COMPACT_CMD_SKY     = 1u;
+public static const uint COMPACT_CMD_COMPLEX = 2u;
+
+public uint64_t compactHeaderAddr(uint64_t primaryHitAddr, uint pixelRecords) {
+    uint64_t raw = uint64_t(pixelRecords) * 48ull;
+    return primaryHitAddr + ((raw + 63ull) & ~63ull);
+}
+
+public uint64_t compactListAddr(uint64_t primaryHitAddr, uint pixelRecords, uint bucket) {
+    uint64_t listStride = ((uint64_t(pixelRecords) * 4ull) + 63ull) & ~63ull;
+    return compactHeaderAddr(primaryHitAddr, pixelRecords) + 64ull + uint64_t(bucket) * listStride;
+}
+
+public uint packCompactPixel(uint2 pix) {
+    return (pix.y << 16u) | (pix.x & 0xffffu);
+}
+
+public uint2 unpackCompactPixel(uint packed) {
+    return uint2(packed & 0xffffu, packed >> 16u);
+}
+
 public struct Bounce1Handoff {
     public float prevBsdfPdf;
     public uint  prevSharcSlot;

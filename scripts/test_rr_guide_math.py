@@ -98,11 +98,11 @@ assert "bool capturePsr = psrPrefix && sampleIndex == 0u;" in indirect
 assert "psrContinue = psrContinue && ps == 1.0;" in indirect
 assert "if (!psrContinue) pathState &= ~LOOP_PSR_PREFIX;" in indirect
 assert indirect.index("deferSpecRr = deferSpecRr || psrContinue;") < indirect.index("if (bounce >= rrStart && !deferSpecRr)")
-assert "int2 psrPix = int2(DispatchRaysIndex().xy);" in indirect
+assert "int2 psrPix = int2(startPix);" in indirect
 assert "writeActualPsrGuides(psrPix, psrSize, psrChain, ro, rd)" in indirect
 assert "writeFgMirrorMotion(psrPix, int2(psrSize), fgReflectionMotion)" in indirect
 direct = (root / "shaders/world/world_direct.comp.slang").read_text(encoding="utf-8")
-assert direct.index("&& exactSpecular && metal >= 1.0) return;") < direct.index("primaryHits[pixelIndex] = packBounce1Handoff")
+assert direct.index("bool mirrorEarly = isDeltaAlpha(clamp(rmEarly.x, 0.0, 1.0)) && clamp(rmEarly.y, 0.0, 1.0) >= 1.0;") < direct.index("primaryHits[pixelIndex] = packBounce1Handoff")
 assert indirect.index("writeActualPsrGuides(") < indirect.index("float segmentDistance =")
 primary = (root / "shaders/world/world_primary.rgen.slang").read_text(encoding="utf-8")
 assert "psrMirrorEligible(material == MATERIAL_OPAQUE, exactSpecular," in primary

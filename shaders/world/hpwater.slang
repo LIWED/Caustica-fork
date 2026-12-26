@@ -246,6 +246,18 @@ public float2 hpWaterViewSurfaceGrad(HpWaterConfig cfg, float2 waterDomain, floa
     return hpWaterClampSlope(gradPerpDamped + safePar * vHoriz, HPWATER_MAX_SLOPE);
 }
 
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+public float2 hpWaterViewSurfaceGradAddr(uint64_t configAddr, float2 waterDomain, float2 rebasedXZ,
+                                         float3 rayDir, float3 geometricNormal, float rayConeWidth,
+                                         float t, float waveStrength, float rain, float rainExposure,
+                                         bool usePrevious, float waveDensity = 1.0) {
+    return hpWaterViewSurfaceGrad(hpWaterLoadConfig(configAddr), waterDomain, rebasedXZ,
+            rayDir, geometricNormal, rayConeWidth, t, waveStrength, rain, rainExposure,
+            usePrevious, waveDensity);
+}
+
 // High-pass organic 3D Fourier slope dedicated to HPWater caustics (built on waves.bin):
 // Drops long 8-22 m swells (which cause wide cloudy seabed blotches) and tiny 0.16 m capillary
 // speckle, focusing photon energy into clean, unbroken 0.54-0.92 m polygonal lacy caustic webs
@@ -321,6 +333,16 @@ public float2 hpWaterRefractionGrad(HpWaterConfig cfg, float2 waterDomain, float
     float4 waveOrigin = usePrevious ? float4(cfg.prevSimOrigin, cfg.simOrigin.zw) : cfg.simOrigin;
     float2 simGrad = hpWaterSampleWaveGrad(waveAddr, waveOrigin, rebasedXZ, cfg.simParams.x) * 0.70;
     return hpWaterClampSlope(ambient + simGrad, HPWATER_REFRACT_MAX_SLOPE);
+}
+
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+public float2 hpWaterRefractionGradAddr(uint64_t configAddr, float2 waterDomain, float2 rebasedXZ,
+                                        float t, float footprint, float waveStrength, bool usePrevious,
+                                        float waveDensity = 1.0) {
+    return hpWaterRefractionGrad(hpWaterLoadConfig(configAddr), waterDomain, rebasedXZ,
+            t, footprint, waveStrength, usePrevious, waveDensity);
 }
 
 public float hpWaterVertexHeight(HpWaterConfig cfg, float2 waterDomain, float2 rebasedXZ,
@@ -594,6 +616,16 @@ public float3 hpWaterCausticLookup(HpWaterConfig cfg, float3 receiverPos, float3
     return lerp(float3(1.0, 1.0, 1.0), shaped, totalWeight);
 }
 
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+public float3 hpWaterCausticLookupAddr(uint64_t configAddr, float3 receiverPos, float3 stableLightDir,
+                                       float depth, float waveStrength, float dayFactor,
+                                       float waveDensity = 1.0) {
+    return hpWaterCausticLookup(hpWaterLoadConfig(configAddr), receiverPos, stableLightDir,
+            depth, waveStrength, dayFactor, waveDensity);
+}
+
 // ---- HPWater Subtle Rotated Organic Shoreline Contact Foam (zero axis-aligned grid artifacts) ----
 
 float2 hpWaterGradHash(float2 p) {
@@ -677,6 +709,25 @@ public float hpWaterShoreFoam(HpWaterConfig cfg, float2 waterDomain, float2 reba
     return saturate(max(contactFoam, wakeFoam) * foamStrength);
 }
 
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+public float hpWaterShoreFoamAddr(uint64_t configAddr, float2 waterDomain, float2 rebasedXZ,
+                                  float waterDepth, float refractedDist, float waveStrength, float t) {
+    return hpWaterShoreFoam(hpWaterLoadConfig(configAddr), waterDomain, rebasedXZ,
+            waterDepth, refractedDist, waveStrength, t);
+}
+
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+public float hpWaterMeshOffsetAddr(uint64_t configAddr, float2 flatDomain, float2 anchorXZ,
+                                   float3 ray, float distance, float t, float strength,
+                                   float previousTime, out float verticalMotion, float waveHeave = 1.0) {
+    return hpWaterMeshOffset(hpWaterLoadConfig(configAddr), flatDomain, anchorXZ,
+            ray, distance, t, strength, previousTime, verticalMotion, waveHeave);
+}
+
 // ---- HPWater Rayleigh + Mie Volumetric Phase & Wave-Crest Backlit Subsurface Glow ----
 
 // Adapted directly from HPWaterVolumetrics.hlsl CaculateScatterPhase (5% Rayleigh 1/lambda^4 + 95% Mie HG).
@@ -692,6 +743,9 @@ public float3 hpWaterScatterPhase(float cosTheta, float phaseG) {
 
 // Adapted from HPWaterBSDFLibary.hlsl Part 2 & Part 3: thin-layer wave-crest SSS + backlit glow
 // when viewing sun-lit raised crests at low-to-medium sun angles.
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
 public float3 hpWaterWaveCrestGlow(float3 n, float3 viewDir, float3 lightDir, float3 lightRadiance,
                                    float crestHeight, float turquoiseFraction, float fogStrength, float dayFactor) {
     float daylight = clamp(dayFactor, 0.0, 1.0);

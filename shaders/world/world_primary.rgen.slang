@@ -97,7 +97,7 @@ public PathSegment tracePrimary(PathSegment seg,
             float ambientWaveStrength = (worldPush.flags & 16u) != 0u ? worldPush.waterTuning.x : 0.0;
             float waveHeave = worldWaterWaveHeave(worldPush.waterWaveShape);
             float delta = hpWaterActive(worldPush.hpWaterConfigAddr)
-                    ? hpWaterMeshOffset(hpWaterLoadConfig(worldPush.hpWaterConfigAddr),
+                    ? hpWaterMeshOffsetAddr(worldPush.hpWaterConfigAddr,
                             flat, worldPush.waterAnchor.xy, rd, flatHitT, worldPush.waterParams.w,
                             ambientWaveStrength, worldPush.waterAnchor.z, verticalMotion, waveHeave)
                     : waterMeshOffset(flat, rd, flatHitT, worldPush.waterParams.w, worldPush.waterTuning.x,
@@ -362,19 +362,18 @@ public PathSegment tracePrimary(PathSegment seg,
         if (isWater) {
             bool useHpWater = worldPush.waterRipples != 0u && hpWaterActive(worldPush.hpWaterConfigAddr);
             if (useHpWater) {
-                HpWaterConfig hpCfg = hpWaterLoadConfig(worldPush.hpWaterConfigAddr);
                 float rainExp = payloadRainExposure(payload.flags);
                 if (bounce == 0 && abs(geometricNormal.y) >= 0.5) {
-                    float2 curGrad = hpWaterViewSurfaceGrad(hpCfg, waterDomain, hitPos.xz,
+                    float2 curGrad = hpWaterViewSurfaceGradAddr(worldPush.hpWaterConfigAddr, waterDomain, hitPos.xz,
                             rd, geometricNormal, rayConeWidth, worldPush.waterParams.w,
                             waterWaveStrength, worldPush.weather.x, rainExp, false, waterWaveDensity);
-                    float2 prevGrad = hpWaterViewSurfaceGrad(hpCfg, waterDomain, hitPos.xz,
+                    float2 prevGrad = hpWaterViewSurfaceGradAddr(worldPush.hpWaterConfigAddr, waterDomain, hitPos.xz,
                             rd, geometricNormal, rayConeWidth, worldPush.waterAnchor.z,
                             waterWaveStrength, worldPush.weather.x, rainExp, true, waterWaveDensity);
                     n = waterNormalFromGrad(geometricNormal, curGrad);
                     previousNormal = waterNormalFromGrad(geometricNormal, prevGrad);
                 } else {
-                    float2 curGrad = hpWaterViewSurfaceGrad(hpCfg, waterDomain, hitPos.xz,
+                    float2 curGrad = hpWaterViewSurfaceGradAddr(worldPush.hpWaterConfigAddr, waterDomain, hitPos.xz,
                             rd, geometricNormal, rayConeWidth, worldPush.waterParams.w,
                             waterWaveStrength, worldPush.weather.x, rainExp, false, waterWaveDensity);
                     n = waterNormalFromGrad(geometricNormal, curGrad);
@@ -383,9 +382,9 @@ public PathSegment tracePrimary(PathSegment seg,
                 n = waterReflectionNormal(rd, geometricNormal, n);
                 previousNormal = waterReflectionNormal(rd, geometricNormal, previousNormal);
                 if (entering) {
-                    float2 curRef = hpWaterRefractionGrad(hpCfg, waterDomain, hitPos.xz, worldPush.waterParams.w,
+                    float2 curRef = hpWaterRefractionGradAddr(worldPush.hpWaterConfigAddr, waterDomain, hitPos.xz, worldPush.waterParams.w,
                             waterFootprint, waterWaveStrength, false, waterWaveDensity);
-                    float2 prevRef = hpWaterRefractionGrad(hpCfg, waterDomain, hitPos.xz, worldPush.waterAnchor.z,
+                    float2 prevRef = hpWaterRefractionGradAddr(worldPush.hpWaterConfigAddr, waterDomain, hitPos.xz, worldPush.waterAnchor.z,
                             waterFootprint, waterWaveStrength, true, waterWaveDensity);
                     refractionNormal = waterRefractionNormal(geometricNormal, curRef);
                     previousRefractionNormal = waterRefractionNormal(geometricNormal, prevRef);
@@ -544,12 +543,11 @@ public PathSegment tracePrimary(PathSegment seg,
                 if (isWater && entering && mediumIsAir(medium.current) && geometricNormal.y > 0.5
                         && worldPush.waterSystem != WATER_SYSTEM_V05
                         && hpWaterActive(worldPush.hpWaterConfigAddr) && !firstPerson) {
-                    HpWaterConfig foamCfg = hpWaterLoadConfig(worldPush.hpWaterConfigAddr);
                     float3 underHit = gv_physicalProjection.position + worldPush.camOffset;
                     float underDist = length(underHit - hitPos);
                     if (underDist < 1e-4 || underDist > 100.0) underDist = 16.0;
                     float underDepth = max(hitPos.y - underHit.y, 0.0);
-                    float foamAlpha = hpWaterShoreFoam(foamCfg, waterDomain, hitPos.xz,
+                    float foamAlpha = hpWaterShoreFoamAddr(worldPush.hpWaterConfigAddr, waterDomain, hitPos.xz,
                             underDepth, underDist, waterWaveStrength, worldPush.waterParams.w);
                     if (foamAlpha > 0.005) {
                         float3 foamLightDir = normalize(worldPush.lightDir.xyz);

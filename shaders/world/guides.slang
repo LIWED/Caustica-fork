@@ -1559,8 +1559,7 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
         bool useHpWater = isWater && worldPush.waterRipples != 0u && hpWaterActive(worldPush.hpWaterConfigAddr);
         if (isWater) {
             if (useHpWater) {
-                HpWaterConfig hpCfg = hpWaterLoadConfig(worldPush.hpWaterConfigAddr);
-                float2 curGrad = hpWaterViewSurfaceGrad(hpCfg,
+                float2 curGrad = hpWaterViewSurfaceGradAddr(worldPush.hpWaterConfigAddr,
                         interfacePos.xz + worldPush.waterAnchor.xy, interfacePos.xz,
                         direction, geometricNormal, rayConeWidth, worldPush.waterParams.w,
                         waterWaveStrength, worldPush.weather.x, payloadRainExposure(payload.flags), false,
@@ -1585,18 +1584,17 @@ public void resolveTransmissionGuide(float3 surfacePos, inout float3 transmitted
         float3 previousRefractionNormal = interfaceNormal;
         if (isWater) {
             if (useHpWater) {
-                HpWaterConfig hpCfg = hpWaterLoadConfig(worldPush.hpWaterConfigAddr);
                 if (entering) {
                     refractionNormal = waterRefractionNormal(geometricNormal,
-                            hpWaterRefractionGrad(hpCfg, interfacePos.xz + worldPush.waterAnchor.xy,
+                            hpWaterRefractionGradAddr(worldPush.hpWaterConfigAddr, interfacePos.xz + worldPush.waterAnchor.xy,
                                     interfacePos.xz, worldPush.waterParams.w,
                                     waterFootprint, waterWaveStrength, false, waterWaveDensity));
                     previousRefractionNormal = waterRefractionNormal(geometricNormal,
-                            hpWaterRefractionGrad(hpCfg, previousInterfacePos.xz + worldPush.waterAnchor.xy,
+                            hpWaterRefractionGradAddr(worldPush.hpWaterConfigAddr, previousInterfacePos.xz + worldPush.waterAnchor.xy,
                                     previousInterfacePos.xz, worldPush.waterAnchor.z,
                                     previousWaterFootprint, waterWaveStrength, true, waterWaveDensity));
                 } else {
-                    float2 prevGrad = hpWaterViewSurfaceGrad(hpCfg,
+                    float2 prevGrad = hpWaterViewSurfaceGradAddr(worldPush.hpWaterConfigAddr,
                             previousInterfacePos.xz + worldPush.waterAnchor.xy, previousInterfacePos.xz,
                             previousDirection, geometricNormal, rayConeWidth, worldPush.waterAnchor.z,
                             waterWaveStrength, worldPush.weather.x, payloadRainExposure(payload.flags), true,

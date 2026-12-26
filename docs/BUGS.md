@@ -1,5 +1,13 @@
 # Bug 记录
 
+## 2026-12-26 光线追踪框架高溢出与 Pass B2 死线程瓶颈（Phase 1 已部署，待实机复测）
+
+- **问题现象（Nsight GPU Trace `java_2026_12_26_18_48_02.ngfx-gputrace`，RTX 4060 Laptop）**：干爽晴天室外场景（无水/无雨/无镜面/无玻璃）整帧 `22.917 ms`（DLSS-RR `8.015 ms` + Caustica RT 核心 `14.902 ms`），呈现四大架构级瓶颈：① **Pass B2 `TR_EV83` 耗时 `7.790 ms`（占非 DLSS 52.3%）**：全屏 2D 派发下 ~65% 线程已由 Pass B1 终止（`PATH_DONE`）或仅为天空像素，仍与复杂像素共用含 PSR/FG/HPWater 的 `40,979` 指令巨型 `%main`，导致 `248,596` 次 `LDL/STL` 局部内存溢出、VRAM 写吞吐高达 `23.94%`（约 475 MB/Pass）、寄存器受限 `38.06%`、占用率仅 `25.8%` 且 `NOINST` 指令缓存未命中 `17–46%`；② **Pass B1 `DISP_EV79` 耗时 `2.007 ms`**：未启用 `-DCAUSTICA_OUTLINE_RAYGEN=1`，`%main` 膨胀至 `20,273` 指令（`0` 个 `DontInline`）导致寄存器压力高与 `27.4%` 占用受限；③ **Pass A `TR_EV75` 耗时 `1.780 ms`**：`hpwater` + `rainRipple` 内联导致 `%main` 达 `83,153` 指令；④ **干场景 HPWater 焦散空跑 `1.451 ms`**（列入 Phase 2）。
+- **Phase 1 修复（`wavefront-compact-p1`，基于 `e689e46d`，零画质损失）**：
+  - 落地 **Wavefront Pass B2 流压实 + 三轨道精简间接追踪**（`vkCmdTraceRaysIndirectKHR` + 子群投票 `WaveActiveCountBits`，复用 `primaryHitBuffer` 64 B 对齐尾部，0 新增 `WorldPush` 字节与描述符绑定）：Pass B1 互斥分流为 `DONE`（0 线程）、`BOUNCE`（独立精简管线 `world_bounce*.rgen.spv`，`%main` 从 `40,979` 降至 `8,998` 指令，−78.0%）、`SKY`（`world_sky*.rgen.spv`，`%main` 仅 `139` 指令、`cullMask=0` 直达 `world.rmiss`）、`COMPLEX`（1D 压实 `world.rgen`）；
+  - 落地 **全局冷路径 `[noinline]` 外提**（严格保持 0 处传递闭包 `DontInline -> OpTraceRayKHR`）：HPWater `*Addr(uint64_t configAddr, ...)`、`rainRipple`、`hpWaterWaveCrestGlow`、`shadeDynamicLightsInline` 及 `world_direct*.comp` `-DCAUSTICA_OUTLINE_RAYGEN=1`，使 Pass B1 `%main` 降至 `7,568`（−62.7%）、Pass B2 复杂轨道降至 `25,522`（−37.7%）、Pass A 降至 `67,798`（−18.5%）；
+  - 校验通过：JUnit **86/405**、`test_rr_guide_math.py` **29/29**、`test_psr_actual.py` **230/230**、`test_primary_hit.py` **1024/1024**、`test_air_density.py` **100%**、`test_lod_rt_shader.py` **246/246**、SPIR-V **83/83**（0 处 `DontInline -> OpTraceRayKHR` 违规）。构建包 `caustica-0.6.1-mc26.3-wavefront-compact-p1-20261226-220221.jar`（SHA-256 `ac18bbb72b8166b902d099bcfb959b76f5d5428ae3878f5c42cd50f8df42e9cb`）已部署至本地 26.3 实例（旧包 `caustica-0.6.1+mc26.3.w13.jar` 已禁用保留），待实机复测并对照 `latest.log` `[RT GPU raw]` / 新 Nsight 抓帧评估是否推进 Phase 2。
+
 ## 2026-12-26 动态模糊、景深与 PSR 设置互斥冲突（已部署，待实机复测）
 
 - **问题现象**：开启「景深」或「动态模糊」任一项时，`RtOpticalGuideStatus.blocker()` 会强制禁用全部镜面/玻璃 PSR 光学 Guide（设置状态页显示「需关闭景深 / 需关闭动态模糊」并回退非 PSR 着色器变体）。若直接放开限制，显示后处理 `display.comp` 存在四处与 PSR 光学虚拟深度/运动（`gDepth` / `gMotion`）冲突的隐患：① `motionLinear()` 跨镜框、玻璃边缘与 TIR 接缝无保护双线性混合相反或大跳变速度向量，产生假速度动态模糊拖影与景深时域重影；② `applyMotionBlur()` 仅校验深度差，未阻断同深度但运动方向相反的镜面/TIR 接缝跨界采色，且会在 `PSR_TIR_PREVIOUS_PATH` 入口面回退运动上误加拖影；③ `resolveTemporal()` 未读取 `gDisocclusionMask` 且缺少 `NaN/Inf` 守卫；④ 运行时切换 PSR 选项未重置 `dofHistoryValid` 与 `fgReset`。

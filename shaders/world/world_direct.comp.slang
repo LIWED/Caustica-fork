@@ -31,6 +31,25 @@ float3 clampDirectLuminance(float3 c, float maxLum) {
     return lum > maxLum ? c * (maxLum / lum) : c;
 }
 
+void compactAppendWave(uint64_t primaryHitAddr, uint pixelRecords, uint bucket,
+                       bool active, uint packedPix) {
+    uint count = WaveActiveCountBits(active);
+    if (count == 0u) return;
+    uint rank = WavePrefixCountBits(active);
+    uint base = 0u;
+    if (WaveIsFirstLane()) {
+        uint64_t cmdAddr = compactHeaderAddr(primaryHitAddr, pixelRecords) + uint64_t(bucket) * 16ull;
+        InterlockedAdd(DevicePtr<uint>(cmdAddr)[0], count, base);
+    }
+    base = WaveReadLaneFirst(base);
+    if (active) {
+        DevicePtr<uint>(compactListAddr(primaryHitAddr, pixelRecords, bucket))[base + rank] = packedPix;
+    }
+}
+
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
 float3 shadeDynamicLightsInline(float3 hitPos, float3 n, float3 geoN, float3 v, float3 rd,
                                 float3 diffAlb, float3 F0, float rough, bool exactSpecular,
                                 float sssEncoded, float sssGlobal, uint sssQuality,
@@ -244,15 +263,30 @@ void main(uint3 tid : SV_DispatchThreadID) {
     if (tid.x >= dims.x || tid.y >= dims.y) return;
     if (pc.debugView != 0u || worldPush.primaryHitAddr == 0) return;
 
+    uint pixelRecords = dims.x * dims.y;
     uint pixelIndex = tid.y * dims.x + tid.x;
+    bool compactIndirect = (uint(worldPush.lightGridDims.w) & COMPACT_INDIRECT_FLAG) != 0u;
+    uint packedPix = packCompactPixel(tid.xy);
     DevicePtr<PackedPathSegment> queue = DevicePtr<PackedPathSegment>(pc.pathQueueAddr);
     PackedPathSegment packed = queue[pixelIndex];
 
     // Eligibility: bounce-0 primary hit, single segment (no dielectric split), above water.
-    if ((packed.pathFlags & 15u) != 0u
-            || (packed.pathFlags & PATH_PRIMARY_HIT) == 0u
-            || (packed.pathFlags & (1u << 9u)) != 0u
-            || packed.nextRecord != PATH_NO_NEXT) {
+    bool primaryEligible = (packed.pathFlags & 15u) == 0u
+            && (packed.pathFlags & PATH_PRIMARY_HIT) != 0u
+            && (packed.pathFlags & (1u << 9u)) == 0u
+            && packed.nextRecord == PATH_NO_NEXT;
+    if (!primaryEligible) {
+        if (compactIndirect && (packed.pathFlags & PATH_DONE) == 0u) {
+            bool isPureSky = (packed.pathFlags & 15u) == 0u
+                    && (packed.pathFlags & PATH_PRIMARY_HIT) == 0u
+                    && (packed.pathFlags & (1u << 9u)) == 0u
+                    && (packed.pathFlags & PATH_AIR_VOLUME_CONSUMED) != 0u
+                    && packed.nextRecord == PATH_NO_NEXT
+                    && abs(unpackHalf2(packed.mediumIors).x - 1.0) < 1.0e-4
+                    && ((packed.currentExtinction & 0x07FFFFFFu) == 0u);
+            compactAppendWave(worldPush.primaryHitAddr, pixelRecords, COMPACT_CMD_SKY, isPureSky, packedPix);
+            compactAppendWave(worldPush.primaryHitAddr, pixelRecords, COMPACT_CMD_COMPLEX, !isPureSky, packedPix);
+        }
         return;
     }
 
@@ -262,17 +296,31 @@ void main(uint3 tid : SV_DispatchThreadID) {
     uint hitFlags = rawHit.meta.y;
     uint material = hitFlags & PAYLOAD_MATERIAL_MASK;
 
-    // Leave sky misses, dielectrics/water, particles, and DH native surfaces to Pass B2.
-    if (hitT < 0.0 || material != MATERIAL_OPAQUE || (hitFlags & PAYLOAD_NATIVE_SURFACE) != 0u) {
-        return;
+    // Leave sky misses, dielectrics/water, particles, DH native surfaces, non-air camera media, and
+    // delta mirrors (for PSR chains and deterministic mirror->glass split) to Pass B2 complex track.
+    bool deferToComplex = hitT < 0.0 || material != MATERIAL_OPAQUE
+            || (hitFlags & PAYLOAD_NATIVE_SURFACE) != 0u;
+    if (!deferToComplex) {
+        float2 mediumIors = unpackHalf2(packed.mediumIors);
+        if (abs(mediumIors.x - 1.0) >= 1.0e-4) {
+            deferToComplex = true;
+        } else if ((packed.currentExtinction & 0x07FFFFFFu) != 0u) {
+            float3 ext = unpackRgb9e5(packed.currentExtinction);
+            if (max(ext.x, max(ext.y, ext.z)) >= 1.0e-6) deferToComplex = true;
+        }
     }
-
-    // Match world.rgen's medium-is-air check; non-air camera medium falls back to Pass B2.
-    float2 mediumIors = unpackHalf2(packed.mediumIors);
-    if (abs(mediumIors.x - 1.0) >= 1.0e-4) return;
-    if ((packed.currentExtinction & 0x07FFFFFFu) != 0u) {
-        float3 ext = unpackRgb9e5(packed.currentExtinction);
-        if (max(ext.x, max(ext.y, ext.z)) >= 1.0e-6) return;
+    if (!deferToComplex) {
+        float2 rmEarly = unpackHalf2(rawHit.meta.z);
+        bool mirrorEarly = isDeltaAlpha(clamp(rmEarly.x, 0.0, 1.0)) && clamp(rmEarly.y, 0.0, 1.0) >= 1.0;
+        if (mirrorEarly && (((worldPush.flags & (1u << 15u)) != 0u) || compactIndirect)) {
+            deferToComplex = true;
+        }
+    }
+    if (deferToComplex) {
+        if (compactIndirect) {
+            compactAppendWave(worldPush.primaryHitAddr, pixelRecords, COMPACT_CMD_COMPLEX, true, packedPix);
+        }
+        return;
     }
 
     // Unpack segment & primary hit surface state (exact parity with world.rgen bounce 0).
@@ -310,9 +358,6 @@ void main(uint3 tid : SV_DispatchThreadID) {
     uint sssTintMode = decodeSssTintMode(sssEncoded);
     float activeSssEncoded = sss > 0.0 ? sssEncoded : 0.0;
     bool exactSpecular = isDeltaAlpha(rough);
-    // Pass B2 needs the untouched primary record (including the FG plane
-    // key) to walk a mirror chain. All other opaque surfaces can use B1.
-    if ((worldPush.flags & (1u << 15u)) != 0u && exactSpecular && metal >= 1.0) return;
     rough = exactSpecular ? 0.0 : rough;
     float3 diffAlb = albedo * (1.0 - metal);
     float3 F0 = float3(hit.f0);
@@ -602,31 +647,34 @@ void main(uint3 tid : SV_DispatchThreadID) {
     if (pathDone) {
         packed.pathFlags = (packed.pathFlags & ~PATH_PRIMARY_HIT) | PATH_DONE;
         queue[pixelIndex] = packed;
-        return;
+    } else {
+        // Write bounce-1 continuation back into queue[pixelIndex] and handoff state into primaryHits[pixelIndex].
+        packed.ro = nextRo;
+        packed.rd = packUnorm16x2(octEncode(nextRd));
+        packed.throughput = packRgb9e5(nextThroughput);
+        packed.rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
+        packed.seed = seed;
+        uint keepMediumWater = packed.pathFlags & ((1u << 9u) | (1u << 10u));
+        packed.pathFlags = 1u // bounce = 1
+                | (nextShowCelestial ? (1u << 8u) : 0u)
+                | keepMediumWater
+                | (firstPerson ? PATH_FIRST_PERSON : 0u)
+                | PATH_BOUNCE1_HANDOFF;
+        queue[pixelIndex] = packed;
+
+        Bounce1Handoff handoff;
+        handoff.prevBsdfPdf = prevBsdfPdf;
+        handoff.prevSharcSlot = prevSharcSlot;
+        handoff.prevSharcDirectBits = prevSharcDirectBits;
+        handoff.proposalSeed = proposalSeed;
+        handoff.risCellCoord = curRisCtx.cellCoord;
+        handoff.risInvWeightSum = curRisCtx.invWeightSum;
+        handoff.risLocalProb = curRisCtx.localProb;
+        handoff.risM = curRisCtx.risM;
+        primaryHits[pixelIndex] = packBounce1Handoff(handoff);
     }
 
-    // Write bounce-1 continuation back into queue[pixelIndex] and handoff state into primaryHits[pixelIndex].
-    packed.ro = nextRo;
-    packed.rd = packUnorm16x2(octEncode(nextRd));
-    packed.throughput = packRgb9e5(nextThroughput);
-    packed.rayCone = packHalf2(float2(rayConeWidth, rayConeSpread));
-    packed.seed = seed;
-    uint keepMediumWater = packed.pathFlags & ((1u << 9u) | (1u << 10u));
-    packed.pathFlags = 1u // bounce = 1
-            | (nextShowCelestial ? (1u << 8u) : 0u)
-            | keepMediumWater
-            | (firstPerson ? PATH_FIRST_PERSON : 0u)
-            | PATH_BOUNCE1_HANDOFF;
-    queue[pixelIndex] = packed;
-
-    Bounce1Handoff handoff;
-    handoff.prevBsdfPdf = prevBsdfPdf;
-    handoff.prevSharcSlot = prevSharcSlot;
-    handoff.prevSharcDirectBits = prevSharcDirectBits;
-    handoff.proposalSeed = proposalSeed;
-    handoff.risCellCoord = curRisCtx.cellCoord;
-    handoff.risInvWeightSum = curRisCtx.invWeightSum;
-    handoff.risLocalProb = curRisCtx.localProb;
-    handoff.risM = curRisCtx.risM;
-    primaryHits[pixelIndex] = packBounce1Handoff(handoff);
+    if (compactIndirect) {
+        compactAppendWave(worldPush.primaryHitAddr, pixelRecords, COMPACT_CMD_BOUNCE, !pathDone, packedPix);
+    }
 }

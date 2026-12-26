@@ -248,6 +248,49 @@ class RtWorldShaderVariantTest {
     }
 
     @Test
+    void leanBounceAndSkyIndirectVariantsKeepCompactAbiAndStripPsrAndFg() throws IOException {
+        String expectedRadianceAbi = "v3f16,v3f16,f32,v3f16,v3f16,u32,u32,u32,u32,u32";
+        for (boolean ser : new boolean[]{false, true}) {
+            for (var mode : RtPipeline.Variant.values()) {
+                String[] shaders = mode.bounceRaygenShaders(ser);
+                assertEquals(2, shaders.length, mode.name());
+                String bounce = shaders[0];
+                String sky = shaders[1];
+
+                ByteBuffer bounceMod = shader(bounce);
+                int bounceUbo = idNamed(bounceMod, "worldPush");
+                assertEquals(0, decoration(bounceMod, bounceUbo, DESCRIPTOR_SET), bounce);
+                assertEquals(RtPipeline.WORLD_PUSH_BINDING, decoration(bounceMod, bounceUbo, BINDING), bounce);
+                assertEquals(expectedRadianceAbi, structSignature(bounceMod, "Payload"), bounce);
+                assertEquals(mode.volumeClouds(), hasDescriptorSet(bounceMod, 2), bounce);
+                assertEquals(mode.usesDistantSurface(), hasDescriptorSet(bounceMod, 3), bounce);
+                Set<String> bounceNames = names(bounceMod);
+                assertFalse(bounceNames.contains("ShadowPayload"), bounce);
+                assertFalse(bounceNames.contains("gFgMotion"), bounce);
+                assertFalse(bounceNames.contains("gv_psrReason"), bounce);
+                assertFalse(bounceNames.contains("capturePsr"), bounce);
+                assertFalse(bounceNames.contains("recording"), bounce);
+
+                ByteBuffer skyMod = shader(sky);
+                int skyUbo = idNamed(skyMod, "worldPush");
+                assertEquals(0, decoration(skyMod, skyUbo, DESCRIPTOR_SET), sky);
+                assertEquals(RtPipeline.WORLD_PUSH_BINDING, decoration(skyMod, skyUbo, BINDING), sky);
+                assertEquals(expectedRadianceAbi, structSignature(skyMod, "Payload"), sky);
+                assertFalse(hasDescriptorSet(skyMod, 2), sky);
+                assertFalse(hasDescriptorSet(skyMod, 3), sky);
+                Set<String> skyNames = names(skyMod);
+                assertFalse(skyNames.contains("ShadowPayload"), sky);
+                assertFalse(skyNames.contains("gFgMotion"), sky);
+                assertFalse(skyNames.contains("capturePsr"), sky);
+            }
+        }
+        assertEquals(NEAR_ONLY.bounceSlot(), NEAR_ONLY_FG_MIRROR.bounceSlot());
+        assertEquals(NEAR_ONLY_VOLUME.bounceSlot(), NEAR_ONLY_VOLUME_FG_MIRROR.bounceSlot());
+        assertArrayEquals(NEAR_ONLY.bounceRaygenShaders(true), NEAR_ONLY_FG_MIRROR.bounceRaygenShaders(true));
+        assertArrayEquals(NEAR_ONLY_VOLUME.bounceRaygenShaders(true), NEAR_ONLY_VOLUME_FG_MIRROR.bounceRaygenShaders(true));
+    }
+
+    @Test
     void displayShaderBindsOpticalDisocclusionMaskAtBindingTen() throws IOException {
         ByteBuffer display = shader("display.comp.spv");
         int depth = idNamed(display, "depthImage");
