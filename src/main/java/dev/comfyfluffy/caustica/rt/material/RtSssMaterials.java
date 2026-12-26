@@ -1,8 +1,12 @@
 package dev.comfyfluffy.caustica.rt.material;
 
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Physical built-in subsurface scattering (SSS) classifier for Minecraft blocks and entities.
@@ -45,6 +49,44 @@ public final class RtSssMaterials {
     public static final Profile WOOL = new Profile(0.36f, 0.45f, false, TINT_ALBEDO);
     public static final Profile SAND = new Profile(0.16f, 0.24f, false, TINT_WARM_WAX);
     public static final Profile SKIN = new Profile(0.46f, 0.50f, false, TINT_DERMAL);
+
+    private static final ConcurrentHashMap<Block, Boolean> OPAQUE_SSS_BLOCK_CACHE = new ConcurrentHashMap<>();
+
+    /**
+     * Returns true when a Minecraft block registry ID corresponds to an opaque volumetric SSS block
+     * (snow block, packed/blue ice, wool, quartz, calcite, coral block, mushroom block, moss, wax,
+     * produce, amethyst, sand). Used by the terrain and fluid meshers to preserve touching emitter
+     * faces that would otherwise be face-culled against opaque neighbors.
+     */
+    public static boolean isOpaqueSssBlockId(Identifier blockId) {
+        if (blockId == null) return false;
+        String path = stripPrefix(blockId.getPath().toLowerCase(Locale.ROOT));
+        if (path.equals("snow_block") || path.equals("smooth_quartz")
+                || path.equals("chiseled_quartz_block") || path.equals("quartz_pillar")
+                || path.equals("quartz_slab") || path.equals("smooth_quartz_slab")
+                || path.equals("quartz_stairs") || path.equals("smooth_quartz_stairs")
+                || path.endsWith("_wool_slab") || path.endsWith("_wool_stairs")
+                || path.endsWith("_carpet")) {
+            return true;
+        }
+        Profile profile = classifyBlockSprite(blockId);
+        return profile.active() && !profile.thin();
+    }
+
+    /** Fast thread-safe check whether an opaque non-emissive neighbor block supports solid SSS. */
+    public static boolean isOpaqueSssBlock(BlockState state) {
+        if (state == null || state.isAir() || !state.canOcclude() || state.getLightEmission() > 0) {
+            return false;
+        }
+        Block block = state.getBlock();
+        Boolean cached = OPAQUE_SSS_BLOCK_CACHE.get(block);
+        if (cached != null) {
+            return cached;
+        }
+        boolean result = isOpaqueSssBlockId(BuiltInRegistries.BLOCK.getKey(block));
+        OPAQUE_SSS_BLOCK_CACHE.putIfAbsent(block, result);
+        return result;
+    }
 
     /** Immutable physical SSS profile packed into {@code MaterialHeader.extensionOffset} + feature bits. */
     public record Profile(float strength, float radiusBlocks, boolean thin, int tintMode) {

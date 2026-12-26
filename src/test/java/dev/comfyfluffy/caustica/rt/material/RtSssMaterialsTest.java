@@ -79,4 +79,36 @@ final class RtSssMaterialsTest {
         assertEquals(RtSssMaterials.TINT_GLACIAL, decodedTint);
         assertEquals(0, RtSssMaterials.NONE.packMeta());
     }
+
+    @Test
+    void identifiesOpaqueSssBlockIdsForTouchingEmitterRetention() {
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("snow_block")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("packed_ice")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("blue_ice")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("white_wool")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("smooth_quartz")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("quartz_pillar")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("quartz_slab")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("smooth_quartz_slab")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("quartz_stairs")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("smooth_quartz_stairs")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("light_blue_wool_slab")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("yellow_wool_stairs")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("light_blue_carpet")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("calcite")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("red_mushroom_block")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("moss_block")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("honeycomb_block")));
+        assertTrue(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("brain_coral_block")));
+
+        // Thin foliage, non-SSS structural blocks, and emitters themselves must return false.
+        assertFalse(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("oak_leaves")));
+        assertFalse(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("stone")));
+        assertFalse(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("oak_planks")));
+        assertFalse(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("obsidian")));
+        assertFalse(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("dead_brain_coral_block")));
+        assertFalse(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("quartz_bricks")));
+        assertFalse(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("sea_lantern")));
+        assertFalse(RtSssMaterials.isOpaqueSssBlockId(Identifier.withDefaultNamespace("glowstone")));
+    }
 }

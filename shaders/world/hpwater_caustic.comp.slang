@@ -159,6 +159,21 @@ void main(uint3 tid : SV_DispatchThreadID) {
         auxBuf[auxIdx] = 0u;
         return;
     }
+    if ((worldPush.flags & BOAT_WATER_MASK_FLAG) != 0u) {
+        float3 wHit = rayOrigin + inc * rq1.CommittedRayT();
+        RayDesc mRay;
+        mRay.Origin = float3(wHit.x, wHit.y - 0.22, wHit.z);
+        mRay.Direction = float3(0.0, 1.0, 0.0);
+        mRay.TMin = 0.0;
+        mRay.TMax = 0.80;
+        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> mrq;
+        mrq.TraceRayInline(topLevelAS, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, CULL_WATER_MASK, mRay);
+        mrq.Proceed();
+        if (mrq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+            auxBuf[auxIdx] = 0u;
+            return;
+        }
+    }
 
     float3 waterPos = rayOrigin + inc * rq1.CommittedRayT();
     float2 waterDomain = waterPos.xz + worldPush.waterAnchor.xy;

@@ -1,10 +1,14 @@
-// Direct lighting reservoir shading (raygen TraceRay visibility wrapper over lighting_ris).
+// Direct lighting reservoir shading (raygen TraceRay / RayQuery visibility wrapper over lighting_ris).
 module lighting;
 __exported import lighting_ris;
 import world_common;
 import world_core;
 import math;
 import trace;
+import sss;
+#ifndef CAUSTICA_LIGHTING_PROBE
+import shadow_query;
+#endif
 
 
 // Shade the selected candidate using its stored contribution and current visibility.
@@ -31,7 +35,8 @@ public float3 shadeReservoir(Reservoir s, float3 hitPos, float3 n) {
 }
 
 public float3 shadeReservoirMisWithIrrad(Reservoir s, float3 hitPos, float3 n, float3 geoN, float3 v,
-                                         float rough, float ps, bool exactSpecular, bool enableMis,
+                                         float3 diffAlb, float rough, float ps, bool exactSpecular,
+                                         bool enableMis, float sssEncoded, uint sssQuality, uint2 pixel,
                                          out float3 outDiffuseIrrad, out uint outShadowFlags) {
     outDiffuseIrrad = float3(0.0, 0.0, 0.0);
     outShadowFlags = 0u;
@@ -40,9 +45,8 @@ public float3 shadeReservoirMisWithIrrad(Reservoir s, float3 hitPos, float3 n, f
         return float3(0.0, 0.0, 0.0);
     }
     float3 toSurf = s.pos - hitPos;
-    float side = dot(n, toSurf) >= 0.0 ? 1.0 : -1.0;
-    // Reject front-hemisphere POM/normal-map candidates that actually lie behind the geometric wall plane.
-    if (side > 0.0 && dot(geoN, toSurf) <= 0.0) {
+    float side = dot(geoN, toSurf) > 0.0 ? 1.0 : -1.0;
+    if (side < 0.0 && sssEncoded <= 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
     outShadowFlags |= 1u; // survivor non-zero
@@ -56,11 +60,50 @@ public float3 shadeReservoirMisWithIrrad(Reservoir s, float3 hitPos, float3 n, f
         }
     }
     unshadowed *= misWeight;
-    float3 origin = hitPos + side * geoN * SURF_BIAS;
-    float3 toL = s.pos - origin;
-    float dist = length(toL);
     outShadowFlags |= 2u; // shadow ray cast
-    VisibilityResult shadow = visibility(origin, toL / max(dist, 1.0e-5), dist * 0.999);
+    VisibilityResult shadow;
+    if (side < 0.0 && sssEncoded > 0.0) {
+        float sssUnit = decodeSssStrength(sssEncoded);
+        bool sssThin = decodeSssThin(sssEncoded);
+        uint sssTintMode = decodeSssTintMode(sssEncoded);
+        float maxPen = sssLocalMaxPenetration(sssUnit, sssThin, sssQuality);
+#ifdef CAUSTICA_LIGHTING_PROBE
+        float3 origin = hitPos - geoN * SURF_BIAS;
+        float3 toL = s.pos - origin;
+        float dist = length(toL);
+        shadow = visibility(origin, toL / max(dist, 1.0e-5), max(dist - 0.015, dist * 0.990));
+        shadow.transmittance *= sssLocalTransmitWindowed(sssThin ? 0.22 : 0.30, maxPen, sssUnit,
+                diffAlb, sssThin, sssTintMode);
+#else
+        if (sssThin) {
+            float thick = 0.14;
+            float3 startPos = hitPos - geoN * 0.012;
+            float3 toT = s.pos - startPos;
+            float tDist = length(toT);
+            if (tDist <= 0.02) {
+                shadow.transmittance = float3(1.0);
+                shadow.waterHitT = -1.0;
+                shadow.blockerId = 0u;
+                shadow.blockerDistance = -1.0;
+            } else {
+                shadow = visibilitySssCanopyInline(startPos, toT / tDist,
+                        max(tDist - 0.015, tDist * 0.990), maxPen, pixel, thick, 0u);
+            }
+            shadow.transmittance *= sssLocalTransmitWindowed(thick, maxPen, sssUnit, diffAlb, true, sssTintMode);
+        } else {
+            float thick = 0.26;
+            float3 exitPos;
+            shadow = visibilitySssSolidLocalInline(hitPos, geoN, s.pos, maxPen, sssUnit,
+                    pixel, worldPush.frameIndex, 7u, 0u, thick, exitPos);
+            shadow.transmittance *= sssLocalTransmitWindowed(thick, maxPen, sssUnit, diffAlb, false, sssTintMode);
+        }
+#endif
+    } else {
+        float3 origin = hitPos + side * geoN * SURF_BIAS;
+        float3 toL = s.pos - origin;
+        float dist = length(toL);
+        shadow = visibility(origin, toL / max(dist, 1.0e-5), dist * 0.999);
+    }
     if (max(shadow.transmittance.r, max(shadow.transmittance.g, shadow.transmittance.b)) <= 0.0) {
         outShadowFlags |= 4u; // fully occluded
     }
@@ -72,6 +115,6 @@ public float3 shadeReservoirMis(Reservoir s, float3 hitPos, float3 n, float3 v,
                                 float rough, float ps, bool exactSpecular, bool enableMis) {
     float3 unusedIrrad;
     uint unusedFlags;
-    return shadeReservoirMisWithIrrad(s, hitPos, n, n, v, rough, ps, exactSpecular, enableMis,
-            unusedIrrad, unusedFlags);
+    return shadeReservoirMisWithIrrad(s, hitPos, n, n, v, float3(1.0), rough, ps, exactSpecular,
+            enableMis, 0.0, 1u, uint2(0u, 0u), unusedIrrad, unusedFlags);
 }

@@ -12,6 +12,7 @@ import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
 import dev.comfyfluffy.caustica.rt.material.RtMaterialAbi;
 import dev.comfyfluffy.caustica.rt.material.RtMaterials;
 import dev.comfyfluffy.caustica.rt.material.RtMaterialRegistry;
+import dev.comfyfluffy.caustica.rt.material.RtSssMaterials;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -212,7 +213,8 @@ final class RtTerrainMesher {
                         // Water is the dielectric fluid; lava stays an opaque emitter. Tagged per-prim
                         // so the path tracer can branch (see emitQuad).
                         fluidCapture.water = fluid.is(FluidTags.WATER);
-                        RtFluidMesher.tesselate(region, m, fluidCapture, fluidRenderer.fluidModels, state, fluid, modelSet);
+                        RtFluidMesher.tesselate(region, m, fluidCapture, fluidRenderer.fluidModels,
+                                state, fluid, modelSet, fluidCapture.materials);
                     }
                     if (state.getRenderShape() != RenderShape.MODEL) {
                         continue;
@@ -560,7 +562,21 @@ final class RtTerrainMesher {
                 return false;
             }
             BlockState neighbor = view.getBlockState(cullPos.setWithOffset(pos, direction));
-            return !Block.shouldRenderFace(state, neighbor, direction);
+            if (Block.shouldRenderFace(state, neighbor, direction)) {
+                return false;
+            }
+            // Keep emitter faces bordering non-emissive SSS blocks (full blocks, slabs, double slabs,
+            // stairs, snow layers, and any LabPBR-authored SSS material in the active resource pack) so
+            // RtLightCollector adds them to the RIS light list and solid SSS probes can reach them.
+            if (state.getLightEmission() > 0 && neighbor.getLightEmission() == 0) {
+                boolean neighborSss = materials != null
+                        ? materials.blockHasSss(neighbor, modelSet)
+                        : RtSssMaterials.isOpaqueSssBlock(neighbor);
+                if (neighborSss) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /** Acquire a pooled PendingQuad for the current block (grown on demand, count reset by flushBlock). */

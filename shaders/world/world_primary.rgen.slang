@@ -22,6 +22,7 @@ import water;
 import water_packets;
 import hpwater;
 import trace;
+import shadow_query;
 import water_volume;
 import air_volume;
 import water_glint;
@@ -69,80 +70,114 @@ public PathSegment tracePrimary(PathSegment seg,
         int bounce = seg.bounce;
         // The first miss supplies fixed sky guides. Pass B evaluates its radiance.
         traceCameraGuide(ro, 0.0, rd, 10000.0, rayConeWidth, rayConeSpread);
+        // Suppress flat water surfaces cutting through the hollow interior of floating boats
+        // (matching vanilla's depth-only WATER_MASK) so the dry wooden boat floor renders cleanly.
+        if ((worldPush.flags & BOAT_WATER_MASK_FLAG) != 0u) {
+            for (int maskSkip = 0; maskSkip < 2; ++maskSkip) {
+                if (payload.hitT > 0.0 && payloadMaterial() == MATERIAL_WATER
+                        && payloadDielectricEntering() && payload.normal.y > 0.5
+                        && (payload.flags & PAYLOAD_NATIVE_SURFACE) == 0u
+                        && waterSuppressedByBoatMaskInline(ro + rd * payload.hitT)) {
+                    traceCameraGuide(ro, payload.hitT + 1.0e-4, rd, 10000.0, rayConeWidth, rayConeSpread);
+                    continue;
+                }
+                break;
+            }
+        }
         if (payload.hitT > 0.0 && payloadMaterial() == MATERIAL_WATER && payloadDielectricEntering()
                 && ((worldPush.flags & 17u) == 16u
                     || ((worldPush.flags & 1u) == 0u && hpWaterActive(worldPush.hpWaterConfigAddr)))
                 && payload.normal.y > 0.999
                 && (payload.flags & PAYLOAD_NATIVE_SURFACE) == 0u && rd.y < -0.015) {
-            float3 flatPos = ro + rd * payload.hitT;
+            float flatHitT = payload.hitT;
+            float3 flatPos = ro + rd * flatHitT;
             float2 flat = flatPos.xz + worldPush.waterAnchor.xy;
             float verticalMotion;
             float ambientWaveStrength = (worldPush.flags & 16u) != 0u ? worldPush.waterTuning.x : 0.0;
             float waveHeave = worldWaterWaveHeave(worldPush.waterWaveShape);
             float delta = hpWaterActive(worldPush.hpWaterConfigAddr)
                     ? hpWaterMeshOffset(hpWaterLoadConfig(worldPush.hpWaterConfigAddr),
-                            flat, worldPush.waterAnchor.xy, rd, payload.hitT, worldPush.waterParams.w,
+                            flat, worldPush.waterAnchor.xy, rd, flatHitT, worldPush.waterParams.w,
                             ambientWaveStrength, worldPush.waterAnchor.z, verticalMotion, waveHeave)
-                    : waterMeshOffset(flat, rd, payload.hitT, worldPush.waterParams.w, worldPush.waterTuning.x,
+                    : waterMeshOffset(flat, rd, flatHitT, worldPush.waterParams.w, worldPush.waterTuning.x,
                             waveHeave, worldPush.waterAnchor.z, verticalMotion);
+            bool exposedAboveTrough = false;
             if (delta != 0.0) {
                 float rawDelta = delta;
                 float horizLen = length(rd.xz);
                 if (delta > 0.0) {
-                    // Prevent trough displacement from advancing hitPos/transmittedOrigin into
-                    // solid shoreline blocks, slabs, steps, or boats.
-                    RayDesc qRay;
-                    qRay.Origin = flatPos;
-                    qRay.Direction = rd;
-                    qRay.TMin = 0.0;
-                    qRay.TMax = delta + 0.015;
-                    RayQuery<RAY_FLAG_CULL_NON_OPAQUE> rq;
-                    rq.TraceRayInline(topLevelAS, RAY_FLAG_CULL_NON_OPAQUE, CULL_PRIMARY, qRay);
-                    rq.Proceed();
-                    if (rq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
-                        delta = min(delta, max(0.0, rq.CommittedRayT() - 0.015));
+                    // Check opaque, cutout, translucent, and entity (boats, oars, players, mobs)
+                    // geometry between the flat water proxy and the lowered wave trough.
+                    float hitDist;
+                    bool hitIsEntity;
+                    float hitNormalY;
+                    if (waterDisplacementBlockerInline(flatPos, rd, 0.0, delta + 0.015, CULL_PRIMARY,
+                            hitDist, hitIsEntity, hitNormalY)) {
+                        if (hitDist < delta && hitDist >= 1.0e-4 && (hitIsEntity || abs(hitNormalY) < 0.7)) {
+                            // Entity (boat hull, oar, player, mob) or vertical shoreline/glass wall
+                            // lies strictly in front of the lowered wave trough: resolve it directly
+                            // in air so the waterline hugs the 3D trough with zero missing slices.
+                            Payload savedFlatPayload = payload;
+                            float retraceTMin = flatHitT + min(hitDist * 0.5, 1.0e-4);
+                            traceCameraGuide(ro, retraceTMin, rd, flatHitT + delta + 0.005,
+                                    rayConeWidth, rayConeSpread);
+                            if (payload.hitT > 0.0 && payloadMaterial() != MATERIAL_WATER) {
+                                exposedAboveTrough = true;
+                            } else {
+                                payload = savedFlatPayload;
+                                delta = min(delta, max(0.0, hitDist - 0.015));
+                            }
+                        } else {
+                            delta = min(delta, max(0.0, hitDist - 0.015));
+                        }
                     }
                     // Also prevent reflectedOrigin (which stays at flatPos.y + SURF_BIAS) from
-                    // entering a shoreline wall or low overhang horizontally.
+                    // entering a shoreline wall, low overhang, or boat hull horizontally.
                     float horizDist = horizLen * delta;
-                    if (horizDist > 1e-4) {
-                        RayDesc hRay;
-                        hRay.Origin = flatPos + float3(0.0, SURF_BIAS, 0.0);
-                        hRay.Direction = float3(rd.x, 0.0, rd.z) / horizLen;
-                        hRay.TMin = 0.0;
-                        hRay.TMax = horizDist + 0.015;
-                        RayQuery<RAY_FLAG_CULL_NON_OPAQUE> hrq;
-                        hrq.TraceRayInline(topLevelAS, RAY_FLAG_CULL_NON_OPAQUE, CULL_PRIMARY, hRay);
-                        hrq.Proceed();
-                        if (hrq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
-                            delta = min(delta, max(0.0, hrq.CommittedRayT() - 0.012) / horizLen);
+                    if (!exposedAboveTrough && horizDist > 1e-4) {
+                        float hDist;
+                        bool hIsEntity;
+                        float hNormalY;
+                        if (waterDisplacementBlockerInline(flatPos + float3(0.0, SURF_BIAS, 0.0),
+                                float3(rd.x, 0.0, rd.z) / horizLen, 0.0, horizDist + 0.015,
+                                CULL_PRIMARY, hDist, hIsEntity, hNormalY)) {
+                            delta = min(delta, max(0.0, hDist - 0.012) / horizLen);
                         }
                     }
                 } else {
-                    // Prevent crest displacement from backing transmittedOrigin.xz into a near-shore
-                    // solid block when transmittedOrigin.y drops back down to flatPos.y.
+                    // Prevent crest displacement from backing hitPos through an overhanging oar/boat
+                    // hull along -rd, or backing transmittedOrigin.xz into a solid/boat horizontally.
+                    float bDist;
+                    bool bIsEntity;
+                    float bNormalY;
+                    if (waterDisplacementBlockerInline(flatPos, -rd, 0.0, (-delta) + 0.015,
+                            CULL_PRIMARY, bDist, bIsEntity, bNormalY)) {
+                        delta = max(delta, -max(0.0, bDist - 0.015));
+                    }
                     float horizDist = horizLen * (-delta);
                     if (horizDist > 1e-4) {
-                        RayDesc hRay;
-                        hRay.Origin = flatPos - float3(0.0, SURF_BIAS, 0.0);
-                        hRay.Direction = float3(-rd.x, 0.0, -rd.z) / horizLen;
-                        hRay.TMin = 0.0;
-                        hRay.TMax = horizDist + 0.015;
-                        RayQuery<RAY_FLAG_CULL_NON_OPAQUE> hrq;
-                        hrq.TraceRayInline(topLevelAS, RAY_FLAG_CULL_NON_OPAQUE, CULL_PRIMARY, hRay);
-                        hrq.Proceed();
-                        if (hrq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
-                            delta = max(delta, -max(0.0, hrq.CommittedRayT() - 0.012) / horizLen);
+                        float hDist;
+                        bool hIsEntity;
+                        float hNormalY;
+                        if (waterDisplacementBlockerInline(flatPos - float3(0.0, SURF_BIAS, 0.0),
+                                float3(-rd.x, 0.0, -rd.z) / horizLen, 0.0, horizDist + 0.015,
+                                CULL_PRIMARY, hDist, hIsEntity, hNormalY)) {
+                            delta = max(delta, -max(0.0, hDist - 0.012) / horizLen);
                         }
                     }
+                    if (delta < 0.0 && waterSuppressedByBoatMaskInline(flatPos + rd * delta)) {
+                        delta = 0.0;
+                    }
                 }
-                if (delta != rawDelta) {
+                if (!exposedAboveTrough && delta != rawDelta) {
                     verticalMotion *= clamp(delta / rawDelta, 0.0, 1.0);
                 }
             }
-            payload.motionPrev.y = half(verticalMotion);
-            payload.hitT += delta;
-            gv_waterDisplacement = rd.y * delta;
+            if (!exposedAboveTrough) {
+                payload.motionPrev.y = half(verticalMotion);
+                payload.hitT += delta;
+                gv_waterDisplacement = rd.y * delta;
+            }
         }
         cameraDistance = payload.hitT < 0.0 ? 10000.0 : payload.hitT;
         if (bounce == 0) {

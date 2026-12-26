@@ -1,6 +1,8 @@
 package dev.comfyfluffy.caustica.rt.terrain;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.comfyfluffy.caustica.rt.material.RtMaterialRegistry;
+import dev.comfyfluffy.caustica.rt.material.RtSssMaterials;
 import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
@@ -126,6 +128,21 @@ final class RtFluidMesher {
      */
     static boolean occludesFluidFace(BlockAndTintGetter level, BlockPos neighborPos, BlockState neighborState,
                                      Direction towardNeighbor, float faceHeight, BlockStateModelSet modelSet) {
+        return occludesFluidFace(level, neighborPos, neighborState, towardNeighbor, faceHeight, modelSet,
+                false, null);
+    }
+
+    static boolean occludesFluidFace(BlockAndTintGetter level, BlockPos neighborPos, BlockState neighborState,
+                                     Direction towardNeighbor, float faceHeight, BlockStateModelSet modelSet,
+                                     boolean emissiveFluid, RtMaterialRegistry.Snapshot materials) {
+        if (emissiveFluid && neighborState.canOcclude() && !isTranslucentBlock(neighborState, modelSet)) {
+            boolean neighborSss = materials != null
+                    ? materials.blockHasSss(neighborState, modelSet)
+                    : RtSssMaterials.isOpaqueSssBlock(neighborState);
+            if (neighborSss) {
+                return false;
+            }
+        }
         if (!neighborState.canOcclude() && !isTranslucentBlock(neighborState, modelSet)) {
             return false;
         }
@@ -140,6 +157,12 @@ final class RtFluidMesher {
     static void tesselate(BlockAndTintGetter level, BlockPos pos, FluidRenderer.Output output,
                           FluidStateModelSet fluidModels, BlockState blockState, FluidState fluidState,
                           BlockStateModelSet modelSet) {
+        tesselate(level, pos, output, fluidModels, blockState, fluidState, modelSet, null);
+    }
+
+    static void tesselate(BlockAndTintGetter level, BlockPos pos, FluidRenderer.Output output,
+                          FluidStateModelSet fluidModels, BlockState blockState, FluidState fluidState,
+                          BlockStateModelSet modelSet, RtMaterialRegistry.Snapshot materials) {
         BlockPos posDown = pos.below();
         BlockState blockStateDown = level.getBlockState(posDown);
         FluidState fluidStateDown = blockStateDown.getFluidState();
@@ -193,8 +216,10 @@ final class RtFluidMesher {
         float x = pos.getX() & 15;
         float y = pos.getY() & 15;
         float z = pos.getZ() & 15;
+        boolean emissiveFluid = blockState.getLightEmission() > 0 && !fluidState.is(net.minecraft.tags.FluidTags.WATER);
         float minUpHeight = Math.min(Math.min(heightNorthWest, heightSouthWest), Math.min(heightSouthEast, heightNorthEast));
-        if (renderUp && !occludesFluidFace(level, posUp, blockStateUp, Direction.UP, minUpHeight, modelSet)) {
+        if (renderUp && !occludesFluidFace(level, posUp, blockStateUp, Direction.UP, minUpHeight, modelSet,
+                emissiveFluid, materials)) {
             float upInset = shapeOccludesFace(level, posUp, blockStateUp, Direction.UP, minUpHeight)
                     ? FLUID_CUTOUT_INSET : 0.0F;
             Vec3 flow = fluidState.getFlow(level, pos);
@@ -239,7 +264,8 @@ final class RtFluidMesher {
                     tintColor);
         }
 
-        if (renderDown && !occludesFluidFace(level, posDown, blockStateDown, Direction.DOWN, 1.0F, modelSet)) {
+        if (renderDown && !occludesFluidFace(level, posDown, blockStateDown, Direction.DOWN, 1.0F, modelSet,
+                emissiveFluid, materials)) {
             float downInset = shapeOccludesFace(level, posDown, blockStateDown, Direction.DOWN, 1.0F)
                     ? FLUID_CUTOUT_INSET : 0.0F;
             TextureAtlasSprite stillSprite = model.stillMaterial().sprite();
@@ -314,7 +340,8 @@ final class RtFluidMesher {
             }
 
             float sideMaxH = Math.max(hh0, hh1);
-            if (renderCondition && !occludesFluidFace(level, neighborPos, neighborState, faceDir, sideMaxH, modelSet)) {
+            if (renderCondition && !occludesFluidFace(level, neighborPos, neighborState, faceDir, sideMaxH, modelSet,
+                    emissiveFluid, materials)) {
                 float sideInset = shapeOccludesFace(level, neighborPos, neighborState, faceDir, sideMaxH)
                         ? FLUID_CUTOUT_INSET : 0.0F;
                 float sx0 = x0 - faceDir.getStepX() * sideInset;

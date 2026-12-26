@@ -54,18 +54,20 @@ public Reservoir resEmpty() {
 // cosLAreaTimesDist = dot(unitNormal, -toL) * area = 4 * dot(signedCrossUV, -toL), so cross-product
 // normalization cancels analytically when evaluating local unnormalized Light quads.
 float3 evalAcceptedSample(float3 toL, float dist2, float cosLAreaTimesDist, float3 le,
-                          float3 n, float3 v, float3 rd, float3 diffAlb, float3 F0,
+                          float3 n, float3 geoN, float3 v, float3 rd, float3 diffAlb, float3 F0,
                           float rough, bool twoSided, float sss, out float phat) {
     phat = 0.0;
     float invDist = rsqrt(dist2);
     float3 wi = toL * invDist;
     float ndl = dot(n, wi);
+    float geoNdl = dot(geoN, wi);
     if (twoSided) {
         ndl = abs(ndl);
+        geoNdl = abs(geoNdl);
     }
     float3 contrib = float3(0.0, 0.0, 0.0);
-    float gAreaScale = (cosLAreaTimesDist * invDist) * (invDist * invDist);
-    if (ndl > 0.0) {
+    if (ndl > 0.0 && geoNdl > 0.0) {
+        float gAreaScale = (cosLAreaTimesDist * invDist) * (invDist * invDist);
         float3 brdfCos = diffAlb * (INV_PI * ndl);
         // twoSided callers are particle billboards, which pass rough=1/F0=0 and want diffuse-only
         // shading: fresnelSchlick still returns up to full white at grazing angles even with F0=0 (that
@@ -87,12 +89,22 @@ float3 evalAcceptedSample(float3 toL, float dist2, float cosLAreaTimesDist, floa
                 brdfCos += (D * Gs) * Fs / (4.0 * ndv);
             }
         }
+        if (!twoSided && sss > 0.0) {
+            float sssGlobal = worldSssStrength(worldPush);
+            if (sssGlobal > 0.0) {
+                brdfCos += sssFrontLitWrap(diffAlb, decodeSssStrength(sss), decodeSssThin(sss),
+                        decodeSssTintMode(sss), sssGlobal, ndl, float3(1.0));
+            }
+        }
         contrib = brdfCos * (le * gAreaScale);
-    } else if (sss > 0.0) {
+    } else if (!twoSided && geoNdl <= 0.0 && sss > 0.0) {
         float sssGlobal = worldSssStrength(worldPush);
         if (sssGlobal > 0.0) {
+            // Soft subsurface diffusion radius floor prevents 1/d^2 firefly spikes on thin 0.0625-block
+            // carpets touching an emitter while affecting 1-block walls by < 2%.
+            float gAreaSss = (cosLAreaTimesDist * invDist) / (dist2 + 0.02);
             float cosT = dot(wi, rd);
-            contrib = sssLocalLightFactor(diffAlb, sss, sssGlobal, ndl, cosT) * (le * gAreaScale);
+            contrib = sssLocalLightFactor(diffAlb, sss, sssGlobal, geoNdl, cosT) * (le * gAreaSss);
         }
     }
     phat = luminance(contrib);
@@ -120,7 +132,7 @@ public float3 evalSampleContrib(float3 sp, float3 lnrm, float3 le, float area, f
     if (cosDot <= 0.0) {
         return float3(0.0, 0.0, 0.0); // receiver behind the emitter face
     }
-    return evalAcceptedSample(toL, dist2, cosDot * area, le, n, v, rd, diffAlb, F0, rough,
+    return evalAcceptedSample(toL, dist2, cosDot * area, le, n, n, v, rd, diffAlb, F0, rough,
             twoSided, sss, phat);
 }
 
@@ -262,8 +274,8 @@ public uint risCandidateBudget(uint baseCandidates, int hitDepth) {
 // sample's W = wSum / (M * p-hat); M counts every candidate, including zero-weight ones.
 // Kept inlined (never [noinline]): returning the 56 B Reservoir struct across an ABI CALL/RET boundary
 // added +40% instructions and 5x Branch Resolving stalls in Pass B1 and 8% overhead in Pass B2.
-public Reservoir risInitialWithBudgetAndContext(float3 hitPos, float3 n, float3 v, float3 rd, float3 diffAlb,
-                                                float3 F0, float rough, bool twoSided, float sss,
+public Reservoir risInitialWithBudgetAndContext(float3 hitPos, float3 n, float3 geoN, float3 v, float3 rd,
+                                                float3 diffAlb, float3 F0, float rough, bool twoSided, float sss,
                                                 uint candidateCount, inout uint seed, inout uint proposalSeed,
                                                 out RisGridContext gridCtx) {
     Reservoir r = resEmpty();
@@ -338,14 +350,16 @@ public Reservoir risInitialWithBudgetAndContext(float3 hitPos, float3 n, float3 
             float dist2 = dot(toL, toL);
             float cosDot = dot(emitNrm, -toL);
             float ndlRaw = dot(n, toL);
-            float ndlSign = twoSided ? abs(ndlRaw) : ndlRaw;
-            if ((dist2 < 1.0e-6) | (cosDot <= 0.0) | ((ndlSign <= 0.0) & (sss <= 0.0))) {
+            float geoNdlRaw = dot(geoN, toL);
+            bool frontOk = twoSided ? (abs(ndlRaw) > 0.0) : ((ndlRaw > 0.0) & (geoNdlRaw > 0.0));
+            bool backSssOk = (!twoSided) & (geoNdlRaw <= 0.0) & (sss > 0.0);
+            if ((dist2 < 1.0e-6) | (cosDot <= 0.0) | (!frontOk & !backSssOk)) {
                 continue;
             }
             uint4 pw2 = pool4[base4 + 2u];
             float candArea = asfloat(pw0.w);
             contribution = evalAcceptedSample(toL, dist2, cosDot * candArea, asfloat(pw2.xyz),
-                    n, v, rd, diffAlb, F0, rough, twoSided, sss, phat);
+                    n, geoN, v, rd, diffAlb, F0, rough, twoSided, sss, phat);
             if (phat <= 0.0) {
                 continue;
             }
@@ -353,12 +367,20 @@ public Reservoir risInitialWithBudgetAndContext(float3 hitPos, float3 n, float3 
                     ? mixProposalPdf(asfloat(pw1.w), asfloat(pw2.w), unpackSectionCoord(pw3.w),
                             gridCell, gridCellCoord, localProbability)
                     : asfloat(pw1.w);
-            if (ndlRaw > 0.0 || twoSided) {
+            if (frontOk) {
                 float invDist = rsqrt(dist2);
                 float areaCos = candArea * cosDot * invDist;
                 candNeeSolidPdf = sourcePdf * (dist2 / max(areaCos, 1.0e-6));
-                if (ndlRaw > 0.0) {
+                if (ndlRaw > 0.0 && geoNdlRaw > 0.0) {
                     candDiffIrrad = asfloat(pw2.xyz) * (INV_PI * ndlRaw * areaCos * invDist * invDist * invDist);
+                }
+            } else if (backSssOk) {
+                float sssGlobal = worldSssStrength(worldPush);
+                if (sssGlobal > 0.0) {
+                    float invDist = rsqrt(dist2);
+                    float gAreaSss = (candArea * cosDot * invDist) / (dist2 + 0.02);
+                    float baseIrrad = sssLocalLightBaseIrrad(sss, sssGlobal, geoNdlRaw * invDist, dot(toL * invDist, rd));
+                    candDiffIrrad = asfloat(pw2.xyz) * (gAreaSss * baseIrrad);
                 }
             }
         } else {
@@ -390,13 +412,15 @@ public Reservoir risInitialWithBudgetAndContext(float3 hitPos, float3 n, float3 
             float dist2 = dot(toL, toL);
             float cosDot = dot(crossUV, -toL);
             float ndlRaw = dot(n, toL);
-            float ndlSign = twoSided ? abs(ndlRaw) : ndlRaw;
-            if ((dist2 < 1.0e-6) | (cosDot <= 0.0) | ((ndlSign <= 0.0) & (sss <= 0.0))) {
+            float geoNdlRaw = dot(geoN, toL);
+            bool frontOk = twoSided ? (abs(ndlRaw) > 0.0) : ((ndlRaw > 0.0) & (geoNdlRaw > 0.0));
+            bool backSssOk = (!twoSided) & (geoNdlRaw <= 0.0) & (sss > 0.0);
+            if ((dist2 < 1.0e-6) | (cosDot <= 0.0) | (!frontOk & !backSssOk)) {
                 continue;
             }
             float3 le = lightRadianceBits(lw0.w);
             contribution = evalAcceptedSample(toL, dist2, 4.0 * cosDot, le,
-                    n, v, rd, diffAlb, F0, rough, twoSided, sss, phat);
+                    n, geoN, v, rd, diffAlb, F0, rough, twoSided, sss, phat);
             if (phat <= 0.0) {
                 continue;
             }
@@ -405,12 +429,20 @@ public Reservoir risInitialWithBudgetAndContext(float3 hitPos, float3 n, float3 
             float globalPdf = hasAlias ? power * invPowerSum : uniformGlobalPdf;
             sourcePdf = mixProposalPdf(globalPdf, power, unpackSectionCoord(lw1.w),
                     gridCell, gridCellCoord, localProbability);
-            if (ndlRaw > 0.0 || twoSided) {
+            if (frontOk) {
                 float invDist = rsqrt(dist2);
                 float areaCos = 4.0 * cosDot * invDist;
                 candNeeSolidPdf = sourcePdf * (dist2 / max(areaCos, 1.0e-6));
-                if (ndlRaw > 0.0) {
+                if (ndlRaw > 0.0 && geoNdlRaw > 0.0) {
                     candDiffIrrad = le * (INV_PI * ndlRaw * areaCos * invDist * invDist * invDist);
+                }
+            } else if (backSssOk) {
+                float sssGlobal = worldSssStrength(worldPush);
+                if (sssGlobal > 0.0) {
+                    float invDist = rsqrt(dist2);
+                    float gAreaSss = (4.0 * cosDot * invDist) / (dist2 + 0.02);
+                    float baseIrrad = sssLocalLightBaseIrrad(sss, sssGlobal, geoNdlRaw * invDist, dot(toL * invDist, rd));
+                    candDiffIrrad = le * (gAreaSss * baseIrrad);
                 }
             }
         }
@@ -433,7 +465,7 @@ public Reservoir risInitialWithBudget(float3 hitPos, float3 n, float3 v, float3 
                                       float3 F0, float rough, bool twoSided, float sss,
                                       uint candidateCount, inout uint seed, inout uint proposalSeed) {
     RisGridContext unusedCtx;
-    return risInitialWithBudgetAndContext(hitPos, n, v, rd, diffAlb, F0, rough, twoSided, sss,
+    return risInitialWithBudgetAndContext(hitPos, n, n, v, rd, diffAlb, F0, rough, twoSided, sss,
             candidateCount, seed, proposalSeed, unusedCtx);
 }
 

@@ -28,7 +28,9 @@ import native_lighting_math;
 [[vk::binding(15, 0)]] [format("rg16f")] public RWTexture2D<float2> gFgMotion;
 #endif
 
+public static const uint BOAT_WATER_MASK_FLAG = 1u << 2u;
 public static const uint FIRST_INTERFACE_GUIDES_FLAG = 1u << 3u;
+public static const uint CULL_WATER_MASK = 0x80u;
 
 // The radiance payload remains module-level so tracePath and its guide helpers can share it across
 // HitObject trace/invoke calls, mirroring the GLSL rayPayloadEXT global.

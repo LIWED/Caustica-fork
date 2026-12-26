@@ -87,6 +87,8 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private static final float[] ZERO_UV = new float[4];
 
     private RtEntityCapture capture;
+    private RtEntityCapture waterMaskCapture;
+    private float waterMaskOffsetX, waterMaskOffsetY, waterMaskOffsetZ;
     private BlockState itemState;
     private boolean unsupportedGeometry;
     private boolean profileDynamicEntity;
@@ -126,11 +128,26 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         this.capture = capture;
         this.profileDynamicEntity = capture != null && profileDynamicEntity;
         this.itemState = null;
+        if (capture == null) {
+            this.waterMaskCapture = null;
+        }
         if (capture != null) {
             unsupportedGeometry = false;
             this.outlineColor = 0;
             this.pendingOrder = 0;
         }
+    }
+
+    /** Route vanilla depth-only boat water-mask submissions into a separate world-rebased opaque mask capture. */
+    public void beginWaterMask(RtEntityCapture target, float offsetX, float offsetY, float offsetZ) {
+        this.waterMaskCapture = target;
+        this.waterMaskOffsetX = offsetX;
+        this.waterMaskOffsetY = offsetY;
+        this.waterMaskOffsetZ = offsetZ;
+    }
+
+    public void endWaterMask() {
+        this.waterMaskCapture = null;
     }
 
     /** This entity's Glowing-effect outline colour (opaque ARGB), or 0 if it isn't glowing. */
@@ -161,11 +178,15 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             return;
         }
         // BoatRenderer submits a depth-only water patch with no Sampler0 texture. It suppresses
-        // rasterised water inside the hull; capturing it as visible RT geometry produces purple fill.
-        // Match both vanilla transparency modes before resolving materials or emitting geometry.
+        // rasterised water inside the hull; never capture it as visible RT geometry, and optionally
+        // route it into the separate opaque water-mask BLAS (TLAS mask 0x80) so RT rays skip water
+        // inside floating boats without affecting the boat's visible mesh, motion, or outline.
         var pipeline = renderType.pipeline();
         if (pipeline == RenderPipelines.WATER_MASK || pipeline == RenderPipelines.OIT_WATER_MASK) {
             pendingOrder = 0;
+            if (waterMaskCapture != null && model != null && poseStack != null) {
+                emitWaterMask(model, state, poseStack);
+            }
             return;
         }
         if (outlineColor != 0) {
@@ -280,6 +301,40 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             } finally {
                 RtFrameStats.FRAME.endStage("entity.capture.submit.parity", parityStart);
             }
+        }
+    }
+
+    private <S> void emitWaterMask(Model<? super S> model, S state, PoseStack poseStack) {
+        model.setupAnim(state);
+        waterMaskCapture.currentTexSlot = 0;
+        waterMaskCapture.currentMaterialId = 0;
+        waterMaskCapture.currentAlphaBucket = RtAccel.ENTITY_BUCKET_OPAQUE;
+        waterMaskCapture.currentFlags = 0;
+        waterMaskCapture.currentAux0 = 0.0f;
+        waterMaskCapture.currentOrder = 0;
+        waterMaskCapture.clearUvRemap();
+        int vertStart = waterMaskCapture.verts.size();
+        model.renderToBuffer(poseStack, waterMaskCapture, 0, 0, -1);
+        int vertEnd = waterMaskCapture.verts.size();
+        if (vertEnd <= vertStart) {
+            return;
+        }
+        float[] v = waterMaskCapture.verts.elements();
+        int count = (vertEnd - vertStart) / 3;
+        float cx = 0.0f, cz = 0.0f;
+        for (int i = vertStart; i < vertEnd; i += 3) {
+            cx += v[i];
+            cz += v[i + 2];
+        }
+        cx /= count;
+        cz /= count;
+        // Expand XZ by 1% (~0.009 blocks, well inside the 0.125-block-thick hull walls) to seal any
+        // floating-point seam along the inner hull walls while staying strictly inside the outer hull.
+        final float expand = 1.01f;
+        for (int i = vertStart; i < vertEnd; i += 3) {
+            v[i] = cx + (v[i] - cx) * expand + waterMaskOffsetX;
+            v[i + 1] += waterMaskOffsetY;
+            v[i + 2] = cz + (v[i + 2] - cz) * expand + waterMaskOffsetZ;
         }
     }
 

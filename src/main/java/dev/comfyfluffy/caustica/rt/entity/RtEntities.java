@@ -96,6 +96,8 @@ public final class RtEntities {
     private static final int MASK_PRIMARY = 0x02;
     private static final int MASK_RAIN = 0x20;
     private static final int MASK_HAND_SHADOW = 0x40;
+    /** Dedicated mask for depth-only floating-boat water-suppression cavities (CULL_WATER_MASK). */
+    public static final int MASK_WATER_MASK = 0x80;
     /** Default mask: visible to every ray (terrain and ordinary entities use this). */
     private static final int MASK_ALL = MASK_PRIMARY | MASK_SECONDARY | MASK_HAND_SHADOW;
     /** Particles are primary-ray-only: visible/lit by the camera path, invisible to shadows/GI/reflections. */
@@ -201,6 +203,7 @@ public final class RtEntities {
     // Reusable capture pipeline (single-threaded on the render thread).
     private final RtEntityCollector collector = new RtEntityCollector();
     private final RtEntityCapture capture = new RtEntityCapture();
+    private final RtEntityCapture waterMaskCapture = new RtEntityCapture();
     private EntityPrev firstPersonPrevious;
     private int firstPersonTopology;
     private final PoseStack entityPoseStack = new PoseStack();
@@ -397,7 +400,8 @@ public final class RtEntities {
 
     /** This frame's terrain and dynamic instance segments, entity BLAS builds, and geometry-table address. */
     public record FrameEntities(List<RtAccel.Instance> baseInstances, List<RtAccel.Instance> dynamicInstances,
-                                List<RtAccel.PreparedBlas> blas, long geomTableAddr, FrameUse use) {
+                                List<RtAccel.PreparedBlas> blas, long geomTableAddr, FrameUse use,
+                                boolean hasWaterMask) {
     }
 
     private record FrameUse(FrameLists lists, TableSlot table) {
@@ -630,6 +634,7 @@ public final class RtEntities {
         TableSlot table;
         int count;        // geometry-table entries / TLAS instances
         int logicalCount; // ordinary entities + block entities + individual particles
+        boolean hasWaterMask;
 
         final GraphicsUseWaiter graphicsUseWaiter;
 
@@ -655,12 +660,12 @@ public final class RtEntities {
         boolean dynamicEnabled = enabled();
         RtWeatherSnapshot weather = weatherSnapshot;
         if (!dynamicEnabled && weather.isEmpty() && !Minecraft.getInstance().options.getCameraType().isFirstPerson()) {
-            return new FrameEntities(base, List.of(), List.of(), 0L, null);
+            return new FrameEntities(base, List.of(), List.of(), 0L, null, false);
         }
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         if (level == null) {
-            return new FrameEntities(base, List.of(), List.of(), 0L, null);
+            return new FrameEntities(base, List.of(), List.of(), 0L, null, false);
         }
         float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
         setCamera(camX, camY, camZ, projection, viewRotation);
@@ -694,7 +699,7 @@ public final class RtEntities {
         RtFrameStats.FRAME.count("entityRetainedGeometryBytes", retainedGeometryBytes);
 
         if (build.instances == null) {
-            return new FrameEntities(base, List.of(), List.of(), 0L, null);
+            return new FrameEntities(base, List.of(), List.of(), 0L, null, false);
         }
         try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("entity.uploadFlush")) {
             build.motion.flushWrites();
@@ -704,7 +709,7 @@ public final class RtEntities {
             }
         }
         return new FrameEntities(base, build.instances, build.blas, build.geomTableAddr,
-                new FrameUse(build.lists, build.table));
+                new FrameUse(build.lists, build.table), build.hasWaterMask);
     }
 
     private void captureFirstPerson(RtContext ctx, FrameBuild build, Minecraft mc,
@@ -759,6 +764,7 @@ public final class RtEntities {
         curVerts.clear();
         glowBatches.clear();
         nameTagBatches.clear();
+        waterMaskCapture.reset();
         boolean glow = glowEnabled();
         boolean nameTags = nameTagsEnabled();
         glowCamOffsetX = (float) (cameraState.pos.x - rbx);
@@ -811,6 +817,7 @@ public final class RtEntities {
                     captureNameTag(level, state, ix, iy, iz, rbx, rby, rbz);
                 }
                 collector.begin(capture, true);
+                collector.beginWaterMask(waterMaskCapture, ix - rbx, iy - rby, iz - rbz);
                 resetPoseStack(entityPoseStack);
                 // Capture around the entity anchor. Per-frame placement moves into the TLAS instance,
                 // so ordinary world translation no longer changes the mesh or its float precision.
@@ -826,6 +833,7 @@ public final class RtEntities {
                 // Propagate to composite(), which logs the full trace, disables RT, and reverts to vanilla.
                 throw new RuntimeException("RT entity capture failed", t);
             } finally {
+                collector.endWaterMask();
                 collector.begin(null, false);
                 resetPoseStack(entityPoseStack);
             }
@@ -873,6 +881,50 @@ public final class RtEntities {
         Int2ObjectOpenHashMap<EntityPrev> oldPrev = prevVerts;
         prevVerts = curVerts;
         curVerts = oldPrev;
+        if (!waterMaskCapture.isEmpty()) {
+            appendWaterMask(ctx, build);
+        }
+    }
+
+    /**
+     * Build one tiny combined opaque BLAS + TLAS instance (visibility mask {@link #MASK_WATER_MASK})
+     * holding all floating-boat {@code WATER_MASK} cavities captured this frame. Invisible to ordinary
+     * radiance/shadow rays; queried only by hardware-only opaque {@code RayQuery} on water hits.
+     */
+    private void appendWaterMask(RtContext ctx, FrameBuild build) {
+        beginBuildIfNeeded(ctx, build);
+        int asInput = org.lwjgl.vulkan.KHRAccelerationStructure.VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+        int vertCount = waterMaskCapture.verts.size() / 3;
+        RtEntityCapture.PackedGeometry packed = waterMaskCapture.packGeometry();
+        int idxCount = packed.indices().size();
+        if (vertCount == 0 || idxCount == 0) {
+            return;
+        }
+        long positionBytes = Math.multiplyExact((long) waterMaskCapture.verts.size(), Float.BYTES);
+        long indexOffset = alignUp(positionBytes, 16L);
+        long indexBytes = Math.multiplyExact((long) idxCount, Integer.BYTES);
+        long totalBytes = alignUp(Math.addExact(indexOffset, indexBytes), 16L);
+        long required = Math.addExact(totalBytes, 15L);
+        RtBuffer geometry = allocBuffer(ctx, required, asInput, true, "boat water mask geometry");
+        long baseOffset = (-geometry.deviceAddress) & 15L;
+        long posOff = baseOffset;
+        long idxOff = Math.addExact(indexOffset, baseOffset);
+        MemoryUtil.memFloatBuffer(geometry.mapped + posOff, waterMaskCapture.verts.size())
+                .put(waterMaskCapture.verts.elements(), 0, waterMaskCapture.verts.size());
+        MemoryUtil.memIntBuffer(geometry.mapped + idxOff, idxCount)
+                .put(packed.indices().elements(), 0, idxCount);
+        geometry.flush(posOff, totalBytes);
+
+        long positionAddr = Math.addExact(geometry.deviceAddress, posOff);
+        long indexAddr = Math.addExact(geometry.deviceAddress, idxOff);
+        RtAccel.PreparedBlas blas = RtAccel.prepareEntityBlas(ctx, positionAddr, vertCount, indexAddr,
+                packed.bucketTris(), "boat water mask BLAS");
+        build.blas.add(blas);
+        build.pooledBlas.add(blas);
+        build.buffers.add(geometry);
+        build.instances.add(new RtAccel.Instance(IDENTITY, blas.accel.deviceAddress, 0,
+                MASK_WATER_MASK, RtAccel.SBT_ENTITY_OFFSET));
+        build.hasWaterMask = true;
     }
 
     private static void resetPoseStack(PoseStack poseStack) {
