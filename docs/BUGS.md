@@ -1,5 +1,9 @@
 # Bug 记录
 
+## 2026-12-27 Linux 检出后 DH 原生着色器校验失败
+
+[PR #2 第二轮检查](https://github.com/LIWED/Caustica-fork/actions/runs/52094846014/job/161082424536) 中 447 项测试有 6 项失败。两个 DH 测试资源在 Git 中被转换为 LF，Windows 检出的 CRLF 恰好与官方 JAR 一致，Linux 上则触发 `Unsupported DH terrain shader source identity`。按原始字节保存这两个文件并关闭换行转换。保留运行时 SHA-256 检查及全部测试。
+
 ## 2026-12-27 PR #2 的 Windows 原生库构建在安装 Vulkan 时失败
 
 [失败日志](https://github.com/LIWED/Caustica-fork/actions/runs/52088684002/job/161062018608) 显示旧安装脚本找不到 `unzip`，退出码 127。Linux 原生库已通过，打包因前置任务失败跳过。Windows 桥接库只引用 Vulkan 头文件，现直接检出 Khronos 的 SDK 对应标签并将根目录传给 CMake。干净的打包机另需准备未入库的 DH 和 Sodium 编译依赖。

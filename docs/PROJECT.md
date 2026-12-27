@@ -4,6 +4,8 @@
 
 PR #2 的 CI 使用 Khronos Vulkan-Headers 1.4.350.0 与 NVIDIA DLSS v310.9.16。Sodium 0.9.4、Distant Horizons 3.3.2 只作为构建依赖，由打包任务下载并校验。远端检查见 [PR #2](https://github.com/LIWED/Caustica-fork/pull/2/checks)。
 
+DH 地形着色器测试直接校验官方 JAR 中的原始字节。`src/test/resources/fixtures/dh-native` 的两份着色器由 `.gitattributes` 禁止自动换行转换。
+
 1. `26.3-caustica-gpt` 已启用 `0.6.2+mc26.3.gemini1`，保留 0.6.2 禁用备份。合并 Gemini 至 `8fa829e8`，保留 Sodium 五阶段和 FG 等待保护，FG Lite 默认关闭。447 项 Java 测试、14 项脚本与 85 个 SPIR-V 通过。ihou 关云固定日照一轮静止平均 29.05 → 32.93 FPS，移动 26.36 → 27.60 FPS。[实测与限制](performance/2026-12-27-gemini-sync.md)
 2. 接下来处理复杂地图。保留 [ihou 机位和开关对照](performance/2026-12-27-ihou.md)，优先分析间接光路径和实体提交。第三阶段改善了批量编辑，静止及移动帧率没有稳定提升。诊断用的降画质参数不作为默认值。
 

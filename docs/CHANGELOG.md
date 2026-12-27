@@ -1,5 +1,7 @@
 # 更新日志
 
+- 2026-12-27 固定 DH 原生着色器测试资源的原始字节，消除 Windows 和 Linux 检出差异。
+
 - 2026-12-27 修复 Windows CI 的 Vulkan 头文件获取步骤。打包任务从 Modrinth 获取指定版本的 Sodium、Distant Horizons 并校验 SHA-256，DLSS SDK 对齐 Gemini 合并包的 310.9.16。
 
 - 2026-12-27 `0.6.2+mc26.3.gemini1` 合并 Gemini 至 `8fa829e8`，引入光追队列压缩、反弹与天空专用管线、干场景焦散休眠、PSR 景深及运动模糊处理和默认关闭的 FG Lite。保留可选 Sodium、Wall1、HP 云水与 Reflex 等待保护。[验证和限制](performance/2026-12-27-gemini-sync.md)

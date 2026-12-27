@@ -1,2 +1,5 @@
 docs/licenses/NVIDIA-DLSS-LICENSE.txt -text whitespace=-trailing-space,-blank-at-eof
 src/main/resources/caustica/rt/waves.bin binary
+# DhSurfaceShaders checks the exact bytes shipped in the DH JAR, including CRLF.
+src/test/resources/fixtures/dh-native/vert.vsh -text whitespace=-trailing-space,-blank-at-eof
+src/test/resources/fixtures/dh-native/frag.fsh -text whitespace=-trailing-space,-blank-at-eof
