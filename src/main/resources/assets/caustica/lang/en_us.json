@@ -515,7 +515,7 @@
 	"caustica.options.rt.dlssPreset.e": "Preset E (DoF)",
 	"caustica.options.rt.dlssPreset.f": "Preset F (RR2)",
 	"caustica.options.rt.checkerboardDiffuseGi": "Checkerboard Diffuse GI",
-	"caustica.options.rt.checkerboardDiffuseGi.tooltip": "Alternates bounce-1 indirect diffuse ray tracing in a temporal checkerboard, resolving the skipped half via 4-tap tangent-plane bilinear interpolation over the pure-indirect SHaRC cache. Keeps direct shadows and specular reflections at full resolution while cutting indirect RT work.",
+	"caustica.options.rt.checkerboardDiffuseGi.tooltip": "Reuses SHaRC indirect light for up to half of diffuse pixels. Traces more rays on nearby surfaces lit mostly by bounce light to reduce dark patches in motion. Turn off to trace every first diffuse bounce.",
 	"caustica.options.rt.debugView": "Debug View",
 	"caustica.options.rt.debugView.tooltip": "Inspect normals, depth, motion vectors, PSR coverage/rejection and history mismatch masks. Does not show normal RR output; PSR views may be black with RR off.",
 	"caustica.options.rt.debugView.0": "Off",
