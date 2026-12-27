@@ -1,5 +1,7 @@
 # 更新日志
 
+- 2026-12-27 `0.6.1+mc26.3.wall1.sodium6` 复用区段快照中未受编辑影响的挡雨高度，增加扫描与复用列数统计。保留原有 Sodium 可选路径，方块状态仍使用 RT 自身的只读缓存。[第五阶段对照及限制](performance/2026-12-27-sodium-snapshots.md)
+
 - 2026-12-27 `0.6.1+mc26.3.wall1.sodium5` 按 RT 地形、流体、实体和手持物引用激活动画贴图，保留镜头外的反射与透射来源。无 Sodium 可运行，全量标记可通过 JVM 参数恢复。[第四阶段实测](performance/2026-12-27-sodium-animations.md)
 
 - 2026-12-27 `0.6.1+mc26.3.wall1.sodium4.fg1` 在 Reflex 生效时检测持续的 FG 真实帧呈现阻塞，必要时恢复帧首等待。保留节拍平顺、插帧顺序、Sodium 可选路径与用户配置。[JFR 对照及限制](performance/2026-12-27-fg-present.md)

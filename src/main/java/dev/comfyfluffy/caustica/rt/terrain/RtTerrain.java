@@ -772,7 +772,7 @@ public final class RtTerrain {
     }
 
     private boolean handleDirtySection(long key, long dirtyGroup) {
-        snapshots.invalidate(key); // block data changed — the cached palette snapshot is stale
+        snapshots.invalidateEdit(key, dirtyDrain);
         empty.remove(key);
         invalidateInFlight(key); // invalidate any in-flight build of the now-stale section
         if (!desired.contains(key)) {

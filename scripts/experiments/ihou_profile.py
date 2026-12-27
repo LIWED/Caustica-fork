@@ -62,6 +62,7 @@ def summarize(profile):
                 result[field] = round(median(float(row[field]) for row in cpu), 3)
         for field in ("terrain.dirtyDrainMs", "terrainDirtySignals", "terrainDirtyKeys",
                       "terrainDirtyProcessed", "terrainDirtyRetries", "sectionsSnapshotted",
+                      "terrain.snapshotDispatchMs", "sectionCopies", "rainColumnsScanned", "rainColumnsReused",
                       "terrainTasksCancelled", "terrainBuildsCompleted"):
             if field in whole[0]:
                 result[field] = round(sum(float(row[field]) for row in whole), 3)

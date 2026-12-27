@@ -48,7 +48,16 @@ final class RtSectionSnapshots {
     /** Cache/region marker for a section with no copyable states (all air, unloaded, or out of range). */
     private static final Object AIR = new Object();
 
-    private record CachedRainHeights(LevelChunk chunk, int[] heights) {}
+    private static final class CachedRainHeights {
+        final LevelChunk chunk;
+        final int[] heights;
+        RainHeightPatch pending;
+
+        CachedRainHeights(LevelChunk chunk, int[] heights) {
+            this.chunk = chunk;
+            this.heights = heights;
+        }
+    }
 
     private final Long2ObjectLinkedOpenHashMap<Object> cache = new Long2ObjectLinkedOpenHashMap<>();
     // Render-thread cache of immutable 16x16 rain-blocking height tables per chunk column;
@@ -74,10 +83,26 @@ final class RtSectionSnapshots {
         return new Region(level, scx - 1, scy - 1, scz - 1, sections, rainHeightChunks);
     }
 
-    /** Drop a stale entry (edited section, or its column unloaded / left the window). Render thread. */
+    /** Drop all cached data on unload or when leaving the window. Render thread. */
     void invalidate(long sectionKey) {
         cache.remove(sectionKey);
         rainHeightCache.remove(sectionKey & COLUMN_KEY_MASK);
+    }
+
+    void invalidateEdit(long sectionKey, DirtySectionBatch edits) {
+        cache.remove(sectionKey);
+        long column = sectionKey & COLUMN_KEY_MASK;
+        CachedRainHeights cached = rainHeightCache.get(column);
+        if (cached == null) return;
+        RainHeightPatch patch = edits.rainPatch(column);
+        if (patch == null || patch.size() == 256) {
+            rainHeightCache.remove(column);
+        } else if (cached.pending == null) {
+            cached.pending = patch;
+        } else {
+            // Several drains can precede a dispatch when the worker queue is full.
+            cached.pending.include(patch);
+        }
     }
 
     void clear() {
@@ -92,18 +117,26 @@ final class RtSectionSnapshots {
         }
         long colKey = RtTerrain.sectionKey(cx, 0, cz) & COLUMN_KEY_MASK;
         CachedRainHeights cached = rainHeightCache.getAndMoveToLast(colKey);
-        if (cached != null && cached.chunk == chunk) {
-            return cached.heights;
-        }
-        int[] heights = new int[256];
+        if (cached != null && cached.chunk != chunk) cached = null;
+        if (cached != null && cached.pending == null) return cached.heights;
+        int[] heights;
         int baseX = cx << 4;
         int baseZ = cz << 4;
         BlockPos.MutableBlockPos scratch = new BlockPos.MutableBlockPos();
-        for (int lz = 0; lz < 16; lz++) {
-            for (int lx = 0; lx < 16; lx++) {
-                heights[lx + (lz << 4)] = RtRainExposure.columnRainHeight(
-                        chunk, level, baseX + lx, baseZ + lz, scratch);
+        if (cached != null) {
+            heights = cached.pending.refresh(cached.heights, (lx, lz) ->
+                    RtRainExposure.columnRainHeight(chunk, level, baseX + lx, baseZ + lz, scratch));
+            RtFrameStats.FRAME.count("rainColumnsScanned", cached.pending.size());
+            RtFrameStats.FRAME.count("rainColumnsReused", 256 - cached.pending.size());
+        } else {
+            heights = new int[256];
+            for (int lz = 0; lz < 16; lz++) {
+                for (int lx = 0; lx < 16; lx++) {
+                    heights[lx + (lz << 4)] = RtRainExposure.columnRainHeight(
+                            chunk, level, baseX + lx, baseZ + lz, scratch);
+                }
             }
+            RtFrameStats.FRAME.count("rainColumnsScanned", 256);
         }
         rainHeightCache.putAndMoveToLast(colKey, new CachedRainHeights(chunk, heights));
         if (rainHeightCache.size() > MAX_RAIN_HEIGHT_CHUNKS) {

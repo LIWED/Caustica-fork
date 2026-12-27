@@ -81,6 +81,7 @@ public final class RtFrameStats {
                     "terrainAirSkipped", "terrainUploadPasses", "terrainUploadBytes", "terrainUploadPeakPassBytes",
                     "terrainUploadsPending", "terrainTasksCancelled",
                     "terrainDirtySignals", "terrainDirtyKeys", "terrainDirtyProcessed", "terrainDirtyRetries",
+                    "rainColumnsScanned", "rainColumnsReused",
                     "blockEntitiesScanned", "blockEntitiesSorted",
                     "terrainMaterialEpochRejects", "entitiesCaptured", "blockEntitiesCaptured",
                     "particlesCaptured", "weatherColumnsCaptured", "refits", "entityReuse", "entityRigidFitSuccesses",
