@@ -1,5 +1,6 @@
 """Deploy a verified 26.3 Caustica test JAR; keep all older JARs disabled."""
 import argparse
+from datetime import datetime
 import hashlib
 import json
 import shutil
@@ -7,7 +8,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-DEFAULT_MODS = Path(r"E:\Minecraft\.minecraft\versions\26.3-Fabric 0.19.5\mods")
+DEFAULT_MODS = Path(r"E:\Minecraft\.minecraft\versions\26.3-caustica-gpt\mods")
 
 
 def digest(path):
@@ -25,10 +26,11 @@ def metadata(path):
 
 def disabled_name(path):
     candidate = path.with_name(path.name + ".disabled")
-    index = 1
-    while candidate.exists():
-        candidate = path.with_name(f"{path.name}.{index}.disabled")
-        index += 1
+    if candidate.exists():
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        candidate = path.with_name(f"{path.stem}-{stamp}.jar.disabled")
+        if candidate.exists():
+            raise FileExistsError(candidate)
     return candidate
 
 

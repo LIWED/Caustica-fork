@@ -318,7 +318,7 @@
 	"caustica.options.rt.cloudMode.planar": "平面云（低消耗）",
 	"caustica.options.rt.cloudMode.volume": "体积云",
 	"caustica.options.rt.cloudQuality": "云层细节质量",
-	"caustica.options.rt.cloudQuality.tooltip": "平面云调整边缘和光照细节。体积云低、中、高档的基础步数上限为 12、24、40。中高档斜穿云层时，低云和卷云最多加密至 3 倍，中层云最多 5 倍。",
+	"caustica.options.rt.cloudQuality.tooltip": "平面云调整边缘和光照细节。体积云低、中、高档的基础步数上限为 12、24、40。实际基础步数还受云采样预算限制。中高档保留精细侵蚀，并在远处和穿云时自动加密。",
 	"caustica.options.rt.cloudQuality.0": "低",
 	"caustica.options.rt.cloudQuality.1": "中",
 	"caustica.options.rt.cloudQuality.2": "高",

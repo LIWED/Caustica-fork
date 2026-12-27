@@ -12,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-GAME_DIR = Path(r"E:\Minecraft\.minecraft\versions\26.3-Fabric 0.19.5")
+GAME_DIR = Path(r"E:\Minecraft\.minecraft\versions\26.3-caustica-gpt")
 CFG_PATH = GAME_DIR / "config" / "caustica-p0.properties"
 LOG_PATH = GAME_DIR / "logs" / "latest.log"
 CAP_DIR = GAME_DIR / "logs" / "p02-captures"

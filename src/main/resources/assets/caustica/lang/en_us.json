@@ -318,7 +318,7 @@
 	"caustica.options.rt.cloudMode.planar": "Planar (Low Cost)",
 	"caustica.options.rt.cloudMode.volume": "Volumetric",
 	"caustica.options.rt.cloudQuality": "Cloud Detail Quality",
-	"caustica.options.rt.cloudQuality.tooltip": "Adjusts planar edges and lighting. Volumetric base steps are capped at 12, 24 and 40. Medium and High allow up to 3 times as many steps through low clouds and cirrus and 5 times through middle clouds.",
+	"caustica.options.rt.cloudQuality.tooltip": "Adjusts planar edges and lighting. Volumetric base steps are capped at 12, 24 or 40 and limited by the cloud sample budget. Medium and High retain fine erosion and refine distant and in-cloud paths.",
 	"caustica.options.rt.cloudQuality.0": "Low",
 	"caustica.options.rt.cloudQuality.1": "Medium",
 	"caustica.options.rt.cloudQuality.2": "High",

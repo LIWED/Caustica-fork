@@ -23,6 +23,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     float4 neighbourhood = 0.0;
     float4 squared = 0.0;
     float validCount = 0.0;
+    // Reuse the strongest actual opacity contributor if the center ray
+    // missed. Averaging depths across separate decks puts the history tap
+    // between them and can even cancel the opposing wind vectors.
+    int2 donor = block;
+    float bestSupport = 0.0;
     // A compact reconstruction filter. Never mix in an invalid (opaque)
     // tile, including around a one-pixel opening and the last odd row.
     [unroll] for (int y = -1; y <= 1; ++y) {
@@ -35,6 +40,11 @@ void main(uint3 id : SV_DispatchThreadID) {
             float w = exp2(-(0.84 - bias * 0.43) * dot(d, d));
             sum += w * v;
             total += w;
+            float support = w * (1.0 - v.a);
+            if (support > bestSupport) {
+                donor = q;
+                bestSupport = support;
+            }
             lo = min(lo, v);
             hi = max(hi, v);
             neighbourhood += v;
@@ -66,6 +76,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         value = lerp(value, clamp(mean,lo,hi), sparse * (0.23 + 0.49*outlier));
     }
     if (screenPc.valid != 0u && lo.a < 0.9999) {
+        // Keep the true sky at infinity. Only reconstruct motion for a
+        // visible cloud edge, after the sparse/outlier filter has run.
+        if (center.a >= 0.9999 && moments.x <= 0.01 && value.a < 0.99 && bestSupport > 0.0)
+            moments = cloudDistances[donor];
         float3 nearPoint;
         float3 dir = cloudRay(push, p, nearPoint);
         // Wind is added to the noise coordinates, so the earlier position
