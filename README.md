@@ -73,6 +73,13 @@ The source archive is for inspecting and modifying the project; it cannot be ins
 - [Original mod on Modrinth](https://modrinth.com/mod/caustica)
 - [Original mod on CurseForge](https://www.curseforge.com/minecraft/mc-mods/caustica/preview)
 
+## Third-party credits
+
+Thank you to [AshenOneArt](https://github.com/AshenOneArt) for sharing these projects.
+
+- **[HPWater](https://github.com/AshenOneArt/HPWater)** · Caustica adapts interactive ripples, caustics and underwater scattering for Vulkan ray tracing. The upstream code and modifications covered by the [Mozilla Public License 2.0](https://github.com/AshenOneArt/HPWater/blob/main/LICENSE) remain available under that license. See the [water shaders](shaders/world/hpwater.slang) and [simulation code](src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtHpWater.java). For a released JAR, use the matching source tree for [v0.6](https://github.com/LIWED/Caustica-fork/tree/v0.6) or [v0.6.1](https://github.com/LIWED/Caustica-fork/tree/v0.6.1).
+- **[HanPi Volume Cloud](https://github.com/AshenOneArt/HPVolumeCloud) © 2026 AshenOneArt** · The development branch uses the published `phi_fwd` derivation and cloud profile design in an independent [Slang implementation](shaders/world/cloud_nubis.slang). See the [MIT license and additional attribution requirement](src/main/resources/META-INF/HPVolumeCloud-LICENSE.txt).
+
 ## License
 
 Project-owned source code and documentation remain licensed under **GNU LGPL v3.0 or later**. See [LICENSE.md](LICENSE.md), [COPYING](COPYING), and [COPYING.LESSER](COPYING.LESSER).
@@ -157,6 +164,13 @@ Caustica 是用于 Minecraft 26.3 的光线追踪渲染 Mod。本分支保留原
 - [原项目 Discord](https://discord.gg/SeWCjyKu2)
 - [原 Mod 的 Modrinth 页面](https://modrinth.com/mod/caustica)
 - [原 Mod 的 CurseForge 页面](https://www.curseforge.com/minecraft/mc-mods/caustica/preview)
+
+## 第三方技术与致谢
+
+感谢 [AshenOneArt](https://github.com/AshenOneArt) 分享水体与体积云渲染技术。
+
+- **[HPWater](https://github.com/AshenOneArt/HPWater)** · Caustica 为 Vulkan 光线追踪适配了交互波纹、焦散和水下散射。受 [Mozilla Public License 2.0](https://github.com/AshenOneArt/HPWater/blob/main/LICENSE) 约束的上游代码及其修改继续按该许可提供。可查阅[水体着色器](shaders/world/hpwater.slang)和[模拟代码](src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtHpWater.java)。已发布的 JAR 请按版本获取对应源码，见 [v0.6](https://github.com/LIWED/Caustica-fork/tree/v0.6) 和 [v0.6.1](https://github.com/LIWED/Caustica-fork/tree/v0.6.1)。
+- **[HanPi Volume Cloud](https://github.com/AshenOneArt/HPVolumeCloud) © 2026 AshenOneArt** · 开发分支参考了 `phi_fwd` 多重散射推导和云型剖面设计，使用 [Slang 独立实现](shaders/world/cloud_nubis.slang)。详见 [MIT 许可及附加署名要求](src/main/resources/META-INF/HPVolumeCloud-LICENSE.txt)。
 
 ## 许可证
 

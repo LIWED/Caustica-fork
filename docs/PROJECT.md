@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-12-27 已在 [README](../README.md#第三方技术与致谢) 的中英文部分补充 AshenOneArt 的 HPWater 和 HanPi Volume Cloud 署名、使用范围、许可与对应源码入口。仅更新本地文档。
+
 - 2026-12-27 已在 `26.3-caustica-gpt` 安装 HPC7，禁用备份 HPC6，保留 HPC5 安装时画质。十组固定风场对照的云专用均值 5.14 → 4.29 ms，整帧均值 25.66 → 24.16 ms。动态风场旧版复跑遇到两次 Vulkan 设备丢失，无法给出匹配的动态提速比例。[七项 GPU 计时与画面对照](weather/hpc7.md)
 
 - 2026-12-27 GPT 试玩和回放改用 `E:\Minecraft\.minecraft\versions\26.3-caustica-gpt`，原 `26.3-Fabric 0.19.5` 留给 Gemini。已迁入 9 个世界，保留新实例原世界，材质包按原顺序启动。启用 HPC6 并备份 HPC5，使用 HPC5 安装时画质（107% 云量、200% 雨后光柱）。[实例与验证](weather/hpc6.md)
