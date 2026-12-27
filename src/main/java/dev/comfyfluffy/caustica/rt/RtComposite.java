@@ -737,16 +737,23 @@ public final class RtComposite {
     /**
      * Bring the world pipeline + LabPBR atlases up as soon as we're in a world and the block atlas is
      * loaded — <em>before</em> terrain tessellates — so the immutable material snapshot is available to
-     * the first worker section. Driven from the client tick ahead of {@link RtTerrain#update}. No-op once
-     * the pipeline exists, while a reload rebuild is pending (the reload path rebuilds against the new
-     * atlas), or until we're in a world with the atlas ready. The heavy {@code _s}/{@code _n} atlases are
+     * the first worker section. Driven from the client tick ahead of {@link RtTerrain#update}. Live
+     * terrain normally rebinds in composite() after a reload. The heavy {@code _s}/{@code _n} atlases are
      * deliberately not built at the menu — only once a world is entered.
      */
     public void ensureResourcesReady(RtContext ctx) {
-        if (failed || worldPipeline != null || reloadRebindRequested) {
+        if (failed || worldPipeline != null) {
             return;
         }
-        if (Minecraft.getInstance().level == null || blockAlbedoAtlasView() == 0L) {
+        var client = Minecraft.getInstance();
+        if (client.level == null) return;
+        // After RT shutdown, composite() needs ready terrain, but terrain needs these materials.
+        // Bootstrap only after the reload overlay closes and the old atlas has been replaced.
+        if (reloadRebindRequested && (RtTerrain.currentOrNull() != null || client.gui.overlay() != null)) {
+            return;
+        }
+        long atlas = blockAlbedoAtlasView();
+        if (atlas == 0L || (reloadRebindRequested && atlas == boundBlockAlbedoAtlasHandle)) {
             return;
         }
         try {

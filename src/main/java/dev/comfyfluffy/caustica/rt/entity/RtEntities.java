@@ -2182,9 +2182,11 @@ public final class RtEntities {
 
     /** Free the geometry-table ring and entity resources (teardown; caller has idled the device). */
     public void shutdown() {
-        for (FrameLists lists : frameLists) {
-            lists.releaseDeferred();
-            lists.destroyPersistent();
+        for (int i = 0; i < frameLists.length; i++) {
+            frameLists[i].releaseDeferred();
+            frameLists[i].destroyPersistent();
+            // The next RT context has a new timeline. Never wait on its predecessor's frame values.
+            frameLists[i] = new FrameLists();
         }
         for (EntityAccel ea : entityAccels.values()) {
             for (EntitySlot slot : ea.ring) {

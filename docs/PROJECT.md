@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-12-27 `codex/mc26.3-sodium` 同步 `cc99eb30`，构建 `0.6.1+mc26.3.ui9.sodium2`。420 项 Java 测试通过，75 个 SPIR-V 与 UI9 基线逐字节一致。无 Sodium 的最终包通过进世界、区块更新、光追重启和资源重载。按用户要求暂停实机测试，带 Sodium 的最终包独占复测待完成，未替换 `26.3-caustica-gpt` 的 UI9 包。[调度机制与阶段结果](performance/2026-12-27-sodium-terrain.md)
+
 - 2026-12-27 `26.3-caustica-gpt` 已启用 UI9 Sodium 兼容包和 Sodium 0.9.4，备份旧 sodium1，保持现有配置。418 项测试通过。独立客户端分别从 Sodium 和原版视频菜单进入 10 个主题并返回，Sodium 待应用的改动保留。仅验证菜单，未测本版性能。构建时设置 `CAUSTICA_SODIUM_JAR` 或使用[本地依赖路径](performance/2026-12-26-sodium.md#入口与构建)。
 
 - 2026-12-27 已在 `26.3-caustica-gpt` 安装 UI9 并禁用备份 HPC7，原配置哈希不变。416 项测试通过。独立 26.3 客户端在视频设置中验证了 10 个主题、163 个控件、搜索、折叠、三种水面模式及 Shift 左键保护。全局重置后 208 个注册值与默认值一致，关闭菜单前已写入 TOML。75 个着色器与 HPC7 逐字节一致。

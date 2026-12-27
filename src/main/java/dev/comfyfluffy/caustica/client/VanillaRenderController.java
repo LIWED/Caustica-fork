@@ -13,6 +13,7 @@ public final class VanillaRenderController {
 	private boolean baseReady;
 	private boolean projectionCaptured;
 	private boolean worldSkipped;
+	private boolean worldReplaced;
 	private boolean failureLatched;
 	private boolean loggedActive;
 	private boolean loggedWaitingForRtPlayerSection;
@@ -29,6 +30,7 @@ public final class VanillaRenderController {
 		this.frameStarted = true;
 		this.projectionCaptured = false;
 		this.worldSkipped = false;
+		this.worldReplaced = false;
 		this.baseReady = false;
 		this.inactiveReason = null;
 		this.rtActive = RtComposite.enabled();
@@ -109,9 +111,15 @@ public final class VanillaRenderController {
 	}
 
 	public void markRtCompositeResult(boolean success) {
+		this.worldReplaced = this.worldSkipped && success;
 		if (this.worldSkipped && !success) {
 			latchFailure("RT composite did not produce a replacement frame");
 		}
+	}
+
+	/** Extraction runs before beginFrame. Require a completed RT frame and recheck live fallback gates. */
+	public boolean canDeferRasterTerrain(RenderTarget mainTarget) {
+		return this.worldReplaced && findInactiveReason(mainTarget) == null;
 	}
 
 	public void markMissedBeforeHandSeam() {
@@ -143,6 +151,7 @@ public final class VanillaRenderController {
 	}
 
 	public void resetFailureLatch() {
+		this.worldReplaced = false;
 		this.failureLatched = false;
 		this.inactiveReason = null;
 		this.lastLoggedInactiveReason = null;

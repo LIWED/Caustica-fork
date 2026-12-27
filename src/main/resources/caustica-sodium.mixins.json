@@ -1,0 +1,9 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.comfyfluffy.caustica.compat.sodium.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["RenderSectionManagerMixin"],
+  "plugin": "dev.comfyfluffy.caustica.compat.sodium.SodiumMixinPlugin",
+  "injectors": { "defaultRequire": 1 }
+}
