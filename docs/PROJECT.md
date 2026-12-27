@@ -2,10 +2,12 @@
 
 ## 2026-12-27 当前版本和后续顺序
 
-1. 已在 `26.3-caustica-gpt` 安装 `0.6.1+mc26.3.wall1.sodium6`，备份 sodium5，配置不变。第五阶段保留独立方块状态缓存，局部刷新挡雨高度。ihou 800 帧快照派发累计 103.07 → 69.83 ms，未确认稳定提帧。带与不带 Sodium 共核对 1,744,896 个高度值，差异 0。441 项 Java 测试和 13 项缓存检查通过。[对照及限制](performance/2026-12-27-sodium-snapshots.md)
+1. [0.6.2 发布包](https://github.com/LIWED/Caustica-fork/releases/tag/v0.6.2) 已安装到 `26.3-caustica-gpt`，sodium6 禁用备份，配置不变。441 项 Java 测试通过。514 个 Java 类、75 个着色器及 3 个 DLL 与实测包相同。JAR 内含 HPWater 和 HanPi Volume Cloud 的[第三方声明](../THIRD_PARTY_NOTICES.md)及两份许可。
 2. 接下来处理复杂地图。保留 [ihou 机位和开关对照](performance/2026-12-27-ihou.md)，优先分析间接光路径和实体提交。第三阶段改善了批量编辑，静止及移动帧率没有稳定提升。诊断用的降画质参数不作为默认值。
 
 ## 版本记录
+
+- 2026-12-27 已在 `26.3-caustica-gpt` 安装 `0.6.1+mc26.3.wall1.sodium6`，备份 sodium5，配置不变。第五阶段保留独立方块状态缓存，局部刷新挡雨高度。ihou 800 帧快照派发累计 103.07 → 69.83 ms，未确认稳定提帧。带与不带 Sodium 共核对 1,744,896 个高度值，差异 0。441 项 Java 测试和 13 项缓存检查通过。[对照及限制](performance/2026-12-27-sodium-snapshots.md)
 
 - 2026-12-27 已在 `26.3-caustica-gpt` 安装 `0.6.1+mc26.3.wall1.sodium5`，备份 fg1，配置哈希不变。第四阶段按 RT 材质引用激活动画，ihou 图集绘制调用减少约 78%，未观察到稳定帧率提升。镜面、玻璃、手持、重载和无 Sodium 回放通过。437 项 Java 测试和 13 项缓存检查通过。[实测及限制](performance/2026-12-27-sodium-animations.md)
 

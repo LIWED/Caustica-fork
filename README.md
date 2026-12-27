@@ -1,12 +1,12 @@
-> **Original author credit:** This project is based on [ComfyFluffy/Caustica](https://github.com/ComfyFluffy/Caustica). The original mod author is **i**. Thanks to the original author and contributors for their work. **LIWED** maintains this unofficial fork and adds features to the original mod. **0.6.1** is this fork's version number.
+> **Original author credit:** This project is based on [ComfyFluffy/Caustica](https://github.com/ComfyFluffy/Caustica). The original mod author is **i**. Thanks to the original author and contributors for their work. **LIWED** maintains this unofficial fork and adds features to the original mod. **0.6.2** is this fork's version number.
 
 [English](#english) | [简体中文](#中文)
 
 <a id="english"></a>
 
-# Caustica 0.6.1
+# Caustica 0.6.2
 
-[Download caustica-0.6.1.jar](https://github.com/LIWED/Caustica-fork/releases/download/v0.6.1/caustica-0.6.1.jar) · [Release notes](https://github.com/LIWED/Caustica-fork/releases/tag/v0.6.1)
+[Download caustica-0.6.2.jar](https://github.com/LIWED/Caustica-fork/releases/download/v0.6.2/caustica-0.6.2.jar) · [Release notes](https://github.com/LIWED/Caustica-fork/releases/tag/v0.6.2)
 
 Caustica is a ray tracing mod for Minecraft 26.3. This fork keeps the original mod's ray tracing, DLSS Ray Reconstruction, Frame Generation, and HDR features, and adds water, weather, material, and camera effects with more options for everyday play and architectural photography.
 
@@ -49,9 +49,11 @@ These in-game screenshots were taken with this fork. Appearance also depends on 
 
 1. Use **Minecraft 26.3** and **Java 25 or newer**.
 2. Install **Fabric Loader 0.19.5 or newer** and **Fabric API 0.161.0+26.3**.
-3. Put `caustica-0.6.1.jar` in your 26.3 instance's `mods` folder and disable older Caustica JARs in that instance.
+3. Put `caustica-0.6.2.jar` in your 26.3 instance's `mods` folder and disable older Caustica JARs in that instance.
 4. Launch the game with the **Vulkan graphics backend**.
 5. Open Video Settings to adjust ray tracing, water, weather, and camera options.
+
+Sodium is optional. With **Sodium 0.9.4+mc26.3**, open Caustica from the Sodium video settings. Without Sodium, use the vanilla video settings.
 
 For distant terrain, install the optional **Distant Horizons 3.3.2 for Minecraft 26.3**.
 
@@ -77,8 +79,8 @@ The source archive is for inspecting and modifying the project; it cannot be ins
 
 Thank you to [AshenOneArt](https://github.com/AshenOneArt) for sharing these projects.
 
-- **[HPWater](https://github.com/AshenOneArt/HPWater)** · Caustica adapts interactive ripples, caustics and underwater scattering for Vulkan ray tracing. The upstream code and modifications covered by the [Mozilla Public License 2.0](https://github.com/AshenOneArt/HPWater/blob/main/LICENSE) remain available under that license. See the [water shaders](shaders/world/hpwater.slang) and [simulation code](src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtHpWater.java). For a released JAR, use the matching source tree for [v0.6](https://github.com/LIWED/Caustica-fork/tree/v0.6) or [v0.6.1](https://github.com/LIWED/Caustica-fork/tree/v0.6.1).
-- **[HanPi Volume Cloud](https://github.com/AshenOneArt/HPVolumeCloud) © 2026 AshenOneArt** · The development branch uses the published `phi_fwd` derivation and cloud profile design in an independent [Slang implementation](shaders/world/cloud_nubis.slang). See the [MIT license and additional attribution requirement](src/main/resources/META-INF/HPVolumeCloud-LICENSE.txt).
+- **[HPWater](https://github.com/AshenOneArt/HPWater)** · Caustica adapts interactive ripples, caustics and underwater scattering for Vulkan ray tracing. The upstream code and modifications covered by the [Mozilla Public License 2.0](https://github.com/AshenOneArt/HPWater/blob/main/LICENSE) remain available under that license. See the [water shaders](shaders/world/hpwater.slang) and [simulation code](src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtHpWater.java). For a released JAR, use the matching source tree for [v0.6](https://github.com/LIWED/Caustica-fork/tree/v0.6), [v0.6.1](https://github.com/LIWED/Caustica-fork/tree/v0.6.1) or [v0.6.2](https://github.com/LIWED/Caustica-fork/tree/v0.6.2).
+- **[HanPi Volume Cloud](https://github.com/AshenOneArt/HPVolumeCloud) © 2026 AshenOneArt** · Caustica uses the published `phi_fwd` derivation and cloud profile design in an independent [Slang implementation](shaders/world/cloud_nubis.slang). See the [MIT license and additional attribution requirement](src/main/resources/META-INF/HPVolumeCloud-LICENSE.txt).
 
 ## License
 
@@ -92,13 +94,13 @@ NVIDIA DLSS/NGX components bundled with releases are governed by NVIDIA's own li
 
 ## 简体中文
 
-> **原作者声明：** 本项目基于 [ComfyFluffy/Caustica](https://github.com/ComfyFluffy/Caustica)，原 Mod 作者为 **i**。感谢原作者及贡献者的工作。此仓库由 **LIWED** 在原 Mod 基础上添加功能并维护，属于非官方分支，版本 **0.6.1** 为本分支版本。
+> **原作者声明：** 本项目基于 [ComfyFluffy/Caustica](https://github.com/ComfyFluffy/Caustica)，原 Mod 作者为 **i**。感谢原作者及贡献者的工作。此仓库由 **LIWED** 在原 Mod 基础上添加功能并维护，属于非官方分支，版本 **0.6.2** 为本分支版本。
 
 [English](#english) | [简体中文](#中文)
 
-# Caustica 0.6.1
+# Caustica 0.6.2
 
-[下载 caustica-0.6.1.jar](https://github.com/LIWED/Caustica-fork/releases/download/v0.6.1/caustica-0.6.1.jar) · [更新说明](https://github.com/LIWED/Caustica-fork/releases/tag/v0.6.1)
+[下载 caustica-0.6.2.jar](https://github.com/LIWED/Caustica-fork/releases/download/v0.6.2/caustica-0.6.2.jar) · [更新说明](https://github.com/LIWED/Caustica-fork/releases/tag/v0.6.2)
 
 Caustica 是用于 Minecraft 26.3 的光线追踪渲染 Mod。本分支保留原 Mod 的光线追踪、DLSS 光线重建、帧生成和 HDR 功能，在此基础上增加水体、天气、材质和镜头效果，让日常游玩与建筑摄影有更多可调选项。
 
@@ -141,9 +143,11 @@ Caustica 是用于 Minecraft 26.3 的光线追踪渲染 Mod。本分支保留原
 
 1. 使用 **Minecraft 26.3** 和 **Java 25 或更新版本**。
 2. 安装 **Fabric Loader 0.19.5 或更新版本**及 **Fabric API 0.161.0+26.3**。
-3. 将 `caustica-0.6.1.jar` 放入 26.3 实例的 `mods` 文件夹，禁用该实例中的旧版 Caustica JAR。
+3. 将 `caustica-0.6.2.jar` 放入 26.3 实例的 `mods` 文件夹，禁用该实例中的旧版 Caustica JAR。
 4. 使用 **Vulkan 图形后端**启动游戏。
 5. 在视频设置中调整光线追踪、水体、天气和镜头选项。
+
+Sodium 可选。安装 **Sodium 0.9.4+mc26.3** 后，从 Sodium 视频设置进入 Caustica。未安装时，从原版视频设置进入。
 
 使用远景功能时，另装 **Distant Horizons 3.3.2 的 Minecraft 26.3 版**。
 
@@ -169,8 +173,8 @@ Caustica 是用于 Minecraft 26.3 的光线追踪渲染 Mod。本分支保留原
 
 感谢 [AshenOneArt](https://github.com/AshenOneArt) 分享水体与体积云渲染技术。
 
-- **[HPWater](https://github.com/AshenOneArt/HPWater)** · Caustica 为 Vulkan 光线追踪适配了交互波纹、焦散和水下散射。受 [Mozilla Public License 2.0](https://github.com/AshenOneArt/HPWater/blob/main/LICENSE) 约束的上游代码及其修改继续按该许可提供。可查阅[水体着色器](shaders/world/hpwater.slang)和[模拟代码](src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtHpWater.java)。已发布的 JAR 请按版本获取对应源码，见 [v0.6](https://github.com/LIWED/Caustica-fork/tree/v0.6) 和 [v0.6.1](https://github.com/LIWED/Caustica-fork/tree/v0.6.1)。
-- **[HanPi Volume Cloud](https://github.com/AshenOneArt/HPVolumeCloud) © 2026 AshenOneArt** · 开发分支参考了 `phi_fwd` 多重散射推导和云型剖面设计，使用 [Slang 独立实现](shaders/world/cloud_nubis.slang)。详见 [MIT 许可及附加署名要求](src/main/resources/META-INF/HPVolumeCloud-LICENSE.txt)。
+- **[HPWater](https://github.com/AshenOneArt/HPWater)** · Caustica 为 Vulkan 光线追踪适配了交互波纹、焦散和水下散射。受 [Mozilla Public License 2.0](https://github.com/AshenOneArt/HPWater/blob/main/LICENSE) 约束的上游代码及其修改继续按该许可提供。可查阅[水体着色器](shaders/world/hpwater.slang)和[模拟代码](src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtHpWater.java)。已发布的 JAR 请按版本获取对应源码，见 [v0.6](https://github.com/LIWED/Caustica-fork/tree/v0.6)、[v0.6.1](https://github.com/LIWED/Caustica-fork/tree/v0.6.1) 和 [v0.6.2](https://github.com/LIWED/Caustica-fork/tree/v0.6.2)。
+- **[HanPi Volume Cloud](https://github.com/AshenOneArt/HPVolumeCloud) © 2026 AshenOneArt** · Caustica 参考了 `phi_fwd` 多重散射推导和云型剖面设计，使用 [Slang 独立实现](shaders/world/cloud_nubis.slang)。详见 [MIT 许可及附加署名要求](src/main/resources/META-INF/HPVolumeCloud-LICENSE.txt)。
 
 ## 许可证
 

@@ -35,10 +35,22 @@ Bundled NVIDIA SDK runtime libraries may include files matching:
 Caustica's `ngxshim` native library is project-owned glue code and follows
 Caustica's project license unless otherwise noted.
 
+## HPWater
+
+Caustica adapts interactive ripples, caustics and underwater scattering from
+[HPWater by AshenOneArt](https://github.com/AshenOneArt/HPWater) for Vulkan
+ray tracing. Covered source files and their modifications remain available
+under the Mozilla Public License 2.0. See the [license text](https://github.com/AshenOneArt/HPWater/blob/main/LICENSE)
+or `META-INF/HPWater-LICENSE.txt` in the mod JAR.
+
+The [source for Caustica 0.6.2](https://github.com/LIWED/Caustica-fork/tree/v0.6.2)
+includes the [water shaders](https://github.com/LIWED/Caustica-fork/blob/v0.6.2/shaders/world/hpwater.slang)
+and [simulation code](https://github.com/LIWED/Caustica-fork/blob/v0.6.2/src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtHpWater.java).
+
 ## HanPi Volume Cloud
 
-The optional low-cloud daylight diffusion model is an independent Slang
-implementation based on the phi_fwd derivation by
+The optional low-cloud daylight diffusion and cloud profiles use an
+independent Slang implementation based on the phi_fwd derivation and profile design by
 [HanPi Volume Cloud / AshenOneArt](https://github.com/AshenOneArt/HPVolumeCloud).
 Copyright (c) 2026 AshenOneArt. The attribution and license are included
 in `META-INF/HPVolumeCloud-LICENSE.txt`. No Unity HDRP code or textures
