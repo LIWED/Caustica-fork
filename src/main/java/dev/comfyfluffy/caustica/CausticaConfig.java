@@ -75,8 +75,15 @@ public final class CausticaConfig {
             Rt.Composite.CLOUD_STRATOCUMULUS, Rt.Composite.CLOUD_UPPER, Rt.Composite.CLOUD_LAYER_WEATHER,
             Rt.Composite.CLOUD_PROFILES, Rt.Composite.CLOUD_SCULPTED_EDGES, Rt.Composite.CLOUD_LIGHT_VOLUME, Rt.Composite.CLOUD_FAR_DETAIL,
             Rt.Composite.CLOUD_SHADOW_CACHE, Rt.Composite.CLOUD_SHADOW_STRENGTH, Rt.Composite.CLOUD_LAYER_SHADOW, Rt.Composite.CLOUD_GAP_RAYS,
+            Rt.Lights.RIS_CANDIDATES, Rt.Overlay.BLOCK_OUTLINE_ENABLED, Rt.Diagnostics.HEAVY_CRASH_DIAGNOSTICS,
             Rt.Hdr.ENABLED, Ngx.PATH,
         };
+    }
+
+    /** Reset all Caustica settings, including options exposed only at startup. */
+    public static void resetDefaults() {
+        ensureRegistered();
+        for (RuntimeSetting<?> setting : SETTINGS) setting.reset();
     }
 
     /** Writes the default config file if it does not exist yet. */
@@ -175,6 +182,10 @@ public final class CausticaConfig {
         T get();
 
         void set(T value);
+
+        // FloatSetting.set accepts external units (e.g. degrees), whereas
+        // defaultValue() is already transformed. Null selects the stored default.
+        default void reset() { set(null); }
 
         void reloadFromSystemProperties();
 

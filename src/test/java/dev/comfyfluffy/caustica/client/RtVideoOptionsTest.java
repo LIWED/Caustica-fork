@@ -1,6 +1,7 @@
 package dev.comfyfluffy.caustica.client;
 
 import com.google.gson.JsonParser;
+import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaConfig.Rt.Composite;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -21,10 +22,15 @@ final class RtVideoOptionsTest {
             for (var page : group.pages()) {
                 assertTrue(keys.add("caustica.options.rt.page." + page.id()));
                 assertTrue(page.sections().length > 0);
-                for (var section : page.sections()) keys.add(section.titleKey());
+                for (var section : page.sections()) assertTrue(keys.add(section.titleKey()), section.id());
             }
         }
-        assertTrue(keys.contains("caustica.options.rt.page.debug"));
+        assertEquals(10, keys.stream().filter(s -> s.startsWith("caustica.options.rt.page.")).count());
+        for (String id : List.of("menuSearch", "menuResults", "resetAll", "resetGroup", "resetHint",
+                "resetBlocked", "resetAllTip", "resetGroupTip", "resetSuccess", "resetGroupSuccess",
+                "resetSaveFailed", "resultGroup", "noResults", "waterModeRequired", "jumpTo")) {
+            keys.add("caustica.options.rt." + id);
+        }
         for (String id : List.of("menu", "waterHeightCache", "waterIndirect", "water05Caustics", "water05Ripples", "ambientLight", "directLight", "indirectLight", "emissiveLight")) {
             keys.add("caustica.options.rt." + id);
             keys.add("caustica.options.rt." + id + ".tooltip");
@@ -43,6 +49,44 @@ final class RtVideoOptionsTest {
                     assertFalse(json.get(key).getAsString().isBlank(), key);
                 }
             }
+        }
+    }
+
+    @Test
+    void eachControlHasAnExclusiveRegisteredResetTarget() {
+        CausticaConfig.ensureRegistered();
+        var registered = CausticaConfig.settings();
+        var targets = new HashSet<String>();
+        int controls = 0;
+        for (var group : RtVideoOptions.CATEGORIES) {
+            for (var page : group.pages()) {
+                for (var section : page.sections()) {
+                    for (var control : section.controls()) {
+                        controls++;
+                        assertFalse(control.settings().isEmpty());
+                        for (var setting : control.settings()) {
+                            assertTrue(registered.contains(setting), setting.tomlPath());
+                            assertTrue(targets.add(setting.tomlPath()), setting.tomlPath());
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(163, controls);
+        assertEquals(164, targets.size()); // Reflex uses both enable and boost.
+    }
+
+    @Test
+    void resettingAngleDoesNotConvertRadiansTwice() {
+        var angle = Composite.SUN_NOON_SOUTH_TILT;
+        float original = angle.value();
+        try {
+            angle.set(75f);
+            assertNotEquals(angle.defaultValue(), angle.get());
+            angle.reset();
+            assertEquals(angle.defaultValue(), angle.get());
+        } finally {
+            angle.set((float) Math.toDegrees(original));
         }
     }
 
