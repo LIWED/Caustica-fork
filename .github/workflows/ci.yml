@@ -29,7 +29,7 @@ on:
       - "src/**"
 
 env:
-  DLSS_SDK_REF: v310.7.0
+  DLSS_SDK_REF: v310.9.16
   DLSS_SDK_PATH: third_party/DLSS
   NGX_SHIM_CONFIG: release
   NGX_VENDOR_CONFIG: rel
@@ -52,17 +52,19 @@ jobs:
           ref: ${{ env.DLSS_SDK_REF }}
           path: ${{ env.DLSS_SDK_PATH }}
 
-      - name: Setup Vulkan SDK
-        uses: humbletim/setup-vulkan-sdk@v1.2.1
+      # ngxshim includes Vulkan headers but does not link the Vulkan loader.
+      - name: Checkout Vulkan headers
+        uses: actions/checkout@v4
         with:
-          vulkan-query-version: ${{ env.VULKAN_SDK_VERSION }}
-          vulkan-components: Vulkan-Headers, Vulkan-Loader
-          vulkan-use-cache: true
+          repository: KhronosGroup/Vulkan-Headers
+          ref: vulkan-sdk-${{ env.VULKAN_SDK_VERSION }}
+          path: third_party/Vulkan-Headers
 
       - name: Configure NGX shim
         shell: pwsh
         env:
           DLSS_SDK: ${{ github.workspace }}/${{ env.DLSS_SDK_PATH }}
+          VULKAN_SDK: ${{ github.workspace }}/third_party/Vulkan-Headers
         run: >
           cmake -S native/ngx_shim
           -B build/cmake/ngx_shim
@@ -171,9 +173,25 @@ jobs:
           path: build/native/ngx_shim/release
           merge-multiple: true
 
+      - name: Fetch pinned optional mod APIs for compilation and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --output sodium.jar \
+            'https://cdn.modrinth.com/data/AANobbMI/versions/WpLMZKBh/sodium-fabric-0.9.4%2Bmc26.3.jar'
+          curl --fail --location --retry 3 --output dh.jar \
+            'https://cdn.modrinth.com/data/uCdwusMi/versions/gfi11b05/DistantHorizons-3.3.2-26.3-fabric-neoforge.jar'
+          sha256sum --check <<'SHA256'
+          eaabe835d00c45d27fecdaeb41f4a1d8b2152882619f8732b0f4a8c79667462f  sodium.jar
+          24ad8f4f40fd41a662339ccd1c01405a77620f2f744808199467a0cc769279f4  dh.jar
+          SHA256
+
       - name: Build bundled jar
         env:
           DLSS_SDK: ${{ github.workspace }}/${{ env.DLSS_SDK_PATH }}
+          CAUSTICA_SODIUM_JAR: ${{ runner.temp }}/sodium.jar
+          CAUSTICA_DH_JAR: ${{ runner.temp }}/dh.jar
         run: >
           bash ./gradlew build
           -PngxPlatforms=windows-x64,linux-x64

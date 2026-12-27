@@ -1,5 +1,7 @@
 # 更新日志
 
+- 2026-12-27 修复 Windows CI 的 Vulkan 头文件获取步骤。打包任务从 Modrinth 获取指定版本的 Sodium、Distant Horizons 并校验 SHA-256，DLSS SDK 对齐 Gemini 合并包的 310.9.16。
+
 - 2026-12-27 `0.6.2+mc26.3.gemini1` 合并 Gemini 至 `8fa829e8`，引入光追队列压缩、反弹与天空专用管线、干场景焦散休眠、PSR 景深及运动模糊处理和默认关闭的 FG Lite。保留可选 Sodium、Wall1、HP 云水与 Reflex 等待保护。[验证和限制](performance/2026-12-27-gemini-sync.md)
 
 - 2026-12-27 [0.6.2](https://github.com/LIWED/Caustica-fork/releases/tag/v0.6.2) 汇总可选 Sodium 适配、FG 呈现等待修复、墙面修复、水体和体积云更新。发布包新增 HPWater 署名及 MPL 2.0 全文，保留 HanPi Volume Cloud 署名、许可和对应源码链接。
