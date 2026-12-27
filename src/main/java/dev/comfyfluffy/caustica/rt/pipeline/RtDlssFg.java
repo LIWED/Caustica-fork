@@ -30,6 +30,10 @@ public final class RtDlssFg {
         return CausticaConfig.Rt.Fg.ENABLED.value();
     }
 
+    public static boolean liteMode() {
+        return CausticaConfig.Rt.Fg.LITE_MODE.value();
+    }
+
     private NgxLibrary lib;
     private MemorySegment feature = MemorySegment.NULL;
     private boolean initialized;
@@ -44,6 +48,7 @@ public final class RtDlssFg {
     private int featureRenderWidth = -1;
     private int featureRenderHeight = -1;
     private int featureBackbufferFormat = Integer.MIN_VALUE;
+    private boolean featureLiteMode;
 
     private RtDlssFg() {
     }
@@ -75,11 +80,12 @@ public final class RtDlssFg {
         return initialized && !failed && !isNull(feature);
     }
 
-    /** Whether a live feature already matches these dimensions/format (no recreate needed). */
+    /** Whether a live feature already matches these dimensions/format/mode (no recreate needed). */
     public boolean featureReadyFor(int width, int height, int renderWidth, int renderHeight, int backbufferFormat) {
         return isReady() && featureWidth == width && featureHeight == height
                 && featureRenderWidth == renderWidth && featureRenderHeight == renderHeight
-                && featureBackbufferFormat == backbufferFormat;
+                && featureBackbufferFormat == backbufferFormat
+                && featureLiteMode == liteMode();
     }
 
     /**
@@ -133,12 +139,13 @@ public final class RtDlssFg {
             if (!available) {
                 throw new IllegalStateException("DLSS Frame Generation is not available on this system");
             }
+            boolean lite = liteMode();
             if (featureWidth != width || featureHeight != height
                     || featureRenderWidth != renderWidth || featureRenderHeight != renderHeight
-                    || featureBackbufferFormat != backbufferFormat || isNull(feature)) {
+                    || featureBackbufferFormat != backbufferFormat || featureLiteMode != lite || isNull(feature)) {
                 releaseFeature(device);
                 if (!memoryRecovery.beginCreate()) return false;
-                feature = lib.createDlssg(cmd, width, height, renderWidth, renderHeight, backbufferFormat);
+                feature = lib.createDlssg(cmd, width, height, renderWidth, renderHeight, backbufferFormat, lite);
                 if (isNull(feature)) {
                     int result = lib.lastResult();
                     if (memoryRecovery.onSetupFailure(result)) {
@@ -155,9 +162,10 @@ public final class RtDlssFg {
                 featureRenderWidth = renderWidth;
                 featureRenderHeight = renderHeight;
                 featureBackbufferFormat = backbufferFormat;
+                featureLiteMode = lite;
                 initialized = true;
-                CausticaMod.LOGGER.info("DLSS-FG feature created: {}x{} (render {}x{}, backbuffer format {})",
-                        width, height, renderWidth, renderHeight, backbufferFormat);
+                CausticaMod.LOGGER.info("DLSS-FG feature created: {}x{} (render {}x{}, backbuffer format {}, liteMode={}, shimLiteApi={})",
+                        width, height, renderWidth, renderHeight, backbufferFormat, lite, lib.hasDlssgLiteMode());
             }
             return true;
         } catch (Throwable t) {
@@ -282,6 +290,7 @@ public final class RtDlssFg {
         featureRenderWidth = -1;
         featureRenderHeight = -1;
         featureBackbufferFormat = Integer.MIN_VALUE;
+        featureLiteMode = false;
     }
 
     private static boolean isNull(MemorySegment segment) {

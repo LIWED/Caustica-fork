@@ -9,6 +9,7 @@ import dev.comfyfluffy.caustica.CausticaMod;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VKCapabilitiesDevice;
 import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VK11;
 import org.lwjgl.vulkan.VK12;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkDeviceCreateInfo;
@@ -22,6 +23,7 @@ import org.lwjgl.vulkan.VkPhysicalDeviceRayTracingPipelinePropertiesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceRayQueryFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceRayTracingInvocationReorderFeaturesEXT;
+import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
 import org.lwjgl.vulkan.VkPhysicalDeviceMemoryPriorityFeaturesEXT;
@@ -110,6 +112,7 @@ public final class RtDeviceBringup {
 
     private static volatile boolean rtRequested;
     private static volatile SerBackend serBackend = SerBackend.NONE;
+    private static volatile boolean traceRaysIndirectEnabled; // rayTracingPipelineTraceRaysIndirect + compute subgroup ballot
     private static volatile boolean ommEnabled; // VK_EXT_opacity_micromap actually enabled on the device
     private static volatile boolean reflexEnabled; // VK_NV_low_latency2 actually enabled on the device
     private static volatile boolean presentIdEnabled; // VK_KHR_present_id actually enabled on the device
@@ -161,6 +164,9 @@ public final class RtDeviceBringup {
     private static final VulkanFeature RAY_TRACING_PIPELINE_FEATURE = new VulkanFeature(
             RT_PIPELINE_FEATURES_STRUCT, "rayTracingPipeline",
             VkPhysicalDeviceRayTracingPipelineFeaturesKHR.RAYTRACINGPIPELINE);
+    private static final VulkanFeature RAY_TRACING_PIPELINE_INDIRECT_FEATURE = new VulkanFeature(
+            RT_PIPELINE_FEATURES_STRUCT, "rayTracingPipelineTraceRaysIndirect",
+            VkPhysicalDeviceRayTracingPipelineFeaturesKHR.RAYTRACINGPIPELINETRACERAYSINDIRECT);
     private static final VulkanFeature POSITION_FETCH_FEATURE = new VulkanFeature(
             POSITION_FETCH_FEATURES_STRUCT, "rayTracingPositionFetch",
             VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR.RAYTRACINGPOSITIONFETCH);
@@ -207,6 +213,7 @@ public final class RtDeviceBringup {
     }
 
     private record FeatureSupport(List<String> missingRequired, SerBackend serBackend,
+                                  boolean traceRaysIndirect,
                                   boolean omm, boolean presentId, boolean wideLines,
                                   boolean memoryBudget, boolean memoryPriority, boolean pageableMemory) {
         boolean supportsRt() {
@@ -220,6 +227,14 @@ public final class RtDeviceBringup {
     /** True once we have augmented a device creation to request RT (extensions + features). */
     public static boolean rtRequested() {
         return rtRequested;
+    }
+
+    /**
+     * True if {@code rayTracingPipelineTraceRaysIndirect} and compute subgroup ballot are both
+     * enabled, allowing Pass B1 stream compaction into {@code vkCmdTraceRaysIndirectKHR} Pass B2.
+     */
+    public static boolean traceRaysIndirectEnabled() {
+        return traceRaysIndirectEnabled && !Boolean.getBoolean("caustica.rt.disableIndirectCompaction");
     }
 
     public static boolean serExtEnabled() {
@@ -712,9 +727,17 @@ public final class RtDeviceBringup {
             }
             SerBackend supportedSer = hasSerExt && SER_EXT_FEATURE.get(available)
                     ? SerBackend.EXT : SerBackend.NONE;
+            VkPhysicalDeviceSubgroupProperties subgroupProps =
+                    VkPhysicalDeviceSubgroupProperties.calloc(stack).sType$Default();
+            VkPhysicalDeviceProperties2 props2 = VkPhysicalDeviceProperties2.calloc(stack).sType$Default();
+            props2.pNext(subgroupProps.address());
+            VK12.vkGetPhysicalDeviceProperties2(physicalDevice.vkPhysicalDevice(), props2);
+            boolean computeBallot = (subgroupProps.supportedStages() & VK10.VK_SHADER_STAGE_COMPUTE_BIT) != 0
+                    && (subgroupProps.supportedOperations() & VK11.VK_SUBGROUP_FEATURE_BALLOT_BIT) != 0;
+            boolean supportedIndirect = RAY_TRACING_PIPELINE_INDIRECT_FEATURE.get(available) && computeBallot;
             boolean memPriority = queryMemoryPriority && MEMORY_PRIORITY_FEATURE.get(available);
             boolean pageableMem = memPriority && queryPageableMemory && PAGEABLE_MEMORY_FEATURE.get(available);
-            return new FeatureSupport(missing, supportedSer,
+            return new FeatureSupport(missing, supportedSer, supportedIndirect,
                     queryOmm && OMM_FEATURE.get(available),
                     queryPresentId && PRESENT_ID_FEATURE.get(available),
                     WIDE_LINES_FEATURE.get(available),
@@ -763,6 +786,7 @@ public final class RtDeviceBringup {
         }
         rtRequested = false;
         serBackend = SerBackend.NONE;
+        traceRaysIndirectEnabled = false;
         ommEnabled = false;
         reflexEnabled = false;
         presentIdEnabled = false;
@@ -799,6 +823,10 @@ public final class RtDeviceBringup {
         // VK 1.4 device; just needs enabling alongside bufferDeviceAddress on the same struct.
         if (support.serBackend == SerBackend.EXT) {
             features.add(SER_EXT_FEATURE);
+        }
+        traceRaysIndirectEnabled = support.traceRaysIndirect;
+        if (traceRaysIndirectEnabled) {
+            features.add(RAY_TRACING_PIPELINE_INDIRECT_FEATURE);
         }
 
         // Optional: wideLines (core VK10 feature, no extension). Lets the world-overlay pass (block
@@ -860,6 +888,7 @@ public final class RtDeviceBringup {
         List<String> optionalExtensions = supportedOptionalExtensions(physicalDevice, support);
         CausticaMod.LOGGER.info(
                 "Ray tracing: enabling {}{}{} + features [bufferDeviceAddress, accelerationStructure, rayTracingPipeline, rayQuery, SER={}"
+                        + (traceRaysIndirectEnabled ? ", traceRaysIndirect" : "")
                         + (wideLinesEnabled ? ", wideLines(max=" + maxLineWidth + ")" : "")
                         + (ommEnabled ? ", opacityMicromap" : "")
                         + (memoryBudgetEnabled ? ", memoryBudget" : "")
@@ -887,6 +916,10 @@ public final class RtDeviceBringup {
             boolean rtPipeline = caps.vkCreateRayTracingPipelinesKHR != 0L;
             boolean asBuild = caps.vkCmdBuildAccelerationStructuresKHR != 0L;
             boolean traceRays = caps.vkCmdTraceRaysKHR != 0L;
+            if (traceRaysIndirectEnabled && caps.vkCmdTraceRaysIndirectKHR == 0L) {
+                CausticaMod.LOGGER.warn("traceRaysIndirect feature requested but vkCmdTraceRaysIndirectKHR missing; falling back to 2D Pass B2");
+                traceRaysIndirectEnabled = false;
+            }
             if (!(rtPipeline && asBuild && traceRays)) {
                 CausticaMod.LOGGER.error(
                         "RT extensions enabled but entry points missing (rtPipeline={}, asBuild={}, traceRays={}) — RT bring-up FAILED",

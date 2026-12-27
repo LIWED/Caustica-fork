@@ -207,7 +207,7 @@ float3 shadeDynamicLightsRay(float3 hitPos, float3 n, float3 geoN, float3 v, flo
     }
     float3 vis;
     if (selFront) {
-        vis = visibilityHandLight(origin, shadowDir, sDist * 0.999);
+        vis = visibilityHandLightAt(origin, shadowDir, sDist * 0.999, pixel);
     } else {
         float maxPen = sssLocalMaxPenetration(sssUnit, sssThin, sssQuality);
 #ifdef CAUSTICA_LIGHTING_PROBE
@@ -370,7 +370,8 @@ bool traceMediumIsAir(bool water, float ior, uint extBits) {
 }
 
 public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint opticalRecord,
-                        uint pixelIndex, uint splitRecordSlot, out uint outNextRecord) {
+                        uint pixelIndex, uint splitRecordSlot, uint2 startPix, uint2 renderDims,
+                        bool compactIndirect, out uint outNextRecord) {
     outNextRecord = PATH_NO_NEXT;
     float3 L = float3(0.0, 0.0, 0.0);
     float3 ro = packed.ro;
@@ -385,7 +386,6 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
     float rayConeSpread = max(cone.y, RAY_CONE_MIN_SPREAD);
     // Independent light-proposal RNG. Screen-space coherent selection is intentionally deferred until
     // there is a real presampled RIS tile buffer; direct sharing made tile-shaped lighting noise visible.
-    uint2 startPix = DispatchRaysIndex().xy;
     uint proposalSeed = startPix.x * 1973u + startPix.y * 9277u + 26699u
             ^ worldPush.frameIndex * 2654435761u ^ sampleIndex * 2246822519u;
     proposalSeed = pcg(proposalSeed);
@@ -410,7 +410,7 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
     if (psrPrefix) pathState |= LOOP_PSR_PREFIX;
     if (capturePsr) pathState |= LOOP_CAPTURE_PSR;
     PsrMirrorChain psrChain = emptyPsrChain();
-    float2 psrSize = float2(DispatchRaysDimensions().xy);
+    float2 psrSize = float2(renderDims);
 #endif
     if (debugModeInit || (packed.pathFlags & PATH_AIR_VOLUME_CONSUMED) != 0u) {
         pathState |= LOOP_AIR_CONSUMED;
@@ -508,6 +508,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                 }
             }
             if (needTrace) {
+                uint cloudPackedPix = packCompactPixel(startPix);
+                bool hasCloudPix = compactIndirect && traceCamCloud;
 #ifdef CAUSTICA_ENABLE_EXT_SER
                 // SER lifetime phase: keep paths that are not roulette-eligible, paths that may terminate via
                 // roulette, and paths guaranteed to end at the bounce cap in separate coherence groups.
@@ -516,11 +518,11 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                 uint pathPhaseHint = preBounce >= preMax ? 2u : (preBounce >= preRr ? 1u : 0u);
                 traceRadianceReordered(traceMask, ro, 0.0, rd, 10000.0,
                         preShowCelestial, rayConeWidth, rayConeSpread, pathPhaseHint,
-                        traceIncludeDist, traceCamCloud);
+                        traceIncludeDist, traceCamCloud, cloudPackedPix, hasCloudPix);
 #else
                 traceRadiance(traceMask, ro, 0.0, rd, 10000.0,
                         preShowCelestial, rayConeWidth, rayConeSpread,
-                        traceIncludeDist, traceCamCloud);
+                        traceIncludeDist, traceCamCloud, cloudPackedPix, hasCloudPix);
 #endif
             }
         }
@@ -569,7 +571,7 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                     continue;
                 }
             } else {
-                int2 psrPix = int2(DispatchRaysIndex().xy);
+                int2 psrPix = int2(startPix);
                 if ((pathState & LOOP_CAPTURE_PSR) != 0u && psrChain.count > 0u) {
                     if (psrGlassEnabled() && payload.hitT > 0.0
                             && payloadMaterial() == MATERIAL_DIELECTRIC && curIsAir
@@ -747,8 +749,7 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
             bool shadeWaves = isWater && !diffuseWater && (showCelestial || worldPush.waterSystem != WATER_SYSTEM_V05);
             if (shadeWaves) {
                 if (useHpWater) {
-                    HpWaterConfig hpCfg = hpWaterLoadConfig(worldPush.hpWaterConfigAddr);
-                    float2 curGrad = hpWaterViewSurfaceGrad(hpCfg, waterDomain, hitPos.xz,
+                    float2 curGrad = hpWaterViewSurfaceGradAddr(worldPush.hpWaterConfigAddr, waterDomain, hitPos.xz,
                             rd, geometricNormal, rayConeWidth, worldPush.waterParams.w,
                             worldWaterWaveStrength(), worldPush.weather.x,
                             payloadRainExposure(payload.flags), false, waterWaveDensity);
@@ -776,9 +777,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
             float3 refractionNormal = n;
             if (shadeWaves && entering) {
                 if (useHpWater) {
-                    HpWaterConfig hpCfg = hpWaterLoadConfig(worldPush.hpWaterConfigAddr);
                     refractionNormal = waterRefractionNormal(geometricNormal,
-                            hpWaterRefractionGrad(hpCfg, waterDomain, hitPos.xz,
+                            hpWaterRefractionGradAddr(worldPush.hpWaterConfigAddr, waterDomain, hitPos.xz,
                                     worldPush.waterParams.w, waterFootprint,
                                     worldWaterWaveStrength(), false, waterWaveDensity));
                 } else {
@@ -1133,7 +1133,7 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
             if (doSolarShadow) {
                 if (diagStatsAddr != 0) sharcDiagAdd(diagStatsAddr, 49u, 1u); // solarShadowCast
                 float3 solarOrigin = hitPos + geoN * SURF_BIAS;
-                VisibilityResult shadow = visibility(solarOrigin, lightDir, 10000.0, curWater, recordPrimarySun);
+                VisibilityResult shadow = visibilityAt(solarOrigin, lightDir, 10000.0, startPix, curWater, recordPrimarySun);
                 bool solarUnocc = max(shadow.transmittance.r, max(shadow.transmittance.g, shadow.transmittance.b)) > 0.0;
                 if (diagStatsAddr != 0 && !solarUnocc) {
                     sharcDiagAdd(diagStatsAddr, 50u, 1u); // solarShadowOccluded
@@ -1175,8 +1175,11 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                     float causticDepth = shadow.waterHitT * max(lightDir.y, 0.0);
                     float3 stableCausticDir = normalize(worldPush.lightDir.xyz);
                     if (worldPush.waterCaustics == WATER_CAUSTICS_PHOTONS && hpWaterActive(worldPush.hpWaterConfigAddr)) {
+                        if (showCelestial && rayConeSpread < 0.02) {
+                            hpWaterMarkCausticVisible(worldPush.hpWaterConfigAddr);
+                        }
                         float hpWaveAmp = worldWaterWavesEnabled() ? worldWaterWaveStrength() : 0.0;
-                        vis *= hpWaterCausticLookup(hpWaterLoadConfig(worldPush.hpWaterConfigAddr),
+                        vis *= hpWaterCausticLookupAddr(worldPush.hpWaterConfigAddr,
                                 solarOrigin, stableCausticDir,
                                 causticDepth, hpWaveAmp, worldPush.sunDir.w,
                                 worldWaterWaveDensity(worldPush.waterWaveShape),
@@ -1323,8 +1326,11 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                         float causticDepthBack = shadowBack.waterHitT * max(lightDir.y, 0.0);
                         float3 stableCausticDirBack = normalize(worldPush.lightDir.xyz);
                         if (worldPush.waterCaustics == WATER_CAUSTICS_PHOTONS && hpWaterActive(worldPush.hpWaterConfigAddr)) {
+                            if (showCelestial && rayConeSpread < 0.02) {
+                                hpWaterMarkCausticVisible(worldPush.hpWaterConfigAddr);
+                            }
                             float hpWaveAmpBack = worldWaterWavesEnabled() ? worldWaterWaveStrength() : 0.0;
-                            visB *= hpWaterCausticLookup(hpWaterLoadConfig(worldPush.hpWaterConfigAddr),
+                            visB *= hpWaterCausticLookupAddr(worldPush.hpWaterConfigAddr,
                                     sssCloudOrigin, stableCausticDirBack,
                                     causticDepthBack, hpWaveAmpBack, worldPush.sunDir.w,
                                     worldWaterWaveDensity(worldPush.waterWaveShape),
@@ -1498,8 +1504,20 @@ void main() {
     if (pc.debugView != 0u) return;
     bool debugMode = false;
 #endif
-    uint2 dispatchIndex = DispatchRaysIndex().xy;
-    uint2 dimensions = DispatchRaysDimensions().xy;
+    bool compactIndirect = !debugMode && worldPush.primaryHitAddr != 0
+            && (uint(worldPush.lightGridDims.w) & COMPACT_INDIRECT_FLAG) != 0u;
+    uint2 dimensions;
+    uint2 dispatchIndex;
+    if (compactIndirect) {
+        outImage.GetDimensions(dimensions.x, dimensions.y);
+        uint pixelRecords = dimensions.x * dimensions.y;
+        uint packedPix = ConstPtr<uint>(compactListAddr(
+                worldPush.primaryHitAddr, pixelRecords, COMPACT_CMD_COMPLEX))[DispatchRaysIndex().x];
+        dispatchIndex = unpackCompactPixel(packedPix);
+    } else {
+        dispatchIndex = DispatchRaysIndex().xy;
+        dimensions = DispatchRaysDimensions().xy;
+    }
     int2 pix = int2(dispatchIndex);
     uint spp = debugMode ? 1u : max(worldPush.spp, 1u);
     uint pixelIndex = dispatchIndex.y * dimensions.x + dispatchIndex.x;
@@ -1546,7 +1564,7 @@ void main() {
                     ? (dimensions.x * dimensions.y + pixelIndex) : PATH_NO_NEXT;
             uint spawnedNext = PATH_NO_NEXT;
             float3 radiance = tracePath(packed, s + leaf * spp, sampleRecord, pixelIndex,
-                    splitSlot, spawnedNext);
+                    splitSlot, dispatchIndex, dimensions, compactIndirect, spawnedNext);
             if (spawnedNext != PATH_NO_NEXT) {
                 nextRecord = spawnedNext;
                 stopAfterLeaf = false;

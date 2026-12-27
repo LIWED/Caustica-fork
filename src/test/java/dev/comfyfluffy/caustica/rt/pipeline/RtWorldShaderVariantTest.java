@@ -17,6 +17,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RtWorldShaderVariantTest {
     private static final int NAME = 5;
+    private static final int MEMBER_NAME = 6;
+    private static final int MEMBER_DECORATE = 72;
+    private static final int OFFSET = 35;
     private static final int STRING = 7;
     private static final int TYPE_INT = 21;
     private static final int TYPE_FLOAT = 22;
@@ -25,6 +28,10 @@ class RtWorldShaderVariantTest {
     private static final int DECORATE = 71;
     private static final int BINDING = 33;
     private static final int DESCRIPTOR_SET = 34;
+    private static final int OP_FUNCTION = 54;
+    private static final int OP_TRACE_RAY_KHR = 4445;
+    private static final int OP_REORDER_THREAD_WITH_HIT_OBJECT_EXT = 5315;
+    private static final int OP_HIT_OBJECT_EXECUTE_SHADER_EXT = 5319;
 
     @Test
     void selectsOneProgramForBothWorldPasses() {
@@ -145,6 +152,8 @@ class RtWorldShaderVariantTest {
             if (direct.contains("near")) {
                 assertFalse(names(directMod).contains("lodLoad"), direct);
             }
+            assertEquals(0, dontInlineFunctionCount(directMod),
+                    direct + " must stay fully inlined (DontInline forces NVIDIA compute ABI stack/reg regression)");
         }
     }
 
@@ -238,10 +247,107 @@ class RtWorldShaderVariantTest {
         assertFalse(RtPipeline.psrVariantRequested(0, false, false, false, false, false, true, true));
         assertFalse(RtPipeline.psrVariantRequested(0, true, true, false, false, false, true, true));
         assertFalse(RtPipeline.psrVariantRequested(0, true, false, true, false, false, true, true));
-        assertFalse(RtPipeline.psrVariantRequested(0, true, false, false, true, false, true, true));
-        assertFalse(RtPipeline.psrVariantRequested(0, true, false, false, false, true, true, true));
+        assertTrue(RtPipeline.psrVariantRequested(0, true, false, false, true, false, true, true));
+        assertTrue(RtPipeline.psrVariantRequested(0, true, false, false, false, true, true, true));
+        assertTrue(RtPipeline.psrVariantRequested(0, true, false, false, true, true, true, false));
+        assertTrue(RtPipeline.psrVariantRequested(0, true, false, false, true, true, false, true));
         for (int view : new int[]{8, 9, 10}) {
             assertTrue(RtPipeline.psrVariantRequested(view, false, true, true, true, true, false, false));
+        }
+    }
+
+    @Test
+    void leanBounceAndSkyIndirectVariantsKeepCompactAbiAndStripPsrAndFg() throws IOException {
+        String expectedRadianceAbi = "v3f16,v3f16,f32,v3f16,v3f16,u32,u32,u32,u32,u32";
+        for (boolean ser : new boolean[]{false, true}) {
+            for (var mode : RtPipeline.Variant.values()) {
+                String[] shaders = mode.bounceRaygenShaders(ser);
+                assertEquals(2, shaders.length, mode.name());
+                String bounce = shaders[0];
+                String sky = shaders[1];
+
+                ByteBuffer bounceMod = shader(bounce);
+                int bounceUbo = idNamed(bounceMod, "worldPush");
+                assertEquals(0, decoration(bounceMod, bounceUbo, DESCRIPTOR_SET), bounce);
+                assertEquals(RtPipeline.WORLD_PUSH_BINDING, decoration(bounceMod, bounceUbo, BINDING), bounce);
+                assertEquals(expectedRadianceAbi, structSignature(bounceMod, "Payload"), bounce);
+                assertEquals(mode.volumeClouds(), hasDescriptorSet(bounceMod, 2), bounce);
+                assertEquals(mode.usesDistantSurface(), hasDescriptorSet(bounceMod, 3), bounce);
+                Set<String> bounceNames = names(bounceMod);
+                assertFalse(bounceNames.contains("ShadowPayload"), bounce);
+                assertFalse(bounceNames.contains("gFgMotion"), bounce);
+                assertFalse(bounceNames.contains("gv_psrReason"), bounce);
+                assertFalse(bounceNames.contains("capturePsr"), bounce);
+                assertFalse(bounceNames.contains("recording"), bounce);
+                assertTrue(hasOpcode(bounceMod, OP_TRACE_RAY_KHR),
+                        bounce + " must retain OpTraceRayKHR alongside SER to avoid NVIDIA loop-continuation IP_INVALID");
+                assertEquals(ser, hasOpcode(bounceMod, OP_REORDER_THREAD_WITH_HIT_OBJECT_EXT), bounce);
+                assertEquals(ser, hasOpcode(bounceMod, OP_HIT_OBJECT_EXECUTE_SHADER_EXT), bounce);
+
+                ByteBuffer skyMod = shader(sky);
+                int skyUbo = idNamed(skyMod, "worldPush");
+                assertEquals(0, decoration(skyMod, skyUbo, DESCRIPTOR_SET), sky);
+                assertEquals(RtPipeline.WORLD_PUSH_BINDING, decoration(skyMod, skyUbo, BINDING), sky);
+                assertEquals(expectedRadianceAbi, structSignature(skyMod, "Payload"), sky);
+                assertFalse(hasDescriptorSet(skyMod, 2), sky);
+                assertFalse(hasDescriptorSet(skyMod, 3), sky);
+                Set<String> skyNames = names(skyMod);
+                assertFalse(skyNames.contains("ShadowPayload"), sky);
+                assertFalse(skyNames.contains("gFgMotion"), sky);
+                assertFalse(skyNames.contains("capturePsr"), sky);
+            }
+        }
+        assertEquals(NEAR_ONLY.bounceSlot(), NEAR_ONLY_FG_MIRROR.bounceSlot());
+        assertEquals(NEAR_ONLY_VOLUME.bounceSlot(), NEAR_ONLY_VOLUME_FG_MIRROR.bounceSlot());
+        assertArrayEquals(NEAR_ONLY.bounceRaygenShaders(true), NEAR_ONLY_FG_MIRROR.bounceRaygenShaders(true));
+        assertArrayEquals(NEAR_ONLY_VOLUME.bounceRaygenShaders(true), NEAR_ONLY_VOLUME_FG_MIRROR.bounceRaygenShaders(true));
+    }
+
+    @Test
+    void displayShaderBindsOpticalDisocclusionMaskAtBindingTen() throws IOException {
+        ByteBuffer display = shader("display.comp.spv");
+        int depth = idNamed(display, "depthImage");
+        int motion = idNamed(display, "motionImage");
+        int disocclusion = idNamed(display, "disocclusionImage");
+        assertEquals(0, decoration(display, depth, DESCRIPTOR_SET));
+        assertEquals(4, decoration(display, depth, BINDING));
+        assertEquals(0, decoration(display, motion, DESCRIPTOR_SET));
+        assertEquals(7, decoration(display, motion, BINDING));
+        assertEquals(0, decoration(display, disocclusion, DESCRIPTOR_SET));
+        assertEquals(10, decoration(display, disocclusion, BINDING));
+    }
+
+    @Test
+    void hpWaterGridAndVisibilityHaveIndependentShaderAddresses() throws IOException {
+        ByteBuffer module = shader("hpwater_height.comp.spv");
+        int type = idNamed(module, "HpWaterConfig_std430");
+        Map<Integer, String> fields = new HashMap<>();
+        Map<Integer, Integer> offsets = new HashMap<>();
+        for (int at = 20; at < module.limit(); at = next(module, at)) {
+            int op = module.getInt(at) & 0xffff;
+            if (op != MEMBER_NAME && op != MEMBER_DECORATE || module.getInt(at + 4) != type) continue;
+            int member = module.getInt(at + 8);
+            if (op == MEMBER_NAME) {
+                int end = at + 12;
+                while (end < next(module, at) && module.get(end) != 0) end++;
+                fields.put(member, new String(module.array(), at + 12, end - at - 12, StandardCharsets.UTF_8));
+            } else if (module.getInt(at + 12) == OFFSET) {
+                offsets.put(member, module.getInt(at + 16));
+            }
+        }
+        Map<String, Integer> layout = new HashMap<>();
+        fields.forEach((index, name) -> layout.put(name, offsets.get(index)));
+        assertEquals(208, layout.get("heightAddr"));
+        assertEquals(216, layout.get("heightOrigin"));
+        assertEquals(224, layout.get("visibilityAddr"));
+        for (long grid : new long[]{0L, 0x100000008L}) {
+            ByteBuffer config = ByteBuffer.allocate(RtHpWater.CONFIG_BYTES).order(ByteOrder.nativeOrder());
+            RtHpWater.putFrameResources(config.position(208), grid, -721, 413, 0x200000010L);
+            assertEquals(config.capacity(), config.position());
+            assertEquals(grid, config.getLong(layout.get("heightAddr")));
+            assertEquals(-721, config.getInt(layout.get("heightOrigin")));
+            assertEquals(413, config.getInt(layout.get("heightOrigin") + 4));
+            assertEquals(0x200000010L, config.getLong(layout.get("visibilityAddr")));
         }
     }
 
@@ -258,6 +364,27 @@ class RtWorldShaderVariantTest {
         int words = module.getInt(offset) >>> 16;
         assertTrue(words > 0 && offset + 4 * words <= module.limit());
         return offset + 4 * words;
+    }
+
+    private static boolean hasOpcode(ByteBuffer module, int targetOpcode) {
+        for (int offset = 20; offset < module.limit(); offset = next(module, offset)) {
+            if ((module.getInt(offset) & 0xffff) == targetOpcode) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int dontInlineFunctionCount(ByteBuffer module) {
+        int count = 0;
+        for (int offset = 20; offset < module.limit(); offset = next(module, offset)) {
+            int words = module.getInt(offset) >>> 16;
+            if ((module.getInt(offset) & 0xffff) == OP_FUNCTION && words >= 4
+                    && (module.getInt(offset + 12) & 0x2) != 0) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private static boolean hasDescriptorSet(ByteBuffer module, int set) {

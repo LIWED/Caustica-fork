@@ -52,6 +52,7 @@ import static org.lwjgl.vulkan.KHRRayTracingPipeline.VK_SHADER_STAGE_CLOSEST_HIT
 import static org.lwjgl.vulkan.KHRRayTracingPipeline.VK_SHADER_STAGE_MISS_BIT_KHR;
 import static org.lwjgl.vulkan.KHRRayTracingPipeline.VK_SHADER_STAGE_RAYGEN_BIT_KHR;
 import static org.lwjgl.vulkan.KHRRayTracingPipeline.VK_SHADER_UNUSED_KHR;
+import static org.lwjgl.vulkan.KHRRayTracingPipeline.vkCmdTraceRaysIndirectKHR;
 import static org.lwjgl.vulkan.KHRRayTracingPipeline.vkCmdTraceRaysKHR;
 import static org.lwjgl.vulkan.KHRRayTracingPipeline.vkCreateRayTracingPipelinesKHR;
 import static org.lwjgl.vulkan.KHRRayTracingPipeline.vkGetRayTracingShaderGroupHandlesKHR;
@@ -104,6 +105,7 @@ public final class RtPipeline {
     private final String anyHitShader;
     private final String shadowAnyHitShader;
     private final Map<ProgramKey, ShaderProgram> programs = new HashMap<>();
+    private final ShaderProgram[] bouncePrograms = new ShaderProgram[4]; // (nearOnly ? 2 : 0) | (volumeClouds ? 1 : 0)
     private final long[] directPipelines = new long[4]; // (nearOnly ? 2 : 0) | (volumeClouds ? 1 : 0)
     private long hpWaterCausticPipeline;
     private long hpWaterHeightPipeline;
@@ -164,6 +166,21 @@ public final class RtPipeline {
         String[] raygenShaders(boolean ser, boolean psr) {
             String stem = psr ? raygenStem + (fgMirrorMotion ? "_psr_fg" : "_psr") : raygenStem;
             return new String[]{stem + "_primary.rgen.spv", stem + (ser ? "_ser.rgen.spv" : ".rgen.spv")};
+        }
+
+        int bounceSlot() {
+            return (usesDistantSurface() ? 0 : 2) | (volumeClouds ? 1 : 0);
+        }
+
+        String[] bounceRaygenShaders(boolean ser) {
+            String stem = switch (this) {
+                case GENERAL -> "world_bounce";
+                case GENERAL_VOLUME -> "world_bounce_volume";
+                case NEAR_ONLY, NEAR_ONLY_FG_MIRROR -> "world_bounce_near";
+                case NEAR_ONLY_VOLUME, NEAR_ONLY_VOLUME_FG_MIRROR -> "world_bounce_near_volume";
+            };
+            String sky = volumeClouds ? "world_sky_volume.rgen.spv" : "world_sky.rgen.spv";
+            return new String[]{stem + (ser ? "_ser.rgen.spv" : ".rgen.spv"), sky};
         }
 
         String[] missShaders() {
@@ -399,6 +416,22 @@ public final class RtPipeline {
                     variant.missShaders(), closestHitShader, anyHitShader, shadowAnyHitShader,
                     "world RT " + variant + (psr ? " PSR" : ""));
             programs.put(key, program);
+        }
+    }
+
+    /** Compile on first use on the render thread and retain the lean bounce/sky indirect program. */
+    public void ensureBounceVariant(Variant variant) {
+        if (destroyed) throw new IllegalStateException("pipeline is destroyed");
+        int slot = variant.bounceSlot();
+        if (bouncePrograms[slot] == null) {
+            if (variant.volumeClouds() && cloudDescriptorLayout == 0L) {
+                throw new IllegalStateException("pipeline has no cloud layout");
+            }
+            String label = "world RT bounce " + (variant.usesDistantSurface() ? "GENERAL" : "NEAR_ONLY")
+                    + (variant.volumeClouds() ? "_VOLUME" : "");
+            bouncePrograms[slot] = createProgram(ctx, pipelineLayout,
+                    variant.bounceRaygenShaders(RtDeviceBringup.serExtEnabled()),
+                    variant.missShaders(), closestHitShader, anyHitShader, shadowAnyHitShader, label);
         }
     }
 
@@ -740,6 +773,77 @@ public final class RtPipeline {
         }
     }
 
+    /** Dispatch a 1D compacted indirect raygen pass on the main world program (complex bucket). */
+    public void traceIndirect(VkCommandBuffer cmd, long indirectDeviceAddress, ByteBuffer pushConstants, int raygenIndex,
+                              Variant variant, boolean psr, long cloudSet, long nativeSet) {
+        if (destroyed) throw new IllegalStateException("pipeline is destroyed");
+        ShaderProgram program = programs.get(new ProgramKey(variant, psr));
+        if (program == null) {
+            throw new IllegalStateException("world program must be ready before traceIndirect: " + variant);
+        }
+        traceProgramIndirect(cmd, program, indirectDeviceAddress, pushConstants, raygenIndex, variant,
+                cloudSet, nativeSet, "trace rays indirect (complex)");
+    }
+
+    /** Dispatch a 1D compacted indirect raygen pass on the lean bounce/sky program (0 = bounce, 1 = sky). */
+    public void traceBounceIndirect(VkCommandBuffer cmd, long indirectDeviceAddress, ByteBuffer pushConstants, int raygenIndex,
+                                    Variant variant, long cloudSet, long nativeSet) {
+        if (destroyed) throw new IllegalStateException("pipeline is destroyed");
+        ShaderProgram program = bouncePrograms[variant.bounceSlot()];
+        if (program == null) {
+            throw new IllegalStateException("world bounce program must be ready before traceBounceIndirect: " + variant);
+        }
+        traceProgramIndirect(cmd, program, indirectDeviceAddress, pushConstants, raygenIndex, variant,
+                cloudSet, nativeSet, raygenIndex == 0 ? "trace rays indirect (bounce)" : "trace rays indirect (sky)");
+    }
+
+    private void traceProgramIndirect(VkCommandBuffer cmd, ShaderProgram program, long indirectDeviceAddress,
+                                      ByteBuffer pushConstants, int raygenIndex, Variant variant,
+                                      long cloudSet, long nativeSet, String label) {
+        boolean bindDistantSurface = variant.usesDistantSurface() && nativeDescriptorLayout != 0L;
+        if (bindDistantSurface && nativeSet == 0L) {
+            throw new IllegalArgumentException("native surface descriptor missing");
+        }
+        boolean volumetricClouds = variant.volumeClouds();
+        if (volumetricClouds && cloudSet == 0L) {
+            throw new IllegalStateException("cloud descriptor missing for traceIndirect: " + variant);
+        }
+        int raygenCount = program.raygenCount();
+        if (raygenIndex < 0 || raygenIndex >= raygenCount) {
+            throw new IllegalArgumentException("raygen index " + raygenIndex + " out of range [0, " + raygenCount + ")");
+        }
+        if (indirectDeviceAddress == 0L) {
+            throw new IllegalArgumentException("indirectDeviceAddress is 0");
+        }
+        try (MemoryStack stack = MemoryStack.stackPush(); RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, label)) {
+            VK10.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, program.pipeline());
+            LongBuffer boundSets = volumetricClouds
+                    ? stack.longs(descriptorSets[currentSet], bindlessSet, cloudSet)
+                    : bindlessSet != 0L ? stack.longs(descriptorSets[currentSet], bindlessSet)
+                    : stack.longs(descriptorSets[currentSet]);
+            VK10.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pipelineLayout, 0, boundSets, null);
+            if (bindDistantSurface) {
+                VK10.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pipelineLayout, 3,
+                        stack.longs(nativeSet), null);
+            }
+            if (pushConstants != null && pushConstantSize > 0) {
+                VK10.vkCmdPushConstants(cmd, pipelineLayout, pushConstantStages, 0, pushConstants);
+            }
+            long sbtAddress = program.sbt().deviceAddress;
+            long stride = program.stride();
+            int missCount = program.missCount();
+            VkStridedDeviceAddressRegionKHR raygen = VkStridedDeviceAddressRegionKHR.calloc(stack)
+                    .deviceAddress(sbtAddress + raygenIndex * stride).stride(stride).size(stride);
+            VkStridedDeviceAddressRegionKHR miss = VkStridedDeviceAddressRegionKHR.calloc(stack)
+                    .deviceAddress(sbtAddress + raygenCount * stride).stride(stride).size(missCount * stride);
+            VkStridedDeviceAddressRegionKHR hit = VkStridedDeviceAddressRegionKHR.calloc(stack)
+                    .deviceAddress(sbtAddress + (raygenCount + missCount) * stride).stride(stride)
+                    .size(program.hitGroupCount() * stride);
+            VkStridedDeviceAddressRegionKHR callable = VkStridedDeviceAddressRegionKHR.calloc(stack);
+            vkCmdTraceRaysIndirectKHR(cmd, raygen, miss, hit, callable, indirectDeviceAddress);
+        }
+    }
+
     /**
      * Dispatch Pass B1 (Wavefront Direct Lighting Compute + inline RayQuery shadows), reusing the
      * active world descriptor sets and push constants with zero extra allocations.
@@ -876,6 +980,13 @@ public final class RtPipeline {
             if (directPipelines[i] != 0L) {
                 VK10.vkDestroyPipeline(vk, directPipelines[i], null);
                 directPipelines[i] = 0L;
+            }
+        }
+        for (int i = 0; i < bouncePrograms.length; i++) {
+            if (bouncePrograms[i] != null) {
+                bouncePrograms[i].sbt().destroy();
+                VK10.vkDestroyPipeline(vk, bouncePrograms[i].pipeline(), null);
+                bouncePrograms[i] = null;
             }
         }
         for (ShaderProgram program : programs.values()) {

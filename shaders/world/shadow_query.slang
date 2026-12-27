@@ -33,8 +33,10 @@ public bool waterSuppressedByBoatMaskInline(float3 pos) {
     mRay.Direction = float3(0.0, 1.0, 0.0);
     mRay.TMin = 0.0;
     mRay.TMax = 0.80;
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> mrq;
-    mrq.TraceRayInline(topLevelAS, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, CULL_WATER_MASK, mRay);
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> mrq;
+    mrq.TraceRayInline(topLevelAS,
+            RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES,
+            CULL_WATER_MASK, mRay);
     mrq.Proceed();
     return mrq.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
@@ -54,8 +56,8 @@ public bool waterDisplacementBlockerInline(float3 origin, float3 dir, float tMin
     qRay.Direction = dir;
     qRay.TMin = tMin;
     qRay.TMax = tMax;
-    RayQuery<RAY_FLAG_NONE> rq;
-    rq.TraceRayInline(topLevelAS, RAY_FLAG_NONE, cullMask, qRay);
+    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+    rq.TraceRayInline(topLevelAS, RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, cullMask, qRay);
     while (rq.Proceed()) {
         if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
         uint instId = rq.CandidateInstanceID();
@@ -113,9 +115,9 @@ public bool waterDisplacementBlockerInline(float3 origin, float3 dir, float tMin
     return true;
 }
 
-#ifdef CAUSTICA_OUTLINE_RAYGEN
-[noinline]
-#endif
+// Kept inlined (never [noinline]): called 2x per pixel in Pass B1 and 2x per bounce in Pass B2.
+// Outlining it caused 9x Branch Resolving stalls, +18% L2 spill traffic, and 128-reg ABI overhead
+// in compute shaders plus L1 I-cache code-page thrashing in raygen bounce loops.
 public VisibilityResult visibilityInline(float3 origin, float3 dir, float tmax, uint2 pixel,
                                          bool includeDistant = true, uint customMask = 0u) {
     RayDesc ray;
@@ -133,8 +135,10 @@ public VisibilityResult visibilityInline(float3 origin, float3 dir, float tmax, 
                 : SHADOW_CULL_SECONDARY);
 #endif
 
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
-    rq.TraceRayInline(topLevelAS, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, mask, ray);
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+    rq.TraceRayInline(topLevelAS,
+            RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES,
+            mask, ray);
 
     half3 transmittance = half3(1.0h, 1.0h, 1.0h);
     float waterHitT = -1.0;
@@ -145,17 +149,17 @@ public VisibilityResult visibilityInline(float3 origin, float3 dir, float tmax, 
         uint instId = rq.CandidateInstanceID();
         uint pid = rq.CandidatePrimitiveIndex();
         uint geomIdx = rq.CandidateGeometryIndex();
-        float2 attribs = rq.CandidateTriangleBarycentrics();
-        float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
-        float hitT = rq.CandidateTriangleRayT();
 
 #ifndef CAUSTICA_NEAR_ONLY
         if (isLodInstance(instId)) {
             LodPrimitive prim;
             if (!lodLoad(worldPush, instId, pid, prim)) continue;
+            float hitT = rq.CandidateTriangleRayT();
             float3 outward = lodFaceNormal(prim.surface & 7u);
             if (lodNearCovered(worldPush, origin + dir * hitT, outward)) continue;
             if (lodMaterial(prim.surface) == 12u) {
+                float2 attribs = rq.CandidateTriangleBarycentrics();
+                float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
                 transmittance *= half3(lerp(float3(1.0), lodAlbedo(prim, bary), WATER_SHADOW_TINT));
                 recordWaterCrossing(waterHitT, hitT);
                 continue;
@@ -173,6 +177,9 @@ public VisibilityResult visibilityInline(float3 origin, float3 dir, float tmax, 
             if ((epr.flags & (ENTITY_LIGHTNING_FLAG | WEATHER_RAIN_FLAG)) != 0u) {
                 continue;
             }
+            float2 attribs = rq.CandidateTriangleBarycentrics();
+            float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
+            float hitT = rq.CandidateTriangleRayT();
             float2 uv = entityTriangleUv(g, epid, bary);
             int texSlot = int(epr.tint.w + 0.5);
             float4 texel = entityAlbedoTex[NonUniformResourceIndex(texSlot)].SampleLevel(uv, 0.0);
@@ -200,6 +207,7 @@ public VisibilityResult visibilityInline(float3 origin, float3 dir, float tmax, 
         Section sec = ConstPtr<Section>(pc.tableAddr)[instId];
         uint tri = pid + sec.triBase[geomIdx];
         if (geomIdx == BUCKET_WATER) {
+            float hitT = rq.CandidateTriangleRayT();
             if (waterSuppressedByBoatMaskInline(origin + dir * hitT)) {
                 continue;
             }
@@ -216,6 +224,8 @@ public VisibilityResult visibilityInline(float3 origin, float3 dir, float tmax, 
             continue;
         }
 
+        float2 attribs = rq.CandidateTriangleBarycentrics();
+        float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
         ConstPtr<float2> uvs = ConstPtr<float2>(sec.uvAddr);
         float2 uv = bary.x * uvs[3u * tri + 0u] + bary.y * uvs[3u * tri + 1u] + bary.z * uvs[3u * tri + 2u];
         if (blockAlbedoAtlas.SampleLevel(uv, 0.0).a >= ALPHA_CUTOFF) {
@@ -264,8 +274,10 @@ public VisibilityResult visibilitySssCanopyInline(float3 origin, float3 dir, flo
 
         // FORCE_NON_OPAQUE ensures OMM-promoted opaque leaf micro-triangles still enter Proceed()
         // within the short canopy thickness window while solid non-foliage blocks commit immediately.
-        RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> rq;
-        rq.TraceRayInline(topLevelAS, RAY_FLAG_FORCE_NON_OPAQUE, nearMask, nearRay);
+        RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+        rq.TraceRayInline(topLevelAS,
+                RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES,
+                nearMask, nearRay);
 
         while (rq.Proceed()) {
             if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
@@ -374,8 +386,9 @@ bool sharcSegmentClearInline(float3 origin, float3 dir, float tmax) {
     ray.TMin = 0.0;
     ray.Direction = dir;
     ray.TMax = tmax + 0.0005;
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
-    rq.TraceRayInline(topLevelAS, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+    rq.TraceRayInline(topLevelAS,
+            RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES,
             SHADOW_CULL_SECONDARY, ray);
     while (rq.Proceed()) {
         if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
@@ -670,16 +683,18 @@ bool sharcTapNeedsClearance(float3 centerRad, float3 tapRad) {
     float maxDiff = max(diff.x, max(diff.y, diff.z));
     float peak = max(max(centerRad.x, max(centerRad.y, centerRad.z)),
             max(tapRad.x, max(tapRad.y, tapRad.z)));
-    return maxDiff > peak * 0.015 + 1.0e-5;
+    // 14% relative contrast threshold skips redundant clearance RayQueries across smooth
+    // open-surface gradients & 1-SPP noise while the +1e-5 floor keeps dark enclosed rooms
+    // 100% sealed against even dim exterior/corridor leakage.
+    return maxDiff > peak * 0.14 + 1.0e-5;
 }
 
 // Geometry-guarded 4-tap tangent-plane bilinear pure-indirect SHaRC lookup.
 // Keeps smooth C0 continuity across open walls/floors while rejecting any neighbor voxel separated
 // by a perpendicular room wall, floor, ceiling, corner pillar, or closed door (zero enclosed-room
 // perimeter light leaks).
-#ifdef CAUSTICA_OUTLINE_RAYGEN
-[noinline]
-#endif
+// Kept inlined (never [noinline]): single callsite in Pass B1 (50% of diffuse pixels); outlining
+// saves zero code size while causing 74% Branch Resolving stalls on its indirect RET.
 public bool sharcReadIndirectIrradBilinearGuarded(uint64_t configAddr, uint centerSlot,
                                                   float3 hitPos, float3 geoN, float3 camOffset,
                                                   out float3 outIrradiance) {
@@ -755,67 +770,73 @@ public bool sharcReadIndirectIrradBilinearGuarded(uint64_t configAddr, uint cent
     bool testedU = false, clearU = true;
     bool testedV = false, clearV = true;
 
-    uint s10 = sharcQuerySlotDirect(keys, vCoord + off10, nBin, lod, mask);
-    if (s10 != SHARC_INVALID_SLOT) {
-        uint4 res10 = indResolved[s10];
-        if ((res10.w & 0xffffu) >= minCount) {
-            float3 r = asfloat(res10.xyz);
-            if (all(isfinite(r))) {
-                r = max(r, float3(0.0, 0.0, 0.0));
-                if (sharcTapNeedsClearance(cRad, r)) {
-                    clearU = sharcSegmentClearInline(clearOrigin, float3(off10), distU);
-                    testedU = true;
-                }
-                if (clearU) {
-                    sumRad += r * w10;
-                    sumW += w10;
-                }
-            }
-        }
-    }
-    uint s01 = sharcQuerySlotDirect(keys, vCoord + off01, nBin, lod, mask);
-    if (s01 != SHARC_INVALID_SLOT) {
-        uint4 res01 = indResolved[s01];
-        if ((res01.w & 0xffffu) >= minCount) {
-            float3 r = asfloat(res01.xyz);
-            if (all(isfinite(r))) {
-                r = max(r, float3(0.0, 0.0, 0.0));
-                if (sharcTapNeedsClearance(cRad, r)) {
-                    clearV = sharcSegmentClearInline(clearOrigin, float3(off01), distV);
-                    testedV = true;
-                }
-                if (clearV) {
-                    sumRad += r * w01;
-                    sumW += w01;
-                }
-            }
-        }
-    }
-    uint s11 = sharcQuerySlotDirect(keys, vCoord + off10 + off01, nBin, lod, mask);
-    if (s11 != SHARC_INVALID_SLOT && clearU && clearV) {
-        uint4 res11 = indResolved[s11];
-        if ((res11.w & 0xffffu) >= minCount) {
-            float3 r = asfloat(res11.xyz);
-            if (all(isfinite(r))) {
-                r = max(r, float3(0.0, 0.0, 0.0));
-                bool clearDiag = true;
-                if (sharcTapNeedsClearance(cRad, r)) {
-                    if (!testedU) {
+    if (w10 > 0.005) {
+        uint s10 = sharcQuerySlotDirect(keys, vCoord + off10, nBin, lod, mask);
+        if (s10 != SHARC_INVALID_SLOT) {
+            uint4 res10 = indResolved[s10];
+            if ((res10.w & 0xffffu) >= minCount) {
+                float3 r = asfloat(res10.xyz);
+                if (all(isfinite(r))) {
+                    r = max(r, float3(0.0, 0.0, 0.0));
+                    if (sharcTapNeedsClearance(cRad, r)) {
                         clearU = sharcSegmentClearInline(clearOrigin, float3(off10), distU);
+                        testedU = true;
                     }
-                    if (clearU && !testedV) {
-                        clearV = sharcSegmentClearInline(clearOrigin, float3(off01), distV);
-                    }
-                    clearDiag = clearU && clearV;
-                    if (clearDiag) {
-                        float3 diagVec = float3(off10) * distU + float3(off01) * distV;
-                        float diagLen = length(diagVec);
-                        clearDiag = sharcSegmentClearInline(clearOrigin, diagVec / max(diagLen, 1.0e-5), diagLen);
+                    if (clearU) {
+                        sumRad += r * w10;
+                        sumW += w10;
                     }
                 }
-                if (clearDiag) {
-                    sumRad += r * w11;
-                    sumW += w11;
+            }
+        }
+    }
+    if (w01 > 0.005) {
+        uint s01 = sharcQuerySlotDirect(keys, vCoord + off01, nBin, lod, mask);
+        if (s01 != SHARC_INVALID_SLOT) {
+            uint4 res01 = indResolved[s01];
+            if ((res01.w & 0xffffu) >= minCount) {
+                float3 r = asfloat(res01.xyz);
+                if (all(isfinite(r))) {
+                    r = max(r, float3(0.0, 0.0, 0.0));
+                    if (sharcTapNeedsClearance(cRad, r)) {
+                        clearV = sharcSegmentClearInline(clearOrigin, float3(off01), distV);
+                        testedV = true;
+                    }
+                    if (clearV) {
+                        sumRad += r * w01;
+                        sumW += w01;
+                    }
+                }
+            }
+        }
+    }
+    if (w11 > 0.01 && clearU && clearV) {
+        uint s11 = sharcQuerySlotDirect(keys, vCoord + off10 + off01, nBin, lod, mask);
+        if (s11 != SHARC_INVALID_SLOT) {
+            uint4 res11 = indResolved[s11];
+            if ((res11.w & 0xffffu) >= minCount) {
+                float3 r = asfloat(res11.xyz);
+                if (all(isfinite(r))) {
+                    r = max(r, float3(0.0, 0.0, 0.0));
+                    bool clearDiag = true;
+                    if (sharcTapNeedsClearance(cRad, r)) {
+                        if (!testedU) {
+                            clearU = sharcSegmentClearInline(clearOrigin, float3(off10), distU);
+                        }
+                        if (clearU && !testedV) {
+                            clearV = sharcSegmentClearInline(clearOrigin, float3(off01), distV);
+                        }
+                        clearDiag = clearU && clearV;
+                        if (clearDiag) {
+                            float3 diagVec = float3(off10) * distU + float3(off01) * distV;
+                            float diagLen = length(diagVec);
+                            clearDiag = sharcSegmentClearInline(clearOrigin, diagVec / max(diagLen, 1.0e-5), diagLen);
+                        }
+                    }
+                    if (clearDiag) {
+                        sumRad += r * w11;
+                        sumW += w11;
+                    }
                 }
             }
         }

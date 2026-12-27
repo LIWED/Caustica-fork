@@ -22,19 +22,24 @@ class RtOpticalGuideStatusTest {
         assertFalse(RtOpticalGuideStatus.incompatibleFrameGeneration(true, false, 1));
         assertTrue(RtOpticalGuideStatus.incompatibleFrameGeneration(true, true, 1));
         assertTrue(RtOpticalGuideStatus.incompatibleFrameGeneration(true, false, 2));
-        var supported = new Inputs(0, true,
-                RtOpticalGuideStatus.incompatibleFrameGeneration(true, false, 1),
-                false, false, false, GLASS | MIRROR_FLAG, 8, 4);
-        assertTrue(supported.psrVariant());
-        var plan = supported.resolve(false, MaskSupport.PRESENT);
-        assertTrue(plan.allows(DIRECT_GLASS));
-        assertTrue(plan.allows(MIRROR));
-        assertTrue(supported.fgMirrorMotionAllowed());
+        for (boolean dof : new boolean[]{false, true}) {
+            for (boolean blur : new boolean[]{false, true}) {
+                var supported = new Inputs(0, true,
+                        RtOpticalGuideStatus.incompatibleFrameGeneration(true, false, 1),
+                        false, dof, blur, GLASS | MIRROR_FLAG, 8, 4);
+                assertTrue(supported.psrVariant());
+                var plan = supported.resolve(false, MaskSupport.PRESENT);
+                assertTrue(plan.allows(DIRECT_GLASS));
+                assertTrue(plan.allows(MIRROR));
+                assertTrue(plan.allows(TIR));
+                assertTrue(supported.fgMirrorMotionAllowed());
+                assertTrue(plan.mask());
+                assertFalse(supported.resolve(false, MaskSupport.MISSING).mask());
+            }
+        }
         assertFalse(new Inputs(0, true, false, false, false, false, GLASS, 8, 4).fgMirrorMotionAllowed());
         assertFalse(new Inputs(9, true, false, false, false, false, MIRROR_FLAG, 8, 4).fgMirrorMotionAllowed());
         assertFalse(new Inputs(0, true, false, true, false, false, MIRROR_FLAG, 8, 4).fgMirrorMotionAllowed());
-        assertTrue(plan.mask());
-        assertFalse(supported.resolve(false, MaskSupport.MISSING).mask());
     }
 
     @Test
@@ -54,7 +59,7 @@ class RtOpticalGuideStatusTest {
                 for (int debug : new int[]{0, 4, 8, 9, 10}) {
                     for (int bounces : new int[]{1, 8}) {
                         var inputs = new Inputs(debug, rr, incompatibleFg, dh, dof, blur, requested, bounces, 4);
-                        boolean compatible = rr && !incompatibleFg && !dh && !captured && !dof && !blur;
+                        boolean compatible = rr && !incompatibleFg && !dh && !captured;
                         boolean mirror = compatible && debug != 10 && (requested & MIRROR_FLAG) != 0;
                         int options = mirror ? ((requested & MULTI_REQUEST) != 0 ? Math.min(bounces, 4) : 1)
                                 | (requested & 48) : 0;
@@ -66,7 +71,7 @@ class RtOpticalGuideStatusTest {
                         if ((options & 512) != 0 && (debug == 10
                                 || (rr && debug == 0 && shim && (requested & 4096) != 0))) options |= 4096;
                         boolean variant = debug == 8 || debug == 9 || debug == 10
-                                || (rr && !incompatibleFg && !dh && !dof && !blur && (requested & (MIRROR_FLAG | 64)) != 0);
+                                || (rr && !incompatibleFg && !dh && (requested & (MIRROR_FLAG | 64)) != 0);
                         var actual = inputs.resolve(captured, shim ? MaskSupport.PRESENT : MaskSupport.MISSING);
                         if (options != actual.options() || (mirror ? MIRROR_FLAG : 0) != actual.flags()
                                 || variant != inputs.psrVariant()) {
@@ -109,13 +114,29 @@ class RtOpticalGuideStatusTest {
 
     @Test
     void reportsExactCompatibilityAndDependencies() {
-        for (int blocked = 0; blocked < 5; blocked++) {
+        for (int blocked = 0; blocked < 3; blocked++) {
             var inputs = new Inputs(0, blocked != 0, blocked == 1, blocked == 2,
-                    blocked == 3, blocked == 4, GLASS, 8, 4);
+                    true, true, GLASS, 8, 4);
             var menu = new Menu(inputs, true, false, MaskSupport.PRESENT, null);
-            assertEquals(new RtOpticalGuideStatus.State[]{RR_OFF, FRAME_GENERATION, DISTANT_HORIZONS,
-                    DEPTH_OF_FIELD, MOTION_BLUR}[blocked], menu.state(TIR));
+            assertEquals(new RtOpticalGuideStatus.State[]{RR_OFF, FRAME_GENERATION, DISTANT_HORIZONS}[blocked],
+                    menu.state(TIR));
             assertFalse(inputs.resolve(false, MaskSupport.PRESENT).allows(TIR));
+        }
+        for (boolean dof : new boolean[]{false, true}) {
+            for (boolean blur : new boolean[]{false, true}) {
+                var active = new Inputs(0, true, false, false, dof, blur, GLASS | MIRROR_FLAG, 8, 4);
+                var plan = active.resolve(false, MaskSupport.PRESENT);
+                assertTrue(plan.allows(MIRROR));
+                assertTrue(plan.allows(DIRECT_GLASS));
+                assertTrue(plan.allows(TIR));
+                assertTrue(plan.mask());
+                var frame = new Frame(active, plan, MaskSupport.PRESENT, Evaluation.MASK_SUBMITTED);
+                var menu = new Menu(active, true, false, MaskSupport.PRESENT, frame);
+                assertEquals(ALLOWED, menu.state(MIRROR));
+                assertEquals(ALLOWED, menu.state(DIRECT_GLASS));
+                assertEquals(ALLOWED, menu.state(TIR));
+                assertEquals(MASK_SUBMITTED, menu.state(HISTORY_MASK));
+            }
         }
         var current = new Inputs(0, true, false, false, false, false, GLASS, 8, 4);
         assertEquals(DISTANT_HORIZONS, new Menu(current, true, false, MaskSupport.PRESENT,

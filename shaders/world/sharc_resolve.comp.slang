@@ -28,6 +28,11 @@ void main(uint3 tid : SV_DispatchThreadID) {
     bool hasInd = cfg.indAccumAddr != 0 && cfg.indResolvedAddr != 0;
 
     uint key = keys[idx];
+    // Slots are only ever accumulated into after keys[slot] is atomically claimed with a non-zero
+    // tag (h1 | 1u), and evicted only when all accumulators are already zero. Skipping empty slots
+    // before touching accum/visAccum/indAccum avoids ~85% of VRAM reads in the 512K table.
+    if (key == 0u) return;
+
     uint4 acc = accum[idx];
     if (acc.w > 0u || acc.x > 0u || acc.y > 0u || acc.z > 0u) {
         accum[idx] = uint4(0u, 0u, 0u, 0u);
@@ -48,7 +53,6 @@ void main(uint3 tid : SV_DispatchThreadID) {
             iAccum[idx] = uint4(0u, 0u, 0u, 0u);
         }
     }
-    if (key == 0u) return;
 
     uint4 res = resolved[idx];
     uint oldCount = res.w & 0xffffu;

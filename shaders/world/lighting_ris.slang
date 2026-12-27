@@ -328,11 +328,18 @@ public Reservoir risInitialWithBudgetAndContext(float3 hitPos, float3 n, float3 
         float s = rndf(seed) * 2.0 - 1.0;
         float t = rndf(seed) * 2.0 - 1.0;
         float3 sp;
-        float3 contribution = float3(0.0, 0.0, 0.0);
-        float3 candDiffIrrad = float3(0.0, 0.0, 0.0);
-        float phat = 0.0;
-        float sourcePdf = 0.0;
-        float candNeeSolidPdf = 0.0;
+        float3 toL;
+        float dist2;
+        float cosAreaFactor;
+        float ndlRaw;
+        float geoNdlRaw;
+        bool frontOk;
+        bool backSssOk;
+        float3 le;
+        float3 crossUV = float3(0.0, 0.0, 0.0);
+        float candGlobalPdf = 0.0;
+        float candPower = 0.0;
+        int3 secCoord;
 
         if (useGlobalPool) {
             uint poolIdx = pcg(proposalSeed) & GLOBAL_LIGHT_POOL_MASK;
@@ -346,43 +353,22 @@ public Reservoir risInitialWithBudgetAndContext(float3 hitPos, float3 n, float3 
             float3 axisU, axisV;
             unpackLightAxes(pw3.x, pw3.y, pw3.z, axisU, axisV);
             sp = center + s * axisU + t * axisV;
-            float3 toL = sp - hitPos;
-            float dist2 = dot(toL, toL);
+            toL = sp - hitPos;
+            dist2 = dot(toL, toL);
             float cosDot = dot(emitNrm, -toL);
-            float ndlRaw = dot(n, toL);
-            float geoNdlRaw = dot(geoN, toL);
-            bool frontOk = twoSided ? (abs(ndlRaw) > 0.0) : ((ndlRaw > 0.0) & (geoNdlRaw > 0.0));
-            bool backSssOk = (!twoSided) & (geoNdlRaw <= 0.0) & (sss > 0.0);
+            ndlRaw = dot(n, toL);
+            geoNdlRaw = dot(geoN, toL);
+            frontOk = twoSided ? (abs(ndlRaw) > 0.0) : ((ndlRaw > 0.0) & (geoNdlRaw > 0.0));
+            backSssOk = (!twoSided) & (geoNdlRaw <= 0.0) & (sss > 0.0);
             if ((dist2 < 1.0e-6) | (cosDot <= 0.0) | (!frontOk & !backSssOk)) {
                 continue;
             }
             uint4 pw2 = pool4[base4 + 2u];
-            float candArea = asfloat(pw0.w);
-            contribution = evalAcceptedSample(toL, dist2, cosDot * candArea, asfloat(pw2.xyz),
-                    n, geoN, v, rd, diffAlb, F0, rough, twoSided, sss, phat);
-            if (phat <= 0.0) {
-                continue;
-            }
-            sourcePdf = localProbability > 0.0
-                    ? mixProposalPdf(asfloat(pw1.w), asfloat(pw2.w), unpackSectionCoord(pw3.w),
-                            gridCell, gridCellCoord, localProbability)
-                    : asfloat(pw1.w);
-            if (frontOk) {
-                float invDist = rsqrt(dist2);
-                float areaCos = candArea * cosDot * invDist;
-                candNeeSolidPdf = sourcePdf * (dist2 / max(areaCos, 1.0e-6));
-                if (ndlRaw > 0.0 && geoNdlRaw > 0.0) {
-                    candDiffIrrad = asfloat(pw2.xyz) * (INV_PI * ndlRaw * areaCos * invDist * invDist * invDist);
-                }
-            } else if (backSssOk) {
-                float sssGlobal = worldSssStrength(worldPush);
-                if (sssGlobal > 0.0) {
-                    float invDist = rsqrt(dist2);
-                    float gAreaSss = (candArea * cosDot * invDist) / (dist2 + 0.02);
-                    float baseIrrad = sssLocalLightBaseIrrad(sss, sssGlobal, geoNdlRaw * invDist, dot(toL * invDist, rd));
-                    candDiffIrrad = asfloat(pw2.xyz) * (gAreaSss * baseIrrad);
-                }
-            }
+            cosAreaFactor = cosDot * asfloat(pw0.w);
+            le = asfloat(pw2.xyz);
+            candGlobalPdf = asfloat(pw1.w);
+            candPower = asfloat(pw2.w);
+            secCoord = unpackSectionCoord(pw3.w);
         } else {
             uint li;
             uint activeCellMode = useLocal ? cellFastMode : 0u;
@@ -406,44 +392,53 @@ public Reservoir risInitialWithBudgetAndContext(float3 hitPos, float3 n, float3 
             uint4 lw1 = lights4[base4 + 1u];
             float3 halfU, halfV;
             unpackLightAxes(lw1.x, lw1.y, lw1.z, halfU, halfV);
-            float3 crossUV = lightSignedCrossUV(halfU, halfV, lw1.w);
+            crossUV = lightSignedCrossUV(halfU, halfV, lw1.w);
             sp = asfloat(lw0.xyz) + lightRebasePos + s * halfU + t * halfV;
-            float3 toL = sp - hitPos;
-            float dist2 = dot(toL, toL);
+            toL = sp - hitPos;
+            dist2 = dot(toL, toL);
             float cosDot = dot(crossUV, -toL);
-            float ndlRaw = dot(n, toL);
-            float geoNdlRaw = dot(geoN, toL);
-            bool frontOk = twoSided ? (abs(ndlRaw) > 0.0) : ((ndlRaw > 0.0) & (geoNdlRaw > 0.0));
-            bool backSssOk = (!twoSided) & (geoNdlRaw <= 0.0) & (sss > 0.0);
+            ndlRaw = dot(n, toL);
+            geoNdlRaw = dot(geoN, toL);
+            frontOk = twoSided ? (abs(ndlRaw) > 0.0) : ((ndlRaw > 0.0) & (geoNdlRaw > 0.0));
+            backSssOk = (!twoSided) & (geoNdlRaw <= 0.0) & (sss > 0.0);
             if ((dist2 < 1.0e-6) | (cosDot <= 0.0) | (!frontOk & !backSssOk)) {
                 continue;
             }
-            float3 le = lightRadianceBits(lw0.w);
-            contribution = evalAcceptedSample(toL, dist2, 4.0 * cosDot, le,
-                    n, geoN, v, rd, diffAlb, F0, rough, twoSided, sss, phat);
-            if (phat <= 0.0) {
-                continue;
-            }
+            cosAreaFactor = 4.0 * cosDot;
+            le = lightRadianceBits(lw0.w);
+            secCoord = unpackSectionCoord(lw1.w);
+        }
+
+        float phat = 0.0;
+        float3 contribution = evalAcceptedSample(toL, dist2, cosAreaFactor, le,
+                n, geoN, v, rd, diffAlb, F0, rough, twoSided, sss, phat);
+        if (phat <= 0.0) {
+            continue;
+        }
+        if (!useGlobalPool) {
             float area = 4.0 * length(crossUV);
-            float power = lightPower(le, area);
-            float globalPdf = hasAlias ? power * invPowerSum : uniformGlobalPdf;
-            sourcePdf = mixProposalPdf(globalPdf, power, unpackSectionCoord(lw1.w),
-                    gridCell, gridCellCoord, localProbability);
-            if (frontOk) {
+            candPower = lightPower(le, area);
+            candGlobalPdf = hasAlias ? candPower * invPowerSum : uniformGlobalPdf;
+        }
+        float sourcePdf = localProbability > 0.0
+                ? mixProposalPdf(candGlobalPdf, candPower, secCoord, gridCell, gridCellCoord, localProbability)
+                : candGlobalPdf;
+        float3 candDiffIrrad = float3(0.0, 0.0, 0.0);
+        float candNeeSolidPdf = 0.0;
+        if (frontOk) {
+            float invDist = rsqrt(dist2);
+            float areaCos = cosAreaFactor * invDist;
+            candNeeSolidPdf = sourcePdf * (dist2 / max(areaCos, 1.0e-6));
+            if (ndlRaw > 0.0 && geoNdlRaw > 0.0) {
+                candDiffIrrad = le * (INV_PI * ndlRaw * areaCos * invDist * invDist * invDist);
+            }
+        } else if (backSssOk) {
+            float sssGlobal = worldSssStrength(worldPush);
+            if (sssGlobal > 0.0) {
                 float invDist = rsqrt(dist2);
-                float areaCos = 4.0 * cosDot * invDist;
-                candNeeSolidPdf = sourcePdf * (dist2 / max(areaCos, 1.0e-6));
-                if (ndlRaw > 0.0 && geoNdlRaw > 0.0) {
-                    candDiffIrrad = le * (INV_PI * ndlRaw * areaCos * invDist * invDist * invDist);
-                }
-            } else if (backSssOk) {
-                float sssGlobal = worldSssStrength(worldPush);
-                if (sssGlobal > 0.0) {
-                    float invDist = rsqrt(dist2);
-                    float gAreaSss = (4.0 * cosDot * invDist) / (dist2 + 0.02);
-                    float baseIrrad = sssLocalLightBaseIrrad(sss, sssGlobal, geoNdlRaw * invDist, dot(toL * invDist, rd));
-                    candDiffIrrad = le * (gAreaSss * baseIrrad);
-                }
+                float gAreaSss = (cosAreaFactor * invDist) / (dist2 + 0.02);
+                float baseIrrad = sssLocalLightBaseIrrad(sss, sssGlobal, geoNdlRaw * invDist, dot(toL * invDist, rd));
+                candDiffIrrad = le * (gAreaSss * baseIrrad);
             }
         }
 

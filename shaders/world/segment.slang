@@ -76,6 +76,40 @@ public static const uint PATH_FG_DIELECTRIC = 1u << 16u;
 // Independent of FG: only actual camera air-to-water splits, never glass or TIR.
 public static const uint PATH_SURFACE_WATER = 1u << 17u;
 
+// Wavefront Pass B2 stream-compaction layout appended at the 64-byte-aligned tail of primaryHitBuffer
+// (worldPush.primaryHitAddr): 0 extra WorldPush bytes, 0 extra descriptor bindings.
+// Bit 30 of worldPush.lightGridDims.w gates compaction so legacy 2D Pass B2 stays bit-identical
+// when spp > 1, debugView != 0, pathStatsActive, or traceRaysIndirect is unavailable.
+public static const uint COMPACT_INDIRECT_FLAG = 1u << 30u;
+public static const uint COMPACT_CMD_BOUNCE  = 0u;
+public static const uint COMPACT_CMD_SKY     = 1u;
+public static const uint COMPACT_CMD_COMPLEX = 2u;
+// Bytes 48..63 of COMPACT_HEADER_BYTES store the indirect dispatch header + dirty frame stamp
+// for water_glint.comp: {groupsX, groupsY, groupsZ (0 or 1), lastDirtyStamp}.
+public static const uint COMPACT_CMD_WATER_GLINT_OFFSET = 48u;
+
+public uint64_t compactHeaderAddr(uint64_t primaryHitAddr, uint pixelRecords) {
+    uint64_t raw = uint64_t(pixelRecords) * 48ull;
+    return primaryHitAddr + ((raw + 63ull) & ~63ull);
+}
+
+public uint64_t waterGlintCtrlAddr(uint64_t primaryHitAddr, uint pixelRecords) {
+    return compactHeaderAddr(primaryHitAddr, pixelRecords) + uint64_t(COMPACT_CMD_WATER_GLINT_OFFSET);
+}
+
+public uint64_t compactListAddr(uint64_t primaryHitAddr, uint pixelRecords, uint bucket) {
+    uint64_t listStride = ((uint64_t(pixelRecords) * 4ull) + 63ull) & ~63ull;
+    return compactHeaderAddr(primaryHitAddr, pixelRecords) + 64ull + uint64_t(bucket) * listStride;
+}
+
+public uint packCompactPixel(uint2 pix) {
+    return (pix.y << 16u) | (pix.x & 0xffffu);
+}
+
+public uint2 unpackCompactPixel(uint packed) {
+    return uint2(packed & 0xffffu, packed >> 16u);
+}
+
 public struct Bounce1Handoff {
     public float prevBsdfPdf;
     public uint  prevSharcSlot;

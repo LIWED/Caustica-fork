@@ -31,7 +31,7 @@ final class RtVideoOptionsTest {
                 "resetSaveFailed", "resultGroup", "noResults", "waterModeRequired", "jumpTo")) {
             keys.add("caustica.options.rt." + id);
         }
-        for (String id : List.of("menu", "waterHeightCache", "waterIndirect", "water05Caustics", "water05Ripples", "ambientLight", "directLight", "indirectLight", "emissiveLight")) {
+        for (String id : List.of("menu", "waterHeightCache", "waterIndirect", "water05Caustics", "water05Ripples", "ambientLight", "directLight", "indirectLight", "emissiveLight", "frameGenerationLite")) {
             keys.add("caustica.options.rt." + id);
             keys.add("caustica.options.rt." + id + ".tooltip");
         }
@@ -72,8 +72,10 @@ final class RtVideoOptionsTest {
                 }
             }
         }
-        assertEquals(163, controls);
-        assertEquals(164, targets.size()); // Reflex uses both enable and boost.
+        assertEquals(164, controls);
+        assertEquals(165, targets.size()); // Reflex uses both enable and boost.
+        assertTrue(targets.contains("frame-generation.lite-mode"));
+        assertFalse(CausticaConfig.Rt.Fg.LITE_MODE.defaultValue());
     }
 
     @Test

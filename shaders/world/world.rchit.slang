@@ -73,20 +73,24 @@ float rayConeHitWidth(uint rayCone) {
     return max(cone.x + cone.y * max(RayTCurrent(), 0.0), RAY_CONE_MIN_WIDTH);
 }
 
-float edgeTexelsPerWorld(float3 p0, float3 p1, float2 uv0, float2 uv1, float2 textureSizePx) {
-    float worldLen = length(p1 - p0);
-    if (worldLen <= 1.0e-7) {
+float edgeTexelsPerWorldSq(float3 p0, float3 p1, float2 uv0, float2 uv1, float2 textureSizePx) {
+    float3 dp = p1 - p0;
+    float worldLenSq = dot(dp, dp);
+    if (worldLenSq <= 1.0e-14) {
         return 0.0;
     }
-    return length((uv1 - uv0) * textureSizePx) / worldLen;
+    float2 duv = (uv1 - uv0) * textureSizePx;
+    return dot(duv, duv) / worldLenSq;
 }
 
 float rayConeTextureLod(uint rayCone, float2 textureSizePx, float3 p0, float3 p1, float3 p2, float2 uv0, float2 uv1, float2 uv2) {
-    float texelsPerWorld = max(edgeTexelsPerWorld(p0, p1, uv0, uv1, textureSizePx),
-            max(edgeTexelsPerWorld(p1, p2, uv1, uv2, textureSizePx),
-                edgeTexelsPerWorld(p2, p0, uv2, uv0, textureSizePx)));
-    float footprint = max(rayConeHitWidth(rayCone) * texelsPerWorld, RAY_CONE_MIN_TEXEL_FOOTPRINT);
-    return clamp(log2(footprint), 0.0, RAY_CONE_MAX_LOD);
+    float texelsPerWorldSq = max(edgeTexelsPerWorldSq(p0, p1, uv0, uv1, textureSizePx),
+            max(edgeTexelsPerWorldSq(p1, p2, uv1, uv2, textureSizePx),
+                edgeTexelsPerWorldSq(p2, p0, uv2, uv0, textureSizePx)));
+    float hitWidth = rayConeHitWidth(rayCone);
+    float footprintSq = max(hitWidth * hitWidth * texelsPerWorldSq,
+            RAY_CONE_MIN_TEXEL_FOOTPRINT * RAY_CONE_MIN_TEXEL_FOOTPRINT);
+    return clamp(0.5 * log2(footprintSq), 0.0, RAY_CONE_MAX_LOD);
 }
 
 float rayConeUnitUvLod(uint rayCone, float2 textureSizePx) {
@@ -226,14 +230,20 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
     surface.sss = 0.0;
     surface.ao = 1.0;
 
-    float2 localUv = clamp((atlasUv - header.albedoUv.xy) * header.albedoUv.zw,
-            float2(0.0, 0.0), float2(1.0, 1.0));
-    float2 pageUv = header.materialUv.xy + localUv * header.materialUv.zw;
-    float maxMaterialLod = float((header.features >> MATERIAL_MAX_LOD_SHIFT) & MATERIAL_MAX_LOD_MASK);
-    float materialLod = min(lod, maxMaterialLod);
+    float2 pageUv = float2(0.0, 0.0);
+    float materialLod = 0.0;
     uint page = header.texturePage;
     float labPbrSss = 0.0;
-    if ((header.features & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_HEURISTIC_EMISSION)) != 0u) {
+    const uint pageFeatures = header.features
+            & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_HEURISTIC_EMISSION | MATERIAL_FEATURE_NORMAL);
+    if (pageFeatures != 0u) {
+        float2 localUv = clamp((atlasUv - header.albedoUv.xy) * header.albedoUv.zw,
+                float2(0.0, 0.0), float2(1.0, 1.0));
+        pageUv = header.materialUv.xy + localUv * header.materialUv.zw;
+        float maxMaterialLod = float((header.features >> MATERIAL_MAX_LOD_SHIFT) & MATERIAL_MAX_LOD_MASK);
+        materialLod = min(lod, maxMaterialLod);
+    }
+    if ((pageFeatures & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_HEURISTIC_EMISSION)) != 0u) {
         float4 surface0 = samplePageSurface0(page, pageUv, materialLod);
         if ((header.features & MATERIAL_FEATURE_SPEC) != 0u) {
             float4 surface1 = samplePageSurface1(page, pageUv, materialLod); // LabPBR F0
@@ -482,6 +492,41 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // orientation instead of toggling parity per crossing (a single missing/extra face no longer
     // desyncs the rest of the path).
     bool entering = dot(WorldRayDirection(), n) < 0.0;
+    float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
+    float3 vdir = -WorldRayDirection(); // toward the viewer
+
+    // Fast path for standard water (no LabPBR _s/_n or heuristic mask): skips UV loads,
+    // HitTriangleVertexPosition(0..2) MIO fetches, blockAlbedoAtlas size query, and ray-cone LOD
+    // while producing bit-identical payload output.
+    if (materialHeader.model == MATERIAL_WATER
+            && (materialHeader.features & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_NORMAL | MATERIAL_FEATURE_HEURISTIC_EMISSION)) == 0u) {
+        if (dot(n, vdir) < 0.0) {
+            n = -n;
+        }
+        float rippleExposure = terrainRainExposure(pr, bary);
+        float ew = pr.normal.w;
+        float fallbackEm = ew >= 1.5 ? (ew - 2.0) : ew;
+        float emStrength = float((materialHeader.features >> MATERIAL_EMISSION_STRENGTH_SHIFT)
+                & MATERIAL_EMISSION_STRENGTH_MASK)
+                * (MATERIAL_MAX_EMISSION_STRENGTH / float(MATERIAL_EMISSION_STRENGTH_MASK));
+        float emission = fallbackEm * emStrength;
+        float rough = materialHeader.params.x;
+        float metal = materialHeader.params.y;
+        payload.albedo = half3(tint);
+        payload.hitT = RayTCurrent();
+        payload.motionPrev = half3(0.0h, 0.0h, 0.0h);
+        payload.normal = half3(n);
+        payload.f0 = half3(lerp(float3(0.04, 0.04, 0.04), tint, metal));
+        payloadSetPacked(payload, MATERIAL_WATER, rough, metal, emission, 0.0,
+                materialHeader.params.z, materialHeader.params.w,
+                materialEmissionSource(materialHeader, emission));
+        payload.flags |= uint(round(rippleExposure * 255.0)) << PAYLOAD_RAIN_EXPOSURE_SHIFT;
+        payloadSetDielectric(payload, MATERIAL_WATER, entering);
+        if ((pr.flags & TERRAIN_PRIM_IN_LIGHT_BUFFER) != 0u) {
+            payload.flags |= PAYLOAD_EMITTER_IN_LIST;
+        }
+        return;
+    }
 
     // Lever B: per-triangle corner UVs in primitive order. uvs[3*pid + k] is a contiguous,
     // directly-addressed load (no index buffer, no scattered vertex-UV gather), so it issues as soon as
@@ -491,7 +536,6 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     float2 uv0 = uvs[3u * pid + 0u];
     float2 uv1 = uvs[3u * pid + 1u];
     float2 uv2 = uvs[3u * pid + 2u];
-    float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
     float2 uv = bary.x * uv0 + bary.y * uv1 + bary.z * uv2;
     float3 tp0 = HitTriangleVertexPosition(0);
     float3 tp1 = HitTriangleVertexPosition(1);
@@ -502,7 +546,6 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // is built in the correct hemisphere. Doing this before the map — rather than flipping the perturbed
     // normal afterward — is what avoids the grazing-angle black spots: a post-flip could invert a tipped
     // mapped normal through the surface and light the back face.
-    float3 vdir = -WorldRayDirection(); // toward the viewer
     if (dot(n, vdir) < 0.0) {
         n = -n;
     }
@@ -606,7 +649,9 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     if (wallNoV < 0.02) n = normalize(n + vdir * (0.02 - wallNoV));
     float wallNoG = dot(n, terrainGeoN);
     if (wallNoG < 0.04) n = normalize(n + terrainGeoN * (0.04 - wallNoG));
-    if (material == MATERIAL_OPAQUE && (pr.flags & (TERRAIN_PRIM_RAIN_BIOME | TERRAIN_PRIM_DRY_BIOME)) != 0u
+    if (material == MATERIAL_OPAQUE
+            && (worldPush.waterTuning.z > 0.001 || worldPush.weather.x > 0.02)
+            && (pr.flags & (TERRAIN_PRIM_RAIN_BIOME | TERRAIN_PRIM_DRY_BIOME)) != 0u
             && pr.normal.y >= -0.05 && dot(pr.normal.xyz, vdir) > 0.0
             && surface.emission < 0.01 && surface.metalness < 0.5) {
         // Three packed corner samples are interpolated using the hit barycentrics. Neighboring

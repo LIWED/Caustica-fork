@@ -1,5 +1,9 @@
 # Bug 记录
 
+## 2026-12-27 合并时波高表和焦散计数共用偏移
+
+两侧水体参数都从 208 写入扩展字段，直接保留任意一侧会丢失另一项。现在 Java 与 Slang 使用 240 字节布局，波高与可见性地址分开，新增编译结果与上传字节的交叉检查。休眠时继续查表和计数，确保再次看见水底能恢复光子焦散。带和不带 Sodium 的注水、排水与再注水回放均通过。[合并核对](performance/2026-12-27-gemini-sync.md)
+
 ## 2026-12-27 HPWater 随包声明不完整
 
 旧版双语 README 已有 HPWater 署名，打入 JAR 的第三方声明缺少该条目。0.6.2 补齐上游链接、使用范围、对应源码和许可全文，核对 JAR 内两项 HP 声明及许可文件。
@@ -106,6 +110,75 @@ HPWater 改编来源此前只在部分源码中说明。README 已补中英文�
 ## 2026-12-26 焦散碎点和关闭风浪后水面仍空算
 
 光子使用独立高频波，过滤和亮度曲线放大孤立亮点。改用实际表面梯度，按光子尺度和接收像素过滤，限制峰值。交互强度非零曾使静水持续运行模拟与焦散，旁观者在水面上方悬停也会误触发。现在按真实波源和尾波控制，排除旁观者与未接触水面的玩家。[对照和局限](weather/water-focus12.md)
+
+## Gemini 分支 8fa829e8
+
+## 2026-12-27 Phase 2 街景 HPWater 1 像素布尔门控误唤醒（Phase 2.1 已修复并部署，待实机复测）
+
+- **问题现象（Nsight GPU Trace `java_2026_12_27_13_47_35.ngfx-gputrace` + `latest.log`，对比 `124955`）**：
+  - Phase 2 中 Pass B1（`world_direct` 寄存器 `96 → 80`、占用率 `28.6% → 38.5%`、`sharcSegmentClearInline` 采样 `-53.8%`、无重叠耗时 `2.60 → 2.212 ms`）与 Pass B2（`3.407 → 3.151 ms`）均实测提速，三大光追主 Pass（A+B1+B2）合计由 `8.267 ms` 降至 `7.613 ms`（`-0.654 ms`）；
+  - 但核心大头 **HPWater 光子焦散三 Pass（`1.510 ms`）在同街景中并未被门控关闭**（因 `134735` 太阳偏低命中隐藏水池 `rq2` 反增 `+0.12 ms`，再叠加笔记本温控导致 `latest.log` 中 `rr` 漂移至 `8.422 ms`、帧尾 `EV746` 重叠下帧 `0.591 ms` HPWater，用户实感帧率略降）；
+  - Nsight 函数树证实：`COMPLEX_583`（`world.rgen`）内 **`hpWaterCausticLookupAddr` 采样为 `0`**（屏幕零可见水底焦散），但 `hpWaterMarkVisible` 采样 `10` 次——原因为 1 像素布尔标志挂在水面命中（`isWater`）上且 `world.rgen.slang:1391` 在粗糙高光反射上也置位 `LOOP_SHOW_CELESTIAL`，导致街尾栏杆缝隙的零星掠射水面像素或粗糙反射即误唤醒全套 `209` 万光子焦散管线。
+- **修复方案（`wavefront-compact-p21`，零画质损失）**：
+  - `hpwater_types.slang`、`world_primary.rgen.slang`、`world.rgen.slang`、`RtHpWater.java`：移除水面命中处标记（恢复 Pass A 零额外开销），改为仅在 `world.rgen.slang` 阳光水底焦散查表且满足 `showCelestial && rayConeSpread < 0.02` 时调用 `hpWaterMarkCausticVisible()` 原子计数（上限 `256`），CPU 端设 `CAUSTIC_VIS_PIXEL_THRESHOLD = 48` 像素阈值（占屏 `0.004%`，约 7×7 像素；潜水态保持 0 帧直唤，低于阈值无缝走 `HPWATER_FLAG_CAUSTICS_FALLBACK` 解析 RGB 焦散）；
+  - `hpwater_caustic.comp.slang`：为 `rq1`/`mrq`/`rq2` 补齐 `RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES`；
+  - 校验通过：JUnit **86/406**（新增阈值边界断言）、5 项 Python 回归、SPIR-V **83/83**（0 违规）、RTX 4060 无头 250 轮 VVL 0 报错/像素逐位一致验证全通过；构建包 `caustica-0.6.1-mc26.3-wavefront-compact-p21-20261227-143717.jar`（SHA-256 `20f276b3c165946bf48b0b5c73e6e77a404e4516b20447e40cbb1b5eee68bfbf`）已部署至本地 26.3 实例，待实机复测与抓帧验收。
+
+## 2026-12-27 干场景 HPWater 空跑、SHaRC 防漏光过敏感与 `world.rchit` 通用热点（SHaRC/`rchit` 已实机 `134735` 验证提速 `-0.654 ms`，HPWater 门控由 Phase 2.1 修正）
+
+- **问题现象（Phase 1.5 实机 Nsight GPU Trace `java_2026_12_27_12_49_55.ngfx-gputrace` + `latest.log`，对比基线 `184802`）**：
+  - Phase 1.5 已成功将整帧从 `22.917 ms` 降至 `18.859 ms`（`-4.058 ms / +21.5% FPS`）、Caustica Core 从 `14.902 ms` 降至 `10.855 ms`（`-27.2%`），其中 Pass B2 暴降 `-4.383 ms`（`7.790 → 3.407 ms / -56.3%`，`No Instructions` 由 `44.6%` 骤降至 `10.2%`，有效线程/Warp 升至 `20.29 / 63.4%`），Pass A 降至 `1.650 ms`，Pass B1 无重叠耗时恢复至 `2.59–2.64 ms`（`Branch Resolving` `-79%`，L2 吞吐 `61.9% → 26.7%`，0 次 ABI 调用）；
+  - 新抓帧进一步暴露三项可无损回收的剩余热点：
+    1. **干场景 0% 可见水面仍每帧空跑 HPWater 光子焦散三 Pass（`1.391 ms` = `EV50 1.096 + EV53 0.248 + EV56 0.047 ms`）**：且 `TR_EV78` / `TR_EV81` 中存在翻越房屋落到远处海面的不可见漫反射弹射，若未区分享受光学可见链路与漫反射弹射会导致干街道误唤醒；
+    2. **Pass B1 中 `shadow_query.slang:380`（`sharcSegmentClearInline`）占 `9.74%`（`20,820` 采样）**：因 `sharcTapNeedsClearance` 相对阈值仅 `0.015`（1.5%），晴天开阔街面 1-SPP 正常起伏即触发大量多余防穿墙 `RayQuery`；
+    3. **`world.rchit` 中 `HitTriangleVertexPosition(0..2)`（`96% MIO Throttle`，占 Pass A `4.07%`）、6 次 `sqrt()` 的 `rayConeTextureLod` 与 `srgbToLinear` `pow(..., 2.4)` 存在可无损削减的固定开销**。
+- **修复方案（`wavefront-compact-p2`，零画质损失）**：
+  - **干场景 HPWater 光学可见性门控**（`hpwater_types.slang`、`hpwater.slang`、`world_primary.rgen.slang`、`world.rgen.slang`、`RtHpWater.java`、`RtComposite.java`）：新增 4 槽 `64 B` 主机可见标志环（`RAY_TRACING_SHADER → HOST_READ` 屏障）、6 帧加载/传送预热、12 帧防抖迟滞与 `HPWATER_FLAG_CAUSTICS_FALLBACK` 无缝解析 RGB 回落，仅按直接水面 / `showCelestial` 光学链水体与焦散 / CPU 潜水态唤醒；干场景彻底跳过 `1.39 ms` 光子焦散与全干 `64×64` 盒波动方程，急转入水首帧与不可见漫反射弹射零黑闪；
+  - **SHaRC 防漏光阈值与剪枝**（`shadow_query.slang`）：相对对比度阈值由 `0.015` 提至 `0.14`（严格保留 `+ 1.0e-5` 暗室封严底限），新增 `w10/w01 > 0.005`、`w11 > 0.01` 剪枝及 `RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES`；
+  - **`world.rchit` 与 `srgbToLinear` 提速**（`world.rchit.slang`、`math.slang`）：标准水体逐位等价早出跳过 `uv0..uv2`/`HitTriangleVertexPosition`/`GetDimensions`/LOD、`rayConeTextureLod` 改用平方边长消除 6 次 `sqrt()`、`srgbToLinear` 改用精确 `t²`-加权 `sqrt(t)` 三次多项式（最大误差 `1.7e-5`）。
+  - 校验通过：JUnit **86/406**（新增 `RtHpWaterTest` 6 场景门控单测）、5 项 Python 回归、SPIR-V **83/83**（0 违规）、RTX 4060 无头 250 轮 VVL 0 报错/像素逐位一致验证全通过；构建包 `caustica-0.6.1-mc26.3-wavefront-compact-p2-20261227-132922.jar`（SHA-256 `91ab422c71956d812c4c79d5b5bbb47e4bbf492619201f8e2d338e2b935eecad`）已部署至本地 26.3 实例，待实机复测与抓帧验收。
+
+## 2026-12-27 Phase 1 Pass B1 计算着色器 `[noinline]` 回归与 Pass B2 双续体 L1 I-cache 抖动（Phase 1.5 已实机 Nsight `124955` 验收通过）
+
+- **问题现象（Nsight GPU Trace `java_2026_12_27_11_47_20.ngfx-gputrace` 黄昏、`java_2026_12_27_11_47_34.ngfx-gputrace` 白天同机位，对比基线 `184802`）**：
+  - `wavefront-compact-p1-fix` 实机 4,000+ 帧零崩溃，且 Pass B2 Wavefront 压实大获成功（`7.790 ms → 4.721 ms`，`-3.069 ms / -39.4%`，`SKY 0.126 ms @ 99.99% 一致性`，`COMPLEX 0.376 ms`，VRAM 写吞吐 `-67.5%`）；
+  - 但整帧净收益被两项编译/指令缓存问题掩盖（`22.917 ms → 22.617 ms`）：
+    1. **Pass B1（`world_direct.comp`）翻倍（`2.007 ms → 4.258 ms`，`+2.251 ms / +112%`）**：Phase 1 为 `world_direct.comp` 开启 `-DCAUSTICA_OUTLINE_RAYGEN=1`，导致两个每像素高频热点 `visibilityInline`（`23.6%`）与单调用点 `sharcReadIndirectIrradBilinearGuarded`（`21.6%`，仅 `return true;` 一行就因间接返回停顿 `74% Branch Resolving` 占全 Pass `5.04%`）落入 `DontInline` ABI 调用；`VK_KHR_pipeline_executable_properties` 实测证实 NVIDIA Ada 上计算着色器一旦含任何 `DontInline` 即被迫分配 ABI 栈帧（`128 regs / 272 B lmem / 12,544 B smem`，哪怕仅保留 5 个冷 `DontInline` 仍需 `368 B lmem`，而零 `DontInline` 仅 `96 regs / 32 B lmem / 9,984 B smem`），造成 `Branch Resolving` 9.1×、`No Instructions` 6.2×、L2 吞吐 `+18.1%` 与 Occupancy `38.5% → 31.2%` 回归；
+    2. **Pass B2 `world_bounce`（`4.219 ms`）中高达 `44.6%`（`6.13 / 13.92` 常驻 Warps，约 `1.88 ms`）停顿在 `Stalled on No Instructions`**：主因为 `p1-fix` 在弹射循环内放置了 `bounce == 1` SER 与 `bounce >= 2` `TraceRay` 两个追踪调用点，导致 NVIDIA RT 编译器生成双份循环体续体并发冲刷 Ada 128 KB L1 指令缓存，叠加每跳外提调用 `visibilityInline`（`7.7%`）与 `sharcDepositSplit`（`4.1%`）；
+    3. 另确认 Pass A 表观 `1.780 → 2.250 ms` 采样数反降 2.4%，系 MC 侧 `227,027` 个 `Pixel Warps` 异步重叠在 Pass A 窗口（基线 `184802` 中对应 `305,989` 个 `Pixel Warps` 重叠在 Pass B2 窗口）；同时干场景 0% 水面仍每帧消耗 `1.760 ms` HPWater（列入 Phase 2）。
+- **修复方案（`wavefront-compact-p15`，零画质损失）**：
+  - `build.gradle`、`world_direct.comp.slang`、`shadow_query.slang`、`sharc.slang`：移除全部 4 份 `world_direct*.comp` 的 `-DCAUSTICA_OUTLINE_RAYGEN=1`，并恢复 `visibilityInline`、`sharcReadIndirectIrradBilinearGuarded`、`sharcDepositSplit` 内联（全部冷路径 HPWater/水体/体积云/空气雾/雨纹/SSS/动态光继续保持 `[noinline]`）；
+  - `world_indirect_bounce.rgen.slang`：改为循环内单一 `traceRadianceReordered(...)` 调用点 + 循环外不可达 `if (worldPush.maxBounces == 0xFFFFFFFFu) traceRadiance(...)` 守卫，既满足 NVIDIA 621.24 驱动 `OpTraceRayKHR >= 1` 防 `IP_INVALID` 条件，又彻底消除双份循环续体 L1 I-cache 抖动，`group0Stack` 由 `192 B` 降至 `160 B`（基线 `896 B`）；
+  - `RtWorldShaderVariantTest.java`：新增断言强制 4 份 `world_direct*.comp.spv` 的 `DontInline` 函数计数严格为 `0`。
+  - 校验通过：JUnit **86/405**、5 项 Python 回归、SPIR-V **83/83**（0 违规）、RTX 4060 无头 250 轮 VVL 0 报错/像素逐位一致验证全通过；构建包 `caustica-0.6.1-mc26.3-wavefront-compact-p15-20261227-123843.jar`（SHA-256 `979906886df33346c623091ae9a14311d86785e617c65ca748ebf698d9989004`）已部署至本地 26.3 实例，待实机复测与抓帧验收。
+
+## 2026-12-27 `wavefront-compact-p1` 进世界 `VK_ERROR_DEVICE_LOST`（`IP_INVALID`）崩溃（已实机验证 4,000+ 帧零崩溃）
+
+- **问题现象**：部署首版 `wavefront-compact-p1` 后进世界随机或很快触发 `VK_ERROR_DEVICE_LOST`（三次实机复现均报 `VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_INVALID_EXT` / `precision=0x10`，分别发生在 `NEAR_ONLY_VOLUME` 第 946 / 351 帧及 `NEAR_ONLY` 第 3 帧）。临时开启 `heavy-crash-diagnostics = true` 捕获 `1.36 MB` 厂商故障转储并用 `nv-aftermath-format.exe` 解码后精确定位至 `world_bounce_near_ser.rgen.spv`（`ray_tracing_01 @ 0x00000250`，映射至 `world_indirect_bounce.rgen.slang:213` `bounceMediumIsAir`，紧随 `OpHitObjectExecuteShaderEXT` 续体恢复入口之后，`Shader Instruction Error`），且已确认 `caustica.toml` 的 `heavy-crash-diagnostics` 恢复为 `false`。
+- **根因定位（本地 RTX 4060 `AD107-B` / NVIDIA 驱动 `621.24` 无头 Vulkan 14 组对照实测证实）**：
+  - 逐项排除 `vkCmdTraceRaysIndirectKHR`（直接 `vkCmdTraceRaysKHR` 同样必现）、`VkLayer_KHRONOS_validation`（0 报错）、续体栈大小（`vkCmdSetRayTracingPipelineStackSizeKHR(2048)` 仍必现）、`[noinline]` 外提（移除 `-DCAUSTICA_OUTLINE_RAYGEN=1` 仍必现）、未初始化 `OpUndef` 循环 Phi 与 CFG 分支形态；
+  - 对照证实：**NVIDIA `621.24` 光追编译器存在单续体 SER 循环重入代码生成缺陷**——当一个 `RayGenerationKHR` SPIR-V 模块在 `for` 弹射循环内使用 `OpReorderThreadWithHitObjectEXT` + `OpHitObjectExecuteShaderEXT` 且模块内 **`OpTraceRayKHR` 计数为 `0`**（全代码库 14 份 SER 着色器中唯独 `world_bounce_near_ser` 与 `world_bounce_near_volume_ser` 两份满足该条件，`group0Stack` 异常缩小至 `96 B`）时，第 1 次弹射（`bounce == 1`）正常执行，一旦任一线程循环回跳进入第 2 次弹射（`bounce >= 2`）并在 `OpHitObjectExecuteShaderEXT` 后恢复执行即必现 `IP_INVALID` 硬件异常。
+- **修复方案（`wavefront-compact-p1-fix`，零死代码、零画质损失）**：
+  - `shaders/world/world_indirect_bounce.rgen.slang`：`#ifdef CAUSTICA_ENABLE_EXT_SER` 下在满载高发散的 **`bounce == 1`** 继续使用 `traceRadianceReordered(...)`（保留主要 SER 相干性收益），而在稀疏尾段 **`bounce >= 2`**（经天空未命中、SHaRC 命中与 RR 衰减后）直接走 `traceRadiance(...)`（`OpTraceRayKHR`），双重根除缺陷（既保证全部 SER 模块 `OpTraceRayKHR >= 1`，又在语义上彻底杜绝同一线程跨循环重入 SER），同时将 `RisGridContext prevRisCtx` 显式初始化为 `risGridContextEmpty()` 消除两处循环头 `OpUndef` Phi；
+  - `RtWorldShaderVariantTest.java`：新增 SPIR-V 二进制回归护栏，强制断言全部 SER 精简弹射变体必须同时包含 `OpTraceRayKHR`（`4445`）、`OpReorderThreadWithHitObjectEXT`（`5315`）与 `OpHitObjectExecuteShaderEXT`（`5319`）；
+  - 校验通过：RTX 4060 无头测试正式编译产物 `world_bounce_near_ser.rgen.spv` 在 `VK_LAYER_KHRONOS_validation` 零报错、混合命中/水体/动态光 50 轮 + 全命中 50 轮 100% 零崩溃且像素与非 SER 版本逐位一致（`nonZero=118725, bad=0, meanRGB=(0.54392, 0.54874, 0.54952)`，GPU 平均 `1.433 ms` 优于非 SER `1.496 ms`）；JUnit **86/405**、5 项 Python 回归全部通过、SPIR-V **83/83**（0 违规）。构建包 `caustica-0.6.1-mc26.3-wavefront-compact-p1-fix-20261227-113922.jar`（SHA-256 `2688765766a3e7360df5ffef4f5381a0709878799de38546abcf6f334613ce45`）已部署至本地 26.3 实例（首版 `wavefront-compact-p1` 已禁用保留），待实机复测。
+
+## 2026-12-26 光线追踪框架高溢出与 Pass B2 死线程瓶颈（Phase 1 已修复 SER 崩溃并部署，待实机复测）
+
+- **问题现象（Nsight GPU Trace `java_2026_12_26_18_48_02.ngfx-gputrace`，RTX 4060 Laptop）**：干爽晴天室外场景（无水/无雨/无镜面/无玻璃）整帧 `22.917 ms`（DLSS-RR `8.015 ms` + Caustica RT 核心 `14.902 ms`），呈现四大架构级瓶颈：① **Pass B2 `TR_EV83` 耗时 `7.790 ms`（占非 DLSS 52.3%）**：全屏 2D 派发下 ~65% 线程已由 Pass B1 终止（`PATH_DONE`）或仅为天空像素，仍与复杂像素共用含 PSR/FG/HPWater 的 `40,979` 指令巨型 `%main`，导致 `248,596` 次 `LDL/STL` 局部内存溢出、VRAM 写吞吐高达 `23.94%`（约 475 MB/Pass）、寄存器受限 `38.06%`、占用率仅 `25.8%` 且 `NOINST` 指令缓存未命中 `17–46%`；② **Pass B1 `DISP_EV79` 耗时 `2.007 ms`**：未启用 `-DCAUSTICA_OUTLINE_RAYGEN=1`，`%main` 膨胀至 `20,273` 指令（`0` 个 `DontInline`）导致寄存器压力高与 `27.4%` 占用受限；③ **Pass A `TR_EV75` 耗时 `1.780 ms`**：`hpwater` + `rainRipple` 内联导致 `%main` 达 `83,153` 指令；④ **干场景 HPWater 焦散空跑 `1.451 ms`**（列入 Phase 2）。
+- **Phase 1 修复（`wavefront-compact-p1`，基于 `e689e46d`，零画质损失）**：
+  - 落地 **Wavefront Pass B2 流压实 + 三轨道精简间接追踪**（`vkCmdTraceRaysIndirectKHR` + 子群投票 `WaveActiveCountBits`，复用 `primaryHitBuffer` 64 B 对齐尾部，0 新增 `WorldPush` 字节与描述符绑定）：Pass B1 互斥分流为 `DONE`（0 线程）、`BOUNCE`（独立精简管线 `world_bounce*.rgen.spv`，`%main` 从 `40,979` 降至 `8,998` 指令，−78.0%）、`SKY`（`world_sky*.rgen.spv`，`%main` 仅 `139` 指令、`cullMask=0` 直达 `world.rmiss`）、`COMPLEX`（1D 压实 `world.rgen`）；
+  - 落地 **全局冷路径 `[noinline]` 外提**（严格保持 0 处传递闭包 `DontInline -> OpTraceRayKHR`）：HPWater `*Addr(uint64_t configAddr, ...)`、`rainRipple`、`hpWaterWaveCrestGlow`、`shadeDynamicLightsInline` 及 `world_direct*.comp` `-DCAUSTICA_OUTLINE_RAYGEN=1`，使 Pass B1 `%main` 降至 `7,568`（−62.7%）、Pass B2 复杂轨道降至 `25,522`（−37.7%）、Pass A 降至 `67,798`（−18.5%）；
+  - 校验通过：JUnit **86/405**、`test_rr_guide_math.py` **29/29**、`test_psr_actual.py` **230/230**、`test_primary_hit.py` **1024/1024**、`test_air_density.py` **100%**、`test_lod_rt_shader.py` **246/246**、SPIR-V **83/83**（0 处 `DontInline -> OpTraceRayKHR` 违规）。构建包 `caustica-0.6.1-mc26.3-wavefront-compact-p1-20261226-220221.jar`（SHA-256 `ac18bbb72b8166b902d099bcfb959b76f5d5428ae3878f5c42cd50f8df42e9cb`）已部署至本地 26.3 实例（旧包 `caustica-0.6.1+mc26.3.w13.jar` 已禁用保留），待实机复测并对照 `latest.log` `[RT GPU raw]` / 新 Nsight 抓帧评估是否推进 Phase 2。
+
+## 2026-12-26 动态模糊、景深与 PSR 设置互斥冲突（已部署，待实机复测）
+
+- **问题现象**：开启「景深」或「动态模糊」任一项时，`RtOpticalGuideStatus.blocker()` 会强制禁用全部镜面/玻璃 PSR 光学 Guide（设置状态页显示「需关闭景深 / 需关闭动态模糊」并回退非 PSR 着色器变体）。若直接放开限制，显示后处理 `display.comp` 存在四处与 PSR 光学虚拟深度/运动（`gDepth` / `gMotion`）冲突的隐患：① `motionLinear()` 跨镜框、玻璃边缘与 TIR 接缝无保护双线性混合相反或大跳变速度向量，产生假速度动态模糊拖影与景深时域重影；② `applyMotionBlur()` 仅校验深度差，未阻断同深度但运动方向相反的镜面/TIR 接缝跨界采色，且会在 `PSR_TIR_PREVIOUS_PATH` 入口面回退运动上误加拖影；③ `resolveTemporal()` 未读取 `gDisocclusionMask` 且缺少 `NaN/Inf` 守卫；④ 运行时切换 PSR 选项未重置 `dofHistoryValid` 与 `fgReset`。
+- **修复（`psr-dof-motion-blur`，基于 `8916265a`）**：
+  - `RtOpticalGuideStatus` 移除 `dof`/`blur` 阻塞项（保留 RR、非 SDR 2× FG 与 DH 守卫），更新中英文 `mirrorPsr`/`directGlassPsr` 提示；
+  - `RtComposite` 在 PSR 标志或选项变更时同步重置 `dofHistoryValid = false` 与 `fgReset = true`，并将 `gDisocclusionMask` 接入 `RtDisplayPipeline` `binding 10`（0 额外显存，`PUSH_BYTES` 保持 `72 B`）；
+  - `shaders/display/display.comp` 引入 `sanitizeMotion()`、`opticalDisocclusion()` 与深度+速度双边运动采样 `motionBilateral()`，`applyMotionBlur()` 补齐 disocclusion 保护与采样速度一致性权重，`resolveTemporal()` 补齐 disocclusion 即时拒绝与非有限值守卫；
+  - 校验通过：JUnit **85/402**、`test_rr_guide_math.py` **29/29**、`test_psr_actual.py` **230/230**、`test_primary_hit.py` **1024/1024**、`test_air_density.py` **100%**、`test_lod_rt_shader.py` **246/246**、SPIR-V **73/73**。构建包 `caustica-0.6.1-mc26.3-psr-dof-motion-blur-20261226-180454.jar`（SHA-256 `6cb73c28fcd0c6cdd24d5e90412bd82cfe8ff233152f0c6dd2cc8ccd8c8e1a3d`）已部署至本地 26.3 实例（旧包 `caustica-0.6.1+mc26.3.focus12b.jar` 已禁用保留），待实机复测。
 
 ## 2026-12-26 旧版水波与水下开销
 

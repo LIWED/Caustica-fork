@@ -143,7 +143,7 @@ float weatherSkyFactor(float4 weather) {
 
 WeatherCloudResult weatherCloud(WorldPush worldPush, float3 rayOrigin, float3 dir, float weatherSky
 #ifdef CAUSTICA_VOLUME_CLOUDS
-        , bool directCamera
+        , bool directCamera, int2 cloudPix
 #endif
         ) {
     WeatherCloudResult result;
@@ -152,7 +152,7 @@ WeatherCloudResult weatherCloud(WorldPush worldPush, float3 rayOrigin, float3 di
     if ((worldPush.flags & (1u << 9u)) != 0u) {
 #ifdef CAUSTICA_VOLUME_CLOUDS
         if (directCamera) {
-            float4 resolved = cloudCamera[int2(DispatchRaysIndex().xy)];
+            float4 resolved = cloudCamera[cloudPix];
             if (resolved.a >= 0.0) {
                 result.radiance = resolved.rgb;
                 result.transmittance = resolved.a;
@@ -242,6 +242,9 @@ void main(inout Payload payload) {
     WeatherCloudResult cloud = weatherCloud(worldPush, WorldRayOrigin(), dir, weatherSky
 #ifdef CAUSTICA_VOLUME_CLOUDS
             , (payload.flags & PAYLOAD_CAMERA_CLOUD) != 0u
+            , (payload.flags & PAYLOAD_CAMERA_CLOUD_PIX) != 0u
+                    ? int2(payload.emissionSss & 0xffffu, payload.emissionSss >> 16u)
+                    : int2(DispatchRaysIndex().xy)
 #endif
             );
     // The HDR discs need a longer optical path through dense cloud than the diffuse sky. A single

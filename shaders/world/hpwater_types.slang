@@ -22,16 +22,17 @@ public static const uint HPWATER_MIP1_OFFSET = 2097152u;
 public static const uint HPWATER_MIP2_OFFSET = 2621440u;
 public static const uint HPWATER_MIP3_OFFSET = 2752512u;
 
-public static const uint HPWATER_FLAG_ACTIVE       = 1u;
-public static const uint HPWATER_FLAG_CAUSTICS     = 2u;
-public static const uint HPWATER_FLAG_PHYSICAL_RGB = 4u;
-public static const uint HPWATER_FLAG_RAIN_ACTIVE  = 8u;
+public static const uint HPWATER_FLAG_ACTIVE            = 1u;
+public static const uint HPWATER_FLAG_CAUSTICS          = 2u;
+public static const uint HPWATER_FLAG_PHYSICAL_RGB      = 4u;
+public static const uint HPWATER_FLAG_RAIN_ACTIVE       = 8u;
+public static const uint HPWATER_FLAG_CAUSTICS_FALLBACK = 16u;
 
 public struct HpWaterEmitter {
     public float4 posRadiusIntensity; // xy = texel coords in [0..255], z = radius (texels), w = signed height impulse
 };
 
-// 224-byte BDA header uploaded once per frame by RtHpWater.
+// 240-byte BDA header uploaded once per frame by RtHpWater.
 public struct HpWaterConfig {
     public uint64_t waveCurrAddr;       // float[256*256] current wave height (blocks)
     public uint64_t wavePrevAddr;       // float[256*256] previous render-frame wave height (blocks)
@@ -62,6 +63,9 @@ public struct HpWaterConfig {
     public float4   cascade1Center;
     public uint64_t heightAddr;   // float2 per vertex: current and previous heights
     public int2 heightOrigin;    // terrain-relative half-block coordinates
+    // visibilityAddr: DevicePtr<uint> per-frame sunlit caustic receiver count.
+    public uint64_t visibilityAddr;
+    public uint64_t _padVis;
 };
 
 public static const int HPWATER_HEIGHT_SIZE = 256;
@@ -78,6 +82,22 @@ public bool hpWaterActive(uint64_t configAddr) {
 
 public HpWaterConfig hpWaterLoadConfig(uint64_t configAddr) {
     return ConstPtr<HpWaterConfig>(configAddr)[0];
+}
+
+public static const uint HPWATER_VIS_COUNT_CAP = 256u;
+
+// Count sunlit optically visible underwater caustic receiver pixels (capped at HPWATER_VIS_COUNT_CAP)
+// so RtHpWater dispatches 2-cascade photon caustics only when caustics are actually visible on screen.
+// Zero writes on dry/shaded frames; at most 256 atomics on wet frames, then L1-cached read-only.
+public void hpWaterMarkCausticVisible(uint64_t configAddr) {
+    if (configAddr == 0) return;
+    uint64_t visAddr = ConstPtr<HpWaterConfig>(configAddr)[0].visibilityAddr;
+    if (visAddr != 0) {
+        DevicePtr<uint> counter = DevicePtr<uint>(visAddr);
+        if (counter[0] < HPWATER_VIS_COUNT_CAP) {
+            InterlockedAdd(counter[0], 1u);
+        }
+    }
 }
 
 public uint hpWaterPackAux(float2 grad, float depthMeters) {

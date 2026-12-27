@@ -119,6 +119,9 @@ public final class CausticaConfig {
                         + " frame-pacing: spaces generated and real frames evenly via a dedicated-queue timeline\n"
                         + " semaphore pacer (works on both fixed-Hz and VRR/G-SYNC without VK_EXT_present_timing\n"
                         + " driver stalls; live toggleable).\n"
+                        + " lite-mode: enables DLSSG.LiteCandidateBlendingEnabled (SDK 310.9.16+) and skips\n"
+                        + " HUDless copy + UI recomposition to reduce FG GPU overhead and raise effective 2x FPS\n"
+                        + " scaling on mid-range GPUs (live toggleable; slight motion/UI stability trade-off).\n"
                         + " multi-frame-count: frames generated per rendered frame (1 = 2x, 2 = 3x, ...), clamped\n"
                         + " at runtime to the driver's reported DLSSG.MultiFrameCountMax.");
         FILE.setComment("reflex",
@@ -1014,6 +1017,8 @@ public final class CausticaConfig {
             public static final BooleanSetting ENABLED = bool("caustica.rt.fg", "frame-generation.enabled", false);
             public static final BooleanSetting FRAME_PACING =
                     bool("caustica.rt.fg.framePacing", "frame-generation.frame-pacing", true);
+            public static final BooleanSetting LITE_MODE =
+                    bool("caustica.rt.fg.liteMode", "frame-generation.lite-mode", false);
             public static final IntSetting MULTI_FRAME_COUNT =
                     intAtLeast("caustica.rt.fg.multiFrameCount", "frame-generation.multi-frame-count", 1, 1);
 

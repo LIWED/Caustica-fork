@@ -98,6 +98,9 @@ float2 rainImpactOffset(float2 worldXZ, int2 cell, int eventIndex,
             * (rainImpactSlope(radius, age, footprint) * active);
 }
 
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
 public float3 rainRipple(float2 worldXZ, float time, float rain,
                         float coverage = 1.0, float footprint = 0.0) {
     rain = saturate(rain);

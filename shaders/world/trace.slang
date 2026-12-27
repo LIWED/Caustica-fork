@@ -106,13 +106,20 @@ public Payload makeRadiancePayload(uint flags, uint rayCone) {
 // Ordinary radiance trace for paths that shade without invocation reordering.
 public void traceRadiance(uint cullMask, float3 ro, float tmin, float3 rd, float tmax,
                     bool showCelestial, float rayConeWidth, float rayConeSpread,
-                    bool includeDistant = true, bool cameraCloud = false) {
+                    bool includeDistant = true, bool cameraCloud = false,
+                    uint cloudPackedPix = 0u, bool hasCloudPix = false) {
     uint flags = showCelestial ? PAYLOAD_SHOW_CELESTIAL : 0u;
     if ((cullMask & CULL_SECONDARY) != 0u && !showCelestial) flags |= PAYLOAD_SKIP_PARALLAX;
 #ifdef CAUSTICA_VOLUME_CLOUDS
-    if (cameraCloud || (cullMask & CULL_PRIMARY) != 0u) flags |= PAYLOAD_CAMERA_CLOUD;
+    if (cameraCloud || (cullMask & CULL_PRIMARY) != 0u) {
+        flags |= PAYLOAD_CAMERA_CLOUD;
+        if (hasCloudPix) flags |= PAYLOAD_CAMERA_CLOUD_PIX;
+    }
 #endif
     payload = makeRadiancePayload(flags, packHalf2(float2(rayConeWidth, rayConeSpread)));
+#ifdef CAUSTICA_VOLUME_CLOUDS
+    if (hasCloudPix) payload.emissionSss = cloudPackedPix;
+#endif
     TraceRay(topLevelAS, RAY_FLAG_NONE, worldTraceMask(cullMask, includeDistant),
             SBT_RADIANCE, SBT_STRIDE_BUCKET, MISS_RADIANCE,
             makeRay(ro, tmin, rd, tmax), payload);
@@ -211,8 +218,8 @@ public ShadowPayload makeShadowPayload() {
     return shadowPayload;
 }
 
-public VisibilityResult visibility(float3 origin, float3 dir, float tmax,
-                                   bool waterReceiver = false, bool recordBlocker = false) {
+public VisibilityResult visibilityAt(float3 origin, float3 dir, float tmax, uint2 pixel,
+                                     bool waterReceiver = false, bool recordBlocker = false) {
 #ifdef CAUSTICA_LIGHTING_PROBE
     ShadowPayload shadowPayload = makeShadowPayload();
     // Shadow SBT records set ClosestHit unused and run world_shadow.rahit only for cutout/translucent/
@@ -240,7 +247,7 @@ public VisibilityResult visibility(float3 origin, float3 dir, float tmax,
 #else
     // Inline VK_KHR_ray_query eliminates RT continuation splits and register save/restore overhead
     // around every shadow ray while preserving world_shadow.rahit semantics (including OMM).
-    VisibilityResult result = visibilityInline(origin, dir, tmax, DispatchRaysIndex().xy, true, 0u);
+    VisibilityResult result = visibilityInline(origin, dir, tmax, pixel, true, 0u);
 #endif
 #ifndef CAUSTICA_NEAR_ONLY
     if(waterReceiver & (result.waterHitT < 0.0) & (max(result.transmittance.x,max(result.transmittance.y,result.transmittance.z)) > 0.0)) {
@@ -254,7 +261,12 @@ public VisibilityResult visibility(float3 origin, float3 dir, float tmax,
     return result;
 }
 
-public float3 visibilityHandLight(float3 origin, float3 dir, float tmax) {
+public VisibilityResult visibility(float3 origin, float3 dir, float tmax,
+                                   bool waterReceiver = false, bool recordBlocker = false) {
+    return visibilityAt(origin, dir, tmax, DispatchRaysIndex().xy, waterReceiver, recordBlocker);
+}
+
+public float3 visibilityHandLightAt(float3 origin, float3 dir, float tmax, uint2 pixel) {
 #ifdef CAUSTICA_LIGHTING_PROBE
     ShadowPayload shadowPayload = makeShadowPayload();
     TraceRay(topLevelAS,
@@ -263,8 +275,12 @@ public float3 visibilityHandLight(float3 origin, float3 dir, float tmax) {
             makeRay(origin, RAY_TMIN, dir, tmax), shadowPayload);
     return shadowPayload.missed != 0.0h ? float3(shadowPayload.transmittance) : float3(0.0, 0.0, 0.0);
 #else
-    return visibilityInline(origin, dir, tmax, DispatchRaysIndex().xy, false, CULL_HAND_SHADOW).transmittance;
+    return visibilityInline(origin, dir, tmax, pixel, false, CULL_HAND_SHADOW).transmittance;
 #endif
+}
+
+public float3 visibilityHandLight(float3 origin, float3 dir, float tmax) {
+    return visibilityHandLightAt(origin, dir, tmax, DispatchRaysIndex().xy);
 }
 
 // `valid` is false when the point projects behind the previous camera, where the perspective divide

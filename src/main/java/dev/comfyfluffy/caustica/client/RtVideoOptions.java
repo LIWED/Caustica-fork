@@ -239,6 +239,7 @@ public final class RtVideoOptions {
                     section("fg",
                             control(RtVideoOptions::fgEnabled, Rt.Fg.ENABLED),
                             control(RtVideoOptions::fgFramePacing, Rt.Fg.FRAME_PACING),
+                            control(RtVideoOptions::fgLiteMode, Rt.Fg.LITE_MODE),
                             control(RtVideoOptions::reflexMode, Rt.Reflex.ENABLED, Rt.Reflex.LOW_LATENCY_BOOST))),
                 new Page("light",
                     section("lighting",
@@ -983,6 +984,10 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Boolean> fgFramePacing() {
         return bool("caustica.options.rt.frameGenerationPacing", CausticaConfig.Rt.Fg.FRAME_PACING);
+    }
+
+    private static OptionInstance<Boolean> fgLiteMode() {
+        return bool("caustica.options.rt.frameGenerationLite", CausticaConfig.Rt.Fg.LITE_MODE);
     }
 
     private static OptionInstance<String> reflexMode() {

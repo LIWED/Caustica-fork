@@ -102,7 +102,7 @@ public float3 shadeReservoirMisWithIrrad(Reservoir s, float3 hitPos, float3 n, f
         float3 origin = hitPos + side * geoN * SURF_BIAS;
         float3 toL = s.pos - origin;
         float dist = length(toL);
-        shadow = visibility(origin, toL / max(dist, 1.0e-5), dist * 0.999);
+        shadow = visibilityAt(origin, toL / max(dist, 1.0e-5), dist * 0.999, pixel);
     }
     if (max(shadow.transmittance.r, max(shadow.transmittance.g, shadow.transmittance.b)) <= 0.0) {
         outShadowFlags |= 4u; // fully occluded

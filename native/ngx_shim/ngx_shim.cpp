@@ -521,14 +521,18 @@ NGX_SHIM_EXPORT unsigned int ngxshim_dlssg_multi_frame_count_max() {
     return maxCount;
 }
 
-// Creates a DLSS Frame Generation (DLSSG) feature. Width/Height are the backbuffer (present) size;
-// render size is the upscaled-but-pre-FG size (== backbuffer when no dynamic-res). nativeBackbufferFormat
-// is the VkFormat of the presented swapchain image. Like DLSSD, FG must be created with the shared
-// capability parameter block (it carries the snippet callbacks), so the feature does not own it.
-NGX_SHIM_EXPORT void* ngxshim_create_dlssg(VkCommandBuffer cmd,
-                                           unsigned int width, unsigned int height,
-                                           unsigned int renderWidth, unsigned int renderHeight,
-                                           int nativeBackbufferFormat) {
+// Creates a DLSS Frame Generation (DLSSG) feature with optional FG Lite mode.
+// Width/Height are the backbuffer (present) size; render size is the upscaled-but-pre-FG size
+// (== backbuffer when no dynamic-res). nativeBackbufferFormat is the VkFormat of the presented
+// swapchain image. Like DLSSD, FG must be created with the shared capability parameter block
+// (it carries the snippet callbacks), so the feature does not own it.
+// When liteMode != 0, enables DLSSG.LiteCandidateBlendingEnabled (SDK 310.9.16+) and disables
+// UserInterfaceRecompositionEnabled / marks HUDLess+UI as never provided to minimize FG GPU cost.
+NGX_SHIM_EXPORT void* ngxshim_create_dlssg_ex(VkCommandBuffer cmd,
+                                              unsigned int width, unsigned int height,
+                                              unsigned int renderWidth, unsigned int renderHeight,
+                                              int nativeBackbufferFormat,
+                                              int liteMode) {
     NVSDK_NGX_Parameter* params = g_capabilityParams;
     if (!params) {
         g_lastResult = (int) NVSDK_NGX_Result_FAIL_NotInitialized;
@@ -544,15 +548,27 @@ NGX_SHIM_EXPORT void* ngxshim_create_dlssg(VkCommandBuffer cmd,
     createParams.RenderHeight = renderHeight;
     createParams.DynamicResolutionScaling = false;
 
-    // User Interface Recomposition (UIR): a create-time-only decision (per
-    // nvsdk_ngx_defs_dlssg.h) that must be enabled here for ngxshim_evaluate_dlssg's optional
-    // HUDless/UI resources to actually be used by the algorithm. Without this, feeding HUDless+UI
-    // at eval time with UIR still off produces corrupted/undefined results specifically on fast-
-    // changing UI content (confirmed: F3 debug overlay / inventory tooltips visibly warped) rather
-    // than a clean no-op. Harmless to always enable: when eval doesn't supply HUDless/UI (both
-    // null), the algorithm just behaves like plain frame generation per the header's own docs
-    // ("generate output frames using the HUDless and UI textures if present").
-    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_DLSSG_Parameter_UserInterfaceRecompositionEnabled, 1);
+    const bool lite = liteMode != 0;
+    // Always write create-time flags explicitly on the shared capability parameter block so toggling
+    // FG Lite on/off live never leaves sticky state from a previous feature creation.
+    unsigned int neverProvided =
+            NVSDK_NGX_DLSSG_ResourceFlags_BidirectionalDistortionField
+            | NVSDK_NGX_DLSSG_ResourceFlags_UIAlpha
+            | NVSDK_NGX_DLSSG_ResourceFlags_OutputReal
+            | NVSDK_NGX_DLSSG_ResourceFlags_OutputDisableInterpolation;
+    if (lite) {
+        neverProvided |= NVSDK_NGX_DLSSG_ResourceFlags_HUDLess | NVSDK_NGX_DLSSG_ResourceFlags_UI;
+    }
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_DLSSG_Parameter_ResourceNeverProvided_Flags, neverProvided);
+
+    // User Interface Recomposition (UIR): enabled in normal high-quality FG so HUDless/UI inputs
+    // prevent fast-changing UI ghosting; disabled in FG Lite mode alongside HUDless capture skip.
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_DLSSG_Parameter_UserInterfaceRecompositionEnabled, lite ? 0u : 1u);
+#ifdef NVSDK_NGX_DLSSG_Parameter_LiteCandidateBlendingEnabled
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_DLSSG_Parameter_LiteCandidateBlendingEnabled, lite ? 1u : 0u);
+#else
+    NVSDK_NGX_Parameter_SetUI(params, "DLSSG.LiteCandidateBlendingEnabled", lite ? 1u : 0u);
+#endif
 
     NVSDK_NGX_Handle* handle = nullptr;
     NVSDK_NGX_Result r = NGX_VK_CREATE_DLSSG(cmd, 1, 1, &handle, params, &createParams);
@@ -568,6 +584,14 @@ NGX_SHIM_EXPORT void* ngxshim_create_dlssg(VkCommandBuffer cmd,
     feature->jitterX = 0.0f;
     feature->jitterY = 0.0f;
     return feature;
+}
+
+// Legacy 6-arg ABI wrapper preserved for callers that have not migrated to ngxshim_create_dlssg_ex.
+NGX_SHIM_EXPORT void* ngxshim_create_dlssg(VkCommandBuffer cmd,
+                                           unsigned int width, unsigned int height,
+                                           unsigned int renderWidth, unsigned int renderHeight,
+                                           int nativeBackbufferFormat) {
+    return ngxshim_create_dlssg_ex(cmd, width, height, renderWidth, renderHeight, nativeBackbufferFormat, 0);
 }
 
 // Keep the existing evaluate ABI compatible with older callers. The render thread sets the current
