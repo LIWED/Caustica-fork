@@ -1,5 +1,7 @@
 # 更新日志
 
+- 2026-12-27 [0.6.3](https://github.com/LIWED/Caustica-fork/releases/tag/v0.6.3) 发布双平台 JAR，包含 Gemini 光追优化、干场景水体优化和可选 FG Lite。保留 HPWater、HanPi Volume Cloud 署名和两份许可。[版本对照与已知限制](performance/2026-12-27-gemini-sync.md)
+
 - 2026-12-27 固定 DH 原生着色器测试资源的原始字节，消除 Windows 和 Linux 检出差异。
 
 - 2026-12-27 修复 Windows CI 的 Vulkan 头文件获取步骤。打包任务从 Modrinth 获取指定版本的 Sodium、Distant Horizons 并校验 SHA-256，DLSS SDK 对齐 Gemini 合并包的 310.9.16。

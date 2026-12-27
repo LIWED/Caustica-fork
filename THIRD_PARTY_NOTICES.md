@@ -43,9 +43,9 @@ ray tracing. Covered source files and their modifications remain available
 under the Mozilla Public License 2.0. See the [license text](https://github.com/AshenOneArt/HPWater/blob/main/LICENSE)
 or `META-INF/HPWater-LICENSE.txt` in the mod JAR.
 
-The [source for Caustica 0.6.2](https://github.com/LIWED/Caustica-fork/tree/v0.6.2)
-includes the [water shaders](https://github.com/LIWED/Caustica-fork/blob/v0.6.2/shaders/world/hpwater.slang)
-and [simulation code](https://github.com/LIWED/Caustica-fork/blob/v0.6.2/src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtHpWater.java).
+The [source for Caustica 0.6.3](https://github.com/LIWED/Caustica-fork/tree/v0.6.3)
+includes the [water shaders](https://github.com/LIWED/Caustica-fork/blob/v0.6.3/shaders/world/hpwater.slang)
+and [simulation code](https://github.com/LIWED/Caustica-fork/blob/v0.6.3/src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtHpWater.java).
 
 ## HanPi Volume Cloud
 

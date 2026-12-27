@@ -6,10 +6,12 @@ PR #2 的 CI 使用 Khronos Vulkan-Headers 1.4.350.0 与 NVIDIA DLSS v310.9.16�
 
 DH 地形着色器测试直接校验官方 JAR 中的原始字节。`src/test/resources/fixtures/dh-native` 的两份着色器由 `.gitattributes` 禁止自动换行转换。
 
-1. `26.3-caustica-gpt` 已启用 `0.6.2+mc26.3.gemini1`，保留 0.6.2 禁用备份。合并 Gemini 至 `8fa829e8`，保留 Sodium 五阶段和 FG 等待保护，FG Lite 默认关闭。447 项 Java 测试、14 项脚本与 85 个 SPIR-V 通过。ihou 关云固定日照一轮静止平均 29.05 → 32.93 FPS，移动 26.36 → 27.60 FPS。[实测与限制](performance/2026-12-27-gemini-sync.md)
+1. [0.6.3](https://github.com/LIWED/Caustica-fork/releases/tag/v0.6.3) 基于 [PR #2](https://github.com/LIWED/Caustica-fork/pull/2) 的 main 合并提交 `cb24343c`。Windows 和 Linux x64 共用一个 JAR，已在 `26.3-caustica-gpt` 安装，保留 gemini1 备份和原配置。447 项 Java 测试通过。515 个 Java 类、85 个 SPIR-V 和 3 个 Windows DLL 与实测包一致。[Linux 原生库的构建记录](https://github.com/LIWED/Caustica-fork/actions/runs/52097973062)和 [HP 技术声明](../THIRD_PARTY_NOTICES.md)。
 2. 接下来处理复杂地图。保留 [ihou 机位和开关对照](performance/2026-12-27-ihou.md)，优先分析间接光路径和实体提交。第三阶段改善了批量编辑，静止及移动帧率没有稳定提升。诊断用的降画质参数不作为默认值。
 
 ## 版本记录
+
+- 2026-12-27 `26.3-caustica-gpt` 已启用 `0.6.2+mc26.3.gemini1`，保留 0.6.2 禁用备份。合并 Gemini 至 `8fa829e8`，保留 Sodium 五阶段和 FG 等待保护，FG Lite 默认关闭。447 项 Java 测试、14 项脚本与 85 个 SPIR-V 通过。ihou 关云固定日照一轮静止平均 29.05 → 32.93 FPS，移动 26.36 → 27.60 FPS。[实测与限制](performance/2026-12-27-gemini-sync.md)
 
 - 2026-12-27 [0.6.2 发布包](https://github.com/LIWED/Caustica-fork/releases/tag/v0.6.2) 已安装到 `26.3-caustica-gpt`，sodium6 禁用备份，配置不变。441 项 Java 测试通过。514 个 Java 类、75 个着色器及 3 个 DLL 与实测包相同。JAR 内含 HPWater 和 HanPi Volume Cloud 的[第三方声明](../THIRD_PARTY_NOTICES.md)及两份许可。
 

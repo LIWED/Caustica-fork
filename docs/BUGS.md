@@ -2,7 +2,7 @@
 
 ## 2026-12-27 Linux 检出后 DH 原生着色器校验失败
 
-[PR #2 第二轮检查](https://github.com/LIWED/Caustica-fork/actions/runs/52094846014/job/161082424536) 中 447 项测试有 6 项失败。两个 DH 测试资源在 Git 中被转换为 LF，Windows 检出的 CRLF 恰好与官方 JAR 一致，Linux 上则触发 `Unsupported DH terrain shader source identity`。按原始字节保存这两个文件并关闭换行转换。保留运行时 SHA-256 检查及全部测试。
+[PR #2 第二轮检查](https://github.com/LIWED/Caustica-fork/actions/runs/52094846014/job/161082424536) 中 447 项测试有 6 项失败。两个 DH 测试资源在 Git 中被转换为 LF，Windows 检出的 CRLF 恰好与官方 JAR 一致，Linux 上则触发 `Unsupported DH terrain shader source identity`。按原始字节保存这两个文件并关闭换行转换。保留运行时 SHA-256 检查及全部测试。[修复后的 Windows、Linux 和打包检查](https://github.com/LIWED/Caustica-fork/actions/runs/52097973062)均通过，修复包含在 0.6.3。
 
 ## 2026-12-27 PR #2 的 Windows 原生库构建在安装 Vulkan 时失败
 
