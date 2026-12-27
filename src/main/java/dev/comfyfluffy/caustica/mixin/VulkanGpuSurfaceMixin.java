@@ -351,6 +351,8 @@ public abstract class VulkanGpuSurfaceMixin {
 		}
 		long end = System.nanoTime();
 		RtFramePresenter.INSTANCE.recordRealPresentNs(end - start);
+		RtReflex.INSTANCE.observeRealPresent(this.swapchain, end, end - start,
+				pacedWaitSem != 0L && result == VK10.VK_SUCCESS);
 		if (traceStart != 0L) {
 			RtPresentTrace.record(RtPresentTrace.Step.PRESENT_REAL, traceStart, end, this.swapchain,
 					presentId, this.currentImageIndex, 0, result);

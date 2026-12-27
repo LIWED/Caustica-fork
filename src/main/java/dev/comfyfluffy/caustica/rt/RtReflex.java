@@ -54,6 +54,7 @@ public final class RtReflex {
     private long timelineSemaphore;
     private final RtReflexFrameIds frameIds = new RtReflexFrameIds();
     private final RtReflexPacingGuard pacingGuard = new RtReflexPacingGuard();
+    private final RtFgPresentGuard fgPresentGuard = new RtFgPresentGuard();
     private long sleepModeSwapchain; // swapchain applySleepMode was last successfully called for; 0 = none yet
     private boolean lastBoost;
     private int lastMinIntervalUs;
@@ -124,6 +125,7 @@ public final class RtReflex {
         sleepModeSwapchain = 0L;
         frameIds.invalidateFrame();
         pacingGuard.reset();
+        fgPresentGuard.reset();
     }
 
     /**
@@ -156,10 +158,20 @@ public final class RtReflex {
             lastBoost = boost;
             lastMinIntervalUs = minIntervalUs;
             pacingGuard.reset();
+            fgPresentGuard.reset();
             CausticaMod.LOGGER.info("Reflex: sleep mode applied (boost={}, minIntervalUs={})", boost, minIntervalUs);
         } catch (Throwable t) {
             failed = true;
             CausticaMod.LOGGER.error("Reflex: applySleepMode failed; Reflex disabled for session", t);
+        }
+    }
+
+    /** Observe the real present only. Generated slots and failed presents cannot arm recovery. */
+    public void observeRealPresent(long swapchain, long endNs, long waitNs, boolean paced) {
+        if (swapchain == 0L || swapchain != sleepModeSwapchain || failed || !enabled()) return;
+        if (fgPresentGuard.observe(endNs, waitNs, paced)) {
+            CausticaMod.LOGGER.info("[FG pacing] Sustained real present waits (last {} us). "
+                    + "Restoring Reflex frame-start sleep with FG pacing active.", waitNs / 1000L);
         }
     }
 
@@ -173,11 +185,9 @@ public final class RtReflex {
         if (!enabled() || failed || swapchain == 0L || swapchain != sleepModeSwapchain || timelineSemaphore == 0L) {
             return;
         }
-        // While RtPresentPacer holds the real frame's wait semaphore on a separate present queue to space
-        // 2x FG 50/50, vkLatencySleepNV can wait for that delayed present before waking Frame N+1,
-        // serializing GPU render + hold time. Yield CPU sleep while pacing is active; RenderPearl's
-        // MAX_SUBMITS_IN_FLIGHT=2 still bounds queue depth while keeping graphicsQueue 100% overlapped.
-        if (RtFramePresenter.INSTANCE.isPacerActive()) {
+        // Normally yield to the dedicated pacer to overlap rendering with its hold. Some WSI
+        // paths instead block the render thread in present without the Reflex frame-start call.
+        if (RtFramePresenter.INSTANCE.isPacerActive() && !fgPresentGuard.restoreSleep()) {
             return;
         }
         long started = System.nanoTime();
@@ -221,6 +231,7 @@ public final class RtReflex {
         sleepModeSwapchain = 0L;
         frameIds.invalidateFrame();
         pacingGuard.reset();
+        fgPresentGuard.reset();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkLatencySleepModeInfoNV disableInfo = VkLatencySleepModeInfoNV.calloc(stack).sType$Default()
                     .lowLatencyMode(false).lowLatencyBoost(false).minimumIntervalUs(0);
@@ -306,6 +317,7 @@ public final class RtReflex {
         failed = false;
         uncappedPacingSuspended = false;
         pacingGuard.reset();
+        fgPresentGuard.reset();
         sleepWindowStartNs = 0L;
         sleepWindowTotalNs = 0L;
         sleepWindowMaxNs = 0L;
