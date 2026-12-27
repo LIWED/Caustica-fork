@@ -267,6 +267,20 @@ void main() {
     int rrStart = maxBounces <= 3 ? 1 : 2;
     bool risOn = worldPush.risCandidates > 0u && worldPush.lightCount > 0u && pc.lightBufAddr != 0;
 
+#ifdef CAUSTICA_ENABLE_EXT_SER
+    // Workaround for NVIDIA RT compiler codegen bug (driver 621.24, Ada):
+    // A raygen module executing OpReorderThreadWithHitObjectEXT + OpHitObjectExecuteShaderEXT
+    // inside a bounce loop with zero OpTraceRayKHR instructions faults with IP_INVALID upon
+    // resuming bounce >= 2. Keeping one unreachable outside-loop OpTraceRayKHR (never taken at
+    // runtime) satisfies the compiler while preserving a SINGLE continuation copy for the bounce
+    // loop in L1 I-cache (avoiding the dual-trace-callsite continuation duplication that caused
+    // 44.6% Stalled on No Instructions in Nsight trace 114734) and shrinking group0Stack 192->160 B.
+    if (worldPush.maxBounces == 0xFFFFFFFFu) {
+        traceRadiance(CULL_SECONDARY, ro, 0.0, rd, 10000.0, false,
+                rayConeWidth, rayConeSpread, false, false);
+    }
+#endif
+
     for (;; pathState += 1u) {
         int bounce = int(pathState & LOOP_BOUNCE_MASK);
         if (bounce > maxBounces) break;
@@ -283,22 +297,10 @@ void main() {
         if (!nativeWaterExit) {
             bool preShowCelestial = (pathState & LOOP_SHOW_CELESTIAL) != 0u;
 #ifdef CAUSTICA_ENABLE_EXT_SER
-            // Bounce 1 is the dense, incoherent hemisphere wave where SER delivers its primary
-            // coherence win. Sparse tail bounces (>= 2, after sky misses, SHaRC warm-cache hits,
-            // and RR) trace directly via OpTraceRayKHR, avoiding a redundant reorder barrier on
-            // sparse warps and avoiding an NVIDIA RT compiler codegen bug (driver 621.24, Ada)
-            // where a raygen module executing SER inside a bounce loop with zero OpTraceRayKHR
-            // instructions faults with IP_INVALID upon resuming the second loop iteration.
-            if (bounce == 1) {
-                uint pathPhaseHint = bounce >= maxBounces ? 2u : (bounce >= rrStart ? 1u : 0u);
-                traceRadianceReordered(preSecondaryMask, ro, 0.0, rd, 10000.0,
-                        preShowCelestial, rayConeWidth, rayConeSpread, pathPhaseHint,
-                        preDistantOptics, false);
-            } else {
-                traceRadiance(preSecondaryMask, ro, 0.0, rd, 10000.0,
-                        preShowCelestial, rayConeWidth, rayConeSpread,
-                        preDistantOptics, false);
-            }
+            uint pathPhaseHint = bounce >= maxBounces ? 2u : (bounce >= rrStart ? 1u : 0u);
+            traceRadianceReordered(preSecondaryMask, ro, 0.0, rd, 10000.0,
+                    preShowCelestial, rayConeWidth, rayConeSpread, pathPhaseHint,
+                    preDistantOptics, false);
 #else
             traceRadiance(preSecondaryMask, ro, 0.0, rd, 10000.0,
                     preShowCelestial, rayConeWidth, rayConeSpread,

@@ -47,9 +47,8 @@ void compactAppendWave(uint64_t primaryHitAddr, uint pixelRecords, uint bucket,
     }
 }
 
-#ifdef CAUSTICA_OUTLINE_RAYGEN
-[noinline]
-#endif
+// Kept inlined in Pass B1 compute shader: any DontInline call forces NVIDIA compute ABI stack
+// frames (32 B -> 368 B local memory).
 float3 shadeDynamicLightsInline(float3 hitPos, float3 n, float3 geoN, float3 v, float3 rd,
                                 float3 diffAlb, float3 F0, float rough, bool exactSpecular,
                                 float sssEncoded, float sssGlobal, uint sssQuality,

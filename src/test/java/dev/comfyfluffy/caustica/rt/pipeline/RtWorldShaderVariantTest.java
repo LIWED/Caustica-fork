@@ -25,6 +25,7 @@ class RtWorldShaderVariantTest {
     private static final int DECORATE = 71;
     private static final int BINDING = 33;
     private static final int DESCRIPTOR_SET = 34;
+    private static final int OP_FUNCTION = 54;
     private static final int OP_TRACE_RAY_KHR = 4445;
     private static final int OP_REORDER_THREAD_WITH_HIT_OBJECT_EXT = 5315;
     private static final int OP_HIT_OBJECT_EXECUTE_SHADER_EXT = 5319;
@@ -148,6 +149,8 @@ class RtWorldShaderVariantTest {
             if (direct.contains("near")) {
                 assertFalse(names(directMod).contains("lodLoad"), direct);
             }
+            assertEquals(0, dontInlineFunctionCount(directMod),
+                    direct + " must stay fully inlined (DontInline forces NVIDIA compute ABI stack/reg regression)");
         }
     }
 
@@ -333,6 +336,18 @@ class RtWorldShaderVariantTest {
             }
         }
         return false;
+    }
+
+    private static int dontInlineFunctionCount(ByteBuffer module) {
+        int count = 0;
+        for (int offset = 20; offset < module.limit(); offset = next(module, offset)) {
+            int words = module.getInt(offset) >>> 16;
+            if ((module.getInt(offset) & 0xffff) == OP_FUNCTION && words >= 4
+                    && (module.getInt(offset + 12) & 0x2) != 0) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private static boolean hasDescriptorSet(ByteBuffer module, int set) {

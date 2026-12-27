@@ -1,6 +1,20 @@
 # Bug 记录
 
-## 2026-12-27 `wavefront-compact-p1` 进世界 `VK_ERROR_DEVICE_LOST`（`IP_INVALID`）崩溃（已修复并部署，待实机复测）
+## 2026-12-27 Phase 1 Pass B1 计算着色器 `[noinline]` 回归与 Pass B2 双续体 L1 I-cache 抖动（Phase 1.5 已修复并部署，待实机复测）
+
+- **问题现象（Nsight GPU Trace `java_2026_12_27_11_47_20.ngfx-gputrace` 黄昏、`java_2026_12_27_11_47_34.ngfx-gputrace` 白天同机位，对比基线 `184802`）**：
+  - `wavefront-compact-p1-fix` 实机 4,000+ 帧零崩溃，且 Pass B2 Wavefront 压实大获成功（`7.790 ms → 4.721 ms`，`-3.069 ms / -39.4%`，`SKY 0.126 ms @ 99.99% 一致性`，`COMPLEX 0.376 ms`，VRAM 写吞吐 `-67.5%`）；
+  - 但整帧净收益被两项编译/指令缓存问题掩盖（`22.917 ms → 22.617 ms`）：
+    1. **Pass B1（`world_direct.comp`）翻倍（`2.007 ms → 4.258 ms`，`+2.251 ms / +112%`）**：Phase 1 为 `world_direct.comp` 开启 `-DCAUSTICA_OUTLINE_RAYGEN=1`，导致两个每像素高频热点 `visibilityInline`（`23.6%`）与单调用点 `sharcReadIndirectIrradBilinearGuarded`（`21.6%`，仅 `return true;` 一行就因间接返回停顿 `74% Branch Resolving` 占全 Pass `5.04%`）落入 `DontInline` ABI 调用；`VK_KHR_pipeline_executable_properties` 实测证实 NVIDIA Ada 上计算着色器一旦含任何 `DontInline` 即被迫分配 ABI 栈帧（`128 regs / 272 B lmem / 12,544 B smem`，哪怕仅保留 5 个冷 `DontInline` 仍需 `368 B lmem`，而零 `DontInline` 仅 `96 regs / 32 B lmem / 9,984 B smem`），造成 `Branch Resolving` 9.1×、`No Instructions` 6.2×、L2 吞吐 `+18.1%` 与 Occupancy `38.5% → 31.2%` 回归；
+    2. **Pass B2 `world_bounce`（`4.219 ms`）中高达 `44.6%`（`6.13 / 13.92` 常驻 Warps，约 `1.88 ms`）停顿在 `Stalled on No Instructions`**：主因为 `p1-fix` 在弹射循环内放置了 `bounce == 1` SER 与 `bounce >= 2` `TraceRay` 两个追踪调用点，导致 NVIDIA RT 编译器生成双份循环体续体并发冲刷 Ada 128 KB L1 指令缓存，叠加每跳外提调用 `visibilityInline`（`7.7%`）与 `sharcDepositSplit`（`4.1%`）；
+    3. 另确认 Pass A 表观 `1.780 → 2.250 ms` 采样数反降 2.4%，系 MC 侧 `227,027` 个 `Pixel Warps` 异步重叠在 Pass A 窗口（基线 `184802` 中对应 `305,989` 个 `Pixel Warps` 重叠在 Pass B2 窗口）；同时干场景 0% 水面仍每帧消耗 `1.760 ms` HPWater（列入 Phase 2）。
+- **修复方案（`wavefront-compact-p15`，零画质损失）**：
+  - `build.gradle`、`world_direct.comp.slang`、`shadow_query.slang`、`sharc.slang`：移除全部 4 份 `world_direct*.comp` 的 `-DCAUSTICA_OUTLINE_RAYGEN=1`，并恢复 `visibilityInline`、`sharcReadIndirectIrradBilinearGuarded`、`sharcDepositSplit` 内联（全部冷路径 HPWater/水体/体积云/空气雾/雨纹/SSS/动态光继续保持 `[noinline]`）；
+  - `world_indirect_bounce.rgen.slang`：改为循环内单一 `traceRadianceReordered(...)` 调用点 + 循环外不可达 `if (worldPush.maxBounces == 0xFFFFFFFFu) traceRadiance(...)` 守卫，既满足 NVIDIA 621.24 驱动 `OpTraceRayKHR >= 1` 防 `IP_INVALID` 条件，又彻底消除双份循环续体 L1 I-cache 抖动，`group0Stack` 由 `192 B` 降至 `160 B`（基线 `896 B`）；
+  - `RtWorldShaderVariantTest.java`：新增断言强制 4 份 `world_direct*.comp.spv` 的 `DontInline` 函数计数严格为 `0`。
+  - 校验通过：JUnit **86/405**、5 项 Python 回归、SPIR-V **83/83**（0 违规）、RTX 4060 无头 250 轮 VVL 0 报错/像素逐位一致验证全通过；构建包 `caustica-0.6.1-mc26.3-wavefront-compact-p15-20261227-123843.jar`（SHA-256 `979906886df33346c623091ae9a14311d86785e617c65ca748ebf698d9989004`）已部署至本地 26.3 实例，待实机复测与抓帧验收。
+
+## 2026-12-27 `wavefront-compact-p1` 进世界 `VK_ERROR_DEVICE_LOST`（`IP_INVALID`）崩溃（已实机验证 4,000+ 帧零崩溃）
 
 - **问题现象**：部署首版 `wavefront-compact-p1` 后进世界随机或很快触发 `VK_ERROR_DEVICE_LOST`（三次实机复现均报 `VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_INVALID_EXT` / `precision=0x10`，分别发生在 `NEAR_ONLY_VOLUME` 第 946 / 351 帧及 `NEAR_ONLY` 第 3 帧）。临时开启 `heavy-crash-diagnostics = true` 捕获 `1.36 MB` 厂商故障转储并用 `nv-aftermath-format.exe` 解码后精确定位至 `world_bounce_near_ser.rgen.spv`（`ray_tracing_01 @ 0x00000250`，映射至 `world_indirect_bounce.rgen.slang:213` `bounceMediumIsAir`，紧随 `OpHitObjectExecuteShaderEXT` 续体恢复入口之后，`Shader Instruction Error`），且已确认 `caustica.toml` 的 `heavy-crash-diagnostics` 恢复为 `false`。
 - **根因定位（本地 RTX 4060 `AD107-B` / NVIDIA 驱动 `621.24` 无头 Vulkan 14 组对照实测证实）**：

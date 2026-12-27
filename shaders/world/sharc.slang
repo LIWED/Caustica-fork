@@ -415,9 +415,7 @@ void sharcAtomicAccum(uint64_t bufAddr, uint slot, float3 irradiance, inout uint
 // propagation, while indAccumAddr stores pure indirect for Stage 3 checkerboard bounce-0 reuse.
 // Uses unbiased stochastic rounding at 32768x fixed-point scale so sub-0.0005 dim indoor channels
 // never truncate to zero or shift chroma, while per-channel clamping prevents uint32 overflow.
-#ifdef CAUSTICA_OUTLINE_RAYGEN
-[noinline]
-#endif
+// Kept inlined (10 KB hot per-bounce deposit) to avoid ABI call/spill and L1 I-cache jumps in Pass B2.
 public void sharcDepositSplit(uint64_t configAddr, uint slot,
                               float3 directIrrad, float3 indirectIrrad, inout uint seed) {
     if (configAddr == 0 || slot == SHARC_INVALID_SLOT) return;
