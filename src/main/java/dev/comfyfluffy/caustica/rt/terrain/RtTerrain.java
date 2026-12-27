@@ -1609,6 +1609,7 @@ public final class RtTerrain {
             table.removePublished(resident, published, g);
             // RtSectionTable owns this paired resident/published mutation.
             invalidateLodCoverage();
+            if (current == null || current == g) RtAnimatedSprites.publish(g.key, RtAnimatedSprites.NONE);
             lightsChanged |= removesPublishedLights;
             if (removedLightSlot >= 0) lightSections.remove(removedLightSlot);
         }
@@ -1653,6 +1654,7 @@ public final class RtTerrain {
             }
             if (sectionLightsChanged || prev == null) updateLightSection(g);
             published.add(ps.key());
+            RtAnimatedSprites.publish(ps.key(), ps.animatedSprites());
         }
         table.flushWrites();
 
@@ -1800,6 +1802,7 @@ public final class RtTerrain {
         // Device teardown is the one path that must prove every worker and GPU callback has relinquished
         // its resources before the executor, allocator, and VkDevice disappear.
         terrainEpoch++;
+        RtAnimatedSprites.clear();
         uploads.clear();
         lightGrid.cancelPending();
         drainTasksForClear(ctx);
@@ -1879,6 +1882,7 @@ public final class RtTerrain {
     private void clearAsync(RtContext ctx) {
         ctx.gpuExecutor().throwIfFailed();
         terrainEpoch++;
+        RtAnimatedSprites.clear();
         uploads.clear();
         invalidateLodCoverage();
 

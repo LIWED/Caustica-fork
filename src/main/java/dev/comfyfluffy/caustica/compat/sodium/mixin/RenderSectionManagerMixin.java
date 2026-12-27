@@ -2,6 +2,7 @@ package dev.comfyfluffy.caustica.compat.sodium.mixin;
 
 import dev.comfyfluffy.caustica.client.VanillaRenderController;
 import dev.comfyfluffy.caustica.mixin.TextureAtlasAccessor;
+import dev.comfyfluffy.caustica.rt.terrain.RtAnimatedSprites;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.List;
 import net.caffeinemc.mods.sodium.api.texture.SpriteUtil;
@@ -40,7 +41,7 @@ public abstract class RenderSectionManagerMixin {
         caustica$skipRaster = client.level == level
                 && VanillaRenderController.INSTANCE.canDeferRasterTerrain(client.gameRenderer.mainRenderTarget());
         if (caustica$skipRaster) {
-            caustica$keepAnimationsActive(client);
+            if (!RtAnimatedSprites.TRACK) caustica$keepAnimationsActive(client);
         } else if (!caustica$deferred.isEmpty()) {
             // Let Sodium prioritize nearby work and apply its usual upload budget on fallback.
             for (var it = caustica$deferred.iterator(); it.hasNext();) {

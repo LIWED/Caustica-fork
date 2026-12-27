@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.mixin.ModelPartAccessor;
 import dev.comfyfluffy.caustica.mixin.RenderSetupAccessor;
+import dev.comfyfluffy.caustica.rt.terrain.RtAnimatedSprites;
 import dev.comfyfluffy.caustica.mixin.RenderTypeAccessor;
 import dev.comfyfluffy.caustica.rt.RtFrameStats;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
@@ -413,6 +414,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private void setSpriteMaterial(TextureAtlasSprite sprite, RtMaterials.Profile profile,
                                    boolean transmissive, boolean stochasticAlpha) {
         if (sprite != null && TextureAtlas.LOCATION_BLOCKS.equals(sprite.atlasLocation())) {
+            RtAnimatedSprites.captureBlockSprite(sprite);
             int materialId = RtMaterialRegistry.INSTANCE.requireSnapshot()
                     .resolve(sprite, profile, transmissive, false);
             capture.currentMaterialId = stochasticAlpha
@@ -794,6 +796,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private void setBlockSpriteMaterial(TextureAtlasSprite sprite, BlockState state,
                                         boolean transmissive, boolean stochasticAlpha) {
         if (sprite != null && TextureAtlas.LOCATION_BLOCKS.equals(sprite.atlasLocation())) {
+            RtAnimatedSprites.captureBlockSprite(sprite);
             int materialId = RtMaterialRegistry.INSTANCE.requireSnapshot().resolve(sprite, state, transmissive);
             capture.currentMaterialId = stochasticAlpha
                     ? RtMaterialRegistry.INSTANCE.withStochasticAlpha(materialId) : materialId;

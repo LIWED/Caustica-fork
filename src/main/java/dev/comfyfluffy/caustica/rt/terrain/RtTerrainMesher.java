@@ -24,6 +24,7 @@ import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.fabricmc.fabric.api.client.renderer.v1.Renderer;
 import net.fabricmc.fabric.api.client.renderer.v1.mesh.MutableQuadView;
 import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadEmitter;
@@ -60,6 +61,7 @@ import org.lwjgl.system.MemoryUtil;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 final class RtTerrainMesher {
     /**
@@ -184,7 +186,8 @@ final class RtTerrainMesher {
             vertBase += vertSize / 3;
             triAcc += bucketTris[b];
         }
-        return new PackedSection(positions, indices, uvs, material, bucketTris, triBase, lights);
+        return new PackedSection(positions, indices, uvs, material, bucketTris, triBase, lights,
+                mesh.takeAnimatedSprites());
     }
 
     private static void tessellate(BlockAndTintGetter region, BlockStateModelSet modelSet,
@@ -218,7 +221,7 @@ final class RtTerrainMesher {
                         // so the path tracer can branch (see emitQuad).
                         fluidCapture.water = fluid.is(FluidTags.WATER);
                         RtFluidMesher.tesselate(region, m, fluidCapture, fluidRenderer.fluidModels,
-                                state, fluid, modelSet, fluidCapture.materials);
+                                state, fluid, modelSet, fluidCapture.materials, mesh.animations);
                     }
                     if (state.getRenderShape() != RenderShape.MODEL) {
                         continue;
@@ -252,7 +255,7 @@ final class RtTerrainMesher {
     /** Worker-packed terrain payload; native preparation allocates buffers and bulk-copies these arrays.
      *  {@code lights} = packed section-local RIS light records (possibly empty), CPU-side only. */
     record PackedSection(float[] positions, int[] indices, float[] uvs, float[] material,
-                         int[] bucketTris, int[] triBase, float[] lights) {
+                         int[] bucketTris, int[] triBase, float[] lights, TextureAtlasSprite[] animatedSprites) {
     }
 
 
@@ -264,6 +267,20 @@ final class RtTerrainMesher {
      * into the packed section buffers during preparation, so each geometry's triangles occupy a contiguous range.
      */
     private static final class SectionMesh {
+        private final ReferenceOpenHashSet<TextureAtlasSprite> animated = new ReferenceOpenHashSet<>(4);
+        private final Consumer<TextureAtlasSprite> animations = RtAnimatedSprites.TRACK ? this::recordSprite : null;
+
+        private void recordSprite(TextureAtlasSprite sprite) {
+            if (sprite != null && sprite.contents().isAnimated()) animated.add(sprite);
+        }
+
+        private TextureAtlasSprite[] takeAnimatedSprites() {
+            if (animated.isEmpty()) return RtAnimatedSprites.NONE;
+            var result = animated.toArray(RtAnimatedSprites.NONE);
+            animated.clear();
+            return result;
+        }
+
         // Conservative worker-side starting capacities. These trade a little transient RAM for avoiding the
         // repeated grow/copy ladder on normal terrain sections.
         private static final int OPAQUE_TRI_CAP = 768;
@@ -319,6 +336,7 @@ final class RtTerrainMesher {
 
         /** Empty the buckets keeping their backing arrays — the mesh is reused across jobs per worker thread. */
         void reset() {
+            animated.clear();
             resetGeom(opaque);
             resetGeom(cutout);
             resetGeom(translucent);
@@ -715,6 +733,7 @@ final class RtTerrainMesher {
 
         /** Emit one resolved quad into its section bucket (2 triangles, corner UVs, per-prim records). */
         private void emit(PendingQuad q) {
+            if (RtAnimatedSprites.TRACK) cur.recordSprite(q.sprite);
             // Recess translucent (glass / ice) faces slightly into their own block. Vanilla culls a glass
             // face that touches a full solid block, but KEEPS the one touching a non-occluding neighbour
             // (slabs / stairs) — which lands exactly coplanar with that neighbour's face and z-fights. A tiny

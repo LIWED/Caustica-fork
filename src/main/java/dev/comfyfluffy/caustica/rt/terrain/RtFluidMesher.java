@@ -23,6 +23,8 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import java.util.function.Consumer;
+
 /**
  * Custom fluid mesher used in place of vanilla {@link FluidRenderer} for every fluid in the RT terrain
  * pipeline. Adapted from {@code FluidRenderer.tesselate} (26.2), keeping its corner-height averaging
@@ -157,12 +159,13 @@ final class RtFluidMesher {
     static void tesselate(BlockAndTintGetter level, BlockPos pos, FluidRenderer.Output output,
                           FluidStateModelSet fluidModels, BlockState blockState, FluidState fluidState,
                           BlockStateModelSet modelSet) {
-        tesselate(level, pos, output, fluidModels, blockState, fluidState, modelSet, null);
+        tesselate(level, pos, output, fluidModels, blockState, fluidState, modelSet, null, null);
     }
 
     static void tesselate(BlockAndTintGetter level, BlockPos pos, FluidRenderer.Output output,
                           FluidStateModelSet fluidModels, BlockState blockState, FluidState fluidState,
-                          BlockStateModelSet modelSet, RtMaterialRegistry.Snapshot materials) {
+                          BlockStateModelSet modelSet, RtMaterialRegistry.Snapshot materials,
+                          Consumer<TextureAtlasSprite> animations) {
         BlockPos posDown = pos.below();
         BlockState blockStateDown = level.getBlockState(posDown);
         FluidState fluidStateDown = blockStateDown.getFluidState();
@@ -233,6 +236,7 @@ final class RtFluidMesher {
             float v11;
             if (flow.x == 0.0 && flow.z == 0.0) {
                 TextureAtlasSprite stillSprite = model.stillMaterial().sprite();
+                if (animations != null) animations.accept(stillSprite);
                 u00 = stillSprite.getU0();
                 v00 = stillSprite.getV0();
                 u01 = u00;
@@ -246,6 +250,7 @@ final class RtFluidMesher {
                 float s = Mth.sin(angle) * 0.25F;
                 float c = Mth.cos(angle) * 0.25F;
                 TextureAtlasSprite flowingSprite = model.flowingMaterial().sprite();
+                if (animations != null) animations.accept(flowingSprite);
                 u00 = flowingSprite.getU(0.5F + (-c - s));
                 v00 = flowingSprite.getV(0.5F + (-c + s));
                 u01 = flowingSprite.getU(0.5F + (-c + s));
@@ -269,6 +274,7 @@ final class RtFluidMesher {
             float downInset = shapeOccludesFace(level, posDown, blockStateDown, Direction.DOWN, 1.0F)
                     ? FLUID_CUTOUT_INSET : 0.0F;
             TextureAtlasSprite stillSprite = model.stillMaterial().sprite();
+            if (animations != null) animations.accept(stillSprite);
             float u0 = stillSprite.getU0();
             float u1 = stillSprite.getU1();
             float v0 = stillSprite.getV0();
@@ -349,6 +355,7 @@ final class RtFluidMesher {
                 float sz0 = z0 - faceDir.getStepZ() * sideInset;
                 float sz1 = z1 - faceDir.getStepZ() * sideInset;
                 TextureAtlasSprite sprite = model.flowingMaterial().sprite();
+                if (animations != null) animations.accept(sprite);
                 float u0 = sprite.getU(0.0F);
                 float u1 = sprite.getU(0.5F);
                 float v01 = sprite.getV((1.0F - hh0) * 0.5F);
