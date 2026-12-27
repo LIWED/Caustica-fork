@@ -34,6 +34,7 @@ public final class NgxLibrary {
 	private final MethodHandle dlssgAvailable;
 	private final MethodHandle dlssgMultiFrameCountMax;
 	private final MethodHandle createDlssg;
+	private final MethodHandle createDlssgEx;
 	private final MethodHandle setDlssgJitter;
 	private final MethodHandle evaluateDlssg;
 	private final MethodHandle release;
@@ -107,6 +108,11 @@ public final class NgxLibrary {
 		this.createDlssg = optionalHandle(lookup, "ngxshim_create_dlssg",
 				FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
 						ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+		// void* ngxshim_create_dlssg_ex(cmd, u32 w, u32 h, u32 rw, u32 rh, int nativeBackbufferFormat, int liteMode)
+		this.createDlssgEx = optionalHandle(lookup, "ngxshim_create_dlssg_ex",
+				FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+						ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+						ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
 		this.setDlssgJitter = optionalHandle(lookup, "ngxshim_set_dlssg_jitter",
 				FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
 		// int ngxshim_evaluate_dlssg(cmd, feature, [backbuffer/depth/mvec/hudless/ui/outInterp/outReal: view,img,fmt]*7,
@@ -318,9 +324,22 @@ public final class NgxLibrary {
 		}
 	}
 
+	public boolean hasDlssgLiteMode() {
+		return createDlssgEx != null;
+	}
+
 	public MemorySegment createDlssg(long cmd, int width, int height, int renderWidth, int renderHeight,
 	                                 int nativeBackbufferFormat) {
+		return createDlssg(cmd, width, height, renderWidth, renderHeight, nativeBackbufferFormat, false);
+	}
+
+	public MemorySegment createDlssg(long cmd, int width, int height, int renderWidth, int renderHeight,
+	                                 int nativeBackbufferFormat, boolean liteMode) {
 		try {
+			if (this.createDlssgEx != null) {
+				return (MemorySegment) this.createDlssgEx.invokeExact(cmd, width, height, renderWidth, renderHeight,
+						nativeBackbufferFormat, liteMode ? 1 : 0);
+			}
 			return (MemorySegment) this.createDlssg.invokeExact(cmd, width, height, renderWidth, renderHeight,
 					nativeBackbufferFormat);
 		} catch (Throwable t) {

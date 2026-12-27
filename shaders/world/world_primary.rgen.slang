@@ -731,6 +731,9 @@ void main() {
         DevicePtr<PackedPrimaryHit>(worldPush.primaryHitAddr)[pixelIndex] = fgMeta;
     }
 #endif
+    bool useGlintCtrl = worldPush.primaryHitAddr != 0 && pc.debugView == 0u;
+    uint glintCurStamp = (frameIndex & 0x7fffffffu) + 1u;
+    uint glintPrevStamp = ((frameIndex - 1u) & 0x7fffffffu) + 1u;
     // All primary hit attributes and guides have been committed. Shadow
     // payloads cannot affect the cached floor material or its continuation.
     if (cameraMedium.current.water && (worldPush.flags & 32u) != 0u && worldPush.waterAnchor.w > 0.0) {
@@ -796,16 +799,40 @@ void main() {
             }
         }
         waterHighlights[pix] = float4(accum, -uReach);
+        if (useGlintCtrl && WaveIsFirstLane()) {
+            DevicePtr<uint> ctrl = DevicePtr<uint>(waterGlintCtrlAddr(worldPush.primaryHitAddr, baseRecordCount));
+            ctrl[2] = 1u;
+            ctrl[3] = glintCurStamp;
+        }
     } else if ((((worldPush.flags & 17u) == 16u && worldPush.waterTuning.x > 0.0)
             || ((worldPush.flags & 1u) == 0u && hpWaterActive(worldPush.hpWaterConfigAddr)))
             && worldPush.skyTuning.y > 0.0) {
         // Fast subpixel glints stay out of the reflected scene's history.
         // Condition mirrors RtComposite.waterLight so exiting water with Dynamic Water OFF
         // always overwrites stale underwater volume scatter instead of ghosting for a frame.
+        // Dry-to-dry frames skip writing waterHighlights (saving 9.7 MB/frame) and leave
+        // ctrl[2] == 0 so vkCmdDispatchIndirect launches 0 workgroups for water_glint.comp.
+        bool hasWaterMask = waterGlintWeight >= 0.0;
         float3 glint = float3(0);
         if (waterGlintWeight > 0.000005)
             glint = surfaceGlitter(origin + dir * cameraDistance, waterGlintWeight);
-        waterHighlights[pix] = float4(glint, waterGlintWeight >= 0.0 ? 1.0 : 0.0);
+        bool hasActiveGlint = any(glint > 0.0);
+        if (useGlintCtrl) {
+            DevicePtr<uint> ctrl = DevicePtr<uint>(waterGlintCtrlAddr(worldPush.primaryHitAddr, baseRecordCount));
+            uint lastDirty = ctrl[3];
+            bool needSweep = (lastDirty == glintPrevStamp) || (lastDirty == glintCurStamp);
+            if (hasWaterMask || needSweep) {
+                waterHighlights[pix] = float4(glint, hasWaterMask ? 1.0 : 0.0);
+            }
+            if (WaveActiveAnyTrue(hasWaterMask) && WaveIsFirstLane()) {
+                ctrl[3] = glintCurStamp;
+            }
+            if (WaveActiveAnyTrue(hasActiveGlint) && WaveIsFirstLane()) {
+                ctrl[2] = 1u;
+            }
+        } else {
+            waterHighlights[pix] = float4(glint, hasWaterMask ? 1.0 : 0.0);
+        }
     }
     outImage[pix] = float4(prefixRadiance, 1.0);
     if (pc.debugView != 0u) {

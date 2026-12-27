@@ -368,23 +368,25 @@ void main(uint3 tid : SV_DispatchThreadID) {
         L += throughput * (albedo * emission) * worldPush.lightingScale.w;
     }
 
-    SharcConfig sharcCfg = sharcLoadConfig(worldPush.sharcConfigAddr);
-    bool sharcOn = sharcCfg.params.x != 0u;
+    bool sharcOn = false;
     bool flatForSharc = dot(n, geoN) >= 0.70;
-    bool sharcSurface = sharcOn && !firstPerson && metal < 0.5 && !exactSpecular && flatForSharc;
-    bool wantSharcSlot = sharcOn && !firstPerson;
-    uint64_t sharcVisAccumAddr = wantSharcSlot ? sharcCfg.visAccumAddr : 0;
-    uint curSharcSlot = wantSharcSlot
-            ? sharcInsertSlotCfg(sharcCfg, hitPos, geoN, worldPush.camOffset)
-            : SHARC_INVALID_SLOT;
-
+    bool sharcSurface = false;
+    uint curSharcSlot = SHARC_INVALID_SLOT;
     float sunVisProb = 1.0;
     float risVisProb = 1.0;
     uint sunVisConf = 0u;
     uint risVisConf = 0u;
-    if (sharcOn && curSharcSlot != SHARC_INVALID_SLOT) {
-        sharcShadowProbabilitiesCfg(sharcCfg, curSharcSlot, 0.125,
-                sunVisProb, risVisProb, sunVisConf, risVisConf);
+    {
+        SharcConfig sharcCfg = sharcLoadConfig(worldPush.sharcConfigAddr);
+        sharcOn = sharcCfg.params.x != 0u;
+        sharcSurface = sharcOn && !firstPerson && metal < 0.5 && !exactSpecular && flatForSharc;
+        if (sharcOn && !firstPerson) {
+            curSharcSlot = sharcInsertSlotCfg(sharcCfg, hitPos, geoN, worldPush.camOffset);
+            if (curSharcSlot != SHARC_INVALID_SLOT) {
+                sharcShadowProbabilitiesCfg(sharcCfg, curSharcSlot, 0.125,
+                        sunVisProb, risVisProb, sunVisConf, risVisConf);
+            }
+        }
     }
     bool visRecordSubsample = (((tid.x * 5u + tid.y * 7u + worldPush.frameIndex) & 15u) == 0u);
 
@@ -406,7 +408,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
         bool solarUnocc = max(shadow.transmittance.r, max(shadow.transmittance.g, shadow.transmittance.b)) > 0.0;
         if (sharcOn && curSharcSlot != SHARC_INVALID_SLOT
                 && (sunVisProb < 1.0 || sunVisConf < 64u || visRecordSubsample)) {
-            sharcRecordSunVisAddr(sharcVisAccumAddr, curSharcSlot, solarUnocc);
+            sharcRecordSunVis(worldPush.sharcConfigAddr, curSharcSlot, solarUnocc);
         }
         float3 vis = shadow.transmittance * parallaxShadow;
         if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
@@ -527,7 +529,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
             bool risUnocc = ((risShadowFlags & 2u) != 0u) && ((risShadowFlags & 4u) == 0u);
             if (sharcOn && curSharcSlot != SHARC_INVALID_SLOT
                     && (risVisProb < 1.0 || risVisConf < 64u || visRecordSubsample)) {
-                sharcRecordRisVisAddr(sharcVisAccumAddr, curSharcSlot, risUnocc);
+                sharcRecordRisVis(worldPush.sharcConfigAddr, curSharcSlot, risUnocc);
             }
             float rrLimit = directFireflyLimit();
             if (risVisProb < 1.0) {

@@ -82,10 +82,17 @@ public static const uint COMPACT_INDIRECT_FLAG = 1u << 30u;
 public static const uint COMPACT_CMD_BOUNCE  = 0u;
 public static const uint COMPACT_CMD_SKY     = 1u;
 public static const uint COMPACT_CMD_COMPLEX = 2u;
+// Bytes 48..63 of COMPACT_HEADER_BYTES store the indirect dispatch header + dirty frame stamp
+// for water_glint.comp: {groupsX, groupsY, groupsZ (0 or 1), lastDirtyStamp}.
+public static const uint COMPACT_CMD_WATER_GLINT_OFFSET = 48u;
 
 public uint64_t compactHeaderAddr(uint64_t primaryHitAddr, uint pixelRecords) {
     uint64_t raw = uint64_t(pixelRecords) * 48ull;
     return primaryHitAddr + ((raw + 63ull) & ~63ull);
+}
+
+public uint64_t waterGlintCtrlAddr(uint64_t primaryHitAddr, uint pixelRecords) {
+    return compactHeaderAddr(primaryHitAddr, pixelRecords) + uint64_t(COMPACT_CMD_WATER_GLINT_OFFSET);
 }
 
 public uint64_t compactListAddr(uint64_t primaryHitAddr, uint pixelRecords, uint bucket) {

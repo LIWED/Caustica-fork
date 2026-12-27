@@ -446,6 +446,8 @@
 	"caustica.options.rt.frameGeneration.tooltip": "Inserts generated frames between rendered frames. Turn it off temporarily to inspect real frames during motion.",
 	"caustica.options.rt.frameGenerationPacing": "FG Frame Pacing",
 	"caustica.options.rt.frameGenerationPacing.tooltip": "Spaces generated and real frames evenly using a dedicated-queue timeline semaphore pacer (V-Sync/FIFO recommended). Reduces 2× FG judder on fixed-refresh monitors and prevents VRR/G-SYNC from slamming into the low-framerate LFC cliff. Takes effect immediately.",
+	"caustica.options.rt.frameGenerationLite": "FG Lite (Performance)",
+	"caustica.options.rt.frameGenerationLite.tooltip": "Enables NVIDIA DLSS-FG Lite candidate blending (SDK 310.9+) and skips per-frame HUDless copies and UI recomposition to reduce Frame Generation GPU overhead and boost effective 2× FPS scaling. Slight trade-off in fast-motion/UI edge stability. Recreates the FG feature live.",
 	"caustica.options.rt.reflex": "NVIDIA Reflex Low Latency",
 	"caustica.options.rt.reflex.tooltip": "Reduces system render latency using VK_NV_low_latency2. Recommended when DLSS Frame Generation is enabled. On + Boost keeps GPU clocks elevated under CPU-bound workloads.",
 	"caustica.options.rt.reflex.off": "Off",

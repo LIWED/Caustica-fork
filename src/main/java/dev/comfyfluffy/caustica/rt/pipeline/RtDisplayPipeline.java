@@ -305,6 +305,19 @@ public final class RtDisplayPipeline {
         }
     }
 
+    public void compositeWaterGlintsIndirect(VkCommandBuffer cmd, long indirectBuffer, long offset,
+                                             float jitterX, float jitterY) {
+        try (MemoryStack stack = MemoryStack.stackPush();
+             RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "water highlights (indirect)")) {
+            VK10.vkCmdBindPipeline(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, glintPipeline);
+            VK10.vkCmdBindDescriptorSets(cmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0,
+                    stack.longs(descriptorSet), null);
+            VK10.vkCmdPushConstants(cmd, pipelineLayout, VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                    stack.floats(jitterX, jitterY));
+            VK10.vkCmdDispatchIndirect(cmd, indirectBuffer, offset);
+        }
+    }
+
     public void destroy() {
         if (destroyed) {
             return;

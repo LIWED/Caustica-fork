@@ -36,7 +36,9 @@ class RtCompactionLayoutTest {
             assertEquals(0L, (headerOffset + RtComposite.COMPACT_CMD_BOUNCE_OFFSET) % 4L);
             assertEquals(0L, (headerOffset + RtComposite.COMPACT_CMD_SKY_OFFSET) % 4L);
             assertEquals(0L, (headerOffset + RtComposite.COMPACT_CMD_COMPLEX_OFFSET) % 4L);
-            assertTrue(RtComposite.COMPACT_HEADER_BYTES >= RtComposite.COMPACT_CMD_COMPLEX_OFFSET + 16L);
+            assertEquals(0L, (headerOffset + RtComposite.COMPACT_CMD_WATER_GLINT_OFFSET) % 4L);
+            assertEquals(48L, RtComposite.COMPACT_CMD_WATER_GLINT_OFFSET);
+            assertTrue(RtComposite.COMPACT_HEADER_BYTES >= RtComposite.COMPACT_CMD_WATER_GLINT_OFFSET + 16L);
 
             long bounceList = headerOffset + RtComposite.COMPACT_HEADER_BYTES;
             long skyList = bounceList + listStride;

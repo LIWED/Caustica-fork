@@ -33,8 +33,10 @@ public bool waterSuppressedByBoatMaskInline(float3 pos) {
     mRay.Direction = float3(0.0, 1.0, 0.0);
     mRay.TMin = 0.0;
     mRay.TMax = 0.80;
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> mrq;
-    mrq.TraceRayInline(topLevelAS, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, CULL_WATER_MASK, mRay);
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> mrq;
+    mrq.TraceRayInline(topLevelAS,
+            RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES,
+            CULL_WATER_MASK, mRay);
     mrq.Proceed();
     return mrq.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
@@ -54,8 +56,8 @@ public bool waterDisplacementBlockerInline(float3 origin, float3 dir, float tMin
     qRay.Direction = dir;
     qRay.TMin = tMin;
     qRay.TMax = tMax;
-    RayQuery<RAY_FLAG_NONE> rq;
-    rq.TraceRayInline(topLevelAS, RAY_FLAG_NONE, cullMask, qRay);
+    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+    rq.TraceRayInline(topLevelAS, RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, cullMask, qRay);
     while (rq.Proceed()) {
         if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
         uint instId = rq.CandidateInstanceID();
@@ -147,17 +149,17 @@ public VisibilityResult visibilityInline(float3 origin, float3 dir, float tmax, 
         uint instId = rq.CandidateInstanceID();
         uint pid = rq.CandidatePrimitiveIndex();
         uint geomIdx = rq.CandidateGeometryIndex();
-        float2 attribs = rq.CandidateTriangleBarycentrics();
-        float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
-        float hitT = rq.CandidateTriangleRayT();
 
 #ifndef CAUSTICA_NEAR_ONLY
         if (isLodInstance(instId)) {
             LodPrimitive prim;
             if (!lodLoad(worldPush, instId, pid, prim)) continue;
+            float hitT = rq.CandidateTriangleRayT();
             float3 outward = lodFaceNormal(prim.surface & 7u);
             if (lodNearCovered(worldPush, origin + dir * hitT, outward)) continue;
             if (lodMaterial(prim.surface) == 12u) {
+                float2 attribs = rq.CandidateTriangleBarycentrics();
+                float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
                 transmittance *= half3(lerp(float3(1.0), lodAlbedo(prim, bary), WATER_SHADOW_TINT));
                 recordWaterCrossing(waterHitT, hitT);
                 continue;
@@ -175,6 +177,9 @@ public VisibilityResult visibilityInline(float3 origin, float3 dir, float tmax, 
             if ((epr.flags & (ENTITY_LIGHTNING_FLAG | WEATHER_RAIN_FLAG)) != 0u) {
                 continue;
             }
+            float2 attribs = rq.CandidateTriangleBarycentrics();
+            float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
+            float hitT = rq.CandidateTriangleRayT();
             float2 uv = entityTriangleUv(g, epid, bary);
             int texSlot = int(epr.tint.w + 0.5);
             float4 texel = entityAlbedoTex[NonUniformResourceIndex(texSlot)].SampleLevel(uv, 0.0);
@@ -202,6 +207,7 @@ public VisibilityResult visibilityInline(float3 origin, float3 dir, float tmax, 
         Section sec = ConstPtr<Section>(pc.tableAddr)[instId];
         uint tri = pid + sec.triBase[geomIdx];
         if (geomIdx == BUCKET_WATER) {
+            float hitT = rq.CandidateTriangleRayT();
             if (waterSuppressedByBoatMaskInline(origin + dir * hitT)) {
                 continue;
             }
@@ -218,6 +224,8 @@ public VisibilityResult visibilityInline(float3 origin, float3 dir, float tmax, 
             continue;
         }
 
+        float2 attribs = rq.CandidateTriangleBarycentrics();
+        float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
         ConstPtr<float2> uvs = ConstPtr<float2>(sec.uvAddr);
         float2 uv = bary.x * uvs[3u * tri + 0u] + bary.y * uvs[3u * tri + 1u] + bary.z * uvs[3u * tri + 2u];
         if (blockAlbedoAtlas.SampleLevel(uv, 0.0).a >= ALPHA_CUTOFF) {
@@ -266,8 +274,10 @@ public VisibilityResult visibilitySssCanopyInline(float3 origin, float3 dir, flo
 
         // FORCE_NON_OPAQUE ensures OMM-promoted opaque leaf micro-triangles still enter Proceed()
         // within the short canopy thickness window while solid non-foliage blocks commit immediately.
-        RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> rq;
-        rq.TraceRayInline(topLevelAS, RAY_FLAG_FORCE_NON_OPAQUE, nearMask, nearRay);
+        RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+        rq.TraceRayInline(topLevelAS,
+                RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES,
+                nearMask, nearRay);
 
         while (rq.Proceed()) {
             if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;

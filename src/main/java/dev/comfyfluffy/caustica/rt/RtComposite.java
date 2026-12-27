@@ -117,6 +117,7 @@ public final class RtComposite {
     static final long COMPACT_CMD_BOUNCE_OFFSET = 0L;
     static final long COMPACT_CMD_SKY_OFFSET = 16L;
     static final long COMPACT_CMD_COMPLEX_OFFSET = 32L;
+    static final long COMPACT_CMD_WATER_GLINT_OFFSET = 48L;
 
     static long compactHeaderOffset(long pixelRecords) {
         long raw = Math.multiplyExact(pixelRecords, PRIMARY_HIT_RECORD_BYTES);
@@ -249,6 +250,7 @@ public final class RtComposite {
             new dev.comfyfluffy.caustica.rt.pipeline.RtHpWater();
     private final dev.comfyfluffy.caustica.rt.pipeline.RtBloom bloom =
             new dev.comfyfluffy.caustica.rt.pipeline.RtBloom();
+    private boolean waterGlintNeedsInitialSweep = true;
     // Set at the HEAD of Minecraft.reloadResourcePacks() (mixin): a resource reload recreates the block
     // atlas + entity textures. We tear down the world pipeline there (drops all descriptor references) and
     // rebuild it once the NEW atlas is in place — detected by the atlas view handle changing away from
@@ -1212,6 +1214,7 @@ public final class RtComposite {
         waterWaveTimeValid = false;
         dofHistoryValid = false; // fresh buffers hold nothing worth blending against
         waterShaftHistoryValid = false;
+        waterGlintNeedsInitialSweep = true;
         if (worldPipeline != null) {
             worldPipeline.setStorageImage(output.view);
             bindGuideImages();
@@ -1789,7 +1792,37 @@ public final class RtComposite {
                 RtAccel.recordTlasBuild(ctx, cmd, frameTlas);
                 gpuTimings.endStage(cmd,gpuStageTokens,2);
             }
-            VulkanCommandEncoder.memoryBarrier(cmd, stack); // TLAS build visible to the trace
+            long pixelRecords = Math.multiplyExact((long) renderW, (long) renderH);
+            long compactHeaderOffset = compactHeaderOffset(pixelRecords);
+            boolean waterLight = (framePush.flags() & 1) != 0
+                    ? (framePush.flags() & 32) != 0 && framePush.waterAnchor().w() > 0f
+                    : (((framePush.flags() & 16) != 0 && framePush.waterTuning().x() > 0f)
+                            || framePush.hpWaterConfigAddr() != 0L)
+                            && framePush.skyTuning().y() > 0f;
+            boolean useWaterGlintIndirect = debugView == 0 && waterLight && primaryHitBuffer != null;
+            if (useWaterGlintIndirect) {
+                VK10.vkCmdPipelineBarrier(cmd,
+                        VK10.VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT
+                                | VK10.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+                                | KHRRayTracingPipeline.VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR,
+                        VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        0, null, null, null);
+                int glintGroupsX = (displayW + 15) / 16;
+                int glintGroupsY = (displayH + 15) / 16;
+                long glintCtrlOffset = compactHeaderOffset + COMPACT_CMD_WATER_GLINT_OFFSET;
+                if (waterGlintNeedsInitialSweep) {
+                    int prevStamp = (((int) frameCounter - 1) & 0x7fffffff) + 1;
+                    VK10.vkCmdUpdateBuffer(cmd, primaryHitBuffer.handle, glintCtrlOffset,
+                            stack.ints(glintGroupsX, glintGroupsY, 0, prevStamp));
+                    waterGlintNeedsInitialSweep = false;
+                } else {
+                    VK10.vkCmdUpdateBuffer(cmd, primaryHitBuffer.handle, glintCtrlOffset,
+                            stack.ints(glintGroupsX, glintGroupsY, 0));
+                }
+            } else {
+                waterGlintNeedsInitialSweep = true;
+            }
+            VulkanCommandEncoder.memoryBarrier(cmd, stack); // TLAS build & glint ctrl visible to the trace
 
             // Push the BDA ring slot's address plus the small hot subset used directly by the shaders.
             // Every 64-bit device address the trace needs lives here, not behind worldPushAddr: the
@@ -1823,8 +1856,6 @@ public final class RtComposite {
                 cloudVolume.reconstruct(cmd, pushBuf.deviceAddress, renderW, renderH, jitterX, jitterY, sky.weather().w());
                 gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_VIEW_STAGE);
             }
-            long pixelRecords = Math.multiplyExact((long) renderW, (long) renderH);
-            long compactHeaderOffset = compactHeaderOffset(pixelRecords);
             if (runDirectCompute) {
                 if (compactIndirect) {
                     // Guard against prior frame's DRAW_INDIRECT / RT reads before resetting the 3 indirect headers.
@@ -1948,17 +1979,22 @@ public final class RtComposite {
             displayPipeline.setImages(displayImage.view, displaySource.view, exposure.image().view,
                     hdrDisplayImage.view, gDepth.view, historyRead.view, historyWrite.view,
                     gMotion.view, waterGlints.view, bloom.outputView(), gDisocclusionMask.view);
-            // Use the exact same frame snapshot as the primary shader. A disabled
-            // frame leaves the glint image untouched and never samples it.
-            boolean waterLight = (framePush.flags() & 1) != 0
-                    ? (framePush.flags() & 32) != 0 && framePush.waterAnchor().w() > 0f
-                    : (((framePush.flags() & 16) != 0 && framePush.waterTuning().x() > 0f)
-                            || framePush.hpWaterConfigAddr() != 0L)
-                            && framePush.skyTuning().y() > 0f;
             boolean underwaterShaftFrame = debugView == 0 && (framePush.flags() & 1) != 0
                     && (framePush.flags() & 32) != 0 && framePush.waterAnchor().w() > 0f;
             if (debugView == 0 && waterLight) {
-                displayPipeline.compositeWaterGlints(cmd, displayW, displayH, jitterX, jitterY);
+                if (useWaterGlintIndirect) {
+                    VkMemoryBarrier.Buffer preGlint = VkMemoryBarrier.calloc(1, stack).sType$Default()
+                            .srcAccessMask(VK10.VK_ACCESS_SHADER_WRITE_BIT)
+                            .dstAccessMask(VK10.VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK10.VK_ACCESS_SHADER_READ_BIT);
+                    VK10.vkCmdPipelineBarrier(cmd,
+                            KHRRayTracingPipeline.VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR,
+                            VK10.VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK10.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            0, preGlint, null, null);
+                    displayPipeline.compositeWaterGlintsIndirect(cmd, primaryHitBuffer.handle,
+                            compactHeaderOffset + COMPACT_CMD_WATER_GLINT_OFFSET, jitterX, jitterY);
+                } else {
+                    displayPipeline.compositeWaterGlints(cmd, displayW, displayH, jitterX, jitterY);
+                }
                 VulkanCommandEncoder.memoryBarrier(cmd, stack);
             }
             if (underwaterShaftFrame) {
@@ -2773,7 +2809,8 @@ public final class RtComposite {
      * copy the ALREADY-composited backbuffer, which is useless as a distinct hudless input.
      */
     public void captureFgHudless(RenderTarget main) {
-        if (!RtFramePresenter.INSTANCE.isActive() || !RtUiOverlay.enabled() || main == null || main.getColorTexture() == null) {
+        if (!RtFramePresenter.INSTANCE.isActive() || RtDlssFg.liteMode()
+                || !RtUiOverlay.enabled() || main == null || main.getColorTexture() == null) {
             return;
         }
         RtContext ctx = RtContext.currentOrNull();
@@ -2822,6 +2859,9 @@ public final class RtComposite {
      * version, just within a single method instead of split across a mixin hook.
      */
     private void captureFgHdrHudless(VkCommandBuffer cmd, MemoryStack stack, RtImage src) {
+        if (RtDlssFg.liteMode()) {
+            return;
+        }
         RtContext ctx = RtContext.currentOrNull();
         if (ctx == null) {
             return;
@@ -2915,13 +2955,14 @@ public final class RtComposite {
         // Only feed hudless/ui when they exist, match this frame's backbuffer size, AND (for UI) were
         // actually cleared/populated this frame — feeding an uncleared prior frame's overlay injects stale
         // menu/HUD pixels into generated frames while the real frame has none.
+        boolean useUiRecomp = !RtDlssFg.liteMode();
         RtImage hudlessSrc = hdrBackbuffer ? fgHdrHudlessImage : fgHudlessImage;
-        boolean hudlessReady = hudlessSrc != null
+        boolean hudlessReady = useUiRecomp && hudlessSrc != null
                 && hudlessSrc.width == backbufferWidth && hudlessSrc.height == backbufferHeight;
         long hudlessView = hudlessReady ? hudlessSrc.view : 0L;
         long hudlessImg = hudlessReady ? hudlessSrc.image : 0L;
         int hudlessFmt = hdrBackbuffer ? VK10.VK_FORMAT_R16G16B16A16_SFLOAT : VK10.VK_FORMAT_R8G8B8A8_UNORM;
-        boolean uiReady = RtUiOverlay.wasClearedThisFrame()
+        boolean uiReady = useUiRecomp && RtUiOverlay.wasClearedThisFrame()
                 && RtUiOverlay.overlayWidth() == backbufferWidth && RtUiOverlay.overlayHeight() == backbufferHeight
                 && RtUiOverlay.overlayColorView() != 0L && RtUiOverlay.overlayColorImage() != 0L;
         long uiView = uiReady ? RtUiOverlay.overlayColorView() : 0L;

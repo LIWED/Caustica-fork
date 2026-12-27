@@ -60,7 +60,7 @@ public final class RtVideoOptions {
                             dlssRrEnabled(), dlssQuality(), dlssPreset()
                     }),
                     section("fg", () -> new OptionInstance<?>[] {
-                            fgEnabled(), fgFramePacing(), reflexMode()
+                            fgEnabled(), fgFramePacing(), fgLiteMode(), reflexMode()
                     })),
                 new Page("light",
                     section("surface", () -> new OptionInstance<?>[] {
@@ -915,6 +915,10 @@ public final class RtVideoOptions {
 
     private static OptionInstance<Boolean> fgFramePacing() {
         return bool("caustica.options.rt.frameGenerationPacing", CausticaConfig.Rt.Fg.FRAME_PACING);
+    }
+
+    private static OptionInstance<Boolean> fgLiteMode() {
+        return bool("caustica.options.rt.frameGenerationLite", CausticaConfig.Rt.Fg.LITE_MODE);
     }
 
     private static OptionInstance<String> reflexMode() {

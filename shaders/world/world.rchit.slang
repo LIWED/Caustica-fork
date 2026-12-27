@@ -230,14 +230,20 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
     surface.sss = 0.0;
     surface.ao = 1.0;
 
-    float2 localUv = clamp((atlasUv - header.albedoUv.xy) * header.albedoUv.zw,
-            float2(0.0, 0.0), float2(1.0, 1.0));
-    float2 pageUv = header.materialUv.xy + localUv * header.materialUv.zw;
-    float maxMaterialLod = float((header.features >> MATERIAL_MAX_LOD_SHIFT) & MATERIAL_MAX_LOD_MASK);
-    float materialLod = min(lod, maxMaterialLod);
+    float2 pageUv = float2(0.0, 0.0);
+    float materialLod = 0.0;
     uint page = header.texturePage;
     float labPbrSss = 0.0;
-    if ((header.features & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_HEURISTIC_EMISSION)) != 0u) {
+    const uint pageFeatures = header.features
+            & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_HEURISTIC_EMISSION | MATERIAL_FEATURE_NORMAL);
+    if (pageFeatures != 0u) {
+        float2 localUv = clamp((atlasUv - header.albedoUv.xy) * header.albedoUv.zw,
+                float2(0.0, 0.0), float2(1.0, 1.0));
+        pageUv = header.materialUv.xy + localUv * header.materialUv.zw;
+        float maxMaterialLod = float((header.features >> MATERIAL_MAX_LOD_SHIFT) & MATERIAL_MAX_LOD_MASK);
+        materialLod = min(lod, maxMaterialLod);
+    }
+    if ((pageFeatures & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_HEURISTIC_EMISSION)) != 0u) {
         float4 surface0 = samplePageSurface0(page, pageUv, materialLod);
         if ((header.features & MATERIAL_FEATURE_SPEC) != 0u) {
             float4 surface1 = samplePageSurface1(page, pageUv, materialLod); // LabPBR F0
@@ -643,7 +649,9 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     if (wallNoV < 0.02) n = normalize(n + vdir * (0.02 - wallNoV));
     float wallNoG = dot(n, terrainGeoN);
     if (wallNoG < 0.04) n = normalize(n + terrainGeoN * (0.04 - wallNoG));
-    if (material == MATERIAL_OPAQUE && (pr.flags & (TERRAIN_PRIM_RAIN_BIOME | TERRAIN_PRIM_DRY_BIOME)) != 0u
+    if (material == MATERIAL_OPAQUE
+            && (worldPush.waterTuning.z > 0.001 || worldPush.weather.x > 0.02)
+            && (pr.flags & (TERRAIN_PRIM_RAIN_BIOME | TERRAIN_PRIM_DRY_BIOME)) != 0u
             && pr.normal.y >= -0.05 && dot(pr.normal.xyz, vdir) > 0.0
             && surface.emission < 0.01 && surface.metalness < 0.5) {
         // Three packed corner samples are interpolated using the hit barycentrics. Neighboring

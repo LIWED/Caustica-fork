@@ -44,7 +44,20 @@ static const uint LOOP_CUR_WATER      = 1u << 16u;
 static const uint LOOP_OUT_WATER      = 1u << 17u;
 static const uint LOOP_SHOW_CELESTIAL = 1u << 18u;
 static const uint LOOP_FIRST_PERSON   = 1u << 19u;
+static const uint LOOP_SHARC_ON       = 1u << 20u;
+static const uint LOOP_SHARC_UPDATE   = 1u << 21u;
+static const uint LOOP_RIS_ON         = 1u << 22u;
 static const uint LOOP_BOUNCE_SCALED  = 1u << 26u;
+
+uint packRisCellCoord(int3 c) {
+    return (uint(c.x) & 0x3ffu)
+            | ((uint(c.y) & 0x3ffu) << 10u)
+            | ((uint(c.z) & 0x3ffu) << 20u);
+}
+
+int3 unpackRisCellCoord(uint p) {
+    return int3(int(p << 22u) >> 22, int(p << 12u) >> 22, int(p << 2u) >> 22);
+}
 
 static const float MAX_INDIRECT_CONTRIB_LUM = 20.0;
 static const float NIGHT_INDIRECT_CONTRIB_LUM = 4.5;
@@ -209,6 +222,178 @@ float4 indirectCloudSegmentBounce(float3 origin, float3 direction, float limit) 
 }
 #endif
 
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+float3 underwaterSolarModifierBounce(float3 solarOrigin, float3 lightDir, float waterHitT, uint curExtBits) {
+    float3 mod = float3(1.0, 1.0, 1.0);
+    if (worldWaterFogEnabled()) {
+        mod *= waterSunTransmission(unpackRgb9e5(curExtBits), waterHitT, worldWaterFogStrength());
+    }
+    if ((worldWaterWavesEnabled() || hpWaterActive(worldPush.hpWaterConfigAddr))
+            && worldPush.waterCaustics != 0u && waterHitT > 0.0) {
+        float causticDepth = waterHitT * max(lightDir.y, 0.0);
+        float3 stableCausticDir = normalize(worldPush.lightDir.xyz);
+        if (worldPush.waterCaustics == WATER_CAUSTICS_PHOTONS && hpWaterActive(worldPush.hpWaterConfigAddr)) {
+            float hpWaveAmp = worldWaterWavesEnabled() ? worldWaterWaveStrength() : 0.0;
+            mod *= hpWaterCausticLookupAddr(worldPush.hpWaterConfigAddr,
+                    solarOrigin, stableCausticDir,
+                    causticDepth, hpWaveAmp, worldPush.sunDir.w,
+                    worldWaterWaveDensity(worldPush.waterWaveShape));
+        } else if (worldPush.waterCaustics == WATER_CAUSTICS_ANALYTIC) {
+            mod *= waterCaustic(solarOrigin, stableCausticDir,
+                    causticDepth, worldWaterWaveStrength());
+        }
+    }
+    return mod;
+}
+
+#ifdef CAUSTICA_OUTLINE_RAYGEN
+[noinline]
+#endif
+float3 shadeBackSssSolarBounce(float3 hitPos, float3 geoN, float3 lightDir, float3 rd,
+                               float3 diffAlb, float sss, bool sssThin, uint sssTintMode,
+                               float sssGlobal, uint sssQuality, float geoRawNdl,
+                               uint2 startPix, bool curWater, uint curExtBits,
+                               float3 throughput, out float3 outSssIrrad) {
+    outSssIrrad = float3(0.0, 0.0, 0.0);
+    float maxPen = sssMaxPenetration(sss, sssThin, sssQuality);
+    float thick = sssThin ? 0.18 : 0.32;
+    float3 sssCloudOrigin = hitPos - geoN * 0.012;
+    VisibilityResult shadowBack = sssThin
+            ? visibilitySssCanopyInline(sssCloudOrigin, lightDir, 10000.0, maxPen, startPix, thick)
+            : visibilitySssSolidInline(hitPos, geoN, lightDir, 10000.0, maxPen, sss,
+                    startPix, worldPush.frameIndex, 3u, thick, sssCloudOrigin);
+    float3 visB = shadowBack.transmittance;
+    if (max(visB.r, max(visB.g, visB.b)) <= 0.0) return float3(0.0, 0.0, 0.0);
+    visB *= cloudSunTransmittance(worldPush, sssCloudOrigin, lightDir);
+    if (curWater) {
+        visB *= underwaterSolarModifierBounce(sssCloudOrigin, lightDir, shadowBack.waterHitT, curExtBits);
+    }
+    if (max(visB.r, max(visB.g, visB.b)) <= 0.0) return float3(0.0, 0.0, 0.0);
+    float cosT = dot(lightDir, rd);
+    float3 sssIrrad = sssSolarTranslucencyIrrad(diffAlb, sss, sssThin, sssTintMode,
+            sssGlobal, geoRawNdl, cosT, thick, maxPen, surfaceSunlight(worldPush) * visB);
+    float3 contribution = clampIndirectContribution(throughput * diffAlb * sssIrrad);
+    outSssIrrad = clampIndirectContribution(sssIrrad);
+    return contribution;
+}
+
+// Kept inlined: water/glass bounce hits pass 22 live values and adding [noinline] caused a +3.6 ms
+// RT call-ABI slowdown on RTX 4060 without reducing group0Stack (160 B either way).
+bool stepDielectricBounce(bool isWater, bool entering, float3 tint, float3 hitF0,
+                          uint hitFlags, uint hitIorTrans, uint hitRayCone,
+                          float3 hitPos, float3 geometricNormal,
+                          float rayConeWidth, float rayConeSpread, int bounce, int rrStart,
+                          inout float3 ro, inout float3 rd, inout float3 throughput,
+                          inout uint curExtBits, inout uint outExtBits, inout uint mediumIors,
+                          inout uint pathState, inout uint seed) {
+    bool curWater = (pathState & LOOP_CUR_WATER) != 0u;
+    bool showCelestial = (pathState & LOOP_SHOW_CELESTIAL) != 0u;
+    float2 iorTrans = unpackHalf2(hitIorTrans);
+    float transmission = clamp(iorTrans.y, 0.0, 1.0);
+    float3 n = geometricNormal;
+    float2 waterDomain = hitPos.xz + worldPush.waterAnchor.xy;
+    float waterFootprint = rayConeWidth / max(abs(dot(-rd, geometricNormal)), 0.2);
+    float waterWaveDensity = worldWaterWaveDensity(worldPush.waterWaveShape);
+    bool useHpWater = isWater && worldPush.waterRipples != 0u && hpWaterActive(worldPush.hpWaterConfigAddr);
+    bool shadeWaves = isWater && (showCelestial || worldPush.waterSystem != WATER_SYSTEM_V05);
+    if (shadeWaves) {
+        if (useHpWater) {
+            float2 curGrad = hpWaterViewSurfaceGradAddr(worldPush.hpWaterConfigAddr, waterDomain, hitPos.xz,
+                    rd, geometricNormal, rayConeWidth, worldPush.waterParams.w,
+                    worldWaterWaveStrength(), worldPush.weather.x,
+                    payloadRainExposure(hitFlags), false, waterWaveDensity);
+            n = waterNormalFromGrad(geometricNormal, curGrad);
+        } else {
+            n = applyWaterWaves(geometricNormal, waterDomain,
+                    worldPush.waterParams.w, waterFootprint, worldWaterWaveStrength(),
+                    worldPush.weather.x, payloadRainExposure(hitFlags),
+                    worldPush.waterSystem == WATER_SYSTEM_V05, waterWaveDensity);
+        }
+        n = waterReflectionNormal(rd, geometricNormal, n);
+    }
+
+    Medium entered = makeDielectricMedium(isWater, max(iorTrans.x, 1.0), tint, transmission);
+    bool outsideWater = !isWater && !entering
+            && (hitFlags & PAYLOAD_DIELECTRIC_OUTSIDE_WATER) != 0u;
+    bool outsideAir = !isWater && !entering
+            && (hitFlags & PAYLOAD_DIELECTRIC_OUTSIDE_AIR) != 0u;
+    float2 curIors = unpackHalf2(mediumIors);
+    float etaI = curIors.x;
+    float etaT = entering ? entered.ior : (outsideWater ? WATER_IOR : (outsideAir ? 1.0 : curIors.y));
+
+    float3 refractionNormal = n;
+    if (shadeWaves && entering) {
+        if (useHpWater) {
+            refractionNormal = waterRefractionNormal(geometricNormal,
+                    hpWaterRefractionGradAddr(worldPush.hpWaterConfigAddr, waterDomain, hitPos.xz,
+                            worldPush.waterParams.w, waterFootprint,
+                            worldWaterWaveStrength(), false, waterWaveDensity));
+        } else {
+            refractionNormal = waterRefractionNormal(
+                    geometricNormal, waterDomain, worldPush.waterParams.w,
+                    waterFootprint, worldWaterWaveStrength());
+        }
+    }
+    float3 transmittedDir = refract(rd, refractionNormal, etaI / etaT);
+    if (isWater && !entering) {
+        transmittedDir = waterClampExitDirection(transmittedDir, geometricNormal);
+    }
+    float3 mappedFace = (hitFlags & PAYLOAD_MAPPED_GLASS) != 0u
+            ? unpackMappedGlassFace(hitRayCone) : float3(0.0, 0.0, 0.0);
+    if (dot(mappedFace, mappedFace) > 0.5) {
+        n = guardMappedGlass(rd, n, mappedFace, etaI / etaT, transmittedDir);
+    }
+    float F = fresnelDielectric(clamp(dot(-rd, n), 0.0, 1.0), etaI, etaT);
+    if (dot(transmittedDir, transmittedDir) <= 0.0) {
+        F = 1.0;
+    }
+    float transmitBias = isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS;
+
+    if (rndf(seed) < F) {
+        rd = reflect(rd, n);
+        ro = dielectricOrigin(hitPos, geometricNormal, mappedFace, rd, SURF_BIAS);
+    } else {
+        if (dot(transmittedDir, transmittedDir) <= 0.0) return false;
+        rd = normalize(transmittedDir);
+        ro = dielectricOrigin(hitPos, geometricNormal, mappedFace, rd, transmitBias);
+        if (entering) {
+            outExtBits = curExtBits;
+            curExtBits = packRgb9e5(entered.extinction);
+            mediumIors = packHalf2(float2(entered.ior, curIors.x));
+            pathState = (pathState & ~(LOOP_CUR_WATER | LOOP_OUT_WATER))
+                    | (entered.water ? LOOP_CUR_WATER : 0u)
+                    | (curWater ? LOOP_OUT_WATER : 0u);
+        } else if (outsideWater) {
+            curExtBits = packRgb9e5(waterExtinction(hitF0));
+            outExtBits = 0u;
+            mediumIors = packHalf2(float2(WATER_IOR, 1.0));
+            pathState = (pathState & ~LOOP_OUT_WATER) | LOOP_CUR_WATER;
+        } else if (outsideAir) {
+            curExtBits = 0u;
+            outExtBits = 0u;
+            mediumIors = packHalf2(float2(1.0, 1.0));
+            pathState &= ~(LOOP_CUR_WATER | LOOP_OUT_WATER);
+        } else {
+            curExtBits = outExtBits;
+            outExtBits = 0u;
+            mediumIors = packHalf2(float2(curIors.y, 1.0));
+            bool outWater = (pathState & LOOP_OUT_WATER) != 0u;
+            pathState = (pathState & ~(LOOP_CUR_WATER | LOOP_OUT_WATER))
+                    | (outWater ? LOOP_CUR_WATER : 0u);
+        }
+    }
+    bool sharpSpecPrefix = showCelestial && rayConeSpread < 0.008;
+    if (max(throughput.r, max(throughput.g, throughput.b)) <= 1.0e-4) return false;
+    if (bounce >= rrStart && !sharpSpecPrefix) {
+        float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.02, 1.0);
+        if (rndf(seed) > q) return false;
+        throughput /= q;
+    }
+    return true;
+}
+
 bool bounceMediumIsAir(bool water, float ior, uint extBits) {
     if (water || abs(ior - 1.0) >= 1.0e-4) return false;
     if ((extBits & 0x07FFFFFFu) == 0u) return true;
@@ -224,8 +409,8 @@ void main() {
     uint idx = DispatchRaysIndex().x;
     uint packedPix = ConstPtr<uint>(compactListAddr(
             worldPush.primaryHitAddr, pixelRecords, COMPACT_CMD_BOUNCE))[idx];
-    uint2 startPix = unpackCompactPixel(packedPix);
-    uint pixelIndex = startPix.y * dimensions.x + startPix.x;
+    uint2 initPix = unpackCompactPixel(packedPix);
+    uint pixelIndex = initPix.y * dimensions.x + initPix.x;
 
     PackedPathSegment packed = ConstPtr<PackedPathSegment>(pc.pathQueueAddr)[pixelIndex];
     Bounce1Handoff handoff = unpackBounce1Handoff(
@@ -245,27 +430,29 @@ void main() {
     uint mediumIors = packed.mediumIors;
 
     // Bounce-1 handoff from Pass B1: bounce = 1, hitDepth = 1 (bounce 0 opaque surface already shaded).
+    // Pack loop-invariant flags into pathState to minimize raygen continuation stack across TraceRay.
     uint pathState = (packed.pathFlags & 15u) | (1u << LOOP_DEPTH_SHIFT);
     if ((packed.pathFlags & (1u << 9u)) != 0u) pathState |= LOOP_CUR_WATER;
     if ((packed.pathFlags & (1u << 10u)) != 0u) pathState |= LOOP_OUT_WATER;
     if ((packed.pathFlags & (1u << 8u)) != 0u) pathState |= LOOP_SHOW_CELESTIAL;
     if ((packed.pathFlags & PATH_FIRST_PERSON) != 0u) pathState |= LOOP_FIRST_PERSON;
+    if (sharcEnabled(worldPush.sharcConfigAddr)) {
+        pathState |= LOOP_SHARC_ON;
+        if (((initPix.x * 3u + initPix.y * 5u + worldPush.frameIndex) & 7u) == 0u) {
+            pathState |= LOOP_SHARC_UPDATE;
+        }
+    }
+    if (worldPush.risCandidates > 0u && worldPush.lightCount > 0u && pc.lightBufAddr != 0) {
+        pathState |= LOOP_RIS_ON;
+    }
 
     float prevBsdfPdf = handoff.prevBsdfPdf;
-    RisGridContext prevRisCtx = risGridContextEmpty();
-    prevRisCtx.cellCoord = handoff.risCellCoord;
-    prevRisCtx.invWeightSum = handoff.risInvWeightSum;
-    prevRisCtx.localProb = handoff.risLocalProb;
-    prevRisCtx.risM = handoff.risM;
+    uint prevRisCellPacked = packRisCellCoord(handoff.risCellCoord);
+    float prevRisInvWeightSum = handoff.risInvWeightSum;
+    uint prevRisProbM = packHalf2(float2(handoff.risLocalProb, handoff.risM));
 
-    bool sharcOn = sharcEnabled(worldPush.sharcConfigAddr);
-    bool sharcUpdatePath = sharcOn && (((startPix.x * 3u + startPix.y * 5u + worldPush.frameIndex) & 7u) == 0u);
     uint prevSharcSlot = handoff.prevSharcSlot;
     uint prevSharcDirectBits = handoff.prevSharcDirectBits;
-
-    int maxBounces = int(worldPush.maxBounces);
-    int rrStart = maxBounces <= 3 ? 1 : 2;
-    bool risOn = worldPush.risCandidates > 0u && worldPush.lightCount > 0u && pc.lightBufAddr != 0;
 
 #ifdef CAUSTICA_ENABLE_EXT_SER
     // Workaround for NVIDIA RT compiler codegen bug (driver 621.24, Ada):
@@ -283,7 +470,9 @@ void main() {
 
     for (;; pathState += 1u) {
         int bounce = int(pathState & LOOP_BOUNCE_MASK);
+        int maxBounces = int(worldPush.maxBounces);
         if (bounce > maxBounces) break;
+        int rrStart = maxBounces <= 3 ? 1 : 2;
 
         payload = {};
         uint preSecondaryMask = CULL_SECONDARY | ((pathState & LOOP_FIRST_PERSON) != 0u ? CULL_FIRST_PERSON : 0u);
@@ -383,112 +572,21 @@ void main() {
             }
             prevSharcSlot = SHARC_INVALID_SLOT;
             if (bounce >= maxBounces) break;
-
-            bool isWater = material == MATERIAL_WATER;
-            bool entering = payloadDielectricEntering();
-            float3 tint = payload.albedo;
-            float transmission = clamp(payloadTransmission(), 0.0, 1.0);
-            float3 geometricNormal = n;
-            float2 waterDomain = hitPos.xz + worldPush.waterAnchor.xy;
-            float waterFootprint = rayConeWidth / max(abs(dot(-rd, geometricNormal)), 0.2);
-            float waterWaveDensity = worldWaterWaveDensity(worldPush.waterWaveShape);
-            bool useHpWater = isWater && worldPush.waterRipples != 0u && hpWaterActive(worldPush.hpWaterConfigAddr);
-            bool shadeWaves = isWater && (showCelestial || worldPush.waterSystem != WATER_SYSTEM_V05);
-            if (shadeWaves) {
-                if (useHpWater) {
-                    float2 curGrad = hpWaterViewSurfaceGradAddr(worldPush.hpWaterConfigAddr, waterDomain, hitPos.xz,
-                            rd, geometricNormal, rayConeWidth, worldPush.waterParams.w,
-                            worldWaterWaveStrength(), worldPush.weather.x,
-                            payloadRainExposure(payload.flags), false, waterWaveDensity);
-                    n = waterNormalFromGrad(geometricNormal, curGrad);
-                } else {
-                    n = applyWaterWaves(geometricNormal, waterDomain,
-                            worldPush.waterParams.w, waterFootprint, worldWaterWaveStrength(),
-                            worldPush.weather.x, payloadRainExposure(payload.flags),
-                            worldPush.waterSystem == WATER_SYSTEM_V05, waterWaveDensity);
-                }
-                n = waterReflectionNormal(rd, geometricNormal, n);
-            }
-
-            Medium entered = makeDielectricMedium(isWater, max(payloadIor(), 1.0), tint, transmission);
-            bool outsideWater = !isWater && !entering
-                    && (payload.flags & PAYLOAD_DIELECTRIC_OUTSIDE_WATER) != 0u;
-            bool outsideAir = !isWater && !entering
-                    && (payload.flags & PAYLOAD_DIELECTRIC_OUTSIDE_AIR) != 0u;
-            float2 curIors = unpackHalf2(mediumIors);
-            float etaI = curIors.x;
-            float etaT = entering ? entered.ior : (outsideWater ? WATER_IOR : (outsideAir ? 1.0 : curIors.y));
-
-            float3 refractionNormal = n;
-            if (shadeWaves && entering) {
-                if (useHpWater) {
-                    refractionNormal = waterRefractionNormal(geometricNormal,
-                            hpWaterRefractionGradAddr(worldPush.hpWaterConfigAddr, waterDomain, hitPos.xz,
-                                    worldPush.waterParams.w, waterFootprint,
-                                    worldWaterWaveStrength(), false, waterWaveDensity));
-                } else {
-                    refractionNormal = waterRefractionNormal(
-                            geometricNormal, waterDomain, worldPush.waterParams.w,
-                            waterFootprint, worldWaterWaveStrength());
-                }
-            }
-            float3 transmittedDir = refract(rd, refractionNormal, etaI / etaT);
-            if (isWater && !entering) {
-                transmittedDir = waterClampExitDirection(transmittedDir, geometricNormal);
-            }
-            float3 mappedFace = mappedGlassFace(payload);
-            if (dot(mappedFace, mappedFace) > 0.5) {
-                n = guardMappedGlass(rd, n, mappedFace, etaI / etaT, transmittedDir);
-            }
-            float F = fresnelDielectric(clamp(dot(-rd, n), 0.0, 1.0), etaI, etaT);
-            if (dot(transmittedDir, transmittedDir) <= 0.0) {
-                F = 1.0;
-            }
-            float transmitBias = isWater ? SURF_BIAS : INSET_TRANSMIT_BIAS;
-
-            if (rndf(seed) < F) {
-                rd = reflect(rd, n);
-                ro = dielectricOrigin(hitPos, geometricNormal, mappedFace, rd, SURF_BIAS);
-            } else {
-                if (dot(transmittedDir, transmittedDir) <= 0.0) break;
-                rd = normalize(transmittedDir);
-                ro = dielectricOrigin(hitPos, geometricNormal, mappedFace, rd, transmitBias);
-                if (entering) {
-                    outExtBits = curExtBits;
-                    curExtBits = packRgb9e5(entered.extinction);
-                    mediumIors = packHalf2(float2(entered.ior, curIors.x));
-                    pathState = (pathState & ~(LOOP_CUR_WATER | LOOP_OUT_WATER))
-                            | (entered.water ? LOOP_CUR_WATER : 0u)
-                            | (curWater ? LOOP_OUT_WATER : 0u);
-                } else if (outsideWater) {
-                    curExtBits = packRgb9e5(waterExtinction(float3(payload.f0)));
-                    outExtBits = 0u;
-                    mediumIors = packHalf2(float2(WATER_IOR, 1.0));
-                    pathState = (pathState & ~LOOP_OUT_WATER) | LOOP_CUR_WATER;
-                } else if (outsideAir) {
-                    curExtBits = 0u;
-                    outExtBits = 0u;
-                    mediumIors = packHalf2(float2(1.0, 1.0));
-                    pathState &= ~(LOOP_CUR_WATER | LOOP_OUT_WATER);
-                } else {
-                    curExtBits = outExtBits;
-                    outExtBits = 0u;
-                    mediumIors = packHalf2(float2(curIors.y, 1.0));
-                    bool outWater = (pathState & LOOP_OUT_WATER) != 0u;
-                    pathState = (pathState & ~(LOOP_CUR_WATER | LOOP_OUT_WATER))
-                            | (outWater ? LOOP_CUR_WATER : 0u);
-                }
+            if (!stepDielectricBounce(material == MATERIAL_WATER, payloadDielectricEntering(),
+                    float3(payload.albedo), float3(payload.f0), payload.flags,
+                    payload.iorTransmission, payload.rayCone, hitPos, n,
+                    rayConeWidth, rayConeSpread, bounce, rrStart,
+                    ro, rd, throughput, curExtBits, outExtBits, mediumIors, pathState, seed)) {
+                break;
             }
             prevBsdfPdf = 0.0;
-            bool sharpSpecPrefix = showCelestial && rayConeSpread < 0.008;
-            if (max(throughput.r, max(throughput.g, throughput.b)) <= 1.0e-4) break;
-            if (bounce >= rrStart && !sharpSpecPrefix) {
-                float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.02, 1.0);
-                if (rndf(seed) > q) break;
-                throughput /= q;
-            }
             continue;
         }
+
+        uint2 startPix = unpackCompactPixel(packedPix);
+        bool sharcOn = (pathState & LOOP_SHARC_ON) != 0u;
+        bool sharcUpdatePath = (pathState & LOOP_SHARC_UPDATE) != 0u;
+        bool risOn = (pathState & LOOP_RIS_ON) != 0u;
 
         float3 albedo = payload.albedo;
         float3 geoN = unpackOpaqueGeoNormal(payload.iorTransmission, n);
@@ -542,9 +640,10 @@ void main() {
                 float dist2 = max(payload.hitT * payload.hitT, 1.0e-6);
                 int3 lightSec = int3(floor((hitPos - worldPush.lightGridOrigin.xyz)
                         / max(worldPush.lightGridOrigin.w, 1.0e-4)));
+                float2 prevProbM = unpackHalf2(prevRisProbM);
                 float areaPdf = emitterAreaProposalPdf(luminance(emitted), lightSec,
-                        prevRisCtx.invWeightSum, prevRisCtx.cellCoord, prevRisCtx.localProb);
-                float neeSolidPdf = areaPdf * (dist2 / cosL) * prevRisCtx.risM;
+                        prevRisInvWeightSum, unpackRisCellCoord(prevRisCellPacked), prevProbM.x);
+                float neeSolidPdf = areaPdf * (dist2 / cosL) * prevProbM.y;
                 misWeight = misPowerWeight(prevBsdfPdf, neeSolidPdf);
             }
             gatheredEmission = emitted * misWeight * worldPush.lightingScale.w;
@@ -567,20 +666,25 @@ void main() {
                 && metal < 0.5 && !exactSpecular && flatForSharc;
         bool wantSharcSlot = sharcOn && !useNativeLightmap && !firstPerson;
         bool mayInsertSharcSlot = wantSharcSlot && (sharcUpdatePath || (bounce == 1 && hitDist < 1.5));
-        SharcConfig sharcCfg = {};
-        if (wantSharcSlot) {
-            sharcCfg = sharcLoadConfig(worldPush.sharcConfigAddr);
-        }
-        uint64_t sharcVisAccumAddr = wantSharcSlot ? sharcCfg.visAccumAddr : 0;
-        uint curSharcSlot = wantSharcSlot
-                ? (mayInsertSharcSlot
-                        ? sharcInsertSlotCfg(sharcCfg, hitPos, geoN, worldPush.camOffset)
-                        : sharcQuerySlotCfg(sharcCfg, hitPos, geoN, worldPush.camOffset))
-                : SHARC_INVALID_SLOT;
+        uint curSharcSlot = SHARC_INVALID_SLOT;
         float3 cachedIrrad = float3(0.0, 0.0, 0.0);
         uint cachedCount = 0u;
-        bool hasWarmCache = sharcSurface && curSharcSlot != SHARC_INVALID_SLOT
-                && sharcReadIrradCfg(sharcCfg, curSharcSlot, cachedIrrad, cachedCount);
+        bool hasWarmCache = false;
+        float sunVisProb = 1.0;
+        float risVisProb = 1.0;
+        uint sunVisConf = 0u;
+        uint risVisConf = 0u;
+        if (wantSharcSlot) {
+            SharcConfig sharcCfg = sharcLoadConfig(worldPush.sharcConfigAddr);
+            curSharcSlot = mayInsertSharcSlot
+                    ? sharcInsertSlotCfg(sharcCfg, hitPos, geoN, worldPush.camOffset)
+                    : sharcQuerySlotCfg(sharcCfg, hitPos, geoN, worldPush.camOffset);
+            if (curSharcSlot != SHARC_INVALID_SLOT) {
+                hasWarmCache = sharcSurface && sharcReadIrradCfg(sharcCfg, curSharcSlot, cachedIrrad, cachedCount);
+                sharcShadowProbabilitiesCfg(sharcCfg, curSharcSlot, 0.0625,
+                        sunVisProb, risVisProb, sunVisConf, risVisConf);
+            }
+        }
         if (prevSharcSlot != SHARC_INVALID_SLOT && hasWarmCache) {
             float3 propAlb = min(diffAlb, float3(0.88, 0.88, 0.88));
             sharcDepositSplit(worldPush.sharcConfigAddr, prevSharcSlot,
@@ -601,14 +705,6 @@ void main() {
         if (lightHalfAngle > 0.0) {
             lightDir = sampleSquare(lightDir, lightHalfAngle, seed);
         }
-        float sunVisProb = 1.0;
-        float risVisProb = 1.0;
-        uint sunVisConf = 0u;
-        uint risVisConf = 0u;
-        if (sharcOn && curSharcSlot != SHARC_INVALID_SLOT) {
-            sharcShadowProbabilitiesCfg(sharcCfg, curSharcSlot, 0.0625,
-                    sunVisProb, risVisProb, sunVisConf, risVisConf);
-        }
         bool visRecordSubsample = (((startPix.x * 5u + startPix.y * 7u + worldPush.frameIndex) & 15u) == 0u);
 
         float rawNdl = dot(n, lightDir);
@@ -623,29 +719,15 @@ void main() {
                 bool solarUnocc = max(shadow.transmittance.r, max(shadow.transmittance.g, shadow.transmittance.b)) > 0.0;
                 if (sharcOn && curSharcSlot != SHARC_INVALID_SLOT
                         && (sunVisProb < 1.0 || sunVisConf < 64u || visRecordSubsample)) {
-                    sharcRecordSunVisAddr(sharcVisAccumAddr, curSharcSlot, solarUnocc);
+                    sharcRecordSunVis(worldPush.sharcConfigAddr, curSharcSlot, solarUnocc);
                 }
                 float3 vis = shadow.transmittance * parallaxShadow;
                 float cloudTransmittance = max(vis.r, max(vis.g, vis.b)) > 0.0
                         ? cloudSunTransmittance(worldPush, solarOrigin, lightDir)
                         : 1.0;
                 vis *= cloudTransmittance;
-                if (curWater && worldWaterFogEnabled())
-                    vis *= waterSunTransmission(unpackRgb9e5(curExtBits), shadow.waterHitT, worldWaterFogStrength());
-                if (curWater && (worldWaterWavesEnabled() || hpWaterActive(worldPush.hpWaterConfigAddr))
-                        && worldPush.waterCaustics != 0u && shadow.waterHitT > 0.0) {
-                    float causticDepth = shadow.waterHitT * max(lightDir.y, 0.0);
-                    float3 stableCausticDir = normalize(worldPush.lightDir.xyz);
-                    if (worldPush.waterCaustics == WATER_CAUSTICS_PHOTONS && hpWaterActive(worldPush.hpWaterConfigAddr)) {
-                        float hpWaveAmp = worldWaterWavesEnabled() ? worldWaterWaveStrength() : 0.0;
-                        vis *= hpWaterCausticLookupAddr(worldPush.hpWaterConfigAddr,
-                                solarOrigin, stableCausticDir,
-                                causticDepth, hpWaveAmp, worldPush.sunDir.w,
-                                worldWaterWaveDensity(worldPush.waterWaveShape));
-                    } else if (worldPush.waterCaustics == WATER_CAUSTICS_ANALYTIC) {
-                        vis *= waterCaustic(solarOrigin, stableCausticDir,
-                                causticDepth, worldWaterWaveStrength());
-                    }
+                if (curWater) {
+                    vis *= underwaterSolarModifierBounce(solarOrigin, lightDir, shadow.waterHitT, curExtBits);
                 }
                 if (max(vis.r, max(vis.g, vis.b)) > 0.0) {
                     float invSunProb = sunVisProb < 1.0 ? (1.0 / sunVisProb) : 1.0;
@@ -696,7 +778,7 @@ void main() {
                 bool risUnocc = ((risShadowFlags & 2u) != 0u) && ((risShadowFlags & 4u) == 0u);
                 if (sharcOn && curSharcSlot != SHARC_INVALID_SLOT
                         && (risVisProb < 1.0 || risVisConf < 64u || visRecordSubsample)) {
-                    sharcRecordRisVisAddr(sharcVisAccumAddr, curSharcSlot, risUnocc);
+                    sharcRecordRisVis(worldPush.sharcConfigAddr, curSharcSlot, risUnocc);
                 }
                 if (risVisProb < 1.0) {
                     float invRisProb = 1.0 / risVisProb;
@@ -725,47 +807,12 @@ void main() {
             L += dynContrib;
         }
 
-        if (sss > 0.0 && hitDepth <= maxSssDepth) {
-            float backNdl = max(0.0, -geoRawNdl);
-            if (backNdl > 0.0) {
-                float maxPen = sssMaxPenetration(sss, sssThin, sssQuality);
-                float thick = sssThin ? 0.18 : 0.32;
-                float3 sssCloudOrigin = hitPos - geoN * 0.012;
-                VisibilityResult shadowBack = sssThin
-                        ? visibilitySssCanopyInline(sssCloudOrigin, lightDir, 10000.0, maxPen, startPix, thick)
-                        : visibilitySssSolidInline(hitPos, geoN, lightDir, 10000.0, maxPen, sss,
-                                startPix, worldPush.frameIndex, 3u, thick, sssCloudOrigin);
-                float3 visB = shadowBack.transmittance;
-                if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
-                    visB *= cloudSunTransmittance(worldPush, sssCloudOrigin, lightDir);
-                    if (curWater && worldWaterFogEnabled())
-                        visB *= waterSunTransmission(unpackRgb9e5(curExtBits), shadowBack.waterHitT, worldWaterFogStrength());
-                    if (curWater && (worldWaterWavesEnabled() || hpWaterActive(worldPush.hpWaterConfigAddr))
-                            && worldPush.waterCaustics != 0u && shadowBack.waterHitT > 0.0) {
-                        float causticDepthBack = shadowBack.waterHitT * max(lightDir.y, 0.0);
-                        float3 stableCausticDirBack = normalize(worldPush.lightDir.xyz);
-                        if (worldPush.waterCaustics == WATER_CAUSTICS_PHOTONS && hpWaterActive(worldPush.hpWaterConfigAddr)) {
-                            float hpWaveAmpBack = worldWaterWavesEnabled() ? worldWaterWaveStrength() : 0.0;
-                            visB *= hpWaterCausticLookupAddr(worldPush.hpWaterConfigAddr,
-                                    sssCloudOrigin, stableCausticDirBack,
-                                    causticDepthBack, hpWaveAmpBack, worldPush.sunDir.w,
-                                    worldWaterWaveDensity(worldPush.waterWaveShape));
-                        } else if (worldPush.waterCaustics == WATER_CAUSTICS_ANALYTIC) {
-                            visB *= waterCaustic(sssCloudOrigin, stableCausticDirBack,
-                                    causticDepthBack, worldWaterWaveStrength());
-                        }
-                    }
-                    if (max(visB.r, max(visB.g, visB.b)) > 0.0) {
-                        float cosT = dot(lightDir, rd);
-                        float3 sssIrrad = sssSolarTranslucencyIrrad(diffAlb, sss, sssThin, sssTintMode,
-                                sssGlobal, geoRawNdl, cosT, thick, maxPen, surfaceSunlight(worldPush) * visB);
-                        float3 contribution = clampIndirectContribution(throughput * diffAlb * sssIrrad);
-                        sssIrrad = clampIndirectContribution(sssIrrad);
-                        solarDiffuseIrrad += sssIrrad;
-                        L += contribution;
-                    }
-                }
-            }
+        if (sss > 0.0 && hitDepth <= maxSssDepth && -geoRawNdl > 0.0) {
+            float3 sssIrrad;
+            L += shadeBackSssSolarBounce(hitPos, geoN, lightDir, rd, diffAlb, sss, sssThin,
+                    sssTintMode, sssGlobal, sssQuality, geoRawNdl, startPix, curWater,
+                    curExtBits, throughput, sssIrrad);
+            solarDiffuseIrrad += sssIrrad;
         }
 
         float3 directDiffuseIrrad = solarDiffuseIrrad + risDiffuseIrrad;
@@ -797,7 +844,9 @@ void main() {
                 throughput *= F * ggxG1(ndl2, rough) / ps;
                 rayConeSpread = max(rayConeSpread, rough * RAY_CONE_GLOSSY_SPREAD_SCALE);
                 prevBsdfPdf = emitterMisActive ? surfaceBsdfPdf(n, prevV, l, rough, ps, false) : 0.0;
-                prevRisCtx = curRisCtx;
+                prevRisCellPacked = packRisCellCoord(curRisCtx.cellCoord);
+                prevRisInvWeightSum = curRisCtx.invWeightSum;
+                prevRisProbM = packHalf2(float2(curRisCtx.localProb, curRisCtx.risM));
             }
             ro = hitPos + geoN * SURF_BIAS;
             rd = l;
@@ -811,7 +860,9 @@ void main() {
                 rd = cosineDir(-geoN, seed);
                 rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
                 prevBsdfPdf = 0.0;
-                prevRisCtx = curRisCtx;
+                prevRisCellPacked = packRisCellCoord(curRisCtx.cellCoord);
+                prevRisInvWeightSum = curRisCtx.invWeightSum;
+                prevRisProbM = packHalf2(float2(curRisCtx.localProb, curRisCtx.risM));
                 pathState &= ~LOOP_SHOW_CELESTIAL;
                 prevSharcSlot = SHARC_INVALID_SLOT;
             } else {
@@ -823,7 +874,9 @@ void main() {
                 }
                 rayConeSpread = max(rayConeSpread, RAY_CONE_DIFFUSE_SPREAD);
                 prevBsdfPdf = emitterMisActive ? surfaceBsdfPdf(n, prevV, rd, rough, ps, exactSpecular) : 0.0;
-                prevRisCtx = curRisCtx;
+                prevRisCellPacked = packRisCellCoord(curRisCtx.cellCoord);
+                prevRisInvWeightSum = curRisCtx.invWeightSum;
+                prevRisProbM = packHalf2(float2(curRisCtx.localProb, curRisCtx.risM));
                 pathState &= ~LOOP_SHOW_CELESTIAL;
                 if (sharcSurface && mayInsertSharcSlot) {
                     prevSharcSlot = curSharcSlot;
@@ -844,6 +897,6 @@ void main() {
         }
     }
 
-    int2 pix = int2(startPix);
+    int2 pix = int2(unpackCompactPixel(packedPix));
     outImage[pix] = float4(outImage[pix].xyz + L, 1.0);
 }
