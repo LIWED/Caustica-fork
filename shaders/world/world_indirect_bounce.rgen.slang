@@ -252,7 +252,7 @@ void main() {
     if ((packed.pathFlags & PATH_FIRST_PERSON) != 0u) pathState |= LOOP_FIRST_PERSON;
 
     float prevBsdfPdf = handoff.prevBsdfPdf;
-    RisGridContext prevRisCtx;
+    RisGridContext prevRisCtx = risGridContextEmpty();
     prevRisCtx.cellCoord = handoff.risCellCoord;
     prevRisCtx.invWeightSum = handoff.risInvWeightSum;
     prevRisCtx.localProb = handoff.risLocalProb;
@@ -283,10 +283,22 @@ void main() {
         if (!nativeWaterExit) {
             bool preShowCelestial = (pathState & LOOP_SHOW_CELESTIAL) != 0u;
 #ifdef CAUSTICA_ENABLE_EXT_SER
-            uint pathPhaseHint = bounce >= maxBounces ? 2u : (bounce >= rrStart ? 1u : 0u);
-            traceRadianceReordered(preSecondaryMask, ro, 0.0, rd, 10000.0,
-                    preShowCelestial, rayConeWidth, rayConeSpread, pathPhaseHint,
-                    preDistantOptics, false);
+            // Bounce 1 is the dense, incoherent hemisphere wave where SER delivers its primary
+            // coherence win. Sparse tail bounces (>= 2, after sky misses, SHaRC warm-cache hits,
+            // and RR) trace directly via OpTraceRayKHR, avoiding a redundant reorder barrier on
+            // sparse warps and avoiding an NVIDIA RT compiler codegen bug (driver 621.24, Ada)
+            // where a raygen module executing SER inside a bounce loop with zero OpTraceRayKHR
+            // instructions faults with IP_INVALID upon resuming the second loop iteration.
+            if (bounce == 1) {
+                uint pathPhaseHint = bounce >= maxBounces ? 2u : (bounce >= rrStart ? 1u : 0u);
+                traceRadianceReordered(preSecondaryMask, ro, 0.0, rd, 10000.0,
+                        preShowCelestial, rayConeWidth, rayConeSpread, pathPhaseHint,
+                        preDistantOptics, false);
+            } else {
+                traceRadiance(preSecondaryMask, ro, 0.0, rd, 10000.0,
+                        preShowCelestial, rayConeWidth, rayConeSpread,
+                        preDistantOptics, false);
+            }
 #else
             traceRadiance(preSecondaryMask, ro, 0.0, rd, 10000.0,
                     preShowCelestial, rayConeWidth, rayConeSpread,

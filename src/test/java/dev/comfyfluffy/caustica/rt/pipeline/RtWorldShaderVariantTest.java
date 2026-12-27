@@ -25,6 +25,9 @@ class RtWorldShaderVariantTest {
     private static final int DECORATE = 71;
     private static final int BINDING = 33;
     private static final int DESCRIPTOR_SET = 34;
+    private static final int OP_TRACE_RAY_KHR = 4445;
+    private static final int OP_REORDER_THREAD_WITH_HIT_OBJECT_EXT = 5315;
+    private static final int OP_HIT_OBJECT_EXECUTE_SHADER_EXT = 5319;
 
     @Test
     void selectsOneProgramForBothWorldPasses() {
@@ -270,6 +273,10 @@ class RtWorldShaderVariantTest {
                 assertFalse(bounceNames.contains("gv_psrReason"), bounce);
                 assertFalse(bounceNames.contains("capturePsr"), bounce);
                 assertFalse(bounceNames.contains("recording"), bounce);
+                assertTrue(hasOpcode(bounceMod, OP_TRACE_RAY_KHR),
+                        bounce + " must retain OpTraceRayKHR alongside SER to avoid NVIDIA loop-continuation IP_INVALID");
+                assertEquals(ser, hasOpcode(bounceMod, OP_REORDER_THREAD_WITH_HIT_OBJECT_EXT), bounce);
+                assertEquals(ser, hasOpcode(bounceMod, OP_HIT_OBJECT_EXECUTE_SHADER_EXT), bounce);
 
                 ByteBuffer skyMod = shader(sky);
                 int skyUbo = idNamed(skyMod, "worldPush");
@@ -317,6 +324,15 @@ class RtWorldShaderVariantTest {
         int words = module.getInt(offset) >>> 16;
         assertTrue(words > 0 && offset + 4 * words <= module.limit());
         return offset + 4 * words;
+    }
+
+    private static boolean hasOpcode(ByteBuffer module, int targetOpcode) {
+        for (int offset = 20; offset < module.limit(); offset = next(module, offset)) {
+            if ((module.getInt(offset) & 0xffff) == targetOpcode) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean hasDescriptorSet(ByteBuffer module, int set) {

@@ -1,6 +1,17 @@
 # Bug 记录
 
-## 2026-12-26 光线追踪框架高溢出与 Pass B2 死线程瓶颈（Phase 1 已部署，待实机复测）
+## 2026-12-27 `wavefront-compact-p1` 进世界 `VK_ERROR_DEVICE_LOST`（`IP_INVALID`）崩溃（已修复并部署，待实机复测）
+
+- **问题现象**：部署首版 `wavefront-compact-p1` 后进世界随机或很快触发 `VK_ERROR_DEVICE_LOST`（三次实机复现均报 `VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_INVALID_EXT` / `precision=0x10`，分别发生在 `NEAR_ONLY_VOLUME` 第 946 / 351 帧及 `NEAR_ONLY` 第 3 帧）。临时开启 `heavy-crash-diagnostics = true` 捕获 `1.36 MB` 厂商故障转储并用 `nv-aftermath-format.exe` 解码后精确定位至 `world_bounce_near_ser.rgen.spv`（`ray_tracing_01 @ 0x00000250`，映射至 `world_indirect_bounce.rgen.slang:213` `bounceMediumIsAir`，紧随 `OpHitObjectExecuteShaderEXT` 续体恢复入口之后，`Shader Instruction Error`），且已确认 `caustica.toml` 的 `heavy-crash-diagnostics` 恢复为 `false`。
+- **根因定位（本地 RTX 4060 `AD107-B` / NVIDIA 驱动 `621.24` 无头 Vulkan 14 组对照实测证实）**：
+  - 逐项排除 `vkCmdTraceRaysIndirectKHR`（直接 `vkCmdTraceRaysKHR` 同样必现）、`VkLayer_KHRONOS_validation`（0 报错）、续体栈大小（`vkCmdSetRayTracingPipelineStackSizeKHR(2048)` 仍必现）、`[noinline]` 外提（移除 `-DCAUSTICA_OUTLINE_RAYGEN=1` 仍必现）、未初始化 `OpUndef` 循环 Phi 与 CFG 分支形态；
+  - 对照证实：**NVIDIA `621.24` 光追编译器存在单续体 SER 循环重入代码生成缺陷**——当一个 `RayGenerationKHR` SPIR-V 模块在 `for` 弹射循环内使用 `OpReorderThreadWithHitObjectEXT` + `OpHitObjectExecuteShaderEXT` 且模块内 **`OpTraceRayKHR` 计数为 `0`**（全代码库 14 份 SER 着色器中唯独 `world_bounce_near_ser` 与 `world_bounce_near_volume_ser` 两份满足该条件，`group0Stack` 异常缩小至 `96 B`）时，第 1 次弹射（`bounce == 1`）正常执行，一旦任一线程循环回跳进入第 2 次弹射（`bounce >= 2`）并在 `OpHitObjectExecuteShaderEXT` 后恢复执行即必现 `IP_INVALID` 硬件异常。
+- **修复方案（`wavefront-compact-p1-fix`，零死代码、零画质损失）**：
+  - `shaders/world/world_indirect_bounce.rgen.slang`：`#ifdef CAUSTICA_ENABLE_EXT_SER` 下在满载高发散的 **`bounce == 1`** 继续使用 `traceRadianceReordered(...)`（保留主要 SER 相干性收益），而在稀疏尾段 **`bounce >= 2`**（经天空未命中、SHaRC 命中与 RR 衰减后）直接走 `traceRadiance(...)`（`OpTraceRayKHR`），双重根除缺陷（既保证全部 SER 模块 `OpTraceRayKHR >= 1`，又在语义上彻底杜绝同一线程跨循环重入 SER），同时将 `RisGridContext prevRisCtx` 显式初始化为 `risGridContextEmpty()` 消除两处循环头 `OpUndef` Phi；
+  - `RtWorldShaderVariantTest.java`：新增 SPIR-V 二进制回归护栏，强制断言全部 SER 精简弹射变体必须同时包含 `OpTraceRayKHR`（`4445`）、`OpReorderThreadWithHitObjectEXT`（`5315`）与 `OpHitObjectExecuteShaderEXT`（`5319`）；
+  - 校验通过：RTX 4060 无头测试正式编译产物 `world_bounce_near_ser.rgen.spv` 在 `VK_LAYER_KHRONOS_validation` 零报错、混合命中/水体/动态光 50 轮 + 全命中 50 轮 100% 零崩溃且像素与非 SER 版本逐位一致（`nonZero=118725, bad=0, meanRGB=(0.54392, 0.54874, 0.54952)`，GPU 平均 `1.433 ms` 优于非 SER `1.496 ms`）；JUnit **86/405**、5 项 Python 回归全部通过、SPIR-V **83/83**（0 违规）。构建包 `caustica-0.6.1-mc26.3-wavefront-compact-p1-fix-20261227-113922.jar`（SHA-256 `2688765766a3e7360df5ffef4f5381a0709878799de38546abcf6f334613ce45`）已部署至本地 26.3 实例（首版 `wavefront-compact-p1` 已禁用保留），待实机复测。
+
+## 2026-12-26 光线追踪框架高溢出与 Pass B2 死线程瓶颈（Phase 1 已修复 SER 崩溃并部署，待实机复测）
 
 - **问题现象（Nsight GPU Trace `java_2026_12_26_18_48_02.ngfx-gputrace`，RTX 4060 Laptop）**：干爽晴天室外场景（无水/无雨/无镜面/无玻璃）整帧 `22.917 ms`（DLSS-RR `8.015 ms` + Caustica RT 核心 `14.902 ms`），呈现四大架构级瓶颈：① **Pass B2 `TR_EV83` 耗时 `7.790 ms`（占非 DLSS 52.3%）**：全屏 2D 派发下 ~65% 线程已由 Pass B1 终止（`PATH_DONE`）或仅为天空像素，仍与复杂像素共用含 PSR/FG/HPWater 的 `40,979` 指令巨型 `%main`，导致 `248,596` 次 `LDL/STL` 局部内存溢出、VRAM 写吞吐高达 `23.94%`（约 475 MB/Pass）、寄存器受限 `38.06%`、占用率仅 `25.8%` 且 `NOINST` 指令缓存未命中 `17–46%`；② **Pass B1 `DISP_EV79` 耗时 `2.007 ms`**：未启用 `-DCAUSTICA_OUTLINE_RAYGEN=1`，`%main` 膨胀至 `20,273` 指令（`0` 个 `DontInline`）导致寄存器压力高与 `27.4%` 占用受限；③ **Pass A `TR_EV75` 耗时 `1.780 ms`**：`hpwater` + `rainRipple` 内联导致 `%main` 达 `83,153` 指令；④ **干场景 HPWater 焦散空跑 `1.451 ms`**（列入 Phase 2）。
 - **Phase 1 修复（`wavefront-compact-p1`，基于 `e689e46d`，零画质损失）**：
