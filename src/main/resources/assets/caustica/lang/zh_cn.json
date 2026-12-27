@@ -515,7 +515,7 @@
 	"caustica.options.rt.dlssPreset.e": "预设 E (景深)",
 	"caustica.options.rt.dlssPreset.f": "预设 F (RR2)",
 	"caustica.options.rt.checkerboardDiffuseGi": "间接漫反射棋盘格加速",
-	"caustica.options.rt.checkerboardDiffuseGi.tooltip": "在时间交错棋盘格上对一半漫反射像素用切平面 4 点双线性纯间接 SHaRC 缓存平滑插值，跳过其二次反弹射线；直达光阴影、高光/镜面反射与冷体素保持全分辨率追踪。支持实时开关对比画质与帧率。",
+	"caustica.options.rt.checkerboardDiffuseGi.tooltip": "最多一半的漫反射像素复用 SHaRC 间接光。近处以间接光为主的表面会多追踪一些射线，减少移动时的暗块。关闭后完整追踪首次漫反射。",
 	"caustica.options.rt.debugView": "调试视图",
 	"caustica.options.rt.debugView.tooltip": "用于排查画面问题：查看法线、深度、运动向量、PSR 成功/回退原因和历史失配遮罩。不会展示正常 RR 画质；关闭 RR 时 PSR 视图可能全黑。",
 	"caustica.options.rt.debugView.0": "关闭",

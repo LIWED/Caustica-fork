@@ -22,6 +22,21 @@ import cloud_nubis;
 import cloud_volume;
 #endif
 
+static const float GI_FULL_TRACE_WIDTH = 0.5 / 12.0;
+static const float GI_FULL_REUSE_WIDTH = 0.5 / 5.0;
+
+// When a half-block covers many pixels, a shared indirect estimate can dominate
+// the whole patch in shadow. Trace those diffuse paths instead. Fade by pixel
+// footprint and direct light without advancing the continuation's RNG stream.
+bool allowCheckerboardGi(float coneWidth, float3 directIrrad, float3 indirectIrrad, uint seed) {
+    float footprint = smoothstep(GI_FULL_TRACE_WIDTH, GI_FULL_REUSE_WIDTH, coneWidth);
+    float direct = luminance(directIrrad);
+    float indirect = max(luminance(indirectIrrad), 1.0e-5);
+    float lit = smoothstep(0.25, 1.0, direct / indirect);
+    uint choice = seed ^ 0x7d82f415u;
+    return rndf(choice) < max(footprint, lit);
+}
+
 float directFireflyLimit() {
     return lerp(4.5, 20.0, clamp(worldPush.sunDir.w, 0.0, 1.0));
 }
@@ -565,16 +580,17 @@ void main(uint3 tid : SV_DispatchThreadID) {
                 if (max(nextThroughput.r, max(nextThroughput.g, nextThroughput.b)) <= 1.0e-5) {
                     pathDone = true;
                 } else {
-                    // Stage 3-v3 + geometry-guarded bilinear lookup: on 50% temporally alternating
-                    // checkerboard diffuse pixels with a warm pure-indirect SHaRC voxel (count >= 24),
-                    // evaluate a wall-clearance-guarded 4-tap tangent-plane bilinear lookup (zero voxel
-                    // squares, zero cross-wall enclosed-room leaks) and retire before Pass B2.
+                    // Only retire a diffuse path when its guarded SHaRC estimate is usable
+                    // at this footprint. The fallback still feeds the same cache in Pass B2.
                     float3 cachedIndIrrad = float3(0.0, 0.0, 0.0);
                     if (sharcSurface && curSharcSlot != SHARC_INVALID_SLOT
                             && sharcCheckerboardEnabled(worldPush.sharcConfigAddr)
                             && (((tid.x ^ tid.y ^ worldPush.frameIndex) & 1u) != 0u)
+                            // Zero reuse is known before the four cache taps and clearance rays.
+                            && (rayConeWidth > GI_FULL_TRACE_WIDTH || any(directDiffuseIrrad > 0.0))
                             && sharcReadIndirectIrradBilinearGuarded(worldPush.sharcConfigAddr, curSharcSlot,
-                                    hitPos, geoN, worldPush.camOffset, cachedIndIrrad)) {
+                                    hitPos, geoN, worldPush.camOffset, cachedIndIrrad)
+                            && allowCheckerboardGi(rayConeWidth, directDiffuseIrrad, cachedIndIrrad, seed)) {
                         float3 indContrib = clampDirectLuminance(nextThroughput * cachedIndIrrad, directFireflyLimit());
                         L += indContrib;
                         pathDone = true;
