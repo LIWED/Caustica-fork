@@ -3,11 +3,12 @@ package dev.comfyfluffy.caustica.rt.terrain;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
 
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Shared daemon thread pool for CPU-heavy RT work that must stay off the render thread — terrain
@@ -24,6 +25,20 @@ public final class RtWorkerPool {
     public static final RtWorkerPool INSTANCE = new RtWorkerPool();
 
     private ThreadPoolExecutor exec;
+    private final AtomicLong sequence = new AtomicLong();
+
+    // Prioritize nearby edits and light updates over queued streaming, but never over an
+    // unlimited number of older tasks. The comparator must stay stable while jobs are queued.
+    record Job(long sequence, boolean urgent, Runnable work) implements Runnable, Comparable<Job> {
+        private long rank() { return urgent ? sequence - 16 : sequence; }
+
+        @Override public int compareTo(Job other) {
+            int order = Long.compare(rank(), other.rank());
+            return order != 0 ? order : Long.compare(sequence, other.sequence);
+        }
+
+        @Override public void run() { work.run(); }
+    }
 
     private RtWorkerPool() {}
 
@@ -45,7 +60,7 @@ public final class RtWorkerPool {
                 }
             };
             ThreadPoolExecutor e = new ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS,
-                    new LinkedBlockingQueue<>(), factory);
+                    new PriorityBlockingQueue<>(), factory);
             e.allowCoreThreadTimeOut(true);
             exec = e;
             CausticaMod.LOGGER.info("RT worker pool started with {} thread(s)", threads);
@@ -55,7 +70,11 @@ public final class RtWorkerPool {
 
     /** Submit worker-owned RT preparation; completion is delivered by the task itself. */
     public void submit(Runnable job) {
-        executor().execute(job);
+        submit(true, job);
+    }
+
+    void submit(boolean urgent, Runnable job) {
+        executor().execute(new Job(sequence.getAndIncrement(), urgent && RtTerrain.SCHEDULING, job));
     }
 
     /** Stop all workers and drop queued jobs. Safe to call when never started. */

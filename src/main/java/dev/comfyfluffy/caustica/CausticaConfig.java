@@ -111,7 +111,9 @@ public final class CausticaConfig {
         FILE.setComment("terrain",
                 " Render-thread terrain work is bounded by dispatch/result counts per streaming pass.\n"
                         + " Buffer fill and BLAS/OMM preparation run on workers. max-inflight-sections bounds\n"
-                        + " the complete snapshot -> worker -> GPU build -> publication lifecycle.");
+                        + " the complete snapshot -> worker -> GPU build -> publication lifecycle.\n"
+                        + " upload-kib-per-pass limits submitted geometry copies (0 = unlimited).\n"
+                        + " An oversized section runs alone. BLAS scratch and light grids are separate.");
         FILE.setComment("frame-generation",
                 " DLSS Frame Generation. Default off; gated additionally by hardware/driver availability.\n"
                         + " frame-pacing: spaces generated and real frames evenly via a dedicated-queue timeline\n"
@@ -861,6 +863,8 @@ public final class CausticaConfig {
                     intAtLeast("caustica.rt.sectionResultsPerTick", "terrain.section-results-per-tick", 32, 0);
             public static final IntSetting MAX_INFLIGHT_SECTIONS =
                     intAtLeast("caustica.rt.maxInflightSections", "terrain.max-inflight-sections", 32, 0);
+            public static final IntSetting UPLOAD_KIB_PER_PASS =
+                    intAtLeast("caustica.rt.uploadKiBPerPass", "terrain.upload-kib-per-pass", 2048, 0);
             public static final IntSetting SECTION_TABLE_INITIAL_CAPACITY =
                     intAtLeast("caustica.rt.sectionTableInitialCapacity", "terrain.section-table-initial-capacity", 512, 1);
             public static final IntSetting REBASE_DISTANCE_BLOCKS =

@@ -78,6 +78,8 @@ public final class RtFrameStats {
                     "frame.copyOutput"
             },
             new String[] {"sectionsSnapshotted", "sectionCopies", "terrainBuildsCompleted",
+                    "terrainAirSkipped", "terrainUploadPasses", "terrainUploadBytes", "terrainUploadPeakPassBytes",
+                    "terrainUploadsPending", "terrainTasksCancelled",
                     "terrainMaterialEpochRejects", "entitiesCaptured", "blockEntitiesCaptured",
                     "particlesCaptured", "weatherColumnsCaptured", "refits", "entityReuse", "entityRigidFitSuccesses",
                     "entityRigidFitFailures", "vmaBufferCreates",
@@ -222,6 +224,13 @@ public final class RtFrameStats {
                 return;
             }
             counters[indexOf(counterIndices, counterName)] += delta;
+        }
+
+        /** Retain a high-water mark across tick fallback passes collected in one render frame. */
+        public void peak(String counterName, long value) {
+            if (!enabled() || !active || value == 0) return;
+            int index = indexOf(counterIndices, counterName);
+            counters[index] = Math.max(counters[index], value);
         }
 
         /** Finish the current frame: record it into the rolling median and log a hitch line if it's slow. */

@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-12-27 在 `26.3-caustica-gpt` 启用 `0.6.1+mc26.3.wall1.sodium3`，禁用备份 sodium2，保留配置。合入 Wall1 后，Novigrad 墙面最大局部变暗 9.3/255，超限 0。第二阶段默认 2 MiB，最终移动对照的快照任务 10016 → 2791，单轮上传峰值 4.87 → 2.00 MiB。425 项 Java 测试、13 项覆盖缓存检查通过。带与不带 Sodium 均完成独占实测。[数据、参数和限制](performance/2026-12-27-terrain-streaming.md)
+
 - 2026-12-27 已在 `26.3-caustica-gpt` 启用 `0.6.1+mc26.3.ui9.sodium2`，保留 Wall1 禁用备份，配置哈希不变。此包基于 `cc99eb30`，不含 Wall1 墙面修复。420 项 Java 测试通过，75 个 SPIR-V 与 UI9 逐字节一致。带和不带 Sodium 均实测可玩。相同包传送 256 格后，开启优化使 Sodium 额外构网从 233 次降至 0。主菜单偶发原生退出仍待定位。[调度机制与独占复测](performance/2026-12-27-sodium-terrain.md)
 
 - 2026-12-27 Wall1 已安装至 `26.3-caustica-gpt`，禁用备份 UI9 Sodium。配置哈希未变。418 项测试通过，Novigrad 走廊两套配置共六轮复测，最大局部变暗 6.96 级。阴影区域间接光开销增加。[复测说明](performance/2026-12-27-wall.md)

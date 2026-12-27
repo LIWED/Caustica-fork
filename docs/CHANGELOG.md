@@ -1,5 +1,7 @@
 # 更新日志
 
+- 2026-12-27 合入 Wall1 `57719315`，保留可选 Sodium 兼容与 UI9。第二阶段优先派发编辑、玩家所在列和光照更新，跳过纯空气任务，提前取消过期构建。地形上传默认每轮 2048 KiB，单个超大区段可独占一轮。新增帧统计和[对照说明](performance/2026-12-27-terrain-streaming.md)。
+
 - 2026-12-27 完成 sodium2 独占复测及本地部署。保留 Sodium 0.9.4 启用、SGVK 禁用及既有配置。无 Sodium 与带 Sodium 均通过光追开关和资源重载验证。[测试记录](performance/2026-12-27-sodium-terrain.md)
 
 - 2026-12-27 `0.6.1+mc26.3.ui9.sodium2` 在 `cc99eb30` 上减少光追期间 Sodium 0.9.4 的重复地形构网和上传。保留方块实体区段，回退时重新调度缺失网格。无 Sodium 或版本不匹配时不加载地形优化。可用 `-Dcaustica.sodium.skipRaster=false` 单独关闭该优化。
