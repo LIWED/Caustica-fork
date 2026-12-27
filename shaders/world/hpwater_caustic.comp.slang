@@ -106,8 +106,8 @@ void main(uint3 tid : SV_DispatchThreadID) {
     ray1.Direction = inc;
     ray1.TMax = cfg.sunDir.w * 2.5;
 
-    RayQuery<RAY_FLAG_NONE> rq1;
-    rq1.TraceRayInline(topLevelAS, RAY_FLAG_NONE, CAUSTIC_CULL_MASK, ray1);
+    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq1;
+    rq1.TraceRayInline(topLevelAS, RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, CAUSTIC_CULL_MASK, ray1);
     while (rq1.Proceed()) {
         if (rq1.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
         uint instId = rq1.CandidateInstanceID();
@@ -166,8 +166,10 @@ void main(uint3 tid : SV_DispatchThreadID) {
         mRay.Direction = float3(0.0, 1.0, 0.0);
         mRay.TMin = 0.0;
         mRay.TMax = 0.80;
-        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> mrq;
-        mrq.TraceRayInline(topLevelAS, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, CULL_WATER_MASK, mRay);
+        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> mrq;
+        mrq.TraceRayInline(topLevelAS,
+                RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES,
+                CULL_WATER_MASK, mRay);
         mrq.Proceed();
         if (mrq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
             auxBuf[auxIdx] = 0u;
@@ -213,8 +215,8 @@ void main(uint3 tid : SV_DispatchThreadID) {
     ray2.Direction = dirG;
     ray2.TMax = clamp(cfg.cascade1Center.w * 1.8, 24.0, 120.0);
 
-    RayQuery<RAY_FLAG_NONE> rq2;
-    rq2.TraceRayInline(topLevelAS, RAY_FLAG_NONE, CAUSTIC_CULL_MASK, ray2);
+    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq2;
+    rq2.TraceRayInline(topLevelAS, RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, CAUSTIC_CULL_MASK, ray2);
     while (rq2.Proceed()) {
         if (rq2.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
         uint instId = rq2.CandidateInstanceID();

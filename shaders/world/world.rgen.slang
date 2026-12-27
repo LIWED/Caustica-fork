@@ -731,9 +731,6 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
             float2 waterDomain = hitPos.xz + worldPush.waterAnchor.xy;
             float waterFootprint = rayConeWidth / max(abs(dot(-rd, geometricNormal)), 0.2);
             float waterWaveDensity = worldWaterWaveDensity(worldPush.waterWaveShape);
-            if (isWater && showCelestial && hpWaterActive(worldPush.hpWaterConfigAddr)) {
-                hpWaterMarkVisible(worldPush.hpWaterConfigAddr);
-            }
             bool useHpWater = isWater && worldPush.waterRipples != 0u && hpWaterActive(worldPush.hpWaterConfigAddr);
             // In 0.5 Lite only resolve fine slopes on optical paths. Diffuse GI
             // still crosses the water interface with the same IOR and absorption.
@@ -1165,8 +1162,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                     float causticDepth = shadow.waterHitT * max(lightDir.y, 0.0);
                     float3 stableCausticDir = normalize(worldPush.lightDir.xyz);
                     if (worldPush.waterCaustics == WATER_CAUSTICS_PHOTONS && hpWaterActive(worldPush.hpWaterConfigAddr)) {
-                        if (showCelestial) {
-                            hpWaterMarkVisible(worldPush.hpWaterConfigAddr);
+                        if (showCelestial && rayConeSpread < 0.02) {
+                            hpWaterMarkCausticVisible(worldPush.hpWaterConfigAddr);
                         }
                         float hpWaveAmp = worldWaterWavesEnabled() ? worldWaterWaveStrength() : 0.0;
                         vis *= hpWaterCausticLookupAddr(worldPush.hpWaterConfigAddr,
@@ -1315,8 +1312,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                         float causticDepthBack = shadowBack.waterHitT * max(lightDir.y, 0.0);
                         float3 stableCausticDirBack = normalize(worldPush.lightDir.xyz);
                         if (worldPush.waterCaustics == WATER_CAUSTICS_PHOTONS && hpWaterActive(worldPush.hpWaterConfigAddr)) {
-                            if (showCelestial) {
-                                hpWaterMarkVisible(worldPush.hpWaterConfigAddr);
+                            if (showCelestial && rayConeSpread < 0.02) {
+                                hpWaterMarkCausticVisible(worldPush.hpWaterConfigAddr);
                             }
                             float hpWaveAmpBack = worldWaterWavesEnabled() ? worldWaterWaveStrength() : 0.0;
                             visB *= hpWaterCausticLookupAddr(worldPush.hpWaterConfigAddr,

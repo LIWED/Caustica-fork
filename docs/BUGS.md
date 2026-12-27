@@ -1,6 +1,17 @@
 # Bug 记录
 
-## 2026-12-27 干场景 HPWater 空跑、SHaRC 防漏光过敏感与 `world.rchit` 通用热点（Phase 2 已实现并部署，待实机复测）
+## 2026-12-27 Phase 2 街景 HPWater 1 像素布尔门控误唤醒（Phase 2.1 已修复并部署，待实机复测）
+
+- **问题现象（Nsight GPU Trace `java_2026_12_27_13_47_35.ngfx-gputrace` + `latest.log`，对比 `124955`）**：
+  - Phase 2 中 Pass B1（`world_direct` 寄存器 `96 → 80`、占用率 `28.6% → 38.5%`、`sharcSegmentClearInline` 采样 `-53.8%`、无重叠耗时 `2.60 → 2.212 ms`）与 Pass B2（`3.407 → 3.151 ms`）均实测提速，三大光追主 Pass（A+B1+B2）合计由 `8.267 ms` 降至 `7.613 ms`（`-0.654 ms`）；
+  - 但核心大头 **HPWater 光子焦散三 Pass（`1.510 ms`）在同街景中并未被门控关闭**（因 `134735` 太阳偏低命中隐藏水池 `rq2` 反增 `+0.12 ms`，再叠加笔记本温控导致 `latest.log` 中 `rr` 漂移至 `8.422 ms`、帧尾 `EV746` 重叠下帧 `0.591 ms` HPWater，用户实感帧率略降）；
+  - Nsight 函数树证实：`COMPLEX_583`（`world.rgen`）内 **`hpWaterCausticLookupAddr` 采样为 `0`**（屏幕零可见水底焦散），但 `hpWaterMarkVisible` 采样 `10` 次——原因为 1 像素布尔标志挂在水面命中（`isWater`）上且 `world.rgen.slang:1391` 在粗糙高光反射上也置位 `LOOP_SHOW_CELESTIAL`，导致街尾栏杆缝隙的零星掠射水面像素或粗糙反射即误唤醒全套 `209` 万光子焦散管线。
+- **修复方案（`wavefront-compact-p21`，零画质损失）**：
+  - `hpwater_types.slang`、`world_primary.rgen.slang`、`world.rgen.slang`、`RtHpWater.java`：移除水面命中处标记（恢复 Pass A 零额外开销），改为仅在 `world.rgen.slang` 阳光水底焦散查表且满足 `showCelestial && rayConeSpread < 0.02` 时调用 `hpWaterMarkCausticVisible()` 原子计数（上限 `256`），CPU 端设 `CAUSTIC_VIS_PIXEL_THRESHOLD = 48` 像素阈值（占屏 `0.004%`，约 7×7 像素；潜水态保持 0 帧直唤，低于阈值无缝走 `HPWATER_FLAG_CAUSTICS_FALLBACK` 解析 RGB 焦散）；
+  - `hpwater_caustic.comp.slang`：为 `rq1`/`mrq`/`rq2` 补齐 `RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES`；
+  - 校验通过：JUnit **86/406**（新增阈值边界断言）、5 项 Python 回归、SPIR-V **83/83**（0 违规）、RTX 4060 无头 250 轮 VVL 0 报错/像素逐位一致验证全通过；构建包 `caustica-0.6.1-mc26.3-wavefront-compact-p21-20261227-143717.jar`（SHA-256 `20f276b3c165946bf48b0b5c73e6e77a404e4516b20447e40cbb1b5eee68bfbf`）已部署至本地 26.3 实例，待实机复测与抓帧验收。
+
+## 2026-12-27 干场景 HPWater 空跑、SHaRC 防漏光过敏感与 `world.rchit` 通用热点（SHaRC/`rchit` 已实机 `134735` 验证提速 `-0.654 ms`，HPWater 门控由 Phase 2.1 修正）
 
 - **问题现象（Phase 1.5 实机 Nsight GPU Trace `java_2026_12_27_12_49_55.ngfx-gputrace` + `latest.log`，对比基线 `184802`）**：
   - Phase 1.5 已成功将整帧从 `22.917 ms` 降至 `18.859 ms`（`-4.058 ms / +21.5% FPS`）、Caustica Core 从 `14.902 ms` 降至 `10.855 ms`（`-27.2%`），其中 Pass B2 暴降 `-4.383 ms`（`7.790 → 3.407 ms / -56.3%`，`No Instructions` 由 `44.6%` 骤降至 `10.2%`，有效线程/Warp 升至 `20.29 / 63.4%`），Pass A 降至 `1.650 ms`，Pass B1 无重叠耗时恢复至 `2.59–2.64 ms`（`Branch Resolving` `-79%`，L2 吞吐 `61.9% → 26.7%`，0 次 ABI 调用）；

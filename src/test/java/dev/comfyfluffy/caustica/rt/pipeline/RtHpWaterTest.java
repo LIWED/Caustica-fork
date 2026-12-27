@@ -205,6 +205,12 @@ final class RtHpWaterTest {
         r = RtHpWater.evaluateCausticGating(false, true, true, true, 0, 0);
         assertFalse(r.runPhotonCaustics());
         assertFalse(r.useAnalyticFallback());
+
+        // 7. Pixel-count threshold ignores stray distant water slivers (< 48 px) and wakes on real pools (>= 48 px).
+        assertFalse(RtHpWater.isCausticVisibilityTriggered(0));
+        assertFalse(RtHpWater.isCausticVisibilityTriggered(RtHpWater.CAUSTIC_VIS_PIXEL_THRESHOLD - 1));
+        assertTrue(RtHpWater.isCausticVisibilityTriggered(RtHpWater.CAUSTIC_VIS_PIXEL_THRESHOLD));
+        assertTrue(RtHpWater.isCausticVisibilityTriggered(256));
     }
 
     private static float len(float x, float y, float z) {

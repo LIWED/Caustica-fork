@@ -79,6 +79,8 @@ public final class RtHpWater {
     private static final long VISIBILITY_BYTES = VISIBILITY_SLOTS * VISIBILITY_STRIDE;
     static final int WATER_SEEN_GRACE_FRAMES = 12;
     static final int CAUSTIC_WARMUP_FRAMES = 6;
+    /** Minimum optically visible sunlit underwater caustic pixels (~7x7 patch, 0.004% of 1485x818) to run photon caustics. */
+    static final int CAUSTIC_VIS_PIXEL_THRESHOLD = 48;
 
     static final float DRY_SENTINEL = -32768.0f; // exact negative finite fp16 sentinel (< -1e4)
     private static final long CONFIG_BYTES = 224L;
@@ -186,6 +188,11 @@ public final class RtHpWater {
 
     record CausticGateResult(boolean runPhotonCaustics, boolean useAnalyticFallback,
                              int nextGraceFrames, int nextWarmupFrames) {}
+
+    /** Returns true when enough sunlit underwater caustic pixels are optically visible to justify photon splatting. */
+    static boolean isCausticVisibilityTriggered(int visibleCausticPixels) {
+        return visibleCausticPixels >= CAUSTIC_VIS_PIXEL_THRESHOLD;
+    }
 
     /**
      * Decide whether to dispatch full 2-cascade photon caustics this frame or gate them off with
@@ -470,14 +477,15 @@ public final class RtHpWater {
             staging.flush(0L, WAVE_BYTES);
         }
 
-        // Read back the completed (2-frames-ago) GPU optical water-visibility marker before clearing
-        // this frame's write slot. Guarantees zero GPU-CPU race while gating dry scenes cleanly.
+        // Read back the completed (2-frames-ago) GPU optical caustic pixel counter before clearing
+        // this frame's write slot. Guarantees zero GPU-CPU race while gating dry/non-caustic scenes cleanly.
         boolean gpuWaterVisible = false;
         if (visibilityBuf != null && visibilityValidDepth >= 2) {
             int readSlot = (int) ((visibilitySlotCounter - 2L) & (VISIBILITY_SLOTS - 1));
             long readOffset = readSlot * VISIBILITY_STRIDE;
             visibilityBuf.invalidate(readOffset, 4L);
-            gpuWaterVisible = MemoryUtil.memGetInt(visibilityBuf.mapped + readOffset) != 0;
+            gpuWaterVisible = isCausticVisibilityTriggered(
+                    MemoryUtil.memGetInt(visibilityBuf.mapped + readOffset));
         }
         int writeSlot = (int) (visibilitySlotCounter & (VISIBILITY_SLOTS - 1));
         long writeOffset = writeSlot * VISIBILITY_STRIDE;

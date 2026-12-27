@@ -74,16 +74,18 @@ public HpWaterConfig hpWaterLoadConfig(uint64_t configAddr) {
     return ConstPtr<HpWaterConfig>(configAddr)[0];
 }
 
-// Mark water optically visible for this frame so RtHpWater keeps 2-cascade photon caustics active.
-// Performs zero writes on dry frames and at most one atomic transition (0 -> 1) on wet frames;
-// subsequent visible water pixels hit the L1-cached non-zero word and skip the atomic.
-public void hpWaterMarkVisible(uint64_t configAddr) {
+public static const uint HPWATER_VIS_COUNT_CAP = 256u;
+
+// Count sunlit optically visible underwater caustic receiver pixels (capped at HPWATER_VIS_COUNT_CAP)
+// so RtHpWater dispatches 2-cascade photon caustics only when caustics are actually visible on screen.
+// Zero writes on dry/shaded frames; at most 256 atomics on wet frames, then L1-cached read-only.
+public void hpWaterMarkCausticVisible(uint64_t configAddr) {
     if (configAddr == 0) return;
     uint64_t visAddr = ConstPtr<HpWaterConfig>(configAddr)[0].visibilityAddr;
     if (visAddr != 0) {
-        DevicePtr<uint> flag = DevicePtr<uint>(visAddr);
-        if (flag[0] == 0u) {
-            InterlockedOr(flag[0], 1u);
+        DevicePtr<uint> counter = DevicePtr<uint>(visAddr);
+        if (counter[0] < HPWATER_VIS_COUNT_CAP) {
+            InterlockedAdd(counter[0], 1u);
         }
     }
 }
