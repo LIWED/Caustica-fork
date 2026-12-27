@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-12-27 `26.3-caustica-gpt` 已启用 UI9 Sodium 兼容包和 Sodium 0.9.4，备份旧 sodium1，保持现有配置。418 项测试通过。独立客户端分别从 Sodium 和原版视频菜单进入 10 个主题并返回，Sodium 待应用的改动保留。仅验证菜单，未测本版性能。构建时设置 `CAUSTICA_SODIUM_JAR` 或使用[本地依赖路径](performance/2026-12-26-sodium.md#入口与构建)。
+
 - 2026-12-27 已在 `26.3-caustica-gpt` 安装 UI9 并禁用备份 HPC7，原配置哈希不变。416 项测试通过。独立 26.3 客户端在视频设置中验证了 10 个主题、163 个控件、搜索、折叠、三种水面模式及 Shift 左键保护。全局重置后 208 个注册值与默认值一致，关闭菜单前已写入 TOML。75 个着色器与 HPC7 逐字节一致。
 
 - 2026-12-27 已在 [README](../README.md#第三方技术与致谢) 的中英文部分补充 AshenOneArt 的 HPWater 和 HanPi Volume Cloud 署名、使用范围、许可与对应源码入口。仅更新本地文档。

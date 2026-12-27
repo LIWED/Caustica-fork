@@ -62,6 +62,11 @@ dependencies {
 	def dhApiJar = providers.environmentVariable("CAUSTICA_DH_JAR")
 			.getOrElse(file(".toolchain/compat/DistantHorizons-3.3.2-26.3-fabric-neoforge.jar").absolutePath)
 	compileOnly files(dhApiJar)
+	// Only Sodium loads the config entry point. Keep the mod off the runtime classpath.
+	def sodiumApiJar = providers.environmentVariable("CAUSTICA_SODIUM_JAR")
+			.getOrElse(file(".toolchain/compat/sodium-fabric-0.9.4+mc26.3.jar").absolutePath)
+	compileOnly files(sodiumApiJar)
+	testImplementation files(sodiumApiJar)
 	testImplementation platform("org.junit:junit-bom:5.12.2")
 	testImplementation "org.junit.jupiter:junit-jupiter"
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
