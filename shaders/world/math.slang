@@ -246,8 +246,12 @@ public float3 sampleGGXVNDF(float3 n, float3 ve, float alpha, inout uint s) {
 }
 
 public float3 srgbToLinear(float3 c) {
-    float3 lo = c / 12.92;
-    float3 hi = pow((c + 0.055) / 1.055, float3(2.4, 2.4, 2.4));
+    float3 lo = c * (1.0 / 12.92);
+    float3 t = max((c + 0.055) * (1.0 / 1.055), float3(0.0, 0.0, 0.0));
+    float3 s = sqrt(t);
+    // Minimax t^2-weighted cubic in sqrt(t) for t^2.4 on [0.09, 1.0] (max_err = 1.7e-5, exact at 1.0).
+    float3 p = ((0.061164174 * s - 0.254374342) * s + 1.125957388) * s + 0.067252780;
+    float3 hi = (t * t) * p;
     float3 isHi = step(float3(0.04045, 0.04045, 0.04045), c);
     return lerp(lo, hi, isHi);
 }

@@ -22,16 +22,17 @@ public static const uint HPWATER_MIP1_OFFSET = 2097152u;
 public static const uint HPWATER_MIP2_OFFSET = 2621440u;
 public static const uint HPWATER_MIP3_OFFSET = 2752512u;
 
-public static const uint HPWATER_FLAG_ACTIVE       = 1u;
-public static const uint HPWATER_FLAG_CAUSTICS     = 2u;
-public static const uint HPWATER_FLAG_PHYSICAL_RGB = 4u;
-public static const uint HPWATER_FLAG_RAIN_ACTIVE  = 8u;
+public static const uint HPWATER_FLAG_ACTIVE            = 1u;
+public static const uint HPWATER_FLAG_CAUSTICS          = 2u;
+public static const uint HPWATER_FLAG_PHYSICAL_RGB      = 4u;
+public static const uint HPWATER_FLAG_RAIN_ACTIVE       = 8u;
+public static const uint HPWATER_FLAG_CAUSTICS_FALLBACK = 16u;
 
 public struct HpWaterEmitter {
     public float4 posRadiusIntensity; // xy = texel coords in [0..255], z = radius (texels), w = signed height impulse
 };
 
-// 208-byte BDA header uploaded once per frame by RtHpWater.
+// 224-byte BDA header uploaded once per frame by RtHpWater.
 public struct HpWaterConfig {
     public uint64_t waveCurrAddr;       // float[256*256] current wave height (blocks)
     public uint64_t wavePrevAddr;       // float[256*256] previous render-frame wave height (blocks)
@@ -60,6 +61,9 @@ public struct HpWaterConfig {
     public float4   cascade0Center;
     // cascade1Center: xyz = texel-snapped rebased anchor for cascade 1, w = causticFadeDepth (blocks, 12..96)
     public float4   cascade1Center;
+    // visibilityAddr: DevicePtr<uint> per-frame optical water visibility marker (0 = dry, 1 = visible).
+    public uint64_t visibilityAddr;
+    public uint64_t _padVis;
 };
 
 public bool hpWaterActive(uint64_t configAddr) {
@@ -68,6 +72,20 @@ public bool hpWaterActive(uint64_t configAddr) {
 
 public HpWaterConfig hpWaterLoadConfig(uint64_t configAddr) {
     return ConstPtr<HpWaterConfig>(configAddr)[0];
+}
+
+// Mark water optically visible for this frame so RtHpWater keeps 2-cascade photon caustics active.
+// Performs zero writes on dry frames and at most one atomic transition (0 -> 1) on wet frames;
+// subsequent visible water pixels hit the L1-cached non-zero word and skip the atomic.
+public void hpWaterMarkVisible(uint64_t configAddr) {
+    if (configAddr == 0) return;
+    uint64_t visAddr = ConstPtr<HpWaterConfig>(configAddr)[0].visibilityAddr;
+    if (visAddr != 0) {
+        DevicePtr<uint> flag = DevicePtr<uint>(visAddr);
+        if (flag[0] == 0u) {
+            InterlockedOr(flag[0], 1u);
+        }
+    }
 }
 
 public uint hpWaterPackAux(float2 grad, float depthMeters) {

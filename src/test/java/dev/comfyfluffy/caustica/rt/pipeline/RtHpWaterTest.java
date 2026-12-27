@@ -152,6 +152,61 @@ final class RtHpWaterTest {
         }
     }
 
+    @Test
+    void drySceneCausticGatingWarmsUpShutsDownCleanlyAndWakesImmediatelyOnWater() {
+        // 1. World load / teleport warmup keeps photon caustics running for CAUSTIC_WARMUP_FRAMES.
+        int grace = 0;
+        int warmup = 0;
+        RtHpWater.CausticGateResult r = RtHpWater.evaluateCausticGating(
+                true, false, false, true, grace, warmup);
+        assertTrue(r.runPhotonCaustics());
+        assertFalse(r.useAnalyticFallback());
+        assertEquals(RtHpWater.CAUSTIC_WARMUP_FRAMES, r.nextWarmupFrames());
+
+        grace = r.nextGraceFrames();
+        warmup = r.nextWarmupFrames();
+        for (int i = 0; i < RtHpWater.CAUSTIC_WARMUP_FRAMES - 1; i++) {
+            r = RtHpWater.evaluateCausticGating(true, false, false, false, grace, warmup);
+            assertTrue(r.runPhotonCaustics(), "Warmup frame " + i + " should still run photon caustics");
+            grace = r.nextGraceFrames();
+            warmup = r.nextWarmupFrames();
+        }
+
+        // 2. Once warmup expires on a dry scene, photon caustics gate OFF and analytic fallback enables.
+        r = RtHpWater.evaluateCausticGating(true, false, false, false, grace, warmup);
+        assertFalse(r.runPhotonCaustics());
+        assertTrue(r.useAnalyticFallback());
+        assertEquals(0, r.nextGraceFrames());
+        assertEquals(0, r.nextWarmupFrames());
+
+        // 3. GPU optical water visibility immediately wakes photon caustics and arms grace hysteresis.
+        r = RtHpWater.evaluateCausticGating(true, false, true, false, 0, 0);
+        assertTrue(r.runPhotonCaustics());
+        assertFalse(r.useAnalyticFallback());
+        assertEquals(RtHpWater.WATER_SEEN_GRACE_FRAMES, r.nextGraceFrames());
+
+        // 4. Briefly looking away does not oscillate; stays warm throughout grace window, then shuts down.
+        grace = r.nextGraceFrames();
+        for (int i = 0; i < RtHpWater.WATER_SEEN_GRACE_FRAMES - 1; i++) {
+            r = RtHpWater.evaluateCausticGating(true, false, false, false, grace, 0);
+            assertTrue(r.runPhotonCaustics(), "Grace frame " + i + " must stay warm");
+            grace = r.nextGraceFrames();
+        }
+        r = RtHpWater.evaluateCausticGating(true, false, false, false, grace, 0);
+        assertFalse(r.runPhotonCaustics());
+        assertTrue(r.useAnalyticFallback());
+
+        // 5. Submerging wakes photon caustics with 0-frame CPU latency even when GPU flag is still false.
+        r = RtHpWater.evaluateCausticGating(true, true, false, false, 0, 0);
+        assertTrue(r.runPhotonCaustics());
+        assertFalse(r.useAnalyticFallback());
+
+        // 6. Nighttime / caustic slider == 0 disables both photon caustics and fallback.
+        r = RtHpWater.evaluateCausticGating(false, true, true, true, 0, 0);
+        assertFalse(r.runPhotonCaustics());
+        assertFalse(r.useAnalyticFallback());
+    }
+
     private static float len(float x, float y, float z) {
         return (float) Math.sqrt(x * x + y * y + z * z);
     }

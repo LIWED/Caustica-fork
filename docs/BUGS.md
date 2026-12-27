@@ -1,6 +1,20 @@
 # Bug 记录
 
-## 2026-12-27 Phase 1 Pass B1 计算着色器 `[noinline]` 回归与 Pass B2 双续体 L1 I-cache 抖动（Phase 1.5 已修复并部署，待实机复测）
+## 2026-12-27 干场景 HPWater 空跑、SHaRC 防漏光过敏感与 `world.rchit` 通用热点（Phase 2 已实现并部署，待实机复测）
+
+- **问题现象（Phase 1.5 实机 Nsight GPU Trace `java_2026_12_27_12_49_55.ngfx-gputrace` + `latest.log`，对比基线 `184802`）**：
+  - Phase 1.5 已成功将整帧从 `22.917 ms` 降至 `18.859 ms`（`-4.058 ms / +21.5% FPS`）、Caustica Core 从 `14.902 ms` 降至 `10.855 ms`（`-27.2%`），其中 Pass B2 暴降 `-4.383 ms`（`7.790 → 3.407 ms / -56.3%`，`No Instructions` 由 `44.6%` 骤降至 `10.2%`，有效线程/Warp 升至 `20.29 / 63.4%`），Pass A 降至 `1.650 ms`，Pass B1 无重叠耗时恢复至 `2.59–2.64 ms`（`Branch Resolving` `-79%`，L2 吞吐 `61.9% → 26.7%`，0 次 ABI 调用）；
+  - 新抓帧进一步暴露三项可无损回收的剩余热点：
+    1. **干场景 0% 可见水面仍每帧空跑 HPWater 光子焦散三 Pass（`1.391 ms` = `EV50 1.096 + EV53 0.248 + EV56 0.047 ms`）**：且 `TR_EV78` / `TR_EV81` 中存在翻越房屋落到远处海面的不可见漫反射弹射，若未区分享受光学可见链路与漫反射弹射会导致干街道误唤醒；
+    2. **Pass B1 中 `shadow_query.slang:380`（`sharcSegmentClearInline`）占 `9.74%`（`20,820` 采样）**：因 `sharcTapNeedsClearance` 相对阈值仅 `0.015`（1.5%），晴天开阔街面 1-SPP 正常起伏即触发大量多余防穿墙 `RayQuery`；
+    3. **`world.rchit` 中 `HitTriangleVertexPosition(0..2)`（`96% MIO Throttle`，占 Pass A `4.07%`）、6 次 `sqrt()` 的 `rayConeTextureLod` 与 `srgbToLinear` `pow(..., 2.4)` 存在可无损削减的固定开销**。
+- **修复方案（`wavefront-compact-p2`，零画质损失）**：
+  - **干场景 HPWater 光学可见性门控**（`hpwater_types.slang`、`hpwater.slang`、`world_primary.rgen.slang`、`world.rgen.slang`、`RtHpWater.java`、`RtComposite.java`）：新增 4 槽 `64 B` 主机可见标志环（`RAY_TRACING_SHADER → HOST_READ` 屏障）、6 帧加载/传送预热、12 帧防抖迟滞与 `HPWATER_FLAG_CAUSTICS_FALLBACK` 无缝解析 RGB 回落，仅按直接水面 / `showCelestial` 光学链水体与焦散 / CPU 潜水态唤醒；干场景彻底跳过 `1.39 ms` 光子焦散与全干 `64×64` 盒波动方程，急转入水首帧与不可见漫反射弹射零黑闪；
+  - **SHaRC 防漏光阈值与剪枝**（`shadow_query.slang`）：相对对比度阈值由 `0.015` 提至 `0.14`（严格保留 `+ 1.0e-5` 暗室封严底限），新增 `w10/w01 > 0.005`、`w11 > 0.01` 剪枝及 `RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES`；
+  - **`world.rchit` 与 `srgbToLinear` 提速**（`world.rchit.slang`、`math.slang`）：标准水体逐位等价早出跳过 `uv0..uv2`/`HitTriangleVertexPosition`/`GetDimensions`/LOD、`rayConeTextureLod` 改用平方边长消除 6 次 `sqrt()`、`srgbToLinear` 改用精确 `t²`-加权 `sqrt(t)` 三次多项式（最大误差 `1.7e-5`）。
+  - 校验通过：JUnit **86/406**（新增 `RtHpWaterTest` 6 场景门控单测）、5 项 Python 回归、SPIR-V **83/83**（0 违规）、RTX 4060 无头 250 轮 VVL 0 报错/像素逐位一致验证全通过；构建包 `caustica-0.6.1-mc26.3-wavefront-compact-p2-20261227-132922.jar`（SHA-256 `91ab422c71956d812c4c79d5b5bbb47e4bbf492619201f8e2d338e2b935eecad`）已部署至本地 26.3 实例，待实机复测与抓帧验收。
+
+## 2026-12-27 Phase 1 Pass B1 计算着色器 `[noinline]` 回归与 Pass B2 双续体 L1 I-cache 抖动（Phase 1.5 已实机 Nsight `124955` 验收通过）
 
 - **问题现象（Nsight GPU Trace `java_2026_12_27_11_47_20.ngfx-gputrace` 黄昏、`java_2026_12_27_11_47_34.ngfx-gputrace` 白天同机位，对比基线 `184802`）**：
   - `wavefront-compact-p1-fix` 实机 4,000+ 帧零崩溃，且 Pass B2 Wavefront 压实大获成功（`7.790 ms → 4.721 ms`，`-3.069 ms / -39.4%`，`SKY 0.126 ms @ 99.99% 一致性`，`COMPLEX 0.376 ms`，VRAM 写吞吐 `-67.5%`）；

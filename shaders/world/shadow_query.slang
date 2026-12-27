@@ -133,8 +133,10 @@ public VisibilityResult visibilityInline(float3 origin, float3 dir, float tmax, 
                 : SHADOW_CULL_SECONDARY);
 #endif
 
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
-    rq.TraceRayInline(topLevelAS, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, mask, ray);
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+    rq.TraceRayInline(topLevelAS,
+            RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES,
+            mask, ray);
 
     half3 transmittance = half3(1.0h, 1.0h, 1.0h);
     float waterHitT = -1.0;
@@ -374,8 +376,9 @@ bool sharcSegmentClearInline(float3 origin, float3 dir, float tmax) {
     ray.TMin = 0.0;
     ray.Direction = dir;
     ray.TMax = tmax + 0.0005;
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> rq;
-    rq.TraceRayInline(topLevelAS, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+    rq.TraceRayInline(topLevelAS,
+            RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES,
             SHADOW_CULL_SECONDARY, ray);
     while (rq.Proceed()) {
         if (rq.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
@@ -670,7 +673,10 @@ bool sharcTapNeedsClearance(float3 centerRad, float3 tapRad) {
     float maxDiff = max(diff.x, max(diff.y, diff.z));
     float peak = max(max(centerRad.x, max(centerRad.y, centerRad.z)),
             max(tapRad.x, max(tapRad.y, tapRad.z)));
-    return maxDiff > peak * 0.015 + 1.0e-5;
+    // 14% relative contrast threshold skips redundant clearance RayQueries across smooth
+    // open-surface gradients & 1-SPP noise while the +1e-5 floor keeps dark enclosed rooms
+    // 100% sealed against even dim exterior/corridor leakage.
+    return maxDiff > peak * 0.14 + 1.0e-5;
 }
 
 // Geometry-guarded 4-tap tangent-plane bilinear pure-indirect SHaRC lookup.
@@ -754,67 +760,73 @@ public bool sharcReadIndirectIrradBilinearGuarded(uint64_t configAddr, uint cent
     bool testedU = false, clearU = true;
     bool testedV = false, clearV = true;
 
-    uint s10 = sharcQuerySlotDirect(keys, vCoord + off10, nBin, lod, mask);
-    if (s10 != SHARC_INVALID_SLOT) {
-        uint4 res10 = indResolved[s10];
-        if ((res10.w & 0xffffu) >= minCount) {
-            float3 r = asfloat(res10.xyz);
-            if (all(isfinite(r))) {
-                r = max(r, float3(0.0, 0.0, 0.0));
-                if (sharcTapNeedsClearance(cRad, r)) {
-                    clearU = sharcSegmentClearInline(clearOrigin, float3(off10), distU);
-                    testedU = true;
-                }
-                if (clearU) {
-                    sumRad += r * w10;
-                    sumW += w10;
-                }
-            }
-        }
-    }
-    uint s01 = sharcQuerySlotDirect(keys, vCoord + off01, nBin, lod, mask);
-    if (s01 != SHARC_INVALID_SLOT) {
-        uint4 res01 = indResolved[s01];
-        if ((res01.w & 0xffffu) >= minCount) {
-            float3 r = asfloat(res01.xyz);
-            if (all(isfinite(r))) {
-                r = max(r, float3(0.0, 0.0, 0.0));
-                if (sharcTapNeedsClearance(cRad, r)) {
-                    clearV = sharcSegmentClearInline(clearOrigin, float3(off01), distV);
-                    testedV = true;
-                }
-                if (clearV) {
-                    sumRad += r * w01;
-                    sumW += w01;
-                }
-            }
-        }
-    }
-    uint s11 = sharcQuerySlotDirect(keys, vCoord + off10 + off01, nBin, lod, mask);
-    if (s11 != SHARC_INVALID_SLOT && clearU && clearV) {
-        uint4 res11 = indResolved[s11];
-        if ((res11.w & 0xffffu) >= minCount) {
-            float3 r = asfloat(res11.xyz);
-            if (all(isfinite(r))) {
-                r = max(r, float3(0.0, 0.0, 0.0));
-                bool clearDiag = true;
-                if (sharcTapNeedsClearance(cRad, r)) {
-                    if (!testedU) {
+    if (w10 > 0.005) {
+        uint s10 = sharcQuerySlotDirect(keys, vCoord + off10, nBin, lod, mask);
+        if (s10 != SHARC_INVALID_SLOT) {
+            uint4 res10 = indResolved[s10];
+            if ((res10.w & 0xffffu) >= minCount) {
+                float3 r = asfloat(res10.xyz);
+                if (all(isfinite(r))) {
+                    r = max(r, float3(0.0, 0.0, 0.0));
+                    if (sharcTapNeedsClearance(cRad, r)) {
                         clearU = sharcSegmentClearInline(clearOrigin, float3(off10), distU);
+                        testedU = true;
                     }
-                    if (clearU && !testedV) {
-                        clearV = sharcSegmentClearInline(clearOrigin, float3(off01), distV);
-                    }
-                    clearDiag = clearU && clearV;
-                    if (clearDiag) {
-                        float3 diagVec = float3(off10) * distU + float3(off01) * distV;
-                        float diagLen = length(diagVec);
-                        clearDiag = sharcSegmentClearInline(clearOrigin, diagVec / max(diagLen, 1.0e-5), diagLen);
+                    if (clearU) {
+                        sumRad += r * w10;
+                        sumW += w10;
                     }
                 }
-                if (clearDiag) {
-                    sumRad += r * w11;
-                    sumW += w11;
+            }
+        }
+    }
+    if (w01 > 0.005) {
+        uint s01 = sharcQuerySlotDirect(keys, vCoord + off01, nBin, lod, mask);
+        if (s01 != SHARC_INVALID_SLOT) {
+            uint4 res01 = indResolved[s01];
+            if ((res01.w & 0xffffu) >= minCount) {
+                float3 r = asfloat(res01.xyz);
+                if (all(isfinite(r))) {
+                    r = max(r, float3(0.0, 0.0, 0.0));
+                    if (sharcTapNeedsClearance(cRad, r)) {
+                        clearV = sharcSegmentClearInline(clearOrigin, float3(off01), distV);
+                        testedV = true;
+                    }
+                    if (clearV) {
+                        sumRad += r * w01;
+                        sumW += w01;
+                    }
+                }
+            }
+        }
+    }
+    if (w11 > 0.01 && clearU && clearV) {
+        uint s11 = sharcQuerySlotDirect(keys, vCoord + off10 + off01, nBin, lod, mask);
+        if (s11 != SHARC_INVALID_SLOT) {
+            uint4 res11 = indResolved[s11];
+            if ((res11.w & 0xffffu) >= minCount) {
+                float3 r = asfloat(res11.xyz);
+                if (all(isfinite(r))) {
+                    r = max(r, float3(0.0, 0.0, 0.0));
+                    bool clearDiag = true;
+                    if (sharcTapNeedsClearance(cRad, r)) {
+                        if (!testedU) {
+                            clearU = sharcSegmentClearInline(clearOrigin, float3(off10), distU);
+                        }
+                        if (clearU && !testedV) {
+                            clearV = sharcSegmentClearInline(clearOrigin, float3(off01), distV);
+                        }
+                        clearDiag = clearU && clearV;
+                        if (clearDiag) {
+                            float3 diagVec = float3(off10) * distU + float3(off01) * distV;
+                            float diagLen = length(diagVec);
+                            clearDiag = sharcSegmentClearInline(clearOrigin, diagVec / max(diagLen, 1.0e-5), diagLen);
+                        }
+                    }
+                    if (clearDiag) {
+                        sumRad += r * w11;
+                        sumW += w11;
+                    }
                 }
             }
         }

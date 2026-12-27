@@ -72,9 +72,16 @@ public final class RtHpWater {
     static final int FLAG_CAUSTICS = 2;
     static final int FLAG_PHYSICAL_RGB = 4;
     static final int FLAG_RAIN_ACTIVE = 8;
+    static final int FLAG_CAUSTICS_FALLBACK = 16;
+
+    static final int VISIBILITY_SLOTS = 4;
+    static final long VISIBILITY_STRIDE = 16L;
+    private static final long VISIBILITY_BYTES = VISIBILITY_SLOTS * VISIBILITY_STRIDE;
+    static final int WATER_SEEN_GRACE_FRAMES = 12;
+    static final int CAUSTIC_WARMUP_FRAMES = 6;
 
     static final float DRY_SENTINEL = -32768.0f; // exact negative finite fp16 sentinel (< -1e4)
-    private static final long CONFIG_BYTES = 208L;
+    private static final long CONFIG_BYTES = 224L;
     private static final long EMITTER_BYTES = (long) MAX_EMITTERS * 16L;
     private static final long WAVE_BYTES = (long) WAVE_TEXELS * 4L;
     private static final long CAUSTIC_ACCUM_BYTES = (long) ATLAS_WIDTH * ATLAS_HEIGHT * 4L;
@@ -105,6 +112,7 @@ public final class RtHpWater {
     private RtBuffer causticAccumB;
     private RtBuffer causticAux;
     private RtBuffer causticMip;
+    private RtBuffer visibilityBuf;
 
     private long wavePipelineLayout;
     private long wavePipeline;
@@ -132,6 +140,14 @@ public final class RtHpWater {
     private long lastObstacleFrame = Long.MIN_VALUE;
     private long lastStepNanos;
     private float stepAccumulator;
+    // Per-frame GPU optical water-visibility ring tracking (skips photon caustics on dry scenes).
+    private long visibilitySlotCounter;
+    private int visibilityValidDepth;
+    private int waterSeenGraceFrames;
+    private int causticWarmupFrames = CAUSTIC_WARMUP_FRAMES;
+    private boolean lastCausticsEligible;
+    private boolean lastBoxHadWater = true;
+    private boolean prevBoxHadWater = true;
 
     private final float[] obstacleCpu = new float[WAVE_TEXELS];
     private final float[] shoreDistCpu = new float[WAVE_TEXELS];
@@ -167,6 +183,30 @@ public final class RtHpWater {
             float dirX, float dirY, float dirZ,
             float c0X, float c0Y, float c0Z,
             float c1X, float c1Y, float c1Z) {}
+
+    record CausticGateResult(boolean runPhotonCaustics, boolean useAnalyticFallback,
+                             int nextGraceFrames, int nextWarmupFrames) {}
+
+    /**
+     * Decide whether to dispatch full 2-cascade photon caustics this frame or gate them off with
+     * seamless analytic RGB fallback on dry scenes (zero water optically visible).
+     */
+    static CausticGateResult evaluateCausticGating(boolean causticsEligible,
+                                                   boolean submerged,
+                                                   boolean gpuWaterVisible,
+                                                   boolean forceWarmup,
+                                                   int prevGraceFrames,
+                                                   int prevWarmupFrames) {
+        int warmup = forceWarmup ? CAUSTIC_WARMUP_FRAMES : Math.max(0, prevWarmupFrames - 1);
+        int grace = (submerged || gpuWaterVisible)
+                ? WATER_SEEN_GRACE_FRAMES
+                : Math.max(0, prevGraceFrames - 1);
+        if (!causticsEligible) {
+            return new CausticGateResult(false, false, grace, warmup);
+        }
+        boolean runPhotons = submerged || gpuWaterVisible || grace > 0 || warmup > 0;
+        return new CausticGateResult(runPhotons, !runPhotons, grace, warmup);
+    }
 
     /** Dimensionless CFL stability parameter (c * dt / dx)^2; must stay strictly below 0.5 for 2D stability. */
     static float cflSquared(float speedMps, float dtSec, float dxMeters) {
@@ -353,6 +393,12 @@ public final class RtHpWater {
         lastStepNanos = 0L;
         frameActive = false;
         frameCaustics = false;
+        visibilityValidDepth = 0;
+        waterSeenGraceFrames = 0;
+        causticWarmupFrames = CAUSTIC_WARMUP_FRAMES;
+        lastCausticsEligible = false;
+        lastBoxHadWater = true;
+        prevBoxHadWater = true;
     }
 
     public boolean causticsActiveThisFrame() {
@@ -370,7 +416,8 @@ public final class RtHpWater {
                         int rebaseX, int rebaseY, int rebaseZ,
                         long frameCounter, float waveTime,
                         float lightDirX, float lightDirY, float lightDirZ, float dayFactor,
-                        boolean waterWavesEnabled, float rippleStrength, float causticStrength,
+                        boolean waterWavesEnabled, boolean submerged,
+                        float rippleStrength, float causticStrength,
                         float dispersionStrength, float causticFadeDepth, float foamStrength,
                         boolean physicalRgbMode, float waterFogStrength, float rainIntensity) {
         ensureResources(context);
@@ -395,6 +442,9 @@ public final class RtHpWater {
             prevEntityPos.clear();
             stepAccumulator = 0f;
             lastStepNanos = System.nanoTime();
+            visibilityValidDepth = 0;
+            lastBoxHadWater = true;
+            prevBoxHadWater = true;
         }
         lastWorldKey = level;
         initialized = true;
@@ -404,6 +454,10 @@ public final class RtHpWater {
         frameUploadObstacles = level != null && (teleported || moved || (frameCounter - lastObstacleFrame) >= 8L);
         if (frameUploadObstacles) {
             fillObstacleMap(level, simTexelX, simTexelZ, (int) Math.floor(camY));
+            if (!prevBoxHadWater && lastBoxHadWater) {
+                needsWaveClear = true;
+            }
+            prevBoxHadWater = lastBoxHadWater;
             computeShoreDistanceField(obstacleCpu, shoreDistCpu, WAVE_RES, WAVE_TEXEL_SIZE);
             for (int i = 0; i < WAVE_TEXELS; i++) {
                 obstaclePackedCpu[i] = packHalf2(obstacleCpu[i], shoreDistCpu[i]);
@@ -415,6 +469,34 @@ public final class RtHpWater {
             dst.asIntBuffer().put(obstaclePackedCpu);
             staging.flush(0L, WAVE_BYTES);
         }
+
+        // Read back the completed (2-frames-ago) GPU optical water-visibility marker before clearing
+        // this frame's write slot. Guarantees zero GPU-CPU race while gating dry scenes cleanly.
+        boolean gpuWaterVisible = false;
+        if (visibilityBuf != null && visibilityValidDepth >= 2) {
+            int readSlot = (int) ((visibilitySlotCounter - 2L) & (VISIBILITY_SLOTS - 1));
+            long readOffset = readSlot * VISIBILITY_STRIDE;
+            visibilityBuf.invalidate(readOffset, 4L);
+            gpuWaterVisible = MemoryUtil.memGetInt(visibilityBuf.mapped + readOffset) != 0;
+        }
+        int writeSlot = (int) (visibilitySlotCounter & (VISIBILITY_SLOTS - 1));
+        long writeOffset = writeSlot * VISIBILITY_STRIDE;
+
+        boolean sunlit = dayFactor > 0.0f && lightDirY > 0.06f;
+        // Decouple HPWater caustics from ambient Dynamic Water Waves so interactive ripples (player,
+        // boat, mobs, items, raindrops) STILL cast crisp physical caustics when ambient waves are off.
+        boolean hasWaveDriver = waterWavesEnabled || rippleStrength > 0.001f || rainIntensity > 0.01f;
+        boolean causticsEligible = sunlit && causticStrength > 0.001f && hasWaveDriver;
+        boolean forceWarmup = teleported || (causticsEligible && !lastCausticsEligible);
+        CausticGateResult gate = evaluateCausticGating(
+                causticsEligible, submerged, gpuWaterVisible, forceWarmup,
+                waterSeenGraceFrames, causticWarmupFrames);
+        lastCausticsEligible = causticsEligible;
+        waterSeenGraceFrames = gate.nextGraceFrames();
+        causticWarmupFrames = gate.nextWarmupFrames();
+        frameCaustics = gate.runPhotonCaustics();
+        boolean frameCausticsFallback = gate.useAnalyticFallback();
+        framePhysicalRgb = physicalRgbMode;
 
         // Fixed 1/60s simulation substep budgeting (1-2 substeps per render frame, never stalls).
         long nowNanos = System.nanoTime();
@@ -435,6 +517,11 @@ public final class RtHpWater {
             if (moved) {
                 needsWaveClear = true;
             }
+        }
+        // Skip the 2D wave PDE when the 64x64 local box is completely dry and no water is visible.
+        boolean boxHasWater = level == null || lastBoxHadWater;
+        if (!boxHasWater && !submerged && !gpuWaterVisible && waterSeenGraceFrames <= 0 && !needsWaveClear) {
+            substeps = 0;
         }
 
         // Collect interactive wave emitters (player, nearby swimming mobs/boats/items/bobbers, rain).
@@ -498,13 +585,6 @@ public final class RtHpWater {
         }
         needsWaveClear = false;
 
-        boolean sunlit = dayFactor > 0.0f && lightDirY > 0.06f;
-        // Decouple HPWater caustics from ambient Dynamic Water Waves so interactive ripples (player,
-        // boat, mobs, items, raindrops) STILL cast crisp physical caustics when ambient waves are off.
-        boolean hasWaveDriver = waterWavesEnabled || rippleStrength > 0.001f || rainIntensity > 0.01f;
-        frameCaustics = sunlit && causticStrength > 0.001f && hasWaveDriver;
-        framePhysicalRgb = physicalRgbMode;
-
         // Anchor caustic cascades on the actual water plane (not floating camera Y) plus forward look
         // bias so flying high above a bay keeps both cascades centered right over the viewed water.
         double waterAnchorY = (hasWaterHint && Math.abs(camY - lastWaterHintY) <= 64.0)
@@ -521,7 +601,8 @@ public final class RtHpWater {
         int flags = FLAG_ACTIVE
                 | (frameCaustics ? FLAG_CAUSTICS : 0)
                 | (framePhysicalRgb ? FLAG_PHYSICAL_RGB : 0)
-                | (rainIntensity > 0.01f ? FLAG_RAIN_ACTIVE : 0);
+                | (rainIntensity > 0.01f ? FLAG_RAIN_ACTIVE : 0)
+                | (frameCausticsFallback ? FLAG_CAUSTICS_FALLBACK : 0);
 
         float scatterDensity = Math.clamp(waterFogStrength * 0.35f, 0.0f, 1.0f);
 
@@ -554,7 +635,9 @@ public final class RtHpWater {
                 vkCmdUpdateBuffer(cmd, emitterBuf.handle, 0L, eb);
             }
 
-            // Write 208-byte HpWaterConfig header matching hpwater_types.slang verbatim.
+            vkCmdFillBuffer(cmd, visibilityBuf.handle, writeOffset, 4L, 0);
+
+            // Write 224-byte HpWaterConfig header matching hpwater_types.slang verbatim.
             ByteBuffer cfg = stack.malloc((int) CONFIG_BYTES);
             cfg.putLong(waveBufs[currWaveIdx].deviceAddress);
             cfg.putLong(waveBufs[motionPrevIdx].deviceAddress);
@@ -594,8 +677,15 @@ public final class RtHpWater {
             // cascade1Center (192..207): w = user-configurable caustic depth fade distance (blocks)
             cfg.putFloat(basis.c1X()).putFloat(basis.c1Y()).putFloat(basis.c1Z())
                     .putFloat(Math.clamp(causticFadeDepth, 12.0f, 96.0f));
+            // visibilityAddr + pad (208..223)
+            cfg.putLong(visibilityBuf.deviceAddress + writeOffset);
+            cfg.putLong(0L);
             cfg.flip();
             vkCmdUpdateBuffer(cmd, configBuf.handle, 0L, cfg);
+            visibilitySlotCounter++;
+            if (visibilityValidDepth < VISIBILITY_SLOTS) {
+                visibilityValidDepth++;
+            }
 
             VkMemoryBarrier.Buffer post = VkMemoryBarrier.calloc(1, stack);
             post.get(0).sType$Default()
@@ -718,6 +808,23 @@ public final class RtHpWater {
         }
     }
 
+    /** Make RT shader writes to the per-frame optical water visibility slot visible to host readback. */
+    public void recordVisibilityBarrier(VkCommandBuffer cmd) {
+        if (!frameActive || ctx == null || visibilityBuf == null) {
+            return;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkMemoryBarrier.Buffer barrier = VkMemoryBarrier.calloc(1, stack);
+            barrier.get(0).sType$Default()
+                    .srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT)
+                    .dstAccessMask(VK_ACCESS_HOST_READ_BIT);
+            vkCmdPipelineBarrier(cmd,
+                    VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR,
+                    VK_PIPELINE_STAGE_HOST_BIT,
+                    0, barrier, null, null);
+        }
+    }
+
     /** Release all GPU buffers and pipelines. */
     public void destroy() {
         if (ctx != null) {
@@ -743,6 +850,7 @@ public final class RtHpWater {
         if (causticAccumB != null) { causticAccumB.destroy(); causticAccumB = null; }
         if (causticAux != null) { causticAux.destroy(); causticAux = null; }
         if (causticMip != null) { causticMip.destroy(); causticMip = null; }
+        if (visibilityBuf != null) { visibilityBuf.destroy(); visibilityBuf = null; }
         invalidate();
         ctx = null;
     }
@@ -827,6 +935,7 @@ public final class RtHpWater {
                 }
             }
         }
+        lastBoxHadWater = foundWaterCount > 0;
         if (foundWaterCount > 0) {
             lastWaterHintY = Math.round((float) foundWaterSumY / foundWaterCount);
             hasWaterHint = true;
@@ -1043,6 +1152,11 @@ public final class RtHpWater {
         if (causticMip == null) {
             causticMip = ctx.createDedicatedDeviceBuffer(CAUSTIC_MIP_BYTES, storageUsage,
                     RtContext.MEMORY_PRIORITY_HIGH, "hpwater caustic mips");
+        }
+        if (visibilityBuf == null) {
+            visibilityBuf = ctx.createBuffer(VISIBILITY_BYTES, storageUsage, true, "hpwater visibility");
+            MemoryUtil.memSet(visibilityBuf.mapped, 0, VISIBILITY_BYTES);
+            visibilityBuf.flush(0L, VISIBILITY_BYTES);
         }
 
         try (MemoryStack stack = MemoryStack.stackPush()) {

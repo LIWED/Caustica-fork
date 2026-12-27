@@ -360,6 +360,9 @@ public PathSegment tracePrimary(PathSegment seg,
         float3 previousRefractionNormal = n;
         float waterWaveDensity = worldWaterWaveDensity(worldPush.waterWaveShape);
         if (isWater) {
+            if (hpWaterActive(worldPush.hpWaterConfigAddr)) {
+                hpWaterMarkVisible(worldPush.hpWaterConfigAddr);
+            }
             bool useHpWater = worldPush.waterRipples != 0u && hpWaterActive(worldPush.hpWaterConfigAddr);
             if (useHpWater) {
                 float rainExp = payloadRainExposure(payload.flags);

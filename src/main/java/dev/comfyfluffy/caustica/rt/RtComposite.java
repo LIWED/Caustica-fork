@@ -1743,7 +1743,7 @@ public final class RtComposite {
                         terrain.blockX, terrain.blockY, terrain.blockZ,
                         frameCounter, waterWaveTime,
                         sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(), sky.sunDir().w(),
-                        waterWaves(),
+                        waterWaves(), (flags & 1) != 0,
                         waterProfile.ripples() ? CausticaConfig.Rt.Composite.HPWATER_RIPPLE_STRENGTH.value() : 0f,
                         waterProfile.caustics() == RtWaterProfile.PHOTONS
                                 ? CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_STRENGTH.value() : 0f,
@@ -1879,6 +1879,9 @@ public final class RtComposite {
             }
             if (sharcActive && sharcConfigAddr != 0L) {
                 radianceCache.resolve(cmd);
+            }
+            if (hpWaterEnabled && hpWaterConfigAddr != 0L) {
+                hpWater.recordVisibilityBarrier(cmd);
             }
             if (pathStatsActive) {
                 RtIndoorDiag.INSTANCE.copyAndLogStats(cmd, maxBounces(), risCandidates, sharcActive, rrPath, spp());

@@ -564,8 +564,9 @@ public float3 hpWaterCausticLookup(HpWaterConfig cfg, float3 receiverPos, float3
                                    float waveDensity = 1.0) {
     float solarWeight = clamp(dayFactor, 0.0, 1.0);
     float causticStrength = clamp(cfg.simParams.y, 0.0, 2.0);
-    if ((cfg.meta.x & HPWATER_FLAG_CAUSTICS) == 0u || cfg.causticMipAddr == 0
-            || solarWeight <= 0.0 || causticStrength <= 0.0) {
+    bool hasPhotonMap = (cfg.meta.x & HPWATER_FLAG_CAUSTICS) != 0u && cfg.causticMipAddr != 0;
+    bool hasFallback = (cfg.meta.x & HPWATER_FLAG_CAUSTICS_FALLBACK) != 0u;
+    if ((!hasPhotonMap && !hasFallback) || solarWeight <= 0.0 || causticStrength <= 0.0) {
         return float3(1.0, 1.0, 1.0);
     }
     float fade = smoothstep(0.06, 0.18, stableLightDir.y);
@@ -577,6 +578,14 @@ public float3 hpWaterCausticLookup(HpWaterConfig cfg, float3 receiverPos, float3
     float deepFade = smoothstep(fadeStart, fadeEnd, h);
     float totalWeight = solarWeight * fade * (1.0 - deepFade);
     if (totalWeight <= 0.001) return float3(1.0, 1.0, 1.0);
+
+    // Dry-scene / wake-up frame seamless analytic RGB fallback: preserves RGB caustics for unseen
+    // diffuse indirect bounces and prevents any single-frame pop when turning rapidly onto water.
+    if (!hasPhotonMap) {
+        float3 farRgb = hpWaterFarFieldCaustic(cfg, receiverPos, stableLightDir, h,
+                waveStrength, causticStrength, waveDensity);
+        return lerp(float3(1.0, 1.0, 1.0), farRgb, totalWeight);
+    }
 
     float mipLevel = hpWaterCausticMipLevel(h, cfg.cascade0Center.w);
     ConstPtr<uint2> mipBuf = ConstPtr<uint2>(cfg.causticMipAddr);
