@@ -1,5 +1,7 @@
 # Caustica 项目状态
 
+- 2026-12-27 `26.3-caustica-gpt` 已安装 `0.6.1+mc26.3.wall1.sodium4`，禁用备份 sodium3，保留画质及 FG 配置。ihou 批量编辑平均 25.95 → 27.31 FPS，静止和移动没有稳定提升。GPU 间接光开销最高，隔离回放还观察到 FG 呈现等待。430 项 Java 测试和 13 项覆盖缓存检查通过。[实测和限制](performance/2026-12-27-ihou.md)
+
 - 2026-12-27 在 `26.3-caustica-gpt` 启用 `0.6.1+mc26.3.wall1.sodium3`，禁用备份 sodium2，保留配置。合入 Wall1 后，Novigrad 墙面最大局部变暗 9.3/255，超限 0。第二阶段默认 2 MiB，最终移动对照的快照任务 10016 → 2791，单轮上传峰值 4.87 → 2.00 MiB。425 项 Java 测试、13 项覆盖缓存检查通过。带与不带 Sodium 均完成独占实测。[数据、参数和限制](performance/2026-12-27-terrain-streaming.md)
 
 - 2026-12-27 已在 `26.3-caustica-gpt` 启用 `0.6.1+mc26.3.ui9.sodium2`，保留 Wall1 禁用备份，配置哈希不变。此包基于 `cc99eb30`，不含 Wall1 墙面修复。420 项 Java 测试通过，75 个 SPIR-V 与 UI9 逐字节一致。带和不带 Sodium 均实测可玩。相同包传送 256 格后，开启优化使 Sodium 额外构网从 233 次降至 0。主菜单偶发原生退出仍待定位。[调度机制与独占复测](performance/2026-12-27-sodium-terrain.md)

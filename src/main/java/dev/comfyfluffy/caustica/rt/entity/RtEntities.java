@@ -555,6 +555,9 @@ public final class RtEntities {
         }
     }
 
+    private static final boolean FILTER_BE_CANDIDATES =
+            Boolean.parseBoolean(System.getProperty("caustica.rt.filterBlockEntityCandidates", "true"));
+
     private static final class BeCandidate {
         BlockEntity be;
         double dist2;
@@ -1312,13 +1315,19 @@ public final class RtEntities {
             beCandidatePool.addLast(candidate);
         }
         candidates.clear();
+        if (build.full() || maxBlockEntities() == 0) return;
         int viewChunks = beViewChunks();
+        int scanned = 0;
         for (int cx = pcx - viewChunks; cx <= pcx + viewChunks; cx++) {
             for (int cz = pcz - viewChunks; cz <= pcz + viewChunks; cz++) {
                 if (!level.getChunkSource().hasChunk(cx, cz) || !(level.getChunk(cx, cz) instanceof LevelChunk chunk)) {
                     continue;
                 }
                 for (BlockEntity be : chunk.getBlockEntities().values()) {
+                    scanned++;
+                    // The dispatcher returns null for these before extracting any render state.
+                    // Use the live registry so custom renderers and resource reloads are respected.
+                    if (FILTER_BE_CANDIDATES && beDispatcher.getRenderer(be) == null) continue;
                     BlockPos p = be.getBlockPos();
                     double dx = p.getX() + 0.5 - cam.x;
                     double dy = p.getY() + 0.5 - cam.y;
@@ -1332,6 +1341,8 @@ public final class RtEntities {
                 }
             }
         }
+        RtFrameStats.FRAME.count("blockEntitiesScanned", scanned);
+        RtFrameStats.FRAME.count("blockEntitiesSorted", candidates.size());
         if (candidates.size() > 1) {
             candidates.sort(BE_CANDIDATE_ORDER);
         }

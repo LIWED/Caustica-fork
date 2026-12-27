@@ -80,6 +80,8 @@ public final class RtFrameStats {
             new String[] {"sectionsSnapshotted", "sectionCopies", "terrainBuildsCompleted",
                     "terrainAirSkipped", "terrainUploadPasses", "terrainUploadBytes", "terrainUploadPeakPassBytes",
                     "terrainUploadsPending", "terrainTasksCancelled",
+                    "terrainDirtySignals", "terrainDirtyKeys", "terrainDirtyProcessed", "terrainDirtyRetries",
+                    "blockEntitiesScanned", "blockEntitiesSorted",
                     "terrainMaterialEpochRejects", "entitiesCaptured", "blockEntitiesCaptured",
                     "particlesCaptured", "weatherColumnsCaptured", "refits", "entityReuse", "entityRigidFitSuccesses",
                     "entityRigidFitFailures", "vmaBufferCreates",
