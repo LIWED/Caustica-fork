@@ -252,6 +252,43 @@ public AirVolumeResult integrateAirVolume(float3 ro, float3 rd, float distance, 
     shaftScale *= 1.0 - (0.68 - 0.22 * west * forward) * saturate(twilight.y);
     shaftScale *= 1.0 - 0.80 * west * (1.0 - nearHorizon * (0.4 + 0.6 * forward));
 #ifdef CAUSTICA_VOLUME_CLOUDS
+    // Negative gain selects the prefiltered world-space openings. The
+    // ordinary fog limit must not truncate the columns before the cloud base.
+    if (worldPush.cloudClimate.z < 0.0 && worldPush.sunDir.y > 0.10 &&
+        (uint(worldPush.cloudShadow.x) & 1u) != 0u && safeDistance > 40.0) {
+        float phase = rainColumnPhase(mu, worldPush.sunDir.y);
+        float ceiling = rainColumnCeiling(worldPush);
+        float reach = min(distance, min(960.0, 3.0 * shaftDistance));
+        phase *= 1.0 - smoothstep(ceiling - 120.0, ceiling, ro.y);
+        if (rd.y > 0.001) reach = min(reach, max(0.0, (ceiling - ro.y) / rd.y));
+        // Sample the entire path, retaining one terrain visibility query
+        // per occupied quarter. Clip at the first visible surface.
+        float width = reach / 64.0;
+        float3 energy = float3(0.0);
+        [loop] for (int group = 0; group < 4 && width > 0.0; group++) {
+            float sum = 0.0, moment = 0.0;
+            [loop] for (int j = 0; j < 16; j++) {
+                float d = (float(16 * group + j) + 0.5) * width;
+                float source = rainColumnSample(worldPush, ro + rd * d);
+                float envelope = smoothstep(38.0, 156.0, d) * (1.0 - smoothstep(0.78, 1.0, d / reach))
+                               * exp(-0.00086 * d - opticalDepth * d / max(safeDistance, 1.0));
+                float power = source * envelope;
+                sum += power;
+                moment += d * power;
+            }
+            if (sum > 0.002) {
+                VisibilityResult clear = visibility(ro + rd * (moment / sum), lightDir, 10000.0);
+                energy += saturate(clear.transmittance) * sum;
+            }
+        }
+        // Share the lower deck's dawn/dusk hue without the solar-disc boost.
+        float3 tint = max(worldPush.cloudLowLight.xyz, 0.0);
+        tint /= max(0.02, dot(tint, luma));
+        float3 sourceColor = lerp(sunlight, tint * dot(sunlight, luma), 0.62);
+        float gain = -worldPush.cloudClimate.z * phase * saturate(worldPush.cloudShadow.y);
+        float3 column = 2.2 * (1.0 - exp(-energy * (width * 0.024 * gain)));
+        result.radiance += sourceColor * (worldPush.shaftTuning.x / (1.0 + absorption)) * column;
+    }
     // Transient mist beams extend to the cloud base. Integrate the moving
     // aperture along the view ray, then trace terrain visibility at the
     // weighted center of each occupied span. Keep the near camera clear.

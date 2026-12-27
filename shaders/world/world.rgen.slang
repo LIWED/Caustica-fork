@@ -79,6 +79,16 @@ static const uint LOOP_PSR_PREFIX      = 1u << 23u;
 static const uint LOOP_CAPTURE_PSR     = 1u << 24u;
 static const uint LOOP_OPTICAL_PENDING = 1u << 25u;
 static const uint LOOP_BOUNCE_SCALED = 1u << 26u;
+static const uint LOOP_SURFACE_WATER = 1u << 27u;
+
+// Only the diffuse continuation is thinned. Both optical legs and their
+// first-hit lighting are deterministic with respect to this sampling choice.
+float waterDiffuseSurvival(uint mode, float3 weight) {
+    if (mode == 0u) return 1.0;
+    float peak = max(weight.r, max(weight.g, weight.b));
+    float low = mode == 1u ? 0.5 : 0.25;
+    return lerp(low, 1.0, smoothstep(0.08, mode == 1u ? 0.65 : 1.0, peak));
+}
 
 static const float MAX_INDIRECT_CONTRIB_LUM = 20.0;
 static const float NIGHT_INDIRECT_CONTRIB_LUM = 4.5;
@@ -386,6 +396,7 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
     uint mediumIors = packed.mediumIors;
     int startBounce = int(packed.pathFlags & 15u);
     uint pathState = uint(startBounce);
+    if ((packed.pathFlags & PATH_SURFACE_WATER) != 0u) pathState |= LOOP_SURFACE_WATER;
     if ((packed.pathFlags & (1u << 9u)) != 0u) pathState |= LOOP_CUR_WATER;
     if ((packed.pathFlags & (1u << 10u)) != 0u) pathState |= LOOP_OUT_WATER;
     if ((packed.pathFlags & (1u << 8u)) != 0u) pathState |= LOOP_SHOW_CELESTIAL;
@@ -732,7 +743,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
             bool useHpWater = isWater && worldPush.waterRipples != 0u && hpWaterActive(worldPush.hpWaterConfigAddr);
             // In 0.5 Lite only resolve fine slopes on optical paths. Diffuse GI
             // still crosses the water interface with the same IOR and absorption.
-            bool shadeWaves = isWater && (showCelestial || worldPush.waterSystem != WATER_SYSTEM_V05);
+            bool diffuseWater = !showCelestial && (pathState & LOOP_SURFACE_WATER) != 0u;
+            bool shadeWaves = isWater && !diffuseWater && (showCelestial || worldPush.waterSystem != WATER_SYSTEM_V05);
             if (shadeWaves) {
                 if (useHpWater) {
                     HpWaterConfig hpCfg = hpWaterLoadConfig(worldPush.hpWaterConfigAddr);
@@ -1158,7 +1170,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                 // the wave-refraction caustic at the exit point. Focusing scales the incident irradiance,
                 // so it applies to the whole NEE term (diffuse + specular).
                 if (curWater && (worldWaterWavesEnabled() || hpWaterActive(worldPush.hpWaterConfigAddr))
-                        && worldPush.waterCaustics != 0u && shadow.waterHitT > 0.0) {
+                        && worldPush.waterCaustics != 0u && shadow.waterHitT > 0.0
+                        && max(vis.x,max(vis.y,vis.z)) > 0.0) {
                     float causticDepth = shadow.waterHitT * max(lightDir.y, 0.0);
                     float3 stableCausticDir = normalize(worldPush.lightDir.xyz);
                     if (worldPush.waterCaustics == WATER_CAUSTICS_PHOTONS && hpWaterActive(worldPush.hpWaterConfigAddr)) {
@@ -1166,7 +1179,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                         vis *= hpWaterCausticLookup(hpWaterLoadConfig(worldPush.hpWaterConfigAddr),
                                 solarOrigin, stableCausticDir,
                                 causticDepth, hpWaveAmp, worldPush.sunDir.w,
-                                worldWaterWaveDensity(worldPush.waterWaveShape));
+                                worldWaterWaveDensity(worldPush.waterWaveShape),
+                                rayConeWidth / max(.25, abs(dot(geoN,rd))));
                     } else if (worldPush.waterCaustics == WATER_CAUSTICS_ANALYTIC) {
                         vis *= waterCaustic(solarOrigin, stableCausticDir,
                                 causticDepth, worldWaterWaveStrength());
@@ -1313,7 +1327,8 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                             visB *= hpWaterCausticLookup(hpWaterLoadConfig(worldPush.hpWaterConfigAddr),
                                     sssCloudOrigin, stableCausticDirBack,
                                     causticDepthBack, hpWaveAmpBack, worldPush.sunDir.w,
-                                    worldWaterWaveDensity(worldPush.waterWaveShape));
+                                    worldWaterWaveDensity(worldPush.waterWaveShape),
+                                rayConeWidth / max(.25, abs(dot(geoN,rd))));
                         } else if (worldPush.waterCaustics == WATER_CAUSTICS_ANALYTIC) {
                             visB *= waterCaustic(sssCloudOrigin, stableCausticDirBack,
                                     causticDepthBack, worldWaterWaveStrength());
@@ -1406,6 +1421,15 @@ public float3 tracePath(PackedPathSegment packed, uint sampleIndex, uint optical
                 prevSharcSlot = SHARC_INVALID_SLOT;
             } else {
                 throughput *= diffAlb / (1.0 - ps);
+                if (bounce == 1 && (pathState & LOOP_SURFACE_WATER) != 0u && !sharcUpdatePath
+                        && !firstPerson && !entityEmitter && !sssThin && sss < 0.5) {
+                    // Sample once per split leaf. Do not change the BSDF RNG or
+                    // the MIS PDFs. Retained paths account for the skipped ones.
+                    float q = waterDiffuseSurvival(worldPush.waterIndirect, throughput);
+                    uint roulette = seed ^ 0x732f831bu;
+                    if (rndf(roulette) >= q) break;
+                    throughput /= q;
+                }
                 ro = hitPos + geoN * SURF_BIAS;
                 rd = cosineDir(n, seed);
                 if (dot(rd, geoN) <= 0.01) {

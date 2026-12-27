@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 import numpy as np
 
-CAP_DIR = Path(r"E:\Minecraft\.minecraft\versions\26.3-Fabric 0.19.5\logs\p02-captures")
+CAP_DIR = Path(r"E:\Minecraft\.minecraft\versions\26.3-caustica-gpt\logs\p02-captures")
 
 
 def parse_p01(scene: str):

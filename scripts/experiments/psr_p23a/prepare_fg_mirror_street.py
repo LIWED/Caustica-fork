@@ -10,7 +10,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from prepare_fg_guide_probe import JAVA, PROFILE, REPO, SOURCE, replace_once
 
 ROOT = REPO / "build/psr-p31-fg-mirror-candidate"
-GAME = Path("E:/Minecraft/.minecraft/versions/26.3-Fabric 0.19.5")
+GAME = Path("E:/Minecraft/.minecraft/versions/26.3-caustica-gpt")
 RUNTIME = REPO / "build/libs/caustica-0.5+mc26.3.p31-fg-mirror.jar"
 ARMS = ("physical", "candidate", "repeat")
 
@@ -155,6 +155,30 @@ def build_probe():
                 jar.write(path, name)
 
 
+def replay_classpath(args):
+    """Keep the replay harness, but use the game, Loader and Mixin from the play instance."""
+    metadata = json.loads((GAME / (GAME.name + ".json")).read_text("utf-8"))
+    versions = {item["name"].split(":")[1]: item["name"].split(":")[2]
+                for item in metadata["libraries"] if item["name"].startswith("net.fabricmc:")}
+    game_jar = GAME / (GAME.name + ".jar")
+    libraries = GAME.parent.parent / "libraries"
+    if not game_jar.is_file():
+        raise FileNotFoundError(game_jar)
+    args, count = re.subn(r'(?i)(?:[A-Z]:/[^";\n]+/versions/)(26\.3[^/;"]*)/\1\.jar', game_jar.as_posix(), args)
+    if count != 1:
+        raise ValueError(f"Expected one Minecraft JAR in replay classpath, got {count}")
+    for name in ("fabric-loader", "sponge-mixin"):
+        version = versions[name]
+        jar = libraries / "net/fabricmc" / name / version / f"{name}-{version}.jar"
+        if not jar.is_file():
+            raise FileNotFoundError(jar)
+        args, count = re.subn(rf'(?i)[A-Z]:/[^";\n]+/net/fabricmc/{name}/[^/;"]+/{name}-[^/;"]+\.jar',
+                              jar.as_posix(), args)
+        if count != 1:
+            raise ValueError(f"Expected one {name} JAR in replay classpath, got {count}")
+    return args
+
+
 def prepare(arm, settings_source, windowed=False, fast=False):
     profile = ROOT / f"run-wedge-mirror-street-{arm}"
     profile.mkdir()
@@ -162,7 +186,8 @@ def prepare(arm, settings_source, windowed=False, fast=False):
         (profile / d).mkdir(parents=True, exist_ok=True)
     for name in ("caustica-mirror-street.jar", "street-driver.jar"):
         shutil.copy2(ROOT / name, profile / "mods")
-    shutil.copy2(GAME / "mods/fabric-api-0.161.0+26.3.jar", profile / "mods")
+    api, = (GAME / "mods").glob("fabric-api-*+26.3.jar")
+    shutil.copy2(api, profile / "mods")
     shutil.copy2(settings_source / "config/caustica.toml", profile / "config")
     opts = (settings_source / "options.txt").read_text("utf-8")
     packs = json.loads(re.search(r"(?m)^resourcePacks:(.*)$", opts)[1])
@@ -206,7 +231,7 @@ def prepare(arm, settings_source, windowed=False, fast=False):
             args = replace_once(args, '"-classpath"', '"-Dwedge.mirrorStreetReference=true"\n"-classpath"')
     elif arm == "occlusion":
         args = replace_once(args, '"-classpath"', '"-Dwedge.mirrorStreetOcclusion=true"\n"-classpath"')
-    (profile / "client.args").write_text(args, "utf-8")
+    (profile / "client.args").write_text(replay_classpath(args), "utf-8")
     print(profile, flush=True)
 
 

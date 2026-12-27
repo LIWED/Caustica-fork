@@ -5,6 +5,41 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class RtHpWaterTest {
+    @Test void sharedHeightsStayOnTheSameWorldVerticesAcrossRebases() {
+        assertEquals(512 * 1024L, RtHpWater.HEIGHT_BYTES);
+        assertEquals(0, RtHpWater.HEIGHT_SIZE % 16);
+        for (double camera : new double[]{-29999990.25, -4096.001, -0.001, 0.5, 4095.99, 29999990.5}) {
+            int base = (int)Math.floor(camera);
+            for (int rebase : new int[]{base - 64, base, base + 128}) {
+                assertEquals((int)Math.floor(2 * camera) - 128,
+                        RtHpWater.heightOrigin(camera, rebase) + 2 * rebase);
+            }
+        }
+    }
+
+    @Test void hoveringOrSpectatingDoesNotKeepTheWaveGridAwake() {
+        assertFalse(RtHpWater.touchesWaterSurface(101, 102.8, 100.89f, false));
+        assertFalse(RtHpWater.touchesWaterSurface(100.5, 102.3, 100.89f, true));
+        assertFalse(RtHpWater.touchesWaterSurface(96, 97.8, 100.89f, false));
+        assertTrue(RtHpWater.touchesWaterSurface(100.5, 102.3, 100.89f, false));
+    }
+
+    @Test void quietSurfaceHasNoWaveOrPhotonWorkAndWakesWithTheFirstImpulse() {
+        int wake = RtHpWater.wakeSteps(0, 2, 0, false, 1.28f);
+        assertEquals(0, wake);
+        assertFalse(RtHpWater.hasCausticDriver(false, wake, 0));
+        assertTrue(RtHpWater.hasCausticDriver(true, wake, 0));
+        assertTrue(RtHpWater.hasCausticDriver(false, wake, .5f));
+        wake = RtHpWater.wakeSteps(wake, 1, 1, false, 1.28f);
+        assertTrue(RtHpWater.hasCausticDriver(false, wake, 0));
+        assertEquals(wake, RtHpWater.wakeSteps(wake, 0, 0, false, 1));
+        assertEquals(0, RtHpWater.wakeSteps(wake, 1, 1, true, 1));
+        assertEquals(0, RtHpWater.wakeSteps(wake, 1, 1, false, 0));
+        for (int i = 0; i < RtHpWater.WAKE_STEPS; ++i)
+            wake = RtHpWater.wakeSteps(wake, 1, 0, false, 1);
+        assertEquals(0, wake);
+    }
+
     @Test
     void waveEquationCflNumberStaysStrictlyBelow2DStabilityCeiling() {
         float c2dt2 = RtHpWater.cflSquared(

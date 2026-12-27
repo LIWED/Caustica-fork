@@ -73,6 +73,8 @@ public static const uint PATH_DONE = 1u << 15u;
 // primaryHitBuffer[pixelIndex].meta carries packed planar virtual reflection (depth, mv.x, mv.y, flags)
 // while surf1.z stays 0u so Pass B can select the visually dominant layer for DLSS-FG.
 public static const uint PATH_FG_DIELECTRIC = 1u << 16u;
+// Independent of FG: only actual camera air-to-water splits, never glass or TIR.
+public static const uint PATH_SURFACE_WATER = 1u << 17u;
 
 public struct Bounce1Handoff {
     public float prevBsdfPdf;

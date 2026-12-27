@@ -64,18 +64,26 @@ public final class CausticaConfig {
             Rt.Composite.CLOUD_DISTANCE, Rt.Composite.CLOUD_TYPE, Rt.Composite.CLOUD_HEIGHT_OFFSET,
             Rt.Composite.CLOUD_TOWERS, Rt.Composite.CLOUD_FRACTUS, Rt.Composite.CLOUD_SHEAR,
             Rt.Composite.CLOUD_RELIEF, Rt.Composite.CLOUD_MIDDLE, Rt.Composite.CLOUD_CIRRUS,
-            Rt.Composite.CLOUD_DIFFUSE, Rt.Composite.CLOUD_SILVER, Rt.Composite.CLOUD_WARMTH, Rt.Composite.SKY_BLUE,
+            Rt.Composite.CLOUD_PHI_FWD, Rt.Composite.CLOUD_BOUNDARY, Rt.Composite.CLOUD_DIFFUSE, Rt.Composite.CLOUD_SILVER, Rt.Composite.CLOUD_WARMTH, Rt.Composite.SKY_BLUE,
             Rt.Composite.AMBIENT_LIGHT, Rt.Composite.DIRECT_LIGHT,
             Rt.Composite.INDIRECT_LIGHT, Rt.Composite.EMISSIVE_LIGHT,
             Rt.Composite.DRY_BIOME_RAIN, Rt.Composite.VARIABLE_CLOUDS, Rt.Composite.CLEARING_SECONDS,
-            Rt.Composite.RAIN_BREAK_RAYS, Rt.Composite.STORM_FLASH, Rt.Composite.DAY_CONTRAST,
+            Rt.Composite.PARALLEL_RAIN_COLUMNS, Rt.Composite.RAIN_BREAK_RAYS, Rt.Composite.STORM_FLASH, Rt.Composite.DAY_CONTRAST,
             Rt.Composite.SUN_GLARE, Rt.Composite.CLOUD_SUNLIGHT,
             Rt.Composite.CLOUD_WEATHER, Rt.Composite.CLOUD_SOFTNESS, Rt.Composite.CLOUD_MODEL, Rt.Composite.CLOUD_MULTIPLE_TOWERS, Rt.Composite.CLOUD_DISTANCE_SKIP,
             Rt.Composite.CLOUD_GROUPS, Rt.Composite.CLOUD_VOXEL_TOWER,
-            Rt.Composite.CLOUD_SCULPTED_EDGES, Rt.Composite.CLOUD_LIGHT_VOLUME, Rt.Composite.CLOUD_FAR_DETAIL,
+            Rt.Composite.CLOUD_STRATOCUMULUS, Rt.Composite.CLOUD_UPPER, Rt.Composite.CLOUD_LAYER_WEATHER,
+            Rt.Composite.CLOUD_PROFILES, Rt.Composite.CLOUD_SCULPTED_EDGES, Rt.Composite.CLOUD_LIGHT_VOLUME, Rt.Composite.CLOUD_FAR_DETAIL,
             Rt.Composite.CLOUD_SHADOW_CACHE, Rt.Composite.CLOUD_SHADOW_STRENGTH, Rt.Composite.CLOUD_LAYER_SHADOW, Rt.Composite.CLOUD_GAP_RAYS,
+            Rt.Lights.RIS_CANDIDATES, Rt.Overlay.BLOCK_OUTLINE_ENABLED, Rt.Diagnostics.HEAVY_CRASH_DIAGNOSTICS,
             Rt.Hdr.ENABLED, Ngx.PATH,
         };
+    }
+
+    /** Reset all Caustica settings, including options exposed only at startup. */
+    public static void resetDefaults() {
+        ensureRegistered();
+        for (RuntimeSetting<?> setting : SETTINGS) setting.reset();
     }
 
     /** Writes the default config file if it does not exist yet. */
@@ -174,6 +182,10 @@ public final class CausticaConfig {
         T get();
 
         void set(T value);
+
+        // FloatSetting.set accepts external units (e.g. degrees), whereas
+        // defaultValue() is already transformed. Null selects the stored default.
+        default void reset() { set(null); }
 
         void reloadFromSystemProperties();
 
@@ -601,6 +613,10 @@ public final class CausticaConfig {
             public static final int WATER_V05 = 2;
             public static final IntSetting WATER_SYSTEM =
                     clampedInt("caustica.rt.waterSystem", "composite.water-system", WATER_HP, WATER_CLASSIC, WATER_V05);
+            public static final BooleanSetting WATER_HEIGHT_CACHE =
+                    bool("caustica.rt.waterHeightCache", "composite.water-height-cache", true);
+            public static final IntSetting WATER_INDIRECT =
+                    clampedInt("caustica.rt.waterIndirect", "composite.water-indirect", 0, 0, 2);
             public static final BooleanSetting WATER_V05_RIPPLES =
                     bool("caustica.rt.water05Ripples", "composite.water-05-ripples", false);
             public static final IntSetting WATER_V05_CAUSTICS =
@@ -743,6 +759,10 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.cloudMiddle", "composite.cloud-middle", 1f, 0f, 2f);
             public static final FloatSetting CLOUD_CIRRUS =
                     clampedFloat("caustica.rt.cloudCirrus", "composite.cloud-cirrus", 1f, 0f, 2f);
+            public static final BooleanSetting CLOUD_PHI_FWD =
+                    bool("caustica.rt.cloudPhiFwd", "composite.cloud-phi-fwd", true);
+            public static final BooleanSetting CLOUD_BOUNDARY =
+                    bool("caustica.rt.cloudBoundary", "composite.cloud-boundary", true);
             public static final FloatSetting CLOUD_DIFFUSE =
                     clampedFloat("caustica.rt.cloudDiffuse", "composite.cloud-diffuse", 1f, 0f, 2f);
             public static final FloatSetting CLOUD_SILVER =
@@ -763,6 +783,8 @@ public final class CausticaConfig {
                     bool("caustica.rt.variableClouds", "composite.variable-clouds", true);
             public static final IntSetting CLEARING_SECONDS =
                     clampedInt("caustica.rt.clearingSeconds", "composite.clearing-seconds", 120, 0, 360);
+            public static final BooleanSetting PARALLEL_RAIN_COLUMNS =
+                    bool("caustica.rt.parallelRainColumns", "composite.parallel-rain-columns", true);
             public static final FloatSetting RAIN_BREAK_RAYS =
                     clampedFloat("caustica.rt.rainBreakRays", "composite.rain-break-rays", 1f, 0f, 2f);
             public static final FloatSetting STORM_FLASH =
@@ -789,6 +811,14 @@ public final class CausticaConfig {
                     bool("caustica.rt.cloudGroups", "composite.cloud-groups", true);
             public static final BooleanSetting CLOUD_VOXEL_TOWER =
                     bool("caustica.rt.cloudVoxelTower", "composite.cloud-voxel-tower", true);
+            public static final BooleanSetting CLOUD_STRATOCUMULUS =
+                    bool("caustica.rt.cloudStratocumulus", "composite.cloud-stratocumulus", true);
+            public static final BooleanSetting CLOUD_UPPER =
+                    bool("caustica.rt.cloudUpper", "composite.cloud-upper", true);
+            public static final BooleanSetting CLOUD_LAYER_WEATHER =
+                    bool("caustica.rt.cloudLayerWeather", "composite.cloud-layer-weather", true);
+            public static final BooleanSetting CLOUD_PROFILES =
+                    bool("caustica.rt.cloudProfiles", "composite.cloud-profiles", true);
             public static final BooleanSetting CLOUD_SCULPTED_EDGES =
                     bool("caustica.rt.cloudSculptedEdges", "composite.cloud-sculpted-edges", true);
             public static final BooleanSetting CLOUD_LIGHT_VOLUME =

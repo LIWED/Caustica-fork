@@ -14,6 +14,39 @@ public bool volumeCloudInterval(float y, float dy, float bottom, float height,
     return farT > nearT;
 }
 
+// Independent Slang implementation of the HanPi Volume Cloud diffusion model
+// by AshenOneArt. https://github.com/AshenOneArt/HPVolumeCloud
+// tau is the optical depth before the segment, delta its extinction depth.
+// With water albedo 0.999, absorption to the entry and diffusion to the
+// midpoint combine into one exponent. The kernel has units of 1/block^2.
+public float cloudPhiStep(float tau, float delta, float sigma, float radius) {
+    float midpoint = tau + 0.5 * delta;
+    float survival = exp(-0.001 * tau - sqrt(0.003) * midpoint);
+    float isotropic = 1.0 - exp(-0.2 * midpoint);
+    return (0.999 * delta * sigma / radius) * survival * isotropic;
+}
+
+// Apply only to the diffuse daylight source. The wrapped cosine admits
+// lateral diffusion on the dark side. Local optical thickness protects
+// tenuous edges and keeps the base of a thin bank from becoming a dark line.
+public float cloudBoundaryWeight(float2 slope, float3 sun, float height, float tau, float farSun) {
+    float3 normal = normalize(float3(-slope.x, 1.0, -slope.y));
+    float facing = saturate((dot(normal, sun) + 0.35) / 1.35);
+    float incident = lerp(0.57, 1.0, facing) * lerp(0.82, 1.0, saturate(farSun));
+    float base = 1.0 - smoothstep(0.015, 0.53, height);
+    float interior = smoothstep(0.12, 1.16, tau);
+    return lerp(1.0, incident * (1.0 - 0.38 * base), interior);
+}
+
+// Relative response to retained moisture, not the live precipitation flag.
+// Use one clock for all decks so stopping rain, pausing and reopening the
+// sky never reseed the field. Higher decks hold their weather contribution.
+public float3 cloudDeckMoisture(float rain, float storm) {
+    float wet = saturate(rain + 0.45 * storm);
+    return float3(smoothstep(0.25, 1.00, wet), smoothstep(0.12, 0.88, wet),
+                  smoothstep(0.00, 0.64, wet));
+}
+
 // Bits 10..17 encode 0..200 percent plus one. Unset keeps the original profile.
 public float cloudSoftnessBias(uint features) {
     uint encoded = (features >> 10u) & 255u;

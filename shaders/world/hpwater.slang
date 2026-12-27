@@ -174,16 +174,18 @@ public float2 hpWaterSurfaceGrad(HpWaterConfig cfg, float2 waterDomain, float2 r
                                  float t, float footprint, float waveStrength,
                                  float rain, float rainExposure, bool usePrevious,
                                  float waveDensity = 1.0) {
-    float amp = clamp(waveStrength, 0.0, 2.0);
-    float2 ambient = amp > 0.0
-            ? hpWaterFourierSlope(waterDomain, t, footprint, waveDensity) * amp
-            : float2(0.0, 0.0);
     uint64_t waveAddr = usePrevious ? cfg.wavePrevAddr : cfg.waveCurrAddr;
     float4 waveOrigin = usePrevious ? float4(cfg.prevSimOrigin, cfg.simOrigin.zw) : cfg.simOrigin;
     float2 simGrad = hpWaterSampleWaveGrad(waveAddr, waveOrigin, rebasedXZ, cfg.simParams.x);
+    if (worldPush.waterSystem == WATER_SYSTEM_V05) {
+        float2 base = waterSurfaceGradWithRain(waterDomain, t, footprint, waveStrength,
+                rain, rainExposure, true);
+        return hpWaterClampSlope(base + simGrad, HPWATER_MAX_SLOPE);
+    }
+    float amp = clamp(waveStrength, 0.0, 2.0);
+    float2 ambient = amp > 0.0 ? hpWaterFourierSlope(waterDomain, t, footprint, waveDensity) * amp : float2(0.0);
     float2 rainGrad = (rain > 0.0 && rainExposure > 0.0)
-            ? -1.35 * rainRipple(waterDomain, t, saturate(rain) * saturate(rainExposure), 1.0, footprint).xz
-            : float2(0.0, 0.0);
+            ? waterRainGrad(waterDomain, t, footprint, rain, rainExposure) : float2(0.0);
     return hpWaterClampSlope(ambient + simGrad + rainGrad, HPWATER_MAX_SLOPE);
 }
 
@@ -197,17 +199,10 @@ public float2 hpWaterViewSurfaceGrad(HpWaterConfig cfg, float2 waterDomain, floa
                                      float t, float waveStrength, float rain, float rainExposure,
                                      bool usePrevious, float waveDensity = 1.0) {
     float cosTheta = abs(dot(-rayDir, geometricNormal));
-    // The 0.5 profile only borrows the simulated disturbance. Its wind
-    // spectrum stays analytic, and the rain term must only be applied once.
     if (worldPush.waterSystem == WATER_SYSTEM_V05) {
         if (abs(geometricNormal.y) < 0.5) return float2(0.0);
-        float footprint = rayConeWidth / max(abs(dot(-rayDir, geometricNormal)), 0.2);
-        float2 base = waterSurfaceGradWithRain(waterDomain, t, footprint, waveStrength,
-                rain, rainExposure, true);
-        uint64_t addr = usePrevious ? cfg.wavePrevAddr : cfg.waveCurrAddr;
-        float4 origin = usePrevious ? float4(cfg.prevSimOrigin, cfg.simOrigin.zw) : cfg.simOrigin;
-        return hpWaterClampSlope(base + hpWaterSampleWaveGrad(addr, origin, rebasedXZ, cfg.simParams.x),
-                HPWATER_MAX_SLOPE);
+        return hpWaterSurfaceGrad(cfg, waterDomain, rebasedXZ, t, rayConeWidth / max(cosTheta, 0.2),
+                waveStrength, rain, rainExposure, usePrevious, waveDensity);
     }
     if (abs(geometricNormal.y) < 0.5) {
         return hpWaterSurfaceGrad(cfg, waterDomain, rebasedXZ, t,
@@ -244,63 +239,6 @@ public float2 hpWaterViewSurfaceGrad(HpWaterConfig cfg, float2 waterDomain, floa
     float safePar = orient * (bound * tanh(signedPar / bound));
 
     return hpWaterClampSlope(gradPerpDamped + safePar * vHoriz, HPWATER_MAX_SLOPE);
-}
-
-// High-pass organic 3D Fourier slope dedicated to HPWater caustics (built on waves.bin):
-// Drops long 8-22 m swells (which cause wide cloudy seabed blotches) and tiny 0.16 m capillary
-// speckle, focusing photon energy into clean, unbroken 0.54-0.92 m polygonal lacy caustic webs
-// plus full-strength live 2D Wave Equation interactive ripples and rain rings.
-float4 hpWaterCausticBand(float2 p, float t, int i) {
-    const float2 axes[3] = {
-        float2(177, -27),   // Band 2: tile 22.9 m (subtle organic modulation)
-        float2(375, 362),   // Band 3: tile 7.86 m (primary ~0.92 m cellular caustic web)
-        float2(620, -640)   // Band 3b: tile 4.59 m (fine ~0.54 m secondary lacy web in C0)
-    };
-    const float2 shifts[3] = {
-        float2(0.12, 0.14), float2(0.79, 0.61), float2(0.31, 0.73)
-    };
-    float2 u = axes[i];
-    float2 v = float2(-u.y, u.x) * ((i & 1) == 0 ? 1.0 : -1.0);
-    float tile = 4096.0 / length(u);
-    float period = 4.0 * sqrt(6.2831853 * tile / (3.0 * 9.81));
-    float phase = t * (round(3600.0 / period) / 3600.0);
-    float2 block = floor(p);
-    float2 sub = p - block;
-    float2 uv = frac(float2(dot(block, u), dot(block, v)) * (1.0 / 4096.0))
-            + float2(dot(sub, u), dot(sub, v)) * (1.0 / 4096.0) + shifts[i];
-    float4 wave = (waterFieldSample(float3(uv, phase)) * 255.0 - 128.0) / 127.0;
-    float2 slope = (u * wave.x + v * wave.y) * (tile / 4096.0);
-    return float4(slope * 4.0, 0.0, wave.w * 4.0);
-}
-
-public float2 hpWaterCausticFourierSlope(float2 p, float t, uint cascadeIdx, float waveDensity = 1.0) {
-    float d = clamp(waveDensity, 0.0, 2.0);
-    float d1 = d <= 1.0 ? lerp(0.60, 1.0, d) : lerp(1.0, 1.22, d - 1.0);
-    float d2 = d <= 1.0 ? smoothstep(0.15, 1.0, d) : lerp(1.0, 1.65, d - 1.0);
-    float w0 = (cascadeIdx == 0u) ? 0.012 : 0.020;
-    float w1 = ((cascadeIdx == 0u) ? 0.068 : 0.072) * d1;
-    float w2 = ((cascadeIdx == 0u) ? 0.022 : 0.0) * d2;
-    float4 wave = hpWaterCausticBand(p, t, 0) * w0
-                + hpWaterCausticBand(p, t, 1) * w1;
-    if (w2 > 0.0005) {
-        wave += hpWaterCausticBand(p, t, 2) * w2;
-    }
-    return wave.xy / clamp(1.0 - 1.85 * wave.w, 0.50, 1.55);
-}
-
-public float2 hpWaterCausticSurfaceGrad(HpWaterConfig cfg, float2 waterDomain, float2 rebasedXZ,
-                                        float t, uint cascadeIdx, float waveStrength,
-                                        float rain, float rainExposure, float waveDensity = 1.0) {
-    float amp = clamp(waveStrength, 0.0, 2.0);
-    float2 ambient = amp > 0.0
-            ? hpWaterCausticFourierSlope(waterDomain, t, cascadeIdx, waveDensity) * amp
-            : float2(0.0, 0.0);
-    float2 simGrad = hpWaterSampleWaveGrad(cfg.waveCurrAddr, cfg.simOrigin, rebasedXZ, cfg.simParams.x);
-    float rainFootprint = (cascadeIdx == 0u) ? 0.03 : 0.06;
-    float2 rainGrad = (rain > 0.0 && rainExposure > 0.0)
-            ? -1.35 * rainRipple(waterDomain, t, saturate(rain) * saturate(rainExposure), 1.0, rainFootprint).xz
-            : float2(0.0, 0.0);
-    return hpWaterClampSlope(ambient + simGrad + rainGrad, 0.50);
 }
 
 // Shallow-readable organic Fourier refraction slope: retains organic 1.35-7.9 m wave-packet
@@ -372,10 +310,26 @@ public float hpWaterMeshOffset(HpWaterConfig cfg, float2 flatDomain, float2 anch
         float hi = min(bound, min(edge.x, edge.y));
         float2 q = cell * 0.5;
         float2 qr = q - anchorXZ;
-        float a = scale * hpWaterVertexHeight(cfg, q,                   qr,                   t, strength, false, heave);
-        float b = scale * hpWaterVertexHeight(cfg, q + float2(0.5, 0),  qr + float2(0.5, 0),  t, strength, false, heave);
-        float c = scale * hpWaterVertexHeight(cfg, q + float2(0, 0.5),  qr + float2(0, 0.5),  t, strength, false, heave);
-        float d = scale * hpWaterVertexHeight(cfg, q + float2(0.5,0.5), qr + float2(0.5,0.5), t, strength, false, heave);
+        int base = hpWaterHeightIndex(int2(cell) - int2(anchorXZ * 2.0), cfg.heightOrigin);
+        bool cached = cfg.heightAddr != 0 && base >= 0;
+        float4 h, old = float4(0.0);
+        if (cached) {
+            ConstPtr<float2> heights = ConstPtr<float2>(cfg.heightAddr);
+            float2 a0 = heights[base];
+            float2 a1 = heights[base + 1];
+            float2 a2 = heights[base + HPWATER_HEIGHT_SIZE];
+            float2 a3 = heights[base + HPWATER_HEIGHT_SIZE + 1];
+            h = float4(a0.x, a1.x, a2.x, a3.x);
+            old = float4(a0.y, a1.y, a2.y, a3.y);
+        } else {
+            h.x = hpWaterVertexHeight(cfg, q,                   qr,                   t, strength, false, heave);
+            h.y = hpWaterVertexHeight(cfg, q + float2(0.5, 0),  qr + float2(0.5, 0),  t, strength, false, heave);
+            h.z = hpWaterVertexHeight(cfg, q + float2(0, 0.5),  qr + float2(0, 0.5),  t, strength, false, heave);
+            h.w = hpWaterVertexHeight(cfg, q + float2(0.5,0.5), qr + float2(0.5,0.5), t, strength, false, heave);
+        }
+        // Keep the ray-dependent displacement fade out of the shared grid.
+        h *= scale;
+        float a = h.x, b = h.y, c = h.z, d = h.w;
         float2 uv = 2.0 * flatDomain - cell;
         float front = hpTriangleHit(uv, velocity, ray.y, a, float2(b - a, c - a), lo, hi, false);
         float back  = hpTriangleHit(uv, velocity, ray.y, b + c - d, float2(d - c, d - b), lo, hi, true);
@@ -385,10 +339,13 @@ public float hpWaterMeshOffset(HpWaterConfig cfg, float2 flatDomain, float2 anch
                 bool upper = back < front;
                 float2 xy = uv + velocity * hit;
                 float2 weights = upper ? 1.0 - xy.yx : xy;
-                float2 q0 = q + (upper ? float2(0.5, 0.5) : float2(0.0, 0.0));
-                float h0 = hpWaterVertexHeight(cfg, q0,                  q0 - anchorXZ,        previousTime, strength, true, heave);
-                float hx = hpWaterVertexHeight(cfg, q + float2(0.5, 0),  qr + float2(0.5, 0),  previousTime, strength, true, heave);
-                float hz = hpWaterVertexHeight(cfg, q + float2(0, 0.5),  qr + float2(0, 0.5),  previousTime, strength, true, heave);
+                float h0 = upper ? old.w : old.x, hx = old.y, hz = old.z;
+                if (!cached) {
+                    float2 q0 = q + (upper ? float2(0.5, 0.5) : float2(0.0, 0.0));
+                    h0 = hpWaterVertexHeight(cfg, q0,                  q0 - anchorXZ,        previousTime, strength, true, heave);
+                    hx = hpWaterVertexHeight(cfg, q + float2(0.5, 0),  qr + float2(0.5, 0),  previousTime, strength, true, heave);
+                    hz = hpWaterVertexHeight(cfg, q + float2(0, 0.5),  qr + float2(0, 0.5),  previousTime, strength, true, heave);
+                }
                 float previous = h0 + dot(weights, float2(hx - h0, hz - h0));
                 verticalMotion = ray.y * hit - scale * previous;
             }
@@ -484,62 +441,37 @@ public float hpWaterCausticMipLevel(float depthMeters, float scatterDensity) {
     return clamp(log2(1.0 + effectiveDepth * effectiveScale), 0.0, 1.25);
 }
 
-// Lacy filament shaping curve: exact 1.0 identity on calm flat water (raw == 1.0), keeps dark
-// cells clean and calm, suppresses wide low-contrast blob shoulders (1.0..1.25), and focuses
-// narrow fold ridges into crisp, bright, sparkling sunlit filaments up to 6.8x.
+// Keep weak, connected bright arcs. Roll off isolated photon peaks instead
+// of turning a small change in splat coverage into a saturated pixel.
 float3 hpWaterShapeCaustic(float3 raw, float strengthScale) {
-    float3 d = raw - float3(1.0, 1.0, 1.0);
-    float3 pos = max(d, float3(0.0, 0.0, 0.0));
-    float3 neg = min(d, float3(0.0, 0.0, 0.0));
-    float3 lacy = float3(1.0, 1.0, 1.0) + neg * 0.82
-            + pos * 0.14 + (pos * pos) * 1.65 + (pos * pos * pos) * 0.40;
-    return clamp(float3(1.0, 1.0, 1.0) + (lacy - float3(1.0, 1.0, 1.0)) * strengthScale,
-            float3(0.42, 0.42, 0.42), float3(6.8, 6.8, 6.8));
+    float3 d = raw - 1.0;
+    float3 bright = max(d, 0.0);
+    float3 response = min(d, 0.0) * 0.82 + bright * (1.85 / (1.0 + 0.38 * bright));
+    return clamp(1.0 + response * strengthScale, 0.42, 4.5);
 }
 
-// Far-field analytical RGB caustic continuation beyond Cascade 1 using the exact same high-pass
-// organic 3D Fourier caustic field and lacy filament shaping.
-float3 hpWaterFarFieldCaustic(HpWaterConfig cfg, float3 receiverPos, float3 stableLightDir,
-                              float depth, float waveStrength, float causticStrength, float waveDensity = 1.0) {
-    float amp = clamp(waveStrength, 0.0, 2.0);
-    if (amp <= 0.0) return float3(1.0, 1.0, 1.0);
-    float invSy = 1.0 / max(stableLightDir.y, 0.14);
-    float2 surfDomain = receiverPos.xz + stableLightDir.xz * (depth * invSy) + worldPush.waterAnchor.xy;
+// Outside the photon atlas use the signed compression baked alongside the
+// visible slopes. Its sign and phase follow the actual waves. Do not invent
+// distant chromatic caustics, or substitute a Fourier field for 0.5 waves.
+float3 hpWaterFarFieldCaustic(float3 pos, float3 lightDir, float depth, float amp,
+                             float strength, float density, float footprint) {
+    if (amp <= 0.0 || worldPush.waterSystem == WATER_SYSTEM_V05) return float3(1.0);
+    float2 p = pos.xz + lightDir.xz * (depth / max(lightDir.y, .14)) + worldPush.waterAnchor.xy;
     float t = worldPush.waterParams.w;
-    float eps = 0.10;
-    float2 g0 = hpWaterCausticFourierSlope(surfDomain, t, 1u, waveDensity) * amp;
-    float2 gx = hpWaterCausticFourierSlope(surfDomain + float2(eps, 0.0), t, 1u, waveDensity) * amp;
-    float2 gz = hpWaterCausticFourierSlope(surfDomain + float2(0.0, eps), t, 1u, waveDensity) * amp;
-    float divG = ((gx.x - g0.x) + (gz.y - g0.y)) / eps;
-    float effDepth = (depth * 1.15) / (1.0 + depth * 0.30) + 0.35 * min(depth, 1.0);
-    float disp = clamp(cfg.simParams.z, 0.0, 2.0);
-    float2 dispShift = g0 * (0.015 * disp * min(effDepth, 3.2));
-    float divR = divG;
-    float divB = divG;
-    if (disp > 0.01 && dot(dispShift, dispShift) > 1e-6) {
-        float2 pR = surfDomain - dispShift;
-        float2 gR0 = hpWaterCausticFourierSlope(pR, t, 1u, waveDensity) * amp;
-        float2 gRx = hpWaterCausticFourierSlope(pR + float2(eps, 0.0), t, 1u, waveDensity) * amp;
-        float2 gRz = hpWaterCausticFourierSlope(pR + float2(0.0, eps), t, 1u, waveDensity) * amp;
-        divR = ((gRx.x - gR0.x) + (gRz.y - gR0.y)) / eps;
-
-        float2 pB = surfDomain + dispShift;
-        float2 gB0 = hpWaterCausticFourierSlope(pB, t, 1u, waveDensity) * amp;
-        float2 gBx = hpWaterCausticFourierSlope(pB + float2(eps, 0.0), t, 1u, waveDensity) * amp;
-        float2 gBz = hpWaterCausticFourierSlope(pB + float2(0.0, eps), t, 1u, waveDensity) * amp;
-        divB = ((gBx.x - gB0.x) + (gBz.y - gB0.y)) / eps;
-    }
-    float focusScale = (1.0 - 1.0 / WATER_IOR) * effDepth * 1.15;
-    float3 raw = 1.0 / clamp(1.0 + focusScale * float3(divR, divG, divB), float3(0.32), float3(2.8));
-    float shallowBoost = lerp(1.00, 1.18, 1.0 - smoothstep(0.25, 4.5, depth));
-    return hpWaterShapeCaustic(raw, shallowBoost * causticStrength);
+    float d = clamp(density, 0.0, 2.0);
+    float w2 = lerp(.25, 1.0, saturate(d));
+    float w3 = d <= 1.0 ? smoothstep(0.0, .75, d) : lerp(1.0, 1.25, d - 1.0);
+    float compression = hpWaterFourierBand(p, t, footprint, 2).w * w2 * .35
+                      + hpWaterFourierBand(p, t, footprint, 3).w * w3;
+    float focus = clamp(compression * (4.5 * amp * strength) * smoothstep(0.0,1.8,depth), -.42, .85);
+    return float3(1.0 + focus);
 }
 
 // Full 2-cascade HD 1024x1024 HPWater RGB caustic sampling with depth-stabilized narrow lacy
 // filaments, user-configurable fade distance, wide pure-C0 coverage, and far-field continuation.
 public float3 hpWaterCausticLookup(HpWaterConfig cfg, float3 receiverPos, float3 stableLightDir,
                                    float depth, float waveStrength, float dayFactor,
-                                   float waveDensity = 1.0) {
+                                   float waveDensity, float footprint) {
     float solarWeight = clamp(dayFactor, 0.0, 1.0);
     float causticStrength = clamp(cfg.simParams.y, 0.0, 2.0);
     if ((cfg.meta.x & HPWATER_FLAG_CAUSTICS) == 0u || cfg.causticMipAddr == 0
@@ -556,7 +488,10 @@ public float3 hpWaterCausticLookup(HpWaterConfig cfg, float3 receiverPos, float3
     float totalWeight = solarWeight * fade * (1.0 - deepFade);
     if (totalWeight <= 0.001) return float3(1.0, 1.0, 1.0);
 
-    float mipLevel = hpWaterCausticMipLevel(h, cfg.cascade0Center.w);
+    // At grazing angles a pixel spans several photon texels. Filter the
+    // linear photon energy before contrast, separately for each cascade.
+    float mipLevel = max(hpWaterCausticMipLevel(h, cfg.cascade0Center.w),
+            log2(max(1.0, footprint * float(HPWATER_CASCADE_RES) / (2.0 * cfg.sunRight.w))));
     ConstPtr<uint2> mipBuf = ConstPtr<uint2>(cfg.causticMipAddr);
 
     // Project receiver into sun-aligned Cascade 0 (3.125 cm) and Cascade 1 (6.25 cm) UV spaces.
@@ -575,20 +510,20 @@ public float3 hpWaterCausticLookup(HpWaterConfig cfg, float3 receiverPos, float3
         shaped = hpWaterShapeCaustic(raw0, shallowBoost * causticStrength);
     } else if (r0 < 0.48 && r1 < 0.48) {
         float3 raw0 = hpWaterEvalCascade(cfg, mipBuf, 0u, uv0, h, mipLevel);
-        float3 raw1 = hpWaterEvalCascade(cfg, mipBuf, 1u, uv1, h, max(mipLevel - 0.35, 0.0));
+        float3 raw1 = hpWaterEvalCascade(cfg, mipBuf, 1u, uv1, h, max(mipLevel - 1.0, 0.0));
         float3 s0 = hpWaterShapeCaustic(raw0, shallowBoost * causticStrength);
         float3 s1 = hpWaterShapeCaustic(raw1, shallowBoost * 1.06 * causticStrength);
         shaped = lerp(s0, s1, smoothstep(0.38, 0.48, r0));
     } else if (r1 < 0.38) {
-        float3 raw1 = hpWaterEvalCascade(cfg, mipBuf, 1u, uv1, h, max(mipLevel - 0.35, 0.0));
+        float3 raw1 = hpWaterEvalCascade(cfg, mipBuf, 1u, uv1, h, max(mipLevel - 1.0, 0.0));
         shaped = hpWaterShapeCaustic(raw1, shallowBoost * 1.06 * causticStrength);
     } else if (r1 < 0.48) {
-        float3 raw1 = hpWaterEvalCascade(cfg, mipBuf, 1u, uv1, h, max(mipLevel - 0.35, 0.0));
+        float3 raw1 = hpWaterEvalCascade(cfg, mipBuf, 1u, uv1, h, max(mipLevel - 1.0, 0.0));
         float3 s1 = hpWaterShapeCaustic(raw1, shallowBoost * 1.06 * causticStrength);
-        float3 farRgb = hpWaterFarFieldCaustic(cfg, receiverPos, stableLightDir, h, waveStrength, causticStrength, waveDensity);
+        float3 farRgb = hpWaterFarFieldCaustic(receiverPos, stableLightDir, h, waveStrength, causticStrength, waveDensity, footprint);
         shaped = lerp(s1, farRgb, smoothstep(0.38, 0.48, r1));
     } else {
-        shaped = hpWaterFarFieldCaustic(cfg, receiverPos, stableLightDir, h, waveStrength, causticStrength, waveDensity);
+        shaped = hpWaterFarFieldCaustic(receiverPos, stableLightDir, h, waveStrength, causticStrength, waveDensity, footprint);
     }
 
     return lerp(float3(1.0, 1.0, 1.0), shaped, totalWeight);

@@ -61,9 +61,11 @@ public:
 // Fail if a weather lookup would ever depend on edge wrapping.
 class GridTexture final : public ITexture {
     const float* pixels;
+    const unsigned char* unorm = nullptr;
     int size;
 public:
     GridTexture(const float* data, int n) : pixels(data), size(n) {}
+    GridTexture(const unsigned char* data, int n) : pixels(nullptr), unorm(data), size(n) {}
     TextureDimensions GetDimensions(int = -1) override {
         TextureDimensions result = {};
         result.shape = SLANG_TEXTURE_2D;
@@ -75,13 +77,14 @@ public:
     void Sample(SamplerState, const float*, void*, size_t) override { assert(false); }
     void SampleLevel(SamplerState, const float* uv, float, void* dst, size_t bytes) override {
         float x = uv[0]*size - 0.5f, y = uv[1]*size - 0.5f;
-        assert(x >= 0 && x <= size-1 && y >= 0 && y <= size-1 && pixels);
+        assert(x >= 0 && x <= size-1 && y >= 0 && y <= size-1 && (pixels || unorm));
         int ix = int(x) == size-1 ? size-2 : int(x), iy = int(y) == size-1 ? size-2 : int(y);
         float result[4] = {};
         for (int j=0; j<2; ++j) for (int i=0; i<2; ++i) {
             float weight = (i ? x-ix : 1-(x-ix)) * (j ? y-iy : 1-(y-iy));
-            const float* p = pixels + ((iy+j)*size + ix+i)*4;
-            for (int c=0; c<4; ++c) result[c] += p[c]*weight;
+            int index = ((iy+j)*size + ix+i)*4;
+            for (int c=0; c<4; ++c)
+                result[c] += (pixels ? pixels[index+c] : unorm[index+c] / 255.f) * weight;
         }
         std::memcpy(dst,result,bytes);
     }
@@ -136,10 +139,17 @@ extern "C" __declspec(dllexport) void runCloudImage(const unsigned char* noise, 
     Clearance clearance(noise + 2*64*64*64*4 + 128*128*256*4);
     auto& [distanceField, fieldSampler] = globals.cloudTowerClearance_0;
     distanceField.texture = &clearance;
+    GridTexture profiles(noise + 2*64*64*64*4 + 128*128*256*4 + 64*64*128, 128);
+    auto& [profile, profileSampler] = globals.cloudTypeProfiles_0;
+    profile.texture = &profiles;
     volume.texture = &texture;
     map.texture = &weatherTexture;
     auto& [shadow, shadowSampler] = globals.cloudShadowMap_0;
     shadow.texture = &shadowTexture;
+    // The two test dispatches bind their respective input through the same
+    // runner argument. The aperture pass reads shadows, the air pass reads RG.
+    auto& [opening, openingSampler] = globals.cloudOpeningMap_0;
+    opening.texture = &shadowTexture;
     ComputeVaryingInput dispatch = {};
     dispatch.endGroupID = {unsigned(width), unsigned(height), 1};
     cloudBandingTest(&dispatch, nullptr, &globals);

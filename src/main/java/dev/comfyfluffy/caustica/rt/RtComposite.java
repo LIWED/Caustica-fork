@@ -391,6 +391,7 @@ public final class RtComposite {
     private float previousWaterWaveTime;
     private boolean waterWaveTimeValid;
     private RtWaterProfile previousWaterProfile;
+    private int previousWaterIndirect;
     private long atlasSampler;
     private long materialPageSampler;
     private boolean failed;
@@ -1328,7 +1329,9 @@ public final class RtComposite {
             RtWaterProfile waterProfile = RtWaterProfile.resolve(waterSystem,
                     CausticaConfig.Rt.Composite.WATER_V05_RIPPLES.value(),
                     CausticaConfig.Rt.Composite.WATER_V05_CAUSTICS.value());
-            if (previousWaterProfile != null && !previousWaterProfile.equals(waterProfile)) {
+            int waterIndirect = CausticaConfig.Rt.Composite.WATER_INDIRECT.value();
+            if (previousWaterProfile != null && (!previousWaterProfile.equals(waterProfile)
+                    || waterIndirect != previousWaterIndirect)) {
                 // Never reproject one wave field or its cached caustics into another.
                 RtDlssRr.INSTANCE.requestHistoryReset();
                 radianceCache.invalidate();
@@ -1338,6 +1341,7 @@ public final class RtComposite {
                 fgReset = true;
             }
             previousWaterProfile = waterProfile;
+            previousWaterIndirect = waterIndirect;
             boolean cameraInWater = (flags & 1) != 0;
             if (cameraInWater != lastCameraInWater) {
                 fgReset = true;
@@ -1425,8 +1429,18 @@ public final class RtComposite {
                     sky.weather().x(), sky.weather().y(), volumeClouds && CausticaConfig.Rt.Composite.VARIABLE_CLOUDS.value(),
                     volumeClouds ? CausticaConfig.Rt.Composite.CLEARING_SECONDS.value() : 0,
                     sky.weather().z(), client.options.hideLightningFlash().get() || level == null || !level.canHaveWeather());
+            // Sign selects the post-rain integration path. Zero disables both.
+            float rainBeams = forecast.opening() * CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS.value();
+            if (CausticaConfig.Rt.Composite.PARALLEL_RAIN_COLUMNS.value()) {
+                boolean columnsEnabled = volumeClouds && skyClouds && volumetricLight()
+                        && CausticaConfig.Rt.Composite.CLOUD_SHADOW_CACHE.value()
+                        && CausticaConfig.Rt.Composite.CLOUD_SHADOW_STRENGTH.value() > 0
+                        && CausticaConfig.Rt.Composite.SHAFT_STRENGTH.value() > 0
+                        && sky.sunDir().y() > 0.10f && sky.lightDir().y() > 0.10f;
+                rainBeams = columnsEnabled ? -rainBeams : 0f;
+            }
             Float4 climate = new Float4(forecast.rainOffset(), forecast.thunderOffset(),
-                    forecast.opening() * CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS.value(),
+                    rainBeams,
                     forecast.flash() * CausticaConfig.Rt.Composite.STORM_FLASH.value());
             Float4 lighting = new Float4(CausticaConfig.Rt.Composite.AMBIENT_LIGHT.value(),
                     CausticaConfig.Rt.Composite.DIRECT_LIGHT.value(),
@@ -1510,6 +1524,17 @@ public final class RtComposite {
                     | (CausticaConfig.Rt.Composite.CLOUD_LIGHT_VOLUME.value() ? 2 : 0)
                     | (CausticaConfig.Rt.Composite.CLOUD_FAR_DETAIL.value() ? 4 : 0)
                     | (CausticaConfig.Rt.Composite.CLOUD_SCULPTED_EDGES.value() ? 8 : 0);
+            if (volumeClouds && CausticaConfig.Rt.Composite.CLOUD_PHI_FWD.value()) {
+                cloudFeatures |= 1 << 18;
+                if (CausticaConfig.Rt.Composite.CLOUD_BOUNDARY.value()) cloudFeatures |= 1 << 19;
+            }
+            if (volumeClouds) {
+                // cloudShadow.x is a float. Bit 23 is the last exact integer flag.
+                if (CausticaConfig.Rt.Composite.CLOUD_PROFILES.value()) cloudFeatures |= 1 << 20;
+                if (CausticaConfig.Rt.Composite.CLOUD_STRATOCUMULUS.value()) cloudFeatures |= 1 << 21;
+                if (CausticaConfig.Rt.Composite.CLOUD_UPPER.value()) cloudFeatures |= 1 << 22;
+                if (CausticaConfig.Rt.Composite.CLOUD_LAYER_WEATHER.value()) cloudFeatures |= 1 << 23;
+            }
             if (!skyClouds) cloudFeatures = 0;
             boolean towers = volumeClouds && cloudVolume.hasTower(ctx,
                     skyClouds && CausticaConfig.Rt.Composite.CLOUD_VOXEL_TOWER.value());
@@ -1572,6 +1597,36 @@ public final class RtComposite {
                     ? radianceCache.ensureConfigAddress(ctx) : 0L;
             boolean hpWaterEnabled = waterProfile.needsHpWater();
             long hpWaterConfigAddr = hpWaterEnabled ? hpWater.ensureConfigAddress(ctx) : 0L;
+            float windStrength = waterWaveStrength();
+            boolean windWaves = (flags & 16) != 0 && windStrength > 0f;
+            float waveHeave = CausticaConfig.Rt.Composite.WATER_WAVE_HEAVE.value();
+            if (hpWaterEnabled && hpWaterConfigAddr != 0L) {
+                // Camera world forward direction = -positiveZ(viewRotation)
+                float hpLookX = -frameViewRotation.m02();
+                float hpLookZ = -frameViewRotation.m22();
+                hpWater.prepare(ctx, cmd, level, camX, camY, camZ,
+                        hpLookX, hpLookZ,
+                        terrain.blockX, terrain.blockY, terrain.blockZ,
+                        frameCounter, waterWaveTime,
+                        sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(), sky.sunDir().w(),
+                        windWaves,
+                        waterProfile.ripples() ? CausticaConfig.Rt.Composite.HPWATER_RIPPLE_STRENGTH.value() : 0f,
+                        waterProfile.caustics() == RtWaterProfile.PHOTONS
+                                ? CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_STRENGTH.value() : 0f,
+                        CausticaConfig.Rt.Composite.HPWATER_DISPERSION.value(),
+                        CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_DEPTH.value(),
+                        waterSystem == CausticaConfig.Rt.Composite.WATER_HP ? CausticaConfig.Rt.Composite.HPWATER_FOAM.value() : 0f,
+                        CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_MODE.value() == 0,
+                        waterFogStrength(), sky.weather().x(),
+                        waterSystem == CausticaConfig.Rt.Composite.WATER_HP && !cameraInWater
+                                && waveHeave > 0.001f && CausticaConfig.Rt.Composite.WATER_HEIGHT_CACHE.value());
+            } else {
+                hpWater.invalidate();
+            }
+            boolean waveMotion = windWaves || hpWater.hasRipples();
+            int activeCaustics = waterProfile.caustics();
+            if (activeCaustics == RtWaterProfile.PHOTONS && !hpWater.causticsActiveThisFrame())
+                activeCaustics = RtWaterProfile.OFF;
             // B1 rejects mirrors before writing the bounce-1 handoff. PSR
             // can therefore coexist with B1 on the other primary surfaces.
             boolean runDirectCompute = Boolean.parseBoolean(System.getProperty("caustica.rt.directCompute", "true"))
@@ -1612,11 +1667,11 @@ public final class RtComposite {
                     airVolume,
                     waterParams,
                     waterAnchor,
-                    new Float4(waterWaveStrength(), waterTransparency(), sky.surfaceWetness(), volumetricAbsorption()),
+                    new Float4(windStrength, waterTransparency(), sky.surfaceWetness(), volumetricAbsorption()),
                     mvCurProjView,
                     breaking.length,
-                    waterProfile.caustics(), waterProfile.ripples() ? 1 : 0,
-                    breaking,
+                    activeCaustics, waterProfile.ripples() && waveMotion ? 1 : 0,
+                    waterIndirect, breaking,
                     // RIS emitter NEE: candidate count (0 = emitter NEE off; the shader also requires
                     // lightCount > 0, so an empty buffer degrades to legacy gather). The light buffer
                     // device addresses themselves are pc.light*Addr — every 64-bit address lives in the
@@ -1664,12 +1719,13 @@ public final class RtComposite {
                                     ? 1.0f : 0.0f),
                     new Float4(16f * Math.max(1, Minecraft.getInstance().options.getEffectiveRenderDistance()),
                             // The 0.5 profile uses the traced solar reflection without the extra sparkle pass.
-                            waterSystem == CausticaConfig.Rt.Composite.WATER_V05 ? 0f : CausticaConfig.Rt.Composite.WATER_GLITTER.value(),
+                            waterSystem == CausticaConfig.Rt.Composite.WATER_V05 || !waveMotion
+                                    ? 0f : CausticaConfig.Rt.Composite.WATER_GLITTER.value(),
                             CausticaConfig.Rt.Composite.MOON_GLOW.value(),
                             CausticaConfig.Rt.Composite.STAR_TWINKLE.value()),
                     droppedLights.count(),
                     packWaterWaveShape(CausticaConfig.Rt.Composite.WATER_WAVE_DENSITY.value(),
-                            CausticaConfig.Rt.Composite.WATER_WAVE_HEAVE.value()),
+                            waveHeave),
                     hpWaterConfigAddr,
                     droppedLights.lights(),
                     cloudShape, cloudStyle, cloudLighting,
@@ -1703,32 +1759,11 @@ public final class RtComposite {
                 radianceCache.invalidate();
             }
             skyLut.prepare(ctx, cmd, sky.sunDir().x(), sky.sunDir().y(), sky.sunDir().z());
-            if (hpWaterEnabled && hpWaterConfigAddr != 0L) {
-                // Camera world forward direction = -positiveZ(viewRotation)
-                float hpLookX = -frameViewRotation.m02();
-                float hpLookZ = -frameViewRotation.m22();
-                hpWater.prepare(ctx, cmd, level, camX, camY, camZ,
-                        hpLookX, hpLookZ,
-                        terrain.blockX, terrain.blockY, terrain.blockZ,
-                        frameCounter, waterWaveTime,
-                        sky.lightDir().x(), sky.lightDir().y(), sky.lightDir().z(), sky.sunDir().w(),
-                        waterWaves(),
-                        waterProfile.ripples() ? CausticaConfig.Rt.Composite.HPWATER_RIPPLE_STRENGTH.value() : 0f,
-                        waterProfile.caustics() == RtWaterProfile.PHOTONS
-                                ? CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_STRENGTH.value() : 0f,
-                        CausticaConfig.Rt.Composite.HPWATER_DISPERSION.value(),
-                        CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_DEPTH.value(),
-                        waterSystem == CausticaConfig.Rt.Composite.WATER_HP ? CausticaConfig.Rt.Composite.HPWATER_FOAM.value() : 0f,
-                        CausticaConfig.Rt.Composite.HPWATER_CAUSTIC_MODE.value() == 0,
-                        waterFogStrength(), sky.weather().x());
-            } else {
-                hpWater.invalidate();
-            }
             long cloudSet = 0L;
             if (volumeClouds) {
                 gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
                 cloudSet = cloudVolume.prepare(ctx, cmd, pushBuf.deviceAddress, (int) frameCounter, cloudFrame.reset(),
-                        renderW, renderH, cloudFeatures);
+                        renderW, renderH, framePush, gpuStageTokens);
                 gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
             }
             // Upload any entity textures registered this frame into the bindless set before the trace.
@@ -1773,11 +1808,23 @@ public final class RtComposite {
                     terrain.lightGridSpanBufferAddress(), continuationQueue.deviceAddress,
                     (int) frameCounter, debugView).write(pushConstants);
             if (hpWaterEnabled && hpWaterConfigAddr != 0L) {
-                hpWater.dispatchWave(cmd);
+                if (hpWater.hasRipples()) {
+                    gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.WAVE_STAGE);
+                    hpWater.dispatchWave(cmd);
+                    gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.WAVE_STAGE);
+                }
+                if (hpWater.heightsActiveThisFrame()) {
+                    gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.WATER_HEIGHT_STAGE);
+                    active.dispatchHpWaterHeights(cmd, pushConstants);
+                    VulkanCommandEncoder.memoryBarrier(cmd, stack);
+                    gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.WATER_HEIGHT_STAGE);
+                }
                 if (hpWater.causticsActiveThisFrame()) {
+                    gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.PHOTON_STAGE);
                     hpWater.prepareCaustics(cmd);
                     active.dispatchHpWaterCaustics(cmd, pushConstants);
                     hpWater.filterAndBuildMips(cmd);
+                    gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.PHOTON_STAGE);
                 }
             }
             try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "world primary trace");
@@ -1789,7 +1836,7 @@ public final class RtComposite {
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // continuation/guide writes visible to pass B
             if (volumeClouds) {
                 gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_VIEW_STAGE);
-                cloudVolume.reconstruct(cmd, pushBuf.deviceAddress, renderW, renderH, jitterX, jitterY, sky.weather().w());
+                cloudVolume.reconstruct(cmd, pushBuf.deviceAddress, renderW, renderH, jitterX, jitterY, sky.weather().w(), gpuStageTokens);
                 gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_VIEW_STAGE);
             }
             if (runDirectCompute) {
@@ -1999,6 +2046,7 @@ public final class RtComposite {
             throw new IllegalStateException("vkEndCommandBuffer(rt composite) failed");
         }
         encoder.execute(cmd); // deferred into the frame's submission — correct for per-frame work
+        if (variant.volumeClouds()) cloudVolume.submitted();
         fgFirstInterfaceFrame = firstInterface;
         firstInterfaceInitialized = firstInterface != null;
         if (firstInterface == null && firstInterfaceImages != null) {

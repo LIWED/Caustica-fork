@@ -107,6 +107,17 @@ float4 waveTexel(float3 uv) {
 // PRODUCTION_WATER_SURFACE
 // PRODUCTION_WATER_VOLUME
 // PRODUCTION_AIR_VOLUME
+// PRODUCTION_WATER_SURVIVAL
+[shader("compute")]
+[numthreads(1,1,1)]
+void waterDiffuseProfiles(uint3 tid : SV_DispatchThreadID) {
+    float3 throughput = float3(.01, float(tid.x) / 4095.0, .02);
+    float full = waterDiffuseSurvival(0u, throughput);
+    float balanced = waterDiffuseSurvival(1u, throughput);
+    float fast = waterDiffuseSurvival(2u, throughput);
+    results[tid.x] = float4(full, balanced, fast, fast * (1.0 / fast));
+}
+
 
 [shader("compute")]
 [numthreads(1,1,1)]

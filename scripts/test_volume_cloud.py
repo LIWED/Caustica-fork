@@ -93,6 +93,17 @@ entry(ctypes.byref(dispatch), None, ctypes.byref(globals_))
 max_beer_error = max_direction_error = 0.0
 for i, (a, b, c, d) in enumerate(cases):
     interval, energy, direction, uv = values[i*4:i*4+4]
+    # Independent double-precision Green kernel, including empty segments.
+    field = 0.0
+    depth = 0.0
+    for value, scale, span, radius in zip(c, (.03, .03, .00001), (12, 24, 48), (6, 24, 60)):
+        sigma = max(value, 0.0) * scale
+        delta = sigma * span
+        mid = depth + 0.5 * delta
+        field += (.999 * sigma * delta / radius * math.exp(-.001 * depth)
+                  * math.exp(-math.sqrt(.003) * mid) * -math.expm1(-.2 * mid))
+        depth += delta
+    assert uv.w >= 0 and abs(uv.w - field) <= 1e-10 + field * 2e-5, ("phi_fwd", i, uv.w, field)
     expected_hit, expected_near, expected_far = slab_oracle(*a, b[0])
     assert bool(interval.z) == expected_hit, ("slab classification", i, a, b[0], interval.z)
     if expected_hit:
@@ -121,10 +132,31 @@ for i, (a, b, c, d) in enumerate(cases):
     assert dir_error < 2e-6 and direction.w < 2e-5 and abs(uv.z - 1.0) < 2e-6, ("sky UV/seam roundtrip", i)
     assert all(math.isfinite(value) for row in (interval, energy, direction, uv)
                for value in (row.x, row.y, row.z, row.w)), ("nonfinite output", i)
-print(f"PASS: {len(cases)} production-Slang cases; horizontal/inside/outside/slab clipping, "
+print(f"PASS: {len(cases)} production-Slang cases; phi_fwd, horizontal/inside/outside/slab clipping, "
       f"rebasing, reversed rays, profile, budget bounds and sky UV seam/roundtrip")
 print(f"Uniform-medium energy error <= {max_beer_error:.8f} across 1–64 steps; "
       f"sky direction error <= {max_direction_error:.8f}")
+
+# Hold source energy fixed and vary only orientation, height and occlusion.
+heights = (0., .04, .13, .28, .53, 1.)
+inputs = list(itertools.product((0., .25, 1., 4.), (-.5, 0., 1.), (0., .1, .75, 10.), heights))
+output = (Float4 * len(inputs))(*(Float4(*v) for v in inputs))
+boundary = ctypes.CDLL(str(DLL)).cloudBoundaryTests
+boundary.argtypes = entry.argtypes
+boundary.restype = None
+params = Globals(output, len(output))
+groups = Dispatch((0, 0, 0), (len(output), 1, 1))
+boundary(ctypes.byref(groups), None, ctypes.byref(params))
+for i, ((slope_x, _, _, h), row) in enumerate(zip(inputs, output)):
+    assert 0 < row.w < row.x <= row.y <= 1, ("boundary lighting", i)
+    assert row.z == 1, "thin edges should be unaffected"
+    if slope_x > 0:
+        assert row.x < row.y, "backlighting should reduce diffuse input"
+    if h > 0:
+        assert output[i-1].x <= row.x, "base brighter than the top"
+    if h == .53:
+        assert row.x > output[i-4].x, "missing base attenuation"
+print(f"PASS: {len(inputs)} HPC2 slope, sun angle, local height and occlusion cases")
 
 # Verify the actual compiler ABI used by the Java 16-byte compute push writer.
 reflection = OUT / "cloud-environment.json"
@@ -141,7 +173,7 @@ assert fields == {"worldPushAddr": (0, 8), "frameIndex": (8, 4), "historyValid":
 assert reflected["entryPoints"][0]["threadGroupSize"] == [8, 8, 1]
 print("PASS: cloud compute push ABI 16 bytes, offsets 0/8/12; workgroup 8x8")
 
-for stage in ("cloud_weather", "cloud_shadow", "cloud_light", "cloud_view", "cloud_resolve"):
+for stage in ("cloud_weather", "cloud_shadow", "cloud_openings", "cloud_light", "cloud_view", "cloud_resolve"):
     reflection = OUT / (stage + ".json")
     subprocess.run([str(SDK / "Bin/slangc.exe"), str(ROOT / "shaders/world" / (stage + ".comp.slang")),
                     "-target", "spirv", "-profile", "spirv_1_5", "-matrix-layout-column-major",
@@ -159,6 +191,11 @@ for stage in ("cloud_weather", "cloud_shadow", "cloud_light", "cloud_view", "clo
         size = 8
         offsets = {"worldPushAddr": 0}
         bindings = {"volumeCloudNoise": 0, "cloudWeatherMap": 8, "cloudShadowOut": 11}
+    elif stage == "cloud_openings":
+        push = params["openingPc"]["type"]
+        size = 8
+        offsets = {"worldPushAddr": 0}
+        bindings = {"volumeCloudNoise": 0, "cloudWeatherMap": 8, "cloudShadowMap": 10, "openingOut": 19}
     elif stage == "cloud_weather":
         push = params["weatherPc"]["type"]
         size = 8
@@ -173,6 +210,8 @@ for stage in ("cloud_weather", "cloud_shadow", "cloud_light", "cloud_view", "clo
                         if stage == "cloud_view" else {"previousCloud": 5})
     assert push["elementVarLayout"]["binding"]["size"] == size
     assert {f["name"]: f["binding"]["offset"] for f in push["elementType"]["fields"]} == offsets
+    if stage in ("cloud_shadow", "cloud_light", "cloud_view"):
+        bindings["cloudTypeProfiles"] = 17
     for name, index in bindings.items():
         binding = params[name]["binding"]
         assert binding.get("space", 0) == 0 and binding["index"] == index, (name, binding)

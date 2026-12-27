@@ -178,16 +178,24 @@ void main(uint3 tid : SV_DispatchThreadID) {
     float3 waterPos = rayOrigin + inc * rq1.CommittedRayT();
     float2 waterDomain = waterPos.xz + worldPush.waterAnchor.xy;
 
-    // Evaluate high-pass organic 3D Fourier caustic bands (dropping long 8-22 m swells that cause
-    // cloudy seabed patches and sub-texel capillary speckle) + live 2D Wave Equation ripples & rain.
+    // Reuse the visible wave phase, density, live ripple field and rain.
+    // The solar footprint filters sub-texel capillaries, not the camera-dependent
+    // grazing-angle correction used by reflection rays.
     float waveStrength = (worldPush.flags & 16u) != 0u ? clamp(worldPush.waterTuning.x, 0.0, 2.0) : 0.0;
     float waveDensity = worldWaterWaveDensity(worldPush.waterWaveShape);
     float rain = (cfg.meta.x & HPWATER_FLAG_RAIN_ACTIVE) != 0u ? worldPush.weather.x : 0.0;
     float rainExposure = (wPrim.flags & worldPush.rainBiomeMask) != 0u ? 1.0 : 0.0;
-    float2 grad = hpWaterCausticSurfaceGrad(cfg, waterDomain, waterPos.xz, worldPush.waterParams.w,
-            cascadeIdx, waveStrength, rain, rainExposure, waveDensity);
-    float lensGain = (cascadeIdx == 0u) ? 1.15 : 1.25;
-    float2 lensGrad = grad * lensGain;
+    float2 entryXZ = waterPos.xz;
+    if (worldPush.waterSystem != WATER_SYSTEM_V05) {
+        // First-order parallax at the displaced interface. Keep the visibility
+        // ray on the flat RT proxy to avoid re-entering the same water face.
+        float height = hpWaterVertexHeight(cfg, waterDomain, entryXZ, worldPush.waterParams.w,
+                waveStrength, false, worldWaterWaveHeave(worldPush.waterWaveShape));
+        entryXZ += sunDir.xz * clamp(height / max(sunDir.y, .18), -.6, .6);
+    }
+    float footprint = max(.108, texelWorld * 1.85 / max(sunDir.y, .45));
+    float2 lensGrad = 1.35 * hpWaterSurfaceGrad(cfg, entryXZ + worldPush.waterAnchor.xy,
+            entryXZ, worldPush.waterParams.w, footprint, waveStrength, rain, rainExposure, false, waveDensity);
     float3 worldNormal = normalize(float3(-lensGrad.x, 1.0, -lensGrad.y));
 
     // ---- HPWater Physical RGB Chromatic Dispersion (HPWaterCausticCompute.compute:179-195) ----
@@ -263,7 +271,7 @@ void main(uint3 tid : SV_DispatchThreadID) {
     // Keeps optical folds locked at razor-sharp focus from 0.6 m shallow sand down to 16+ m deep
     // reefs without over-crossing into blurry overlapping mush or losing crispness in shallow water.
     float effDepth = (waterDepth * 1.15) / (1.0 + waterDepth * 0.30) + 0.35 * min(waterDepth, 1.0);
-    float effT = effDepth / max(-inc.y, 0.14);
+    float effT = effDepth / max(-inc.y, 0.42);
     float converge = effT / max(hitTG, 0.01);
     float3 flatHitPos = intersectPlane(ray2.Origin, inc, hitPosG, hitN, hitTG);
     float3 focusPosG = flatHitPos + (hitPosG - flatHitPos) * converge;

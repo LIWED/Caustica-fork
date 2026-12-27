@@ -18,6 +18,8 @@ import twilight;
 [[vk::binding(14, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudDetailNoise;
 [[vk::binding(15, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudTowerModel;
 [[vk::binding(16, CLOUD_DESCRIPTOR_SET)]] Sampler3D cloudTowerClearance;
+[[vk::binding(17, CLOUD_DESCRIPTOR_SET)]] Sampler2D cloudTypeProfiles;
+[[vk::binding(18, CLOUD_DESCRIPTOR_SET)]] Sampler2D cloudOpeningMap;
 
 public static const float CLOUD_FAR = 16384.0;
 public struct VolumeCloudResult {
@@ -51,6 +53,18 @@ struct CloudColumn {
 // camera. Moving the window a texel preserves the overlapping samples.
 public static const int WEATHER_SIZE = 512;
 static const float WEATHER_STEP = 24.0;
+static const uint CLOUD_STRATOCUMULUS = 1u << 21u;
+static const uint CLOUD_UPPER = 1u << 22u;
+static const uint CLOUD_LAYER_WEATHER = 1u << 23u;
+
+float3 cloudWeatherResponse(WorldPush push) {
+    float rain = saturate(push.weather.x + push.cloudClimate.x);
+    float storm = saturate(push.weather.y + push.cloudClimate.y);
+    if ((uint(push.cloudShadow.x) & CLOUD_LAYER_WEATHER) != 0u)
+        return cloudDeckMoisture(rain, storm);
+    float sharedRain = saturate(rain + 0.45 * storm);
+    return float3(sharedRain, sharedRain, 0.0);
+}
 
 float2 lowCloudGridCenter(WorldPush push) {
     float2 camera = push.camOffset.xz + push.cloudAnchor.xy;
@@ -71,11 +85,15 @@ float4 lowCloudWeather(WorldPush push, float2 world) {
     float4 gap = volumeCloudNoise.SampleLevel(float3(bend.x / 1640.0, 0.124, bend.y / 1220.0), 0.0);
     float moist = smoothstep(0.35, 0.61, band.r);
     float front = groups ? lerp(gap.r, band.r, 0.62 + 0.19 * moist) : 0.68 * band.r + 0.32 * gap.r;
-    float rain = saturate(saturate(push.weather.x + push.cloudClimate.x) + 0.45 * saturate(push.weather.y + push.cloudClimate.y));
+    float rain = cloudWeatherResponse(push).x;
     // Automatic, fair cumulus, stratocumulus, towering cumulus and stratus.
     // Evaluate the regional mix once per weather texel, including for shadows.
     int family = int(push.cloudShape.y);
-    float active = smoothstep(0.39, 0.78, 0.58 * gap.r + 0.42 * band.g + 0.06 * rain);
+    float liftSignal = 0.58 * gap.r + 0.42 * band.g;
+    float active = smoothstep(0.39, 0.78, liftSignal + 0.06 * rain);
+    // Keep the layer footprint fixed as the rain front fills existing cells.
+    bool cellular = (uint(push.cloudShadow.x) & CLOUD_STRATOCUMULUS) != 0u && (family == 0 || family == 2);
+    float formation = cellular ? smoothstep(0.39, 0.78, liftSignal) : active;
     float deck = 0.0;
     float convection = active;
     float coverage = push.cloudAnchor.z * 0.45 + (front - 0.5) * 1.45
@@ -95,7 +113,7 @@ float4 lowCloudWeather(WorldPush push, float2 world) {
         convection = 0.0;
     } else {
         // Some banks remain flat while neighbouring updrafts rise into towers.
-        deck = 0.54 * smoothstep(0.34, 0.82, lift.g) * (1.0 - active);
+        deck = 0.54 * smoothstep(0.34, 0.82, lift.g) * (1.0 - formation);
         convection *= 1.0 - deck;
     }
     coverage = saturate(lerp(coverage, 0.55 * push.cloudAnchor.z + 0.84 * (band.r - 0.43)
@@ -105,6 +123,24 @@ float4 lowCloudWeather(WorldPush push, float2 world) {
     float2 bounds = volumeCloudColumn(float4(front, regional, gap.r, convection), 0, rain);
     if (family == 3) bounds.y = lerp(bounds.y, 0.975 - bounds.x, 0.72 * convection);
     bounds.y = lerp(bounds.y, (0.15 + 0.11 * band.r) * (0.98 - bounds.x), deck);
+    // Compute broad cells once per weather texel, including the shadow path.
+    // Break up the sheet at the seams, keeping the underside connected.
+    if (cellular) {
+        float mixSc = family == 2 ? 1.0 : smoothstep(0.04, 0.43, deck) * (1.0 - formation);
+        float2 sc = bend / float2(2220.0, 1540.0) + 0.10 * (gap.ba - 0.5);
+        float4 cell = volumeCloudNoise.SampleLevel(float3(sc.x, 0.43, sc.y), 0.0);
+        float roll = smoothstep(0.30, 0.78, 0.78 * cell.g + 0.22 * cell.r);
+        // The gaps fill in a wet deck and appear first as it dries.
+        float contrast = (roll - 0.50) * mixSc * 0.95;
+        // The offset vanishes at zero and full coverage. Wetting may fill a
+        // gap but must never subtract coverage from the raised centre.
+        contrast = max(contrast, 0.0) + min(contrast, 0.0) * (1.0 - 0.73 * rain);
+        coverage += min(coverage, 1.0 - coverage) * contrast;
+        bounds.x += mixSc * (cell.r - 0.5) * 0.026;
+        float depth = (0.13 + 0.18 * roll + 0.075 * rain) * (0.98 - bounds.x);
+        bounds.y = lerp(bounds.y, depth, mixSc * 0.84);
+        bounds.y = min(bounds.y, 0.98 - bounds.x);
+    }
     return float4(coverage, convection, bounds);
 }
 
@@ -146,8 +182,14 @@ CloudColumn cloudColumn(WorldPush push, float3 p, int layer) {
         col.bounds = volumeCloudColumn(band, layer);
         col.xz = uv / float2(2950.0, 1470.0) + (band.ba - 0.5) * float2(0.16, 0.21);
         col.xz.y += 0.09 * (band.r - 0.5);
+        float wet = cloudWeatherResponse(push).z;
         col.coverage = smoothstep(0.12, 0.84, push.cloudAnchor.z) *
-                       smoothstep(0.36, 0.78, band.r + 0.21 * (push.cloudAnchor.z - 0.75));
+                       smoothstep(0.36, 0.78, band.r + 0.21 * (push.cloudAnchor.z - 0.75) + 0.15 * wet);
+        if ((uint(push.cloudShadow.x) & CLOUD_UPPER) != 0u) {
+            // Regional ice crystals gather into patches between long fall streaks.
+            col.convection = smoothstep(0.34, 0.76, band.g + 0.14 * wet);
+            col.xz += (band.rg - 0.5) * float2(0.08, 0.18);
+        }
         return col;
     }
     // The middle deck moves independently across the openings.
@@ -156,13 +198,24 @@ CloudColumn cloudColumn(WorldPush push, float3 p, int layer) {
     q += (weather.ba - 0.5) * 0.13;
     float4 cells = volumeCloudNoise.SampleLevel(float3(q.x, 0.61, q.y), 0.0);
     float cluster = 0.40 * weather.r + 0.25 * cells.r + 0.35 * cells.g;
-    float rain = saturate(saturate(push.weather.x + push.cloudClimate.x) + saturate(push.weather.y + push.cloudClimate.y) * 0.45);
+    float rain = cloudWeatherResponse(push).y;
     float amount = push.cloudAnchor.z * 0.32;
     float lift = smoothstep(0.28, 0.74, 0.62 * weather.g + 0.38 * cells.r);
     col.coverage = saturate(amount + rain * 0.34 + (cluster - 0.51) * 1.55 + (lift - 0.5) * 0.13)
                  * smoothstep(0.0, 0.45, push.cloudAnchor.z);
     col.bounds = volumeCloudColumn(float4(0.0, 0.76 * weather.r + 0.24 * cells.b,
                                           cells.g, cells.r), layer);
+    if ((uint(push.cloudShadow.x) & CLOUD_UPPER) != 0u) {
+        // Curl the rows in the advected domain. No camera-relative phase.
+        float2 rows = q * float2(1.34, 2.76) + 0.15 * (weather.ba - 0.5);
+        float4 wave = volumeCloudNoise.SampleLevel(float3(rows.x, 0.69, rows.y), 0.0);
+        float roll = smoothstep(0.30, 0.77, lerp(wave.g, wave.r, 0.32));
+        col.convection = roll;
+        col.coverage = saturate(col.coverage + (roll - 0.43) * (0.31 - 0.17 * rain)
+                                * smoothstep(0.0, 0.45, push.cloudAnchor.z));
+        col.bounds.y = min(col.bounds.y * (0.73 + 0.54 * roll), 0.97 - col.bounds.x);
+        q += (wave.ba - 0.5) * 0.038;
+    }
     col.xz = q;
     return col;
 }
@@ -291,6 +344,55 @@ float sculptCloudEdge(float3 uv, float4 mass, float depth, float rise, float hei
     return saturate(0.44 - 2.12 * structure);
 }
 
+// A local cell coordinate works across an unbounded moving weather field.
+// The radial proxy follows the same low-frequency seed at every height;
+// the 3D field perturbs the outline without turning columns into cylinders.
+float profiledLowCloud(WorldPush push, CloudColumn col, float h, float3 domain, float3 massDomain,
+                       bool detail, float fineWeight, float detailWeight) {
+    float4 cell = volumeCloudNoise.SampleLevel(float3(col.xz.x, 0.371, col.xz.y) * 1.39, 0.0);
+    float2 bend = (cell.ba - 0.5) * (0.035 + 0.043 * h);
+    float3 warped = massDomain + float3(bend.x, 0.0, bend.y);
+    float4 mass = volumeCloudNoise.SampleLevel(warped * 2.17, 0.0);
+    float radius = saturate(0.55 - 0.63 * (col.coverage - 0.46) - 0.91 * (cell.g - 0.53)
+                          - 0.54 * (cell.r - 0.50) - 0.34 * (mass.g - 0.53));
+    // HanPi's height/radius axes and Cu/Tcu/Cb ordering, using our own
+    // profiles. Stay inside texel centres even with a repeating U sampler.
+    float2 uv = (saturate(float2(h, radius)) * 127.0 + 0.5) / 128.0;
+    float4 table = cloudTypeProfiles.SampleLevel(uv, 0.0);
+    float rain = saturate(push.weather.x + push.cloudClimate.x);
+    float thunder = saturate(push.weather.y + push.cloudClimate.y);
+    float growth = smoothstep(0.16, 0.86, col.convection + 0.15 * rain);
+    float storm = growth * smoothstep(0.36, 1.0, 0.52 * rain + 0.68 * thunder);
+    float deck = push.cloudShape.y == 4.0 ? 1.0 : (push.cloudShape.y == 2.0 ? 0.58 : 0.0);
+    float profile = lerp(lerp(table.r, table.g, growth), table.b, storm);
+    profile = lerp(profile, volumeCloudProfile(h), deck);
+    if (profile <= 0.0) return 0.0;
+
+    // Connected bases, then clustered lobes. Keep a separate frequency for
+    // shoulders so a large cell can carry several offset peaks.
+    float crown = smoothstep(0.18, 0.75, h);
+    float body = lerp(mass.r, mass.g, 0.39 + 0.24 * crown);
+    if (h > 0.18) {
+        float3 lobes = domain * 3.83 + 0.095 * (mass.brg - 0.5);
+        float peak = volumeCloudNoise.SampleLevel(lobes + float3(0.21, 0.63, 0.12), 0.0).g;
+        body += crown * ((peak - 0.52) * (0.36 + 0.30 * growth) + 0.047 * growth);
+    }
+    body = lerp(body, 0.56, lerp(0.42 * (1.0 - smoothstep(0.08, 0.36, h)), 0.80, deck));
+    float score = body + 0.68 * col.coverage - 0.76 + 0.055 * col.convection
+                - 0.17 * (1.0 - profile) - 0.053 * h * h;
+    float base = smoothstep(0.012, 0.161, score) * profile;
+    if (!detail || base <= 0.0 || base >= 0.98) return base;
+
+    float2 curl = (mass.ba - 0.5) * lerp(0.062, 0.027, h);
+    float3 edge = domain + float3(curl.x + bend.x, 0.0, curl.y + bend.y);
+    float cut = (uint(push.cloudShadow.x) & 8u) != 0u
+              ? sculptCloudEdge(edge, mass, base, growth, h, fineWeight)
+              : 1.0 - volumeCloudNoise.SampleLevel(edge * 7.13, 0.0).g;
+    // The table protects the foot of the bank and exposes the upper rim.
+    float rim = 1.0 - smoothstep(0.38, 0.98, base);
+    return max(0.0, base - cut * rim * profile * (0.32 + 0.52 * table.a) * detailWeight);
+}
+
 float proceduralDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
                         float fineWeight, float detailWeight) {
     localHeight = 0.0;
@@ -316,6 +418,24 @@ float proceduralDensity(WorldPush push, float3 p, int layer, bool detail, out fl
     if (profile <= 0.0 || col.coverage <= 0.0) return 0.0;
 
     if (layer == 2) {
+        if ((uint(push.cloudShadow.x) & CLOUD_UPPER) != 0u) {
+            // Combine diffuse cirrus tails with higher cirrocumulus flecks.
+            // Broad structure survives lower quality and distant detail fade.
+            float drop = 1.0 - localHeight;
+            float2 uv = col.xz + float2(0.125, 0.023 * drop) * drop * push.cloudStyle.x;
+            float4 curl = volumeCloudNoise.SampleLevel(float3(uv.x, h * 0.11, uv.y), 0.0);
+            float2 bend = uv + (curl.ba - 0.5) * float2(0.11, 0.074);
+            float4 ice = volumeCloudNoise.SampleLevel(float3(bend.x * 2.65, 0.38, bend.y * 3.72), 0.0);
+            float head = smoothstep(0.35, 0.78, lerp(ice.g, curl.g, 0.26));
+            float veil = smoothstep(0.27, 0.74, curl.r + 0.36 * (ice.r - 0.5));
+            float patch = col.convection * smoothstep(0.06, 0.61, localHeight);
+            float baseIce = lerp(veil * (0.47 + 0.53 * localHeight), head, patch) * profile * col.coverage;
+            if (!detail || baseIce <= 0.0) return baseIce;
+            float2 strand = bend * float2(2.35, 8.20) + 0.10 * (ice.ba - 0.5);
+            float4 fibre = volumeCloudNoise.SampleLevel(float3(strand.x, h * 0.17, strand.y), 0.0);
+            float cut = smoothstep(0.24, 0.74, lerp(fibre.r, fibre.g, patch));
+            return baseIce * lerp(1.0, 0.34 + 0.66 * cut, detailWeight);
+        }
         // Falling ice shears away from the crest. The broad head and the
         // trailing fibres are sampled in the same bent volume.
         float tail = 1.0 - localHeight;
@@ -335,6 +455,8 @@ float proceduralDensity(WorldPush push, float3 p, int layer, bool detail, out fl
     float3 massDomain = domain;
     if (layer == 0 && push.cloudTower.w > 0.5 && push.cloudShape.y != 1.0)
         massDomain.xz *= 0.68;
+    if (layer == 0 && (uint(push.cloudShadow.x) & (1u << 20u)) != 0u)
+        return profiledLowCloud(push, col, localHeight, domain, massDomain, detail, fineWeight, detailWeight);
     float4 mass = volumeCloudNoise.SampleLevel(massDomain * 2.17, 0.0);
     // Broad gradient noise connects smaller Worley lobes. Carve shoulders
     // progressively higher on the tower while preserving a broad, flat base.
@@ -361,6 +483,10 @@ float proceduralDensity(WorldPush push, float3 p, int layer, bool detail, out fl
     } else {
         float grain = volumeCloudNoise.SampleLevel(domain * float3(6.3, 3.1, 4.5), 0.0).g;
         body += (grain - 0.54) * 0.39;
+        if ((uint(push.cloudShadow.x) & CLOUD_UPPER) != 0u) {
+            float caps = smoothstep(0.12, 0.80, localHeight);
+            body = lerp(body, 0.56, 0.34 * (1.0 - caps)) + (col.convection - 0.5) * caps * 0.13;
+        }
     }
     float threshold = 0.76 - col.coverage * 0.68;
     threshold += (layer == 0 ? 0.15 : 0.05) * localHeight * localHeight;
@@ -398,11 +524,12 @@ float proceduralDensity(WorldPush push, float3 p, int layer, bool detail, out fl
     return max(0.0, base - erosion * rim * profile * (layer == 0 ? 0.63 : 0.32) * detailWeight);
 }
 
-float cloudSourceDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
+float cloudSourceDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight, out float towerShare,
                    float fineWeight = 0.0, float detailWeight = 1.0) {
     float weight = 0.0;
     float tower = 0.0;
     float towerHeight = 0.0;
+    towerShare = 0.0;
     if (layer == 0 && push.cloudTower.z > 0.0 && push.cloudAnchor.z > 0.0) {
         int modelIndex;
         float2 blend;
@@ -436,7 +563,10 @@ float cloudSourceDensity(WorldPush push, float3 p, int layer, bool detail, out f
                 }
                 tower = depth * model.b * saturate(push.cloudAnchor.z * 1.6);
                 localHeight = h;
-                if (weight >= 1.0) return tower;
+                if (weight >= 1.0) {
+                    towerShare = 1.0;
+                    return tower;
+                }
                 towerHeight = h;
             }
         }
@@ -444,15 +574,22 @@ float cloudSourceDensity(WorldPush push, float3 p, int layer, bool detail, out f
     float old = proceduralDensity(push, p, layer, detail, localHeight, fineWeight, detailWeight);
     if (weight <= 0.0) return old;
     float density = lerp(old, tower, weight);
-    localHeight = lerp(localHeight, towerHeight, tower * weight / max(1e-6, density));
+    towerShare = tower * weight / max(1e-6, density);
+    localHeight = lerp(localHeight, towerHeight, towerShare);
     return density;
+}
+
+float cloudDensityWithTower(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
+                            out float towerShare, float fineWeight, float detailWeight) {
+    float density = cloudSourceDensity(push,p,layer,detail,localHeight,towerShare,fineWeight,detailWeight);
+    float bias = cloudSoftnessBias(uint(push.cloudShadow.x));
+    return cloudEdgeDensity(density, layer == 2 ? 0.42*bias : bias);
 }
 
 float cloudDensity(WorldPush push, float3 p, int layer, bool detail, out float localHeight,
                    float fineWeight = 0.0, float detailWeight = 1.0) {
-    float density = cloudSourceDensity(push,p,layer,detail,localHeight,fineWeight,detailWeight);
-    float bias = cloudSoftnessBias(uint(push.cloudShadow.x));
-    return cloudEdgeDensity(density, layer == 2 ? 0.42*bias : bias);
+    float unusedShare;
+    return cloudDensityWithTower(push,p,layer,detail,localHeight,unusedShare,fineWeight,detailWeight);
 }
 
 float cloudDensity(WorldPush push, float3 p, int layer, bool detail) {
@@ -465,10 +602,33 @@ float cloudHg(float mu, float g) {
     return (1.0 - g * g) / (d * sqrt(d));
 }
 
+bool useCloudPhi(WorldPush push, int layer) {
+    return layer == 0 && push.cloudLowLight.w > 0.5 && (uint(push.cloudShadow.x) & (1u << 18u)) != 0u;
+}
+
+// Use the same advected coordinates and cache phase as cloudColumn.
+// Only the procedural share has its top described by the weather map.
+// Outside the cache retain optical-depth shading with a flat top proxy.
+float2 lowCloudTopSlope(WorldPush push, float3 p, float towerShare) {
+    float2 wind = cloudWind(cloudWindCoordinate(0)) * push.weather.w * push.cloudAnchor.w;
+    float2 offset = (p.xz + push.cloudAnchor.xy + wind) / WEATHER_STEP - lowCloudGridCenter(push);
+    float edge = max(abs(offset.x), abs(offset.y));
+    float halfSize = 0.5 * float(WEATHER_SIZE);
+    float weight = (1.0 - saturate(towerShare)) * (1.0 - smoothstep(halfSize - 18.0, halfSize - 3.0, edge));
+    if (weight <= 0.0) return float2(0.0);
+    float2 uv = offset / float(WEATHER_SIZE) + 0.5;
+    float2 dx = float2(1.5 / float(WEATHER_SIZE), 0.0);
+    // B + A = cloud top in normalized low-deck coordinates.
+    float2 x = cloudWeatherMap.SampleLevel(uv + dx, 0.0).ba - cloudWeatherMap.SampleLevel(uv - dx, 0.0).ba;
+    float2 z = cloudWeatherMap.SampleLevel(uv + dx.yx, 0.0).ba - cloudWeatherMap.SampleLevel(uv - dx.yx, 0.0).ba;
+    return float2(x.x + x.y, z.x + z.y) * (weight * cloudHeight(push, 0) / (3.0 * WEATHER_STEP));
+}
+
 // Return total and near extinction plus a scalar diffuse source. Reuse the
 // light samples: scattering builds up away from the boundary, while escape
 // favours nearby deposits. This term carries no view phase.
 float3 cloudLightDepth(WorldPush push, float3 p, int layer, int probes, float3 direction) {
+    bool phi = useCloudPhi(push, layer);
     float deposit = 0.0;
     float opticalDepth = 0.0;
     float localDepth = 0.0;
@@ -479,9 +639,15 @@ float3 cloudLightDepth(WorldPush push, float3 p, int layer, int probes, float3 d
         float distance = (layer == 0 ? 12.0 : 8.0) * (exp2(float(i + 1)) - 1.0);
         float density = cloudDensity(push, p + direction * lerp(previous, distance, 0.55), layer, i < 2);
         float delta = density * cloudExtinction(push, layer) * (distance - previous);
-        float center = opticalDepth + 0.5 * delta;
-        float distanceWeight = rcp(1.0 + (previous + distance) * 0.007);
-        deposit += delta * distanceWeight * center / (0.26 + center) * rcp(1.0 + 0.16 * center);
+        if (phi) {
+            // Keep the shared density probe and direct shadow path unchanged.
+            deposit += cloudPhiStep(opticalDepth, delta, density * cloudExtinction(push, layer),
+                                    0.5 * (previous + distance));
+        } else {
+            float center = opticalDepth + 0.5 * delta;
+            float distanceWeight = rcp(1.0 + (previous + distance) * 0.007);
+            deposit += delta * distanceWeight * center / (0.26 + center) * rcp(1.0 + 0.16 * center);
+        }
         opticalDepth += delta;
         if (i == 1) localDepth = opticalDepth;
         previous = distance;
@@ -649,6 +815,62 @@ public float cloudShaftTransmission(WorldPush push, float3 p, float contrast) {
     return shaft * (1.0 + 1.6 * weight * push.cloudShadow.w * gap);
 }
 
+// Read individual decks to let upper clouds block a low opening. Use
+// neighbourhood contrast at two radii to separate shafts within a bank.
+float openingTransmission(float2 uv, float upperStrength) {
+    float2 edge = float2(0.5 / float(CLOUD_SHADOW_SIZE));
+    float3 t = cloudShadowMap.SampleLevel(clamp(uv, edge, 1.0 - edge), 0.0).rgb;
+    return t.x * shadowStrength(t.y * t.z, upperStrength);
+}
+
+public float2 cloudOpeningTexel(WorldPush push, int2 pixel) {
+    float2 uv = (float2(pixel) + 0.5) / float(CLOUD_SHADOW_SIZE);
+    float strength = push.cloudShadow.z;
+    float center = openingTransmission(uv, strength);
+    // Height is a proxy for the underside around the gap. Sample on the
+    // same sun line as this texel, in the advected low-deck coordinates.
+    float2 ground = shadowCenter(push) + (float2(pixel) + 0.5 - 0.5 * float(CLOUD_SHADOW_SIZE)) * SHADOW_STEP;
+    float plane = cloudBase(push,0) + 0.23 * cloudHeight(push,0);
+    float2 xz = ground + (plane - push.airVolume.z) * push.lightDir.xz / max(push.lightDir.y, 0.10);
+    float2 wind = cloudWind(cloudWindCoordinate(0)) * push.weather.w * push.cloudAnchor.w;
+    float2 deck = sampleLowWeather(push, xz + push.cloudAnchor.xy + wind).ba;
+    float top = deck.x + 0.10 * deck.y;
+    if (center <= 0.025) return float2(0.0, top);
+
+    float nearRing = 0.0, farRing = 0.0;
+    [unroll] for (int i = 0; i < 8; i++) {
+        float angle = float(i) * 0.7853981634;
+        float2 step = float2(cos(angle),sin(angle)) / float(CLOUD_SHADOW_SIZE);
+        nearRing += openingTransmission(uv + step * 4.5, strength);
+        farRing += openingTransmission(uv + step * 13.0, strength);
+    }
+    float core = smoothstep(0.035, 0.42, center - nearRing * 0.125);
+    float bank = smoothstep(0.045, 0.49, center - farRing * 0.125);
+    float aperture = smoothstep(0.025, 0.67, center) * (0.24 * bank + core * (0.42 + 0.34 * bank));
+    return float2(aperture, top);
+}
+
+// All points on one solar ray have identical shadow UV. Perspective still
+// foreshortens the columns when looking into the light. Favour lateral views.
+public float rainColumnPhase(float mu, float sunY) {
+    return smoothstep(0.10, 0.32, sunY) * (0.76 + 0.24 * smoothstep(-0.75, 0.42, mu))
+         * (1.0 - 0.95 * smoothstep(0.70, 0.98, abs(mu)));
+}
+
+public float rainColumnCeiling(WorldPush push) {
+    return cloudBase(push,0) + 0.60 * cloudHeight(push,0) + 22.0;
+}
+
+public float rainColumnSample(WorldPush push, float3 p) {
+    float2 uv = shadowUv(push, p);
+    float rim = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    if (rim >= 0.475) return 0.0;
+    float2 gap = cloudOpeningMap.SampleLevel(uv, 0.0).rg;
+    float drop = cloudBase(push,0) + gap.y * cloudHeight(push,0) - p.y;
+    float head = smoothstep(-22.0, 20.0, drop) * (0.34 + 0.92 * exp(-max(drop, 0.0) * 0.005));
+    return gap.x * head * (1.0 - smoothstep(0.37, 0.475, rim));
+}
+
 public float rainBreakCeiling(WorldPush push) {
     return cloudBase(push,0) + .24 * cloudHeight(push,0);
 }
@@ -753,7 +975,7 @@ float cloudPathDistance(float u) {
     return min(u, 3600.0) + 2.0 * max(0.0, u - 3600.0);
 }
 
-float viewCloudDensity(WorldPush push, float3 p, float t, int layer, int quality, out float h) {
+float viewCloudDensity(WorldPush push, float3 p, float t, int layer, int quality, out float h, out float towerShare) {
     float reach = cloudRange(push);
     float start = min(480.0, reach * 0.30);
     float x = saturate((t - start) / (reach - start));
@@ -766,11 +988,206 @@ float viewCloudDensity(WorldPush push, float3 p, float t, int layer, int quality
     }
     float fine = quality > 0 ? 1.0 - smoothstep(300.0, 1300.0, t) : 0.0;
     float detail = 1.0 - smoothstep(2800.0, 4200.0, t);
-    return cloudDensity(push, p, layer, quality > 0 && detail > 0.0, h, fine, detail) * fade;
+    return cloudDensityWithTower(push, p, layer, quality > 0 && detail > 0.0, h, towerShare, fine, detail) * fade;
+}
+
+// Pass a literal layer for the common low-deck camera path. Slang can
+// eliminate all ice/middle branches there without duplicating the model.
+void integrateCloudLayer(WorldPush push, float3 origin, float3 dir, float limit,
+                         int quality, int budget, float rayPhase, int layers, int probes,
+                         float rain, float daySun, float flash, float3 skyFill,
+                         int layer, bool compactPair, inout VolumeCloudResult result) {
+    if (cloudExtinction(push, layer) <= 0.0) return;
+    float enterT, exitT;
+    if (!volumeCloudInterval(origin.y, dir.y, cloudBase(push, layer), cloudHeight(push, layer),
+                              min(limit, cloudRange(push)), enterT, exitT)) return;
+    float4 light = layer == 0 ? push.cloudLowLight : (layer == 1 ? push.cloudMidLight : push.cloudHighLight);
+    float3 lightDir = light.w > 0.5 ? push.sunDir.xyz : push.moonDir.xyz;
+    float mu = clamp(dot(dir, lightDir), -1.0, 1.0);
+    float phase = 0.82 * cloudHg(mu, 0.60) + 0.18 * cloudHg(mu, -0.22);
+    float silver = push.cloudLighting.y * exp2(-24.0 * (1.0 - mu));
+    float lowSun = light.w * (1.0 - smoothstep(0.03, 0.26, lightDir.y));
+    float3 irradiance = max(light.xyz, float3(0.0)) * (1.0 - 0.78 * rain);
+    float3 bounce = irradiance * (0.0045 * saturate(lightDir.y));
+    float phaseGain = (0.74 + 1.25 * lowSun) * (1.0 - smoothstep(0.40, 0.97, mu));
+    // A horizontal bank catches more flux with the sun overhead. Keep
+    // this wide lobe off the solar core and out of dark rain clouds.
+    float overhead = saturate(lightDir.y) * saturate(lightDir.y);
+    float clearLight = light.w * (1.0 - rain) * (1.0 - smoothstep(0.64, 0.99, mu));
+    float bankLight = clearLight * (0.072 * overhead * overhead + 0.028 * lowSun);
+    float lightActive = smoothstep(0.0, 0.005, dot(irradiance, float3(0.2126, 0.7152, 0.0722)));
+    // A rounded count used to move every interval at once along a
+    // constant-elevation arc. Grow only the last interval as the ray
+    // gets longer. The existing intervals now move continuously.
+    int baseCount = cloudLayerSteps(budget, layers, layer);
+    float start = cloudPathCoordinate(enterT);
+    float span = cloudPathCoordinate(exitT) - start;
+    float segments = float(baseCount);
+    if (quality > 0) {
+        float limitFactor = layer == 1 ? 5.0 : 3.0;
+        segments = clamp(span / 125.0, segments, segments * limitFactor);
+        // A thin, distant tuft may fit between the two samples of a long
+        // interval. Increase density only on long sky paths. Keep the
+        // reference marcher and near, immersed views on their old grids.
+        if (budget <= 40 && layer < 2) {
+            float sparse = smoothstep(32.0, 280.0, enterT) * smoothstep(850.0, 2150.0, span);
+            float distant = clamp(span / 53.0, segments, float(baseCount) * limitFactor * 2.0);
+            segments = lerp(segments, distant, sparse);
+        }
+    }
+    // Near an immersed camera the visible samples must not slide when
+    // the far end of the path crosses the horizon. Space their endpoints
+    // logarithmically in camera distance and clip only the final segment.
+    float close = layer == 0 && quality > 0 ? 1.0 - smoothstep(0.0, 160.0, enterT) : 0.0;
+    float logSpan = log2(1.0 + (exitT - enterT) / 104.0);
+    float logSteps = logSpan * (3.0 * float(baseCount) / log2(1.0 + CLOUD_FAR / 104.0));
+    // Thinner, scattered crowns need shorter intervals when flying through
+    // them. The existing close blend confines this to the nearby low deck.
+    // Preserve the reference integrator and the normal ground-view grid.
+    if (layer == 0 && budget <= 40 && (uint(push.cloudShadow.x) & (1u << 20u)) != 0u) {
+        float altitude = (origin.y - cloudBase(push, 0)) / cloudHeight(push, 0);
+        logSteps *= 1.0 + 0.62 * smoothstep(0.18, 0.60, altitude);
+    }
+    segments = max(1.0, lerp(segments, logSteps, close));
+    int count = int(ceil(segments));
+    float warp = 0.60 * smoothstep(400.0, 2200.0, span);
+    bool skipAir = layer == 0 && push.cloudTower.z > 0.5 && push.cloudAnchor.z >= 0.40
+                && (uint(push.cloudShadow.x) & 32u) != 0u;
+    float emptyUntil = -1.0;
+    for (int i = 0; i < count && result.transmittance > 0.005; ++i) {
+        float u0 = float(i) / segments;
+        float u1 = min(1.0, float(i + 1) / segments);
+        float a = cloudPathDistance(start + span * lerp(u0, u0 * u0, warp));
+        float b = cloudPathDistance(start + span * lerp(u1, u1 * u1, warp));
+        if (close > 0.0) {
+            float2 ends = enterT + 104.0 * (exp2(float2(u0, u1) * logSpan) - 1.0);
+            a = lerp(a, ends.x, close);
+            b = lerp(b, min(ends.y, exitT), close);
+        }
+        // Stratify the existing two samples in separate halves. Mirroring
+        // around the midpoint let both collapse onto the same point.
+        float phaseInCell = volumeCloudStratumPhase(rayPhase, i, layer);
+        float nearT = lerp(a, b, 0.5 * phaseInCell);
+        float farT = lerp(a, b, 0.5 * (phaseInCell + 1.0));
+        // Never change the integration grid or jitter sequence. Bypass both
+        // expensive density evaluations only if both taps are certified empty.
+        if (skipAir) {
+            if (farT < emptyUntil) continue;
+            if (nearT >= emptyUntil) {
+                float radius = towerClearance(push, origin + dir * nearT);
+                emptyUntil = nearT + radius;
+                if (farT < emptyUntil) continue;
+            }
+        }
+        float nearHeight, farHeight, nearTower, farTower;
+        float nearDensity, farDensity;
+        if (compactPair) {
+            // The small panoramic grid benefits from keeping one copy of
+            // the density code hot. Both locations and weights are unchanged.
+            nearDensity = farDensity = nearHeight = farHeight = nearTower = farTower = 0.0;
+            [loop] for (int tap = 0; tap < 2; tap++) {
+                float sampleT = tap == 0 ? nearT : farT;
+                float height, tower;
+                float value = viewCloudDensity(push, origin + dir * sampleT, sampleT, layer, quality, height, tower);
+                if (tap == 0) {
+                    nearDensity = value;
+                    nearHeight = height;
+                    nearTower = tower;
+                } else {
+                    farDensity = value;
+                    farHeight = height;
+                    farTower = tower;
+                }
+            }
+        } else {
+            nearDensity = viewCloudDensity(push, origin + dir * nearT, nearT, layer, quality, nearHeight, nearTower);
+            farDensity = viewCloudDensity(push, origin + dir * farT, farT, layer, quality, farHeight, farTower);
+        }
+        // Average the paired density estimates BEFORE the nonlinear Beer
+        // attenuation. Averaging single-sample transmittance over frames
+        // leaves a systematic bright bias in long, grazing-view strata.
+        float density = (nearDensity + farDensity) * 0.5;
+        if (density <= 0.001) continue;
+        float opacity = volumeCloudOpacity(density, cloudExtinction(push, layer), b - a);
+        // Use the extinction centroid for both the lighting probes and
+        // reprojection. When only one half contains cloud it gets all the
+        // weight. This avoids randomly switching light paths each frame.
+        float nearOpacity = volumeCloudOpacity(nearDensity, cloudExtinction(push, layer), (b - a) * 0.5);
+        float nearWeight = saturate(nearOpacity / max(opacity, 1.0e-6));
+        float t = lerp(farT, nearT, nearWeight);
+        float3 p = origin + dir * t;
+        float localHeight = lerp(farHeight, nearHeight, nearWeight);
+        float3 depth;
+        if (layer == 2) {
+            // Approximate the short light path through a translucent
+            // cirrus tuft without paying for another shadow march.
+            float iceDepth = density * cloudExtinction(push, layer) * cloudHeight(push, layer)
+                           * (1.0 - localHeight) / max(0.18, lightDir.y);
+            depth = float3(iceDepth, iceDepth * 0.4, 0.0);
+        } else {
+            depth = cloudLightDepth(push, p, layer, probes, lightDir);
+        }
+        float localSun = exp(-depth.y * 2.1);
+        float h = saturate(localHeight);
+        float lit = exp(-depth.x);
+        // Suppress the extra side-light gain near the forward peak.
+        // Distant strata cover many lobes. Narrow peaks amplify phase jitter
+        // on a grazing path, so retain the broad source further out.
+        float resolved = 1.0 - 0.68 * smoothstep(550.0, 2500.0, t);
+        float side = phaseGain * resolved * (layer == 0 ? 1.0 : 0.48);
+        float beam = phase * lit * (0.70 + 0.72 * localSun)
+                   * (1.0 + side * lit + 0.43 * silver * localSun * resolved);
+        float broad = (0.68 + 0.32 * phase) * 0.20 * exp(-depth.x * 0.25);
+        bool phi = useCloudPhi(push, layer);
+        // Map the water-cloud diffusion field (block^-2) to our irradiance
+        // scale. Limit dense cores smoothly without applying Beer twice.
+        float diffuse = phi ? 1.20 * (1.0 - exp(-26000.0 * depth.z))
+                            : depth.z / (0.32 + depth.z) * rcp(1.0 + 0.32 * depth.x + 0.48 * depth.y);
+        diffuse *= (0.52 + 0.48 * smoothstep(0.01, 0.48, h)) * smoothstep(0.0, 0.19, density);
+        diffuse *= push.cloudLighting.x * (layer == 0 ? 0.058 : 0.027) * (1.0 - 0.38 * lowSun);
+        float flank = bankLight * lit * (0.32 + 0.68 * localSun) * (0.50 + 0.50 * resolved);
+        // Self-shadowing is already in the probes. Only higher decks
+        // attenuate this source, with less contrast in diffuse interiors.
+        float upper = upperLayerTransmission(push, p, layer, lightDir);
+        float indirectT = lerp(upper, 1.0, 0.55 * (1.0 - lit));
+        float sameLayer = layer == 0 ? lowCloudFarTransmission(push, p, probes) : 1.0;
+        if (phi && (uint(push.cloudShadow.x) & (1u << 19u)) != 0u) {
+            float2 slope = lowCloudTopSlope(push, p, lerp(farTower, nearTower, nearWeight));
+            diffuse *= cloudBoundaryWeight(slope, lightDir, h, depth.x, sameLayer);
+        }
+        float3 direct = irradiance * ((0.032 * beam + flank) * upper * sameLayer
+                                    + (0.032 * broad + (phi ? 0.0 : diffuse)) * indirectT);
+        // Avoid switching the ambient occluder abruptly at moon takeover.
+        float skyVisibility = lerp(0.80, 0.62 + 0.48 * localSun, lightActive);
+        float3 ambient = skyFill * (0.20 + 0.52 * h) * skyVisibility
+                       + bounce * upper * (1.0 - h) * (0.25 + 0.75 * lit);
+        // Whiten a sun-facing lobe without lifting the cloud underside.
+        float sunFace = daySun * light.w * push.daylight.z
+                      * saturate(upper * sameLayer) * sqrt(lit * localSun);
+        float3 neutral = float3(dot(direct, float3(0.2126,0.7152,0.0722)));
+        direct = lerp(direct, neutral, saturate(0.64 * sunFace));
+        direct += sunFace * (0.64 * neutral + 0.28 * irradiance * 0.032);
+        // The isotropic source has no view phase or sun-facing boost.
+        // The view segment contributes its opacity once, below.
+        if (phi) direct += irradiance * (diffuse * indirectT);
+        if (flash > 0.0) {
+            float2 axis = float2(cos(push.daylight.w), sin(push.daylight.w));
+            float2 ray = dir.xz * rsqrt(max(1e-5,dot(dir.xz,dir.xz)));
+            float glow = 0.22 + 0.78 * smoothstep(0.48,1.0,dot(axis,ray));
+            ambient += float3(1.8,2.12,2.65) * (flash * glow * (0.52+0.48*h));
+        }
+        // Contrast follows the local light path, never the screen color.
+        float bias = cloudSoftnessBias(uint(push.cloudShadow.x));
+        float relief = 1.0 - bias * (0.42 * lit - 0.20) * resolved;
+        result.radiance += result.transmittance * opacity * (ambient + direct) * relief;
+        result.moments += result.transmittance * opacity
+                        * float2(t, cloudWindCoordinate(layer));
+        result.transmittance *= 1.0 - opacity;
+    }
 }
 
 VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
-                                      float limit, float weatherSky, int quality, int budget, float rayPhase) {
+                                      float limit, float weatherSky, int quality, int budget, float rayPhase, int grid = 0) {
     VolumeCloudResult result = {};
     result.transmittance = 1.0;
     result.radiance = float3(0.0);
@@ -788,158 +1205,26 @@ VolumeCloudResult integrateCloudSteps(WorldPush push, float3 origin, float3 dir,
                     * (1.0 - 0.35 * push.weather.x - 0.30 * push.weather.y);
     for (int order = 0; order < layers; ++order) {
         int layer = dir.y < 0.0 ? layers - 1 - order : order;
-        if (cloudExtinction(push, layer) <= 0.0) continue;
-        float enterT, exitT;
-        if (!volumeCloudInterval(origin.y, dir.y, cloudBase(push, layer), cloudHeight(push, layer),
-                                  min(limit, cloudRange(push)), enterT, exitT)) continue;
-        float4 light = layer == 0 ? push.cloudLowLight : (layer == 1 ? push.cloudMidLight : push.cloudHighLight);
-        float3 lightDir = light.w > 0.5 ? push.sunDir.xyz : push.moonDir.xyz;
-        float mu = clamp(dot(dir, lightDir), -1.0, 1.0);
-        float phase = 0.82 * cloudHg(mu, 0.60) + 0.18 * cloudHg(mu, -0.22);
-        float silver = push.cloudLighting.y * exp2(-24.0 * (1.0 - mu));
-        float lowSun = light.w * (1.0 - smoothstep(0.03, 0.26, lightDir.y));
-        float3 irradiance = max(light.xyz, float3(0.0)) * (1.0 - 0.78 * rain);
-        float3 bounce = irradiance * (0.0045 * saturate(lightDir.y));
-        float phaseGain = (0.74 + 1.25 * lowSun) * (1.0 - smoothstep(0.40, 0.97, mu));
-        // A horizontal bank catches more flux with the sun overhead. Keep
-        // this wide lobe off the solar core and out of dark rain clouds.
-        float overhead = saturate(lightDir.y) * saturate(lightDir.y);
-        float clearLight = light.w * (1.0 - rain) * (1.0 - smoothstep(0.64, 0.99, mu));
-        float bankLight = clearLight * (0.072 * overhead * overhead + 0.028 * lowSun);
-        float lightActive = smoothstep(0.0, 0.005, dot(irradiance, float3(0.2126, 0.7152, 0.0722)));
-        // A rounded count used to move every interval at once along a
-        // constant-elevation arc. Grow only the last interval as the ray
-        // gets longer. The existing intervals now move continuously.
-        int baseCount = cloudLayerSteps(budget, layers, layer);
-        float start = cloudPathCoordinate(enterT);
-        float span = cloudPathCoordinate(exitT) - start;
-        float segments = float(baseCount);
-        if (quality > 0) {
-            float limitFactor = layer == 1 ? 5.0 : 3.0;
-            segments = clamp(span / 125.0, segments, segments * limitFactor);
-            // A thin, distant tuft may fit between the two samples of a long
-            // interval. Increase density only on long sky paths. Keep the
-            // reference marcher and near, immersed views on their old grids.
-            if (budget <= 40 && layer < 2) {
-                float sparse = smoothstep(32.0, 280.0, enterT) * smoothstep(850.0, 2150.0, span);
-                float distant = clamp(span / 53.0, segments, float(baseCount) * limitFactor * 2.0);
-                segments = lerp(segments, distant, sparse);
-            }
-        }
-        // Near an immersed camera the visible samples must not slide when
-        // the far end of the path crosses the horizon. Space their endpoints
-        // logarithmically in camera distance and clip only the final segment.
-        float close = layer == 0 && quality > 0 ? 1.0 - smoothstep(0.0, 160.0, enterT) : 0.0;
-        float logSpan = log2(1.0 + (exitT - enterT) / 104.0);
-        float logSteps = logSpan * (3.0 * float(baseCount) / log2(1.0 + CLOUD_FAR / 104.0));
-        segments = max(1.0, lerp(segments, logSteps, close));
-        int count = int(ceil(segments));
-        float warp = 0.60 * smoothstep(400.0, 2200.0, span);
-        bool skipAir = layer == 0 && push.cloudTower.z > 0.5 && push.cloudAnchor.z >= 0.40
-                    && (uint(push.cloudShadow.x) & 32u) != 0u;
-        float emptyUntil = -1.0;
-        for (int i = 0; i < count && result.transmittance > 0.005; ++i) {
-            float u0 = float(i) / segments;
-            float u1 = min(1.0, float(i + 1) / segments);
-            float a = cloudPathDistance(start + span * lerp(u0, u0 * u0, warp));
-            float b = cloudPathDistance(start + span * lerp(u1, u1 * u1, warp));
-            if (close > 0.0) {
-                float2 ends = enterT + 104.0 * (exp2(float2(u0, u1) * logSpan) - 1.0);
-                a = lerp(a, ends.x, close);
-                b = lerp(b, min(ends.y, exitT), close);
-            }
-            // Stratify the existing two samples in separate halves. Mirroring
-            // around the midpoint let both collapse onto the same point.
-            float phaseInCell = volumeCloudStratumPhase(rayPhase, i, layer);
-            float nearT = lerp(a, b, 0.5 * phaseInCell);
-            float farT = lerp(a, b, 0.5 * (phaseInCell + 1.0));
-            // Never change the integration grid or jitter sequence. Bypass both
-            // expensive density evaluations only if both taps are certified empty.
-            if (skipAir) {
-                if (farT < emptyUntil) continue;
-                if (nearT >= emptyUntil) {
-                    float radius = towerClearance(push, origin + dir * nearT);
-                    emptyUntil = nearT + radius;
-                    if (farT < emptyUntil) continue;
-                }
-            }
-            float nearHeight, farHeight;
-            float nearDensity = viewCloudDensity(push, origin + dir * nearT, nearT, layer, quality, nearHeight);
-            float farDensity = viewCloudDensity(push, origin + dir * farT, farT, layer, quality, farHeight);
-            // Average the paired density estimates BEFORE the nonlinear Beer
-            // attenuation. Averaging single-sample transmittance over frames
-            // leaves a systematic bright bias in long, grazing-view strata.
-            float density = (nearDensity + farDensity) * 0.5;
-            if (density <= 0.001) continue;
-            float opacity = volumeCloudOpacity(density, cloudExtinction(push, layer), b - a);
-            // Use the extinction centroid for both the lighting probes and
-            // reprojection. When only one half contains cloud it gets all the
-            // weight. This avoids randomly switching light paths each frame.
-            float nearOpacity = volumeCloudOpacity(nearDensity, cloudExtinction(push, layer), (b - a) * 0.5);
-            float nearWeight = saturate(nearOpacity / max(opacity, 1.0e-6));
-            float t = lerp(farT, nearT, nearWeight);
-            float3 p = origin + dir * t;
-            float localHeight = lerp(farHeight, nearHeight, nearWeight);
-            float3 depth;
-            if (layer == 2) {
-                // Approximate the short light path through a translucent
-                // cirrus tuft without paying for another shadow march.
-                float iceDepth = density * cloudExtinction(push, layer) * cloudHeight(push, layer)
-                               * (1.0 - localHeight) / max(0.18, lightDir.y);
-                depth = float3(iceDepth, iceDepth * 0.4, 0.0);
-            } else {
-                depth = cloudLightDepth(push, p, layer, probes, lightDir);
-            }
-            float localSun = exp(-depth.y * 2.1);
-            float h = saturate(localHeight);
-            float lit = exp(-depth.x);
-            // Suppress the extra side-light gain near the forward peak.
-            // Distant strata cover many lobes. Narrow peaks amplify phase jitter
-            // on a grazing path, so retain the broad source further out.
-            float resolved = 1.0 - 0.68 * smoothstep(550.0, 2500.0, t);
-            float side = phaseGain * resolved * (layer == 0 ? 1.0 : 0.48);
-            float beam = phase * lit * (0.70 + 0.72 * localSun)
-                       * (1.0 + side * lit + 0.43 * silver * localSun * resolved);
-            float broad = (0.68 + 0.32 * phase) * 0.20 * exp(-depth.x * 0.25);
-            float diffuse = depth.z / (0.32 + depth.z) * rcp(1.0 + 0.32 * depth.x + 0.48 * depth.y);
-            diffuse *= (0.52 + 0.48 * smoothstep(0.01, 0.48, h)) * smoothstep(0.0, 0.19, density);
-            diffuse *= push.cloudLighting.x * (layer == 0 ? 0.058 : 0.027) * (1.0 - 0.38 * lowSun);
-            float flank = bankLight * lit * (0.32 + 0.68 * localSun) * (0.50 + 0.50 * resolved);
-            // Self-shadowing is already in the probes. Only higher decks
-            // attenuate this source, with less contrast in diffuse interiors.
-            float upper = upperLayerTransmission(push, p, layer, lightDir);
-            float indirectT = lerp(upper, 1.0, 0.55 * (1.0 - lit));
-            float sameLayer = layer == 0 ? lowCloudFarTransmission(push, p, probes) : 1.0;
-            float3 direct = irradiance * ((0.032 * beam + flank) * upper * sameLayer
-                                        + (0.032 * broad + diffuse) * indirectT);
-            // Avoid switching the ambient occluder abruptly at moon takeover.
-            float skyVisibility = lerp(0.80, 0.62 + 0.48 * localSun, lightActive);
-            float3 ambient = skyFill * (0.20 + 0.52 * h) * skyVisibility
-                           + bounce * upper * (1.0 - h) * (0.25 + 0.75 * lit);
-            // Whiten a sun-facing lobe without lifting the cloud underside.
-            float sunFace = daySun * light.w * push.daylight.z
-                          * saturate(upper * sameLayer) * sqrt(lit * localSun);
-            float3 neutral = float3(dot(direct, float3(0.2126,0.7152,0.0722)));
-            direct = lerp(direct, neutral, saturate(0.64 * sunFace));
-            direct += sunFace * (0.64 * neutral + 0.28 * irradiance * 0.032);
-            if (flash > 0.0) {
-                float2 axis = float2(cos(push.daylight.w), sin(push.daylight.w));
-                float2 ray = dir.xz * rsqrt(max(1e-5,dot(dir.xz,dir.xz)));
-                float glow = 0.22 + 0.78 * smoothstep(0.48,1.0,dot(axis,ray));
-                ambient += float3(1.8,2.12,2.65) * (flash * glow * (0.52+0.48*h));
-            }
-            // Contrast follows the local light path, never the screen color.
-            float bias = cloudSoftnessBias(uint(push.cloudShadow.x));
-            float relief = 1.0 - bias * (0.42 * lit - 0.20) * resolved;
-            result.radiance += result.transmittance * opacity * (ambient + direct) * relief;
-            result.moments += result.transmittance * opacity
-                            * float2(t, cloudWindCoordinate(layer));
-            result.transmittance *= 1.0 - opacity;
+        if (grid == 1 && layer == 0) {
+            integrateCloudLayer(push, origin, dir, limit, quality, budget, rayPhase, layers, probes,
+                                rain, daySun, flash, skyFill, 0, false, result);
+        } else {
+            integrateCloudLayer(push, origin, dir, limit, quality, budget, rayPhase, layers, probes,
+                                rain, daySun, flash, skyFill, layer, grid == 2, result);
         }
         if (result.transmittance <= 0.005) break;
     }
     result.radiance *= exposure;
     return result;
+}
+
+// The two compute grids have different instruction-cache and divergence
+// costs. Callers pass constants so no runtime mode switch is needed.
+public VolumeCloudResult integrateCloudGrid(WorldPush push, float3 origin, float3 dir, float limit,
+                                             float weatherSky, float rayPhase, bool camera) {
+    int quality = min(int((push.flags >> 10u) & 3u), 2);
+    return integrateCloudSteps(push, origin, dir, limit, weatherSky, quality,
+                               volumeCloudBudget(quality, push.cloudTuning.y), rayPhase, camera ? 1 : 2);
 }
 
 public VolumeCloudResult integrateVolumetricCloud(WorldPush push, float3 origin,

@@ -31,7 +31,7 @@ public struct HpWaterEmitter {
     public float4 posRadiusIntensity; // xy = texel coords in [0..255], z = radius (texels), w = signed height impulse
 };
 
-// 208-byte BDA header uploaded once per frame by RtHpWater.
+// 224-byte BDA header uploaded once per frame by RtHpWater.
 public struct HpWaterConfig {
     public uint64_t waveCurrAddr;       // float[256*256] current wave height (blocks)
     public uint64_t wavePrevAddr;       // float[256*256] previous render-frame wave height (blocks)
@@ -60,7 +60,17 @@ public struct HpWaterConfig {
     public float4   cascade0Center;
     // cascade1Center: xyz = texel-snapped rebased anchor for cascade 1, w = causticFadeDepth (blocks, 12..96)
     public float4   cascade1Center;
+    public uint64_t heightAddr;   // float2 per vertex: current and previous heights
+    public int2 heightOrigin;    // terrain-relative half-block coordinates
 };
+
+public static const int HPWATER_HEIGHT_SIZE = 256;
+
+public int hpWaterHeightIndex(int2 vertex, int2 origin) {
+    int2 p = vertex - origin;
+    if (any(p < 0) || any(p >= HPWATER_HEIGHT_SIZE - 1)) return -1;
+    return p.x + p.y * HPWATER_HEIGHT_SIZE;
+}
 
 public bool hpWaterActive(uint64_t configAddr) {
     return configAddr != 0;

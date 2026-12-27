@@ -24,6 +24,8 @@ ROOT = Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--original-edges", action="store_true",
                     help="run the same survey with the previous cloud erosion")
+parser.add_argument("--decks", action="store_true", help="exercise HPC4 cloud decks and clearing in the image sweeps")
+parser.add_argument("--profiles", action="store_true", help="use HPC3 profiles for the image and fragment sweeps")
 parser.add_argument("--legacy", action="store_true")
 parser.add_argument("--grazing-only", action="store_true")
 parser.add_argument("--survey-light-depth", action="store_true",
@@ -54,6 +56,7 @@ started = time.perf_counter()
 
 source_digests = {}
 for relative in ("src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudNoise.java",
+                 "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudProfiles.java",
                  "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudTower.java",
                  "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudFluid.java",
                  "src/test/slang/cloud_banding_test.slang", "src/test/cpp/cloud_banding_runner.cpp"):
@@ -76,9 +79,46 @@ if args.legacy:
     cloud = mutated
 # Count the paired density calls in the temporary CPU module only.
 cloud = cloud.replace("public struct VolumeCloudResult {", "public struct VolumeCloudResult { float pairs = 0;")
-cloud = cloud.replace("float nearHeight, farHeight;", "result.pairs += 1; float nearHeight, farHeight;")
+pair_start = "float nearHeight, farHeight, nearTower, farTower;"
+assert cloud.count(pair_start) == 1
+cloud = cloud.replace(pair_start, "result.pairs += 1; " + pair_start)
 # Appending inside the module keeps private helpers private in production.
 cloud += """
+public float4 probeProfiles(WorldPush push, float2 xz, float h, int layer) {
+    float3 p = float3(xz.x, 0, xz.y);
+    float2 column = cloudColumn(push, p, layer).bounds;
+    p.y = cloudBase(push, layer) + (column.x + column.y * h) * cloudHeight(push, layer);
+    float localHeight;
+    float previous = cloudDensity(push, p, layer, true, localHeight, 1);
+    push.cloudShadow.x += float(1u << 20u);
+    float coarse = cloudDensity(push, p, layer, false);
+    float fine = cloudDensity(push, p, layer, true, localHeight, 1);
+    float2 shift = float2(4096, -2048);
+    p.xz -= shift;
+    push.camOffset.xz -= shift;
+    push.cloudAnchor.xy += shift;
+    return float4(previous, coarse, fine, cloudDensity(push, p, layer, true, localHeight, 1));
+}
+
+public float4 probeDeck(WorldPush push, float2 xz, float h, int layer) {
+    float3 p = float3(xz.x, 0, xz.y);
+    float2 col = cloudColumn(push,p,layer).bounds;
+    p.y = cloudBase(push,layer) + (col.x + col.y * h) * cloudHeight(push,layer);
+    float coarse = cloudDensity(push,p,layer,false);
+    float fine = cloudDensity(push,p,layer,true);
+    float2 shift = float2(4096,-2048);
+    p.xz -= shift;
+    push.camOffset.xz -= shift;
+    push.cloudAnchor.xy += shift;
+    return float4(coarse, fine, cloudDensity(push,p,layer,true), col.y);
+}
+
+public float4 probeTopSlope(WorldPush push, float x, float z) {
+    float3 p = float3(x, 270, z);
+    float2 slope = lowCloudTopSlope(push, p, 0.0);
+    return float4(slope, lowCloudTopSlope(push, p, 1.0));
+}
+
 public float4 probeUpperTransmission(WorldPush push) {
     float3 dir = push.lightDir.xyz;
     float3 p = float3(100, 64, 100);
@@ -134,6 +174,9 @@ public float4 probeSkip(WorldPush push, float2 uv, float altitude) {
     push.cloudTuning.x = 1;
     uint mode = push.frameIndex % 3u;
     push.cloudShadow.x = float((mode == 0u ? 8u : 24u) + (push.frameIndex / 3u)*64u);
+    if (mode == 1u) push.cloudShadow.x += float(1u << 20u);
+    // Exercise the full boundary path on the translated, scaled instances.
+    if (mode == 2u) push.cloudShadow.x += float((1u << 18u) | (1u << 19u));
     float3 eye = float3(420, cloudBase(push,0) + altitude, 0);
     float3 dir = normalize(float3(-1, (uv.y-.5)*.55, (uv.x-.5)*.9));
     if (mode == 2u) {
@@ -266,6 +309,8 @@ cloud_path.write_text(cloud, encoding="utf-8")
 
 generated = OUT / "cloud_generated.cpp"
 subprocess.run([str(SDK / "Bin/slangc.exe"), str(ROOT / "src/test/slang/cloud_banding_test.slang"),
+                "-DTEST_CLOUD_DECKS=" + ("1" if args.decks else "0"),
+                "-DTEST_CLOUD_PROFILES=" + ("1" if args.profiles else "0"),
                 "-DTEST_CLOUD_GROUPS=" + ("1" if args.larger_banks else "0"),
                 "-DTEST_CLOUD_EDGES=" + ("0" if args.original_edges else "1"),
                 "-I", str(MODULES), "-target", "cpp", "-o", str(generated)], check=True)
@@ -282,6 +327,7 @@ public final class DumpCloudNoise {
     public static void main(String[] args) throws Exception {
         var path = java.nio.file.Path.of(args[0]);
         java.nio.file.Files.write(path, RtCloudNoise.generate());
+        java.nio.file.Files.write(path.resolveSibling("cloud_profiles.rgba"), RtCloudProfiles.generate());
         java.nio.file.Files.write(path.resolveSibling("cloud_detail.rgba"), RtCloudNoise.generateDetail());
         RtCloudTower.main(new String[]{path.resolveSibling("cloud_tower.rgba").toString()});
     }
@@ -291,6 +337,7 @@ java_classes = OUT / "java-classes"
 java_classes.mkdir(exist_ok=True)
 subprocess.run([str(JAVA / "bin/javac.exe"), "-d", str(java_classes),
                 str(ROOT / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudNoise.java"),
+                str(ROOT / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudProfiles.java"),
                 str(ROOT / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudTower.java"),
                 str(ROOT / "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtCloudFluid.java"),
                 str(exporter)], check=True)
@@ -303,7 +350,9 @@ tower_bytes = (OUT / "cloud_tower.rgba").read_bytes()
 assert len(tower_bytes) == 128*128*256*4
 clearance = (OUT / "cloud_clearance.r8").read_bytes()
 assert len(clearance) == 64*64*128
-noise_bytes += tower_bytes + clearance
+profiles = (OUT / "cloud_profiles.rgba").read_bytes()
+assert len(profiles) == 128*128*4
+noise_bytes += tower_bytes + clearance + profiles
 noise = (ctypes.c_ubyte * len(noise_bytes)).from_buffer_copy(noise_bytes)
 library = ctypes.CDLL(str(library_path))
 entry = library.runCloudImage
@@ -347,15 +396,15 @@ if args.survey_fragments:
     assert mask.sum() > 150 and sigma95 < .23, "distant cloud flicker"
     raise SystemExit(0)
 
+def field(w, h, mode, altitude, coverage, index, grid):
+    a = np.empty((h,w,4), dtype=np.float32)
+    entry(noise, a.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), w, h, altitude,
+          index, mode, coverage, 0, None if grid is None else grid.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), None)
+    assert np.isfinite(a).all()
+    return a
+
 if args.survey_tower:
     from experiments.cloud_morphology import stats
-
-    def field(w, h, mode, altitude, coverage, index, grid):
-        a = np.empty((h,w,4), dtype=np.float32)
-        entry(noise, a.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), w, h, altitude,
-              index, mode, coverage, 0, grid.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), None)
-        assert np.isfinite(a).all()
-        return a
 
     grid = weather_map(.59)
     curves = [field(512,1,-27,soft,.59,0,grid)[0] for soft in [0,100,200]]
@@ -472,9 +521,62 @@ if args.survey_light_depth:
             np.save(OUT / f"sample{round(coverage*100)}_{elevation}.npy", samples)
     raise SystemExit(0)
 
+# Layer response must be continuous, bounded and ordered for the entire
+# drying curve, even when variable coverage and live precipitation are off.
+moisture = field(1001,1,-31,0,.74,0,None)[0]
+assert np.all((moisture >= 0) & (moisture <= 1))
+assert np.all(np.diff(moisture,axis=0) >= 0) and np.max(np.diff(moisture,axis=0)) < .003
+assert np.all(np.diff(moisture[:,:3],axis=1) >= -1e-6)
+assert np.all(moisture[0,:3] == 0) and np.all(moisture[-1] == 1)
+assert moisture[500,0] < moisture[500,1] < moisture[500,2]
+print("HPC4 half moisture", moisture[500,:3], flush=True)
+for mode in (0,4):
+    grids = [field(512,512,-32,wet,.74,mode,None).astype(np.float16).astype(np.float32)
+             for wet in (0.,1.)]
+    assert np.all(grids[1][...,0] >= grids[0][...,0]), "storm opened low deck"
+    samples = []
+    for layer in range(3):
+        planes = np.stack([field(96,64,-33,h,.74,mode+layer+8*wet,grids[wet])
+                           for wet in (0,1) for h in (.18,.50,.79)])
+        coarse, fine, rebased, thickness = np.moveaxis(planes,-1,0)
+        assert np.all((fine >= 0) & (fine <= coarse+1e-6) & (coarse <= 1.00001))
+        assert np.allclose(fine,rebased,atol=1e-5) and np.all(thickness > 0)
+        samples.append(fine)
+        if mode:
+            assert np.mean(abs(fine - old_decks[layer])) > .005, ("inactive deck",layer)
+            assert fine[3:].mean() > fine[:3].mean(), ("no wet response",layer)
+            assert not field(32,32,-33,.5,0,mode+layer+8,weather_map(0)).take([0,1],axis=2).any()
+            print("HPC4 layer", layer, "clear/wet", fine[:3].mean(),fine[3:].mean(),flush=True)
+    old_decks = samples
+print("PASS: HPC4 decks, wet response, rebase, empty weather and coarse bound",flush=True)
+
 weather = weather_map(.74)
 survey_weather = weather_map(.83)
 shifted_weather = weather_map(.74, shift=24)
+# Same density query for camera/light taps, with and without the LUT.
+for layer in range(3):
+    data = np.stack([field(96,80,-30,h,.74,layer,weather) for h in (.09,.25,.50,.72,.88)])
+    previous, coarse, fine, rebased = np.moveaxis(data, -1, 0)
+    assert np.all((fine >= 0) & (fine <= coarse + 1e-6) & (coarse <= 1.00001))
+    assert np.allclose(fine, rebased, atol=1e-5)
+    if layer == 0:
+        print("HPC3 mean density by height",previous.mean((1,2)),fine.mean((1,2)),flush=True)
+        assert np.abs(fine-previous).mean() > .01 and (coarse-fine).mean() > .001
+        assert .55 < fine.mean()/previous.mean() < 1.45
+    else:
+        assert np.array_equal(previous, fine), "profile changed a higher deck"
+assert not field(96,80,-30,.48,0,0,weather_map(0)).any()
+print("PASS: HPC3 rebase, coarse bound, empty weather and isolated low deck",flush=True)
+# A flat coverage ramp with known x and z slopes. Full tower samples
+# must drop weather normals. The last three cache cells must never wrap.
+grid = np.zeros_like(weather)
+z, x = np.indices(grid.shape[:2])
+grid[...,2] = x / 2048.
+grid[...,3] = (512-z) / 1024.
+slopes = field(260, 8, -29, 90, .74, 0, grid)
+assert np.allclose(slopes[:, :232, :2], [408/(24*2048), -408/(24*1024)], atol=1e-6)
+assert not slopes[..., 2:].any() and not slopes[:,253:,:].any()
+assert np.all(np.diff(slopes[:,238:,0], axis=1) <= 1e-6)
 assert np.array_equal(weather[:, 1:], shifted_weather[:, :-1])
 assert np.array_equal(weather, weather_map(.74, shift=1))
 assert not weather_map(0, rain=1)[:, :, 0].any()
@@ -545,6 +647,34 @@ shadows.fill(1)
 assert not render(64,0,-28,width=1,height=1).any()
 print("PASS: rain-break opening, overcast, clear, off, night and no-cache gates",flush=True)
 
+# Three windows, each open through all decks. Follow their parallel
+# solar lines upwards by 32 blocks (+7,+2 texels at this sun direction).
+for value in (0., 1.):
+    shadows.fill(value)
+    assert not render(64,1,-34,width=256,height=256)[...,0].any()
+shadows.fill(0)
+# First close only the low deck. The two upper decks are transparent
+# throughout, including bilinear samples straddling a window boundary.
+shadows[...,1:3] = 1
+columns = np.array([88,128,168])
+for x in columns:
+    shadows[124:133,x-4:x+5] = 1
+windows = render(64,1,-34,width=256,height=256)
+assert np.all(windows[128,columns,0] > .45)
+shadows[124:133,124:133,1] = 0
+blocked = render(64,1,-34,width=256,height=256)
+assert blocked[128,128,0] == 0 and np.all(blocked[128,columns[::2],0] > .45)
+assert render(64,0,-34,width=256,height=256)[128,128,0] == windows[128,128,0]
+shadows = windows.astype(np.float16).astype(np.float32)
+for height, xshift, zshift in ((64,0,0),(96,7,2),(128,14,4)):
+    light, rebased, side, forward = np.moveaxis(render(height,0,-35,width=256,height=256),-1,0)
+    assert np.max(abs(light-rebased)) < 1e-5
+    row = light[128+zshift]
+    assert np.all(row[columns+xshift] > .1) and np.all(row[columns[:2]+xshift+20] == 0)
+    assert np.all(side > 8*forward)
+assert not render(600,0,-35,width=256,height=256)[...,0].any()
+print("PASS: three parallel solar columns, upper blocking, clear/opaque, rebase and ceiling",flush=True)
+
 # Upload the production shadow integral in exactly the GPU channel format.
 shadows = render(90, 0, -15, width=256, height=256).astype(np.float16).astype(np.float32)
 assert np.max(abs(shadows[..., :3].prod(axis=2) - shadows[..., 3])) < .001
@@ -562,6 +692,23 @@ assert np.min(gap - air) >= -1e-5 and np.max(gap - air) > .01
 assert np.allclose(render(90, 5, -16, width=160, height=160)[..., 2], air, atol=1e-6)
 saved = shadows
 shadows = np.ones_like(saved)
+# Exercise the same quadrature with camera and environment compiler specializations.
+nonempty_rays = 0
+for i in range(18):
+    for altitude in (95, 310, 800):
+        diff = render(altitude,i,-36,width=32,height=16)
+        nonempty_rays += np.count_nonzero(diff[...,3] > .01)
+        assert not diff[...,:3].any(), ("grid integrals diverged",i,altitude,diff.max((0,1)))
+assert nonempty_rays > 1000
+print("PASS: 27648 matched grid rays, identical radiance, transmittance and motion moments",flush=True)
+moving_hits = 0
+for i in range(12):
+    grid = field(512,512,-37,100,.74,i,None).astype(np.float16).astype(np.float32)
+    diff = render(100,i,-38,grid,width=48,height=24)
+    assert not diff[...,:3].any(), ("moving cloud integrals diverged",i,diff.max((0,1)))
+    moving_hits += np.count_nonzero(diff[...,3] > .01)
+assert moving_hits > 1000
+print("PASS: 13824 dynamic rays, matching camera, weather, wind and cloud coverage",flush=True)
 # A synthetic white texture has no effect in the outer analytic fallback.
 # Probe the fully cached area separately, then clear real coverage at all distances.
 clear = render(90, 0, -16, width=160, height=160)
@@ -672,6 +819,37 @@ for variant in (no_diffuse, no_silver, unlit):
     assert np.all(lit[..., :3] >= variant[..., :3] - 1e-6)
     assert np.max(lit[..., :3] - variant[..., :3]) > 0.001, "inactive cloud light control"
 assert not unlit[..., :3].any(), "clouds emitted light in darkness"
+hp, hp_zero, moon, hp_moon = [render(90, i, -14, width=96, height=64) for i in range(6, 10)]
+assert np.array_equal(hp[..., 3], lit[..., 3]), "phi_fwd changed cloud opacity"
+assert np.array_equal(hp_zero, no_diffuse), "phi_fwd leaked through zero diffusion"
+assert np.array_equal(hp_moon, moon), "phi_fwd changed moonlit clouds"
+assert np.isfinite(hp).all() and np.all(hp[..., :3] >= hp_zero[..., :3] - 1e-6)
+assert (hp[..., :3] - lit[..., :3]).max() > 0.001, "inactive HP daylight"
+print("PASS: phi_fwd low clouds, unchanged opacity, zero strength and moonlight", flush=True)
+boundary, boundary_zero, boundary_moon, boundary_old = [render(90,i,-14,width=96,height=64) for i in range(10,14)]
+assert np.array_equal(hp[..., 3], boundary[..., 3])
+assert np.array_equal(boundary_zero, no_diffuse) and np.array_equal(boundary_moon, moon)
+assert np.array_equal(boundary_old, lit), "boundary flag affected original diffusion"
+assert (boundary[..., :3] <= hp[..., :3] + 1e-6).all()
+assert (boundary[..., :3] >= no_diffuse[..., :3] - 1e-6).all()
+assert (hp[..., :3] - boundary[..., :3]).max() > .001
+print("PASS: HPC2 opacity, original mode, zero, moon and bounded response", flush=True)
+# Compare linear cloud radiance before exposure on fixed sun-facing rays.
+old_sun, hp_sun = [render(90, i, -14, width=160, height=90) for i in (0, 6)]
+trans = old_sun[..., 3]
+gains = []
+for region, mask in (("thick", trans < .2), ("thin", (trans >= .8) & (trans < .99))):
+    assert mask.any(), region
+    old_y, hp_y = [(v[mask, :3] @ [.2126, .7152, .0722]).mean() for v in (old_sun, hp_sun)]
+    gains.append(hp_y / old_y)
+    print(f"phi_fwd {region}: {mask.sum()} rays, linear mean {old_y:.5f} -> {hp_y:.5f}", flush=True)
+assert gains[0] > max(1, gains[1]), "diffusion did not preferentially lift thick clouds"
+bounded_sun = render(90, 10, -14, width=160, height=90)
+mask = trans < .2
+old_y, hp_y, bounded_y = [(v[mask,:3] @ [.2126,.7152,.0722]) for v in (old_sun,hp_sun,bounded_sun)]
+assert old_y.mean() < bounded_y.mean() < hp_y.mean()
+print(f"HPC2 thick mean {bounded_y.mean():.5f}, p90/p10",
+      [round(np.percentile(v,90)/np.percentile(v,10),3) for v in (hp_y,bounded_y)], flush=True)
 for mode in (4,5):
     brighter = render(90,mode,-14,width=96,height=64)
     assert np.array_equal(brighter[...,3],lit[...,3])
@@ -719,6 +897,7 @@ for altitude in (180, 420, 640):
 report = {"legacy_midpoint_probe": args.legacy, "source_sha256": source_digests,
           "step_boundary_p99": seam_p99,
           "low_cloud_survey": {"coverage": 0.83, "occupied": len(nonempty), "base_top_p10_p50_p90": heights.tolist()},
+          "decks": args.decks, "profiles": args.profiles, "profile_sha256": hashlib.sha256(profiles).hexdigest(),
           "larger_banks": args.larger_banks, "sculpted_edges": not args.original_edges,
           "noise_sha256": hashlib.sha256(noise_path.read_bytes()).hexdigest(),
           "tower_sha256": hashlib.sha256(tower_bytes).hexdigest(),

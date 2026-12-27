@@ -31,6 +31,98 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     const uint edgeFlag = TEST_CLOUD_EDGES != 0 ? 8u : 0u;
     push.cloudShadow.x += float(edgeFlag);
     push.cloudTower.w = TEST_CLOUD_GROUPS != 0 ? 1.0 : 0.0;
+    const uint decks = (1u << 21u) | (1u << 22u) | (1u << 23u);
+    if (dimensions.w == -37 || dimensions.w == -38) {
+        // Absolute game time, wind phase, translation and rain advance
+        // together. Build the weather map with the same inputs as the ray.
+        float time = float(push.frameIndex);
+        push.camOffset.xz += float2(2.0, -0.75) * time;
+        push.weather.w = 800.0 + 0.125 * time;
+        push.cloudAnchor.w = 2.0;
+        push.cloudAnchor.z = 0.82 + 0.013 * time;
+        push.weather.x = saturate(time / 11.0);
+        push.cloudClimate.x = 0.12 * (1.0 - push.weather.x);
+        if (dimensions.w == -37) {
+            push.cloudShadow.x += float(decks);
+            results[tid.y * uint(dimensions.x) + tid.x] = cloudWeatherTexel(push, int2(tid.xy));
+            return;
+        }
+        camera = push.camOffset;
+    }
+    if (dimensions.w == -36 || dimensions.w == -38) {
+        float2 uv = (float2(tid.xy) + 0.5) / dimensions.xy;
+        float3 dir = normalize(float3((uv.x - 0.5) * 1.8, (0.5 - uv.y) * 1.6, 1.0));
+        push.cloudShadow.x += float(decks | (7u << 18u));
+        push.cloudTuning.x = 1 + float(push.frameIndex % 3u);
+        uint quality = (push.frameIndex / 3u) % 3u;
+        push.flags = (push.flags & ~(3u << 10u)) | (quality << 10u);
+        if (push.frameIndex >= 9u) {
+            push.cloudTower = float4(-420, 0, 1, 1);
+            push.cloudShadow.x += 32;
+        }
+        float phase = volumeCloudRayPhase(tid.xy, push.frameIndex, 0u);
+        VolumeCloudResult ref = integrateVolumetricCloud(push,camera,dir,16384,1,phase);
+        VolumeCloudResult view = integrateCloudGrid(push,camera,dir,16384,1,phase,true);
+        VolumeCloudResult sky = integrateCloudGrid(push,camera,dir,16384,1,phase,false);
+        float a = abs(ref.transmittance-view.transmittance) + abs(ref.transmittance-sky.transmittance);
+        float b = length(ref.radiance-view.radiance) + length(ref.radiance-sky.radiance);
+        float c = length(ref.moments-view.moments) + length(ref.moments-sky.moments);
+        results[tid.y*uint(dimensions.x)+tid.x] = float4(a,b,c,1-ref.transmittance);
+        return;
+    }
+    if (dimensions.w == -34) {
+        push.cloudShadow.z = config[1].w;
+        float2 aperture = cloudOpeningTexel(push,int2(tid.xy));
+        results[tid.y * uint(dimensions.x) + tid.x] = float4(aperture,0,0);
+        return;
+    }
+    if (dimensions.w == -35) {
+        float2 xz = float2(96) + (float2(tid.xy) + 0.5 - 128.0) * 8.0;
+        float3 p = float3(xz.x, camera.y, xz.y);
+        float v = rainColumnSample(push,p);
+        float3 shift = float3(4096, 32, -2048);
+        push.cloudAnchor.xy += shift.xz;
+        push.camOffset -= shift;
+        push.airVolume.z -= shift.y;
+        push.weatherColor.w -= shift.y;
+        float rebased = rainColumnSample(push,p-shift);
+        results[tid.y * uint(dimensions.x) + tid.x] = float4(v,rebased,rainColumnPhase(0.0,0.7),rainColumnPhase(1.0,0.7));
+        return;
+    }
+    if (dimensions.w == -31) {
+        float wet = float(tid.x) / (dimensions.x - 1);
+        results[tid.x] = float4(cloudDeckMoisture(wet, 0.0), cloudDeckMoisture(wet, 1.0).x);
+        return;
+    }
+    if (dimensions.w == -32 || dimensions.w == -33) {
+        uint mode = push.frameIndex;
+        if ((mode & 4u) != 0u) push.cloudShadow.x += float(decks);
+        push.cloudShape.y = 2.0;
+        if (dimensions.w == -32) {
+            push.cloudClimate.x = camera.y;
+            results[tid.y * uint(dimensions.x) + tid.x] = cloudWeatherTexel(push, int2(tid.xy));
+        } else {
+            push.cloudShadow.x += float(1u << 20u);
+            if ((mode & 8u) != 0u) push.cloudClimate.x = 1.0;
+            float2 xz = (float2(tid.xy) - 0.5 * dimensions.xy) * 29.0;
+            results[tid.y * uint(dimensions.x) + tid.x] = probeDeck(push, xz, camera.y, int(mode & 3u));
+        }
+        return;
+    }
+    if (TEST_CLOUD_DECKS != 0 && (dimensions.w >= 0 || dimensions.w == -6 || dimensions.w == -10 || dimensions.w == -15))
+        push.cloudShadow.x += float(decks);
+    if (dimensions.w == -30) {
+        float2 xz = (float2(tid.xy) - 0.5 * dimensions.xy) * 27.0;
+        results[tid.y * uint(dimensions.x) + tid.x] = probeProfiles(push, xz, camera.y, int(push.frameIndex));
+        return;
+    }
+    if (dimensions.w == -29) {
+        push.camOffset.xz = float2(0);
+        float x = float(tid.x) * 24.0;
+        float z = float(tid.y) * 24.0;
+        results[tid.y * uint(dimensions.x) + tid.x] = probeTopSlope(push, x, z);
+        return;
+    }
     if (dimensions.w == -28) {
         float3 p = float3(96,64,96);
         push.cloudClimate.z = 1;
@@ -149,7 +241,18 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
         float3 dir = normalize(push.sunDir.xyz + float3(uv.x, uv.y, 0));
         if (push.frameIndex == 4u) push.daylight.z = 1;
         if (push.frameIndex == 5u) push.cloudClimate.w = 1;
-        if (push.frameIndex == 1u) push.cloudLighting.x = 0;
+        // 10..13 repeat the HP, zero, moon and original probes with the boundary bit.
+        if (push.frameIndex >= 10u) {
+            push.cloudShadow.x += float(1u << 19u);
+            push.frameIndex = push.frameIndex == 13u ? 0u : (push.frameIndex == 12u ? 9u : push.frameIndex - 4u);
+        }
+        if (push.frameIndex == 1u || push.frameIndex == 7u) push.cloudLighting.x = 0;
+        if (push.frameIndex == 6u || push.frameIndex == 7u || push.frameIndex == 9u)
+            push.cloudShadow.x += float(1u << 18u);
+        if (push.frameIndex == 8u || push.frameIndex == 9u) {
+            push.moonDir = push.sunDir;
+            push.cloudLowLight.w = 0.0;
+        }
         if (push.frameIndex == 2u) push.cloudLighting.y = 0;
         if (push.frameIndex == 3u) {
             push.cloudLowLight.xyz = push.cloudMidLight.xyz = push.cloudHighLight.xyz = float3(0);
@@ -249,6 +352,8 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     float2 uv = (float2(tid.xy) + 0.5) / dimensions.xy;
     float3 direction = normalize(float3((uv.x - 0.5) * 1.8,
                                         (0.5 - uv.y) * dimensions.z, 1.0));
+    if (TEST_CLOUD_PROFILES != 0)
+        push.cloudShadow.x += float((1u << 20u) | (1u << 19u) | (1u << 18u));
     float phase = volumeCloudRayPhase(tid.xy, push.frameIndex, 0u);
     VolumeCloudResult cloud = dimensions.w > 0.0
             ? cloudBandingReference(push, camera, direction, int(dimensions.w), phase)

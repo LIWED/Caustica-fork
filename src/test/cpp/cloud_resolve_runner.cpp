@@ -99,6 +99,31 @@ int main() {
             frame.cloudAnchor_0.w=1;
             run();
             assert(history.lastU>still);
+            if (w == 17 && h == 13) {
+                // The sampled ray missed, but adjacent cloudy cells still
+                // contribute to this pixel. Their motion must follow the wind.
+                auto k = (h/4)*a + w/4;
+                auto saved = blocks.pixels[k];
+                auto location = distance.pixels[k];
+                blocks.pixels[k] = {0,0,0,1};
+                distance.pixels[k] = {0,0,0,0};
+                history.reads = 0;
+                run();
+                assert(history.reads == 1 && history.lastU > still);
+                frame.camDelta_0.x = -1;
+                run();
+                assert(history.lastU < still);
+                frame.camDelta_0.x = 0;
+                // A genuine clear region must not look up cloud history.
+                auto savedBlocks = blocks.pixels;
+                for (auto& pixel : blocks.pixels) pixel = {0,0,0,1};
+                history.reads = 0;
+                run();
+                assert(history.reads == 0 && center.w == 1);
+                blocks.pixels = savedBlocks;
+                blocks.pixels[k] = saved;
+                distance.pixels[k] = location;
+            }
             pc.previousJitter_0.x=0.4f;
             run();
             assert(history.lastU<still);

@@ -107,6 +107,110 @@ final class RtCloudConfigTest {
     }
 
     @Test
+    void rainColumnStyleIsIndependentOfStrength() {
+        CausticaConfig.ensureRegistered();
+        var parallel = CausticaConfig.Rt.Composite.PARALLEL_RAIN_COLUMNS;
+        boolean saved = parallel.value();
+        float gain = CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS.value();
+        try {
+            assertTrue(parallel.defaultValue());
+            assertTrue(CausticaConfig.settings().contains(parallel));
+            parallel.set(false);
+            var file = CommentedConfig.inMemory();
+            parallel.writeToFile(file);
+            assertEquals(Boolean.FALSE, file.get("composite.parallel-rain-columns"));
+            assertEquals(gain, CausticaConfig.Rt.Composite.RAIN_BREAK_RAYS.value());
+        } finally {
+            parallel.set(saved);
+        }
+    }
+
+    @Test
+    void layeredCloudControlsPersistWithoutChangingLayerCount() {
+        CausticaConfig.ensureRegistered();
+        int layers = CausticaConfig.Rt.Composite.CLOUD_LAYERS.value();
+        var controls = java.util.List.of(CausticaConfig.Rt.Composite.CLOUD_STRATOCUMULUS,
+                CausticaConfig.Rt.Composite.CLOUD_UPPER, CausticaConfig.Rt.Composite.CLOUD_LAYER_WEATHER);
+        String[] keys = {"cloud-stratocumulus", "cloud-upper", "cloud-layer-weather"};
+        assertTrue(CausticaConfig.settings().containsAll(controls));
+        for (int i = 0; i < controls.size(); i++) {
+            var option = controls.get(i);
+            boolean saved = option.value();
+            try {
+                assertTrue(option.defaultValue());
+                var file = CommentedConfig.inMemory();
+                option.set(false);
+                option.writeToFile(file);
+                assertEquals(Boolean.FALSE, file.get("composite." + keys[i]));
+                assertEquals(layers, CausticaConfig.Rt.Composite.CLOUD_LAYERS.value());
+            } finally {
+                option.set(saved);
+            }
+        }
+    }
+
+    @Test
+    void profilesCanBeDisabledWithoutChangingLighting() {
+        CausticaConfig.ensureRegistered();
+        var profiles = CausticaConfig.Rt.Composite.CLOUD_PROFILES;
+        boolean saved = profiles.value();
+        boolean hp = CausticaConfig.Rt.Composite.CLOUD_PHI_FWD.value();
+        boolean boundary = CausticaConfig.Rt.Composite.CLOUD_BOUNDARY.value();
+        try {
+            assertTrue(profiles.defaultValue());
+            assertTrue(CausticaConfig.settings().contains(profiles));
+            var file = CommentedConfig.inMemory();
+            profiles.set(false);
+            profiles.writeToFile(file);
+            assertEquals(Boolean.FALSE, file.get("composite.cloud-profiles"));
+            assertEquals(hp, CausticaConfig.Rt.Composite.CLOUD_PHI_FWD.value());
+            assertEquals(boundary, CausticaConfig.Rt.Composite.CLOUD_BOUNDARY.value());
+        } finally {
+            profiles.set(saved);
+        }
+    }
+
+    @Test
+    void boundaryLightingCanReturnToPhiFwdAlone() {
+        CausticaConfig.ensureRegistered();
+        var boundary = CausticaConfig.Rt.Composite.CLOUD_BOUNDARY;
+        var hp = CausticaConfig.Rt.Composite.CLOUD_PHI_FWD;
+        boolean previous = boundary.value(), wasEnabled = hp.value();
+        try {
+            assertTrue(boundary.defaultValue());
+            assertTrue(CausticaConfig.settings().contains(boundary));
+            var file = CommentedConfig.inMemory();
+            hp.set(true);
+            boundary.set(false);
+            boundary.writeToFile(file);
+            assertEquals(Boolean.FALSE, file.get("composite.cloud-boundary"));
+            assertTrue(hp.value());
+        } finally {
+            boundary.set(previous);
+            hp.set(wasEnabled);
+        }
+    }
+
+    @Test
+    void phiFwdTogglePersistsIndependentlyOfDiffuseStrength() {
+        CausticaConfig.ensureRegistered();
+        var hp = CausticaConfig.Rt.Composite.CLOUD_PHI_FWD;
+        boolean saved = hp.value();
+        float strength = CausticaConfig.Rt.Composite.CLOUD_DIFFUSE.value();
+        try {
+            assertTrue(hp.defaultValue());
+            assertTrue(CausticaConfig.settings().contains(hp));
+            var file = CommentedConfig.inMemory();
+            hp.set(false);
+            hp.writeToFile(file);
+            assertEquals(Boolean.FALSE, file.get("composite.cloud-phi-fwd"));
+            assertEquals(strength, CausticaConfig.Rt.Composite.CLOUD_DIFFUSE.value());
+        } finally {
+            hp.set(saved);
+        }
+    }
+
+    @Test
     void shadowCacheDefaultsOnAndCanBeDisabledIndependently() {
         CausticaConfig.ensureRegistered();
         var cache = CausticaConfig.Rt.Composite.CLOUD_SHADOW_CACHE;
