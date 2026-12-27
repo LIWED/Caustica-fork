@@ -12,12 +12,17 @@ layout(binding = 4, set = 0, r32f) uniform readonly image2D depthImage; // rende
 layout(binding = 5, set = 0, rgba16f) uniform readonly image2D historyImage;
 layout(binding = 6, set = 0, rgba16f) uniform writeonly image2D historyOutImage;
 // Render-res motion vectors (the same image DLSS-RR consumes as low-res MVs): screen displacement in
-// render pixels, from the previous frame to this one, including object motion. Using these instead of
+// render pixels, from the current position to the previous one, including object motion. Using these instead of
 // rebuilding a position from depth is what makes the accumulation survive camera translation: the
 // world shaders derive them from the actual primary hit, so they carry no perspective-divide error,
 // they are the exact vectors RR reconstructs the display-res image with, and they cover moving
 // geometry that a camera-only reprojection cannot represent at all.
 layout(binding = 7, set = 0, rg16f) uniform readonly image2D motionImage;
+// Half-res energy-conserving multi-scale HDR bloom texture (bound to a 1x1 black image when off).
+layout(binding = 9, set = 0) uniform sampler2D bloomTex;
+// Render-res optical disocclusion mask (R8_UNORM): 1.0 flags glass/TIR pixels whose previous
+// optical path did not exist, so DoF temporal accumulation and motion blur never smear stale edges.
+layout(binding = 10, set = 0, r8) uniform readonly image2D disocclusionImage;
 
 // HDR display parameters. hdrEnabled gates the parallel PQ write; the SDR AgX path always runs because
 // vanilla main-target presentation still consumes LDR.
@@ -39,6 +44,10 @@ layout(push_constant) uniform Push {
     int temporalEnabled;   // 0 = refresh history only, 1 = also blend with it
     int frameIndex;        // drives the per-frame rotation of the sample pattern
     vec2 motionScale;      // display pixels per motion-vector unit (display size / render size)
+    float motionBlurStrength;
+    int rawDiagnostic;     // PSR classification colors are display RGB, not HDR radiance
+    float bloomMix;        // energy-conserving HDR bloom blend factor (0 = bloom disabled)
+    int bloomBicubic;      // 1 = 4-tap cubic B-spline bloom upsample (High quality), 0 = bilinear
 } pc;
 
 // Tonemap seam: map HDR RT radiance to displayable LDR before copying back to the main target.
@@ -138,6 +147,21 @@ vec3 tonemapHdr(vec3 hdr, float exposure) {
 
 float sanitizeDepth(float depth) {
     return isnan(depth) ? 0.0 : clamp(depth, 0.0, 1.0);
+}
+
+vec2 sanitizeMotion(vec2 motion) {
+    if (any(isnan(motion)) || any(isinf(motion))) {
+        return vec2(0.0);
+    }
+    return clamp(motion, vec2(-65504.0), vec2(65504.0));
+}
+
+float opticalDisocclusion(vec2 center, ivec2 displaySize) {
+    ivec2 maskSize = imageSize(disocclusionImage);
+    ivec2 coord = clamp(ivec2((center + 0.5) * vec2(maskSize) / vec2(displaySize)),
+            ivec2(0), maskSize - 1);
+    float m = imageLoad(disocclusionImage, coord).r;
+    return isnan(m) ? 0.0 : m;
 }
 
 // Nearest-texel depth guide read at a continuous display-pixel centre. Used by the autofocus probe
@@ -413,22 +437,115 @@ const float DOF_TEMPORAL_BLEND = 0.2;
 // everything up close and nothing far away.
 const float DOF_TEMPORAL_DEPTH_TOLERANCE = 0.08;
 
-// Bilinear motion-vector read at a continuous display-pixel centre, converted to display pixels. The
-// vectors are stored at render resolution, so the display pixel has to be mapped onto that grid first;
-// one render texel covers several display pixels, but motion is smooth enough that this costs nothing
-// visible and keeping the two in the same space is what makes the reprojection exact.
-vec2 motionLinear(vec2 center, ivec2 displaySize) {
+// Depth- and velocity-guided bilateral motion-vector read at a continuous display-pixel centre,
+// converted to display pixels. Smooth continuous surfaces keep full bilinear interpolation, while
+// mirror frames, glass silhouettes, and PSR/TIR optical seams reject cross-boundary render texels
+// whose depth or velocity jumps sharply (preventing hybrid motion-blur streaks and DoF edge ghosting).
+vec2 motionBilateral(vec2 center, ivec2 displaySize) {
     ivec2 motionSize = imageSize(motionImage);
+    ivec2 depthSize = imageSize(depthImage);
     vec2 base = (center + 0.5) * vec2(motionSize) / vec2(displaySize) - 0.5;
+    ivec2 limit = motionSize - 1;
+    ivec2 depthLimit = depthSize - 1;
+    ivec2 nearest = clamp(ivec2(floor(base + 0.5)), ivec2(0), limit);
+    vec2 mRef = sanitizeMotion(imageLoad(motionImage, nearest).rg);
+    float dRef = sanitizeDepth(imageLoad(depthImage, clamp(nearest, ivec2(0), depthLimit)).r);
+    float invRef = max(dRef - pc.depthOfFieldFarDepth, 1.0e-5);
+    float mRefLen = length(mRef);
+
     ivec2 low = ivec2(floor(base));
     ivec2 high = low + ivec2(1);
-    vec2 f = base - vec2(low);
-    ivec2 limit = motionSize - 1;
-    vec2 m00 = imageLoad(motionImage, clamp(ivec2(low.x, low.y), ivec2(0), limit)).rg;
-    vec2 m10 = imageLoad(motionImage, clamp(ivec2(high.x, low.y), ivec2(0), limit)).rg;
-    vec2 m01 = imageLoad(motionImage, clamp(ivec2(low.x, high.y), ivec2(0), limit)).rg;
-    vec2 m11 = imageLoad(motionImage, clamp(ivec2(high.x, high.y), ivec2(0), limit)).rg;
-    return mix(mix(m00, m10, f.x), mix(m01, m11, f.x), f.y) * pc.motionScale;
+    vec2 f = clamp(base - vec2(low), vec2(0.0), vec2(1.0));
+    ivec2 coords[4] = ivec2[4](
+            clamp(ivec2(low.x, low.y), ivec2(0), limit),
+            clamp(ivec2(high.x, low.y), ivec2(0), limit),
+            clamp(ivec2(low.x, high.y), ivec2(0), limit),
+            clamp(ivec2(high.x, high.y), ivec2(0), limit));
+    float bw[4] = float[4](
+            (1.0 - f.x) * (1.0 - f.y),
+            f.x * (1.0 - f.y),
+            (1.0 - f.x) * f.y,
+            f.x * f.y);
+
+    vec2 mSum = vec2(0.0);
+    float wSum = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 c = coords[i];
+        vec2 m = sanitizeMotion(imageLoad(motionImage, c).rg);
+        float d = sanitizeDepth(imageLoad(depthImage, clamp(c, ivec2(0), depthLimit)).r);
+        float invD = max(d - pc.depthOfFieldFarDepth, 1.0e-5);
+        float relD = abs(invD - invRef) / max(invD, invRef);
+        float wd = 1.0 - smoothstep(0.04, 0.14, relD);
+        float mScale = max(max(mRefLen, length(m)), 3.0);
+        float wm = 1.0 - smoothstep(0.45, 0.90, length(m - mRef) / mScale);
+        float w = bw[i] * wd * wm;
+        mSum += m * w;
+        wSum += w;
+    }
+    vec2 motion = wSum > 1.0e-4 ? (mSum / wSum) : mRef;
+    return motion * pc.motionScale;
+}
+
+vec2 motionNearestDisplay(ivec2 pixel, ivec2 displaySize) {
+    ivec2 motionSize = imageSize(motionImage);
+    ivec2 coord = clamp(ivec2((vec2(pixel) + 0.5) * vec2(motionSize) / vec2(displaySize)),
+            ivec2(0), motionSize - 1);
+    return sanitizeMotion(imageLoad(motionImage, coord).rg) * pc.motionScale;
+}
+
+vec3 applyMotionBlur(ivec2 pixel, ivec2 size, vec3 sharpColor, vec3 color, float focusWeight) {
+    // Disoccluded glass/TIR edges fall back to entry-surface motion rather than the visible
+    // optical image's motion; skip blurring them so the seam stays crisp.
+    if (opticalDisocclusion(vec2(pixel), size) > 0.5) {
+        return color;
+    }
+    vec2 velocity = motionBilateral(vec2(pixel), size);
+    if (any(isnan(velocity)) || any(isinf(velocity))) {
+        return color;
+    }
+    // A 135-degree shutter at 100% strength. Sample both sides of the current pixel.
+    vec2 span = velocity * (0.1875 * pc.motionBlurStrength);
+    float radius = length(span);
+    if (radius < 0.5) {
+        return color;
+    }
+    span *= min(1.0, min(20.0, float(size.y) * 0.025) / radius);
+
+    float centerDepth = sceneDepth(pixel, size) - pc.depthOfFieldFarDepth;
+    float velLen = length(velocity);
+    vec3 sum = sharpColor;
+    float weightSum = 1.0;
+    for (int i = -3; i <= 3; ++i) {
+        if (i == 0) {
+            continue;
+        }
+        ivec2 samplePixel = pixel + ivec2(round(span * (float(i) / 3.0)));
+        if (all(equal(samplePixel, pixel)) || any(lessThan(samplePixel, ivec2(0)))
+                || any(greaterThanEqual(samplePixel, size))) {
+            continue;
+        }
+        if (opticalDisocclusion(vec2(samplePixel), size) > 0.5) {
+            continue;
+        }
+        float sampleDepth = sceneDepth(samplePixel, size) - pc.depthOfFieldFarDepth;
+        float difference = abs(centerDepth - sampleDepth) / max(max(centerDepth, sampleDepth), 1.0e-5);
+        // Reject both depth jumps and same-depth opposite-velocity optical seams (mirrors, glass TIR,
+        // and moving entities) so motion blur never bleeds across PSR boundaries.
+        vec2 sampleVel = motionNearestDisplay(samplePixel, size);
+        float velTol = max(3.0, 0.65 * max(velLen, length(sampleVel)));
+        float velWeight = 1.0 - smoothstep(0.55, 1.10, length(sampleVel - velocity) / velTol);
+        float weight = (1.0 - 0.18 * abs(float(i)))
+                * (1.0 - smoothstep(0.06, 0.18, difference))
+                * velWeight;
+        if (weight > 0.0) {
+            sum += imageLoad(rtImage, samplePixel).rgb * weight;
+            weightSum += weight;
+        }
+    }
+    if (weightSum <= 1.0) {
+        return color;
+    }
+    return mix(color, sum / weightSum, focusWeight * smoothstep(0.5, 1.5, radius));
 }
 
 // Colour range of the sharp input around this pixel. The blurred result is a weighted average of that
@@ -447,12 +564,20 @@ void historyBounds(ivec2 pixel, ivec2 size, out vec3 low, out vec3 high) {
 }
 
 vec3 resolveTemporal(ivec2 pixel, ivec2 size, vec3 current, float centerDepth) {
-    vec2 previous = vec2(pixel) + motionLinear(vec2(pixel), size);
-    if (previous.x < 0.0 || previous.y < 0.0
+    if (opticalDisocclusion(vec2(pixel), size) > 0.5) {
+        return current; // optical history unavailable (newly revealed glass/TIR path)
+    }
+    vec2 motion = motionBilateral(vec2(pixel), size);
+    vec2 previous = vec2(pixel) + motion;
+    if (any(isnan(previous)) || any(isinf(previous))
+            || previous.x < 0.0 || previous.y < 0.0
             || previous.x > float(size.x - 1) || previous.y > float(size.y - 1)) {
         return current; // the reprojected position lies outside the recorded history
     }
     vec4 history = historyLinear(previous, size);
+    if (any(isnan(history)) || any(isinf(history))) {
+        return current;
+    }
     // The depth test still guards implicit disocclusion: motion vectors are exact for a surface that
     // stayed visible, but geometry revealed from behind something else carries no usable history.
     float currentInverse = max(centerDepth - pc.depthOfFieldFarDepth, 1.0e-5);
@@ -473,7 +598,7 @@ vec3 resolveTemporal(ivec2 pixel, ivec2 size, vec3 current, float centerDepth) {
 // several display pixels; with a nearest lookup a whole run of pixels inside a near silhouette
 // inherits the *background* texel's depth, classifies itself as in focus and is returned unblurred:
 // that is the flat "film" seen inside defocused near geometry, with a hard and flickering seam.
-vec3 applyDepthOfField(ivec2 pixel, ivec2 size, float centerDepth, vec3 centerColor) {
+vec3 applyDepthOfField(ivec2 pixel, ivec2 size, float centerDepth, vec3 centerColor, out float spreadCoc) {
     float focusDepth = pc.depthOfFieldMode == 1
             ? pc.depthOfFieldFocusDepth : autofocusDepth(size);
     float centerCoc = circleOfConfusion(centerDepth, focusDepth, size);
@@ -481,8 +606,31 @@ vec3 applyDepthOfField(ivec2 pixel, ivec2 size, float centerDepth, vec3 centerCo
     // this pixel's own CoC: a sharp pixel in front of a defocused foreground surface has to take on
     // that surface's radius. The spread search and the gather then share one weight model, so there
     // is no separate "foreground coverage" blend with its own clamped transition any more.
-    float spreadCoc = spreadCircleOfConfusion(pixel, size, centerDepth, focusDepth, centerCoc);
+    spreadCoc = spreadCircleOfConfusion(pixel, size, centerDepth, focusDepth, centerCoc);
     return gatherDepthOfField(pixel, size, centerColor, centerDepth, focusDepth, centerCoc, spreadCoc);
+}
+
+// Exact 16-tap cubic B-spline bloom upsample via 4 hardware bilinear taps (smooth round halos on
+// pinpoint HDR water glints and bright emitters with zero diamond/bilinear faceting).
+vec3 sampleBloomBicubic(vec2 uv) {
+    vec2 texSize = vec2(textureSize(bloomTex, 0));
+    vec2 x = uv * texSize - 0.5;
+    vec2 i = floor(x);
+    vec2 f = x - i;
+    vec2 f2 = f * f;
+    vec2 f3 = f2 * f;
+    vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) * (1.0 / 6.0);
+    vec2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) * (1.0 / 6.0);
+    vec2 w3 = f3 * (1.0 / 6.0);
+    vec2 g0 = w0 + w1;
+    vec2 g1 = 1.0 - g0;
+    vec2 halfTexel = 0.5 / texSize;
+    vec2 c0 = clamp((i - 0.5 + w1 / max(g0, vec2(1.0e-5))) / texSize, halfTexel, 1.0 - halfTexel);
+    vec2 c1 = clamp((i + 1.5 + w3 / max(g1, vec2(1.0e-5))) / texSize, halfTexel, 1.0 - halfTexel);
+    return g0.y * (g0.x * textureLod(bloomTex, vec2(c0.x, c0.y), 0.0).rgb
+                 + g1.x * textureLod(bloomTex, vec2(c1.x, c0.y), 0.0).rgb)
+         + g1.y * (g0.x * textureLod(bloomTex, vec2(c0.x, c1.y), 0.0).rgb
+                 + g1.x * textureLod(bloomTex, vec2(c1.x, c1.y), 0.0).rgb);
 }
 
 void main() {
@@ -493,18 +641,42 @@ void main() {
     }
 
     vec4 rt = imageLoad(rtImage, pix);
-    float centerDepth = sceneDepthLinear(vec2(pix), size);
     vec3 color = rt.rgb;
-    if (pc.depthOfField != 0 && pc.depthOfFieldStrength > 0.0) {
-        color = applyDepthOfField(pix, size, centerDepth, color);
+    if (pc.rawDiagnostic != 0) {
+        // Bypass exposure, AgX and temporal/post processing for classification.
+        vec3 diagnostic = clamp(color, 0.0, 1.0);
+        imageStore(outputImage, pix, vec4(diagnostic, 1.0));
+        if (pc.hdrEnabled != 0)
+            imageStore(hdrImage, pix, vec4(tonemapHdr(diagnostic, 1.0), 1.0));
+        return;
     }
-    if (pc.temporalEnabled != 0) {
-        color = resolveTemporal(pix, size, color, centerDepth);
+    float defocusRadius = 0.0;
+    if (pc.depthOfField != 0) {
+        float centerDepth = sceneDepthLinear(vec2(pix), size);
+        if (pc.depthOfFieldStrength > 0.0) {
+            color = applyDepthOfField(pix, size, centerDepth, color, defocusRadius);
+        }
+        if (pc.temporalEnabled != 0) {
+            color = resolveTemporal(pix, size, color, centerDepth);
+        }
+        imageStore(historyOutImage, pix, vec4(color, centerDepth));
     }
-    // History is refreshed every frame with the resolved colour and this frame's geometry, so
-    // re-enabling the effect never mixes in an arbitrarily old frame and the stored depth always
-    // describes the surface the colour came from.
-    imageStore(historyOutImage, pix, vec4(color, centerDepth));
+    if (pc.motionBlurStrength > 0.0) {
+        // Keep the motion gather out of the temporal history and preserve strong defocus.
+        float focusWeight = 1.0 - smoothstep(0.75, 3.0, defocusRadius);
+        if (focusWeight > 0.0) {
+            color = applyMotionBlur(pix, size, rt.rgb, color, focusWeight);
+        }
+    }
+    if (pc.bloomMix > 0.0) {
+        vec2 bloomUv = (vec2(pix) + 0.5) / vec2(size);
+        vec3 bloomColor = pc.bloomBicubic != 0
+                ? sampleBloomBicubic(bloomUv)
+                : textureLod(bloomTex, bloomUv, 0.0).rgb;
+        if (!any(isnan(bloomColor)) && !any(isinf(bloomColor))) {
+            color = mix(color, max(bloomColor, vec3(0.0)), pc.bloomMix);
+        }
+    }
 
     float exposure = max(imageLoad(exposureImage, ivec2(0)).r, 0.0);
     vec3 ldr = tonemap(color, exposure);

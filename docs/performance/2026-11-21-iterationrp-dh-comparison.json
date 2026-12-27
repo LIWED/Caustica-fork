@@ -1,0 +1,173 @@
+{
+  "referenceCausticaSha256": "f85d85be5b589a8162e49770f027f3a042b929636f8a2376ebf01c9fb36a3e2f",
+  "iterationRPProfile": "distant 1.21.4",
+  "backends": [
+    "Iris 1.8.8 / OpenGL / DH 2.4.5-b",
+    "Blaze3D / Vulkan / DH 3.3.0"
+  ],
+  "iterationRP": {
+    "0.8.7": {
+      "fsr2ScaleSetting": 1,
+      "nominalLinearScale": 0.6667,
+      "gbufferTargets": [
+        0,
+        5,
+        6
+      ],
+      "samplesNativeDhAtlas": false,
+      "samplesNativeLightMapAtVertices": false
+    },
+    "0.8.15": {
+      "fsr2ScaleSetting": 1,
+      "nominalLinearScale": 0.6667,
+      "gbufferTargets": [
+        0,
+        5,
+        6
+      ],
+      "samplesNativeDhAtlas": false,
+      "samplesNativeLightMapAtVertices": false
+    }
+  },
+  "sameOutputExamplePixels": {
+    "output": 3612160,
+    "iterationRP": 1603640
+  },
+  "causticaTextureEligibleModelTiles": {
+    "MEDIUM": 280,
+    "HIGH": 763
+  },
+  "shaderLightStageProbe": {
+    "spirv": {
+      "native": {
+        "vert": {
+          "imageSamples": 1,
+          "flatVaryings": 2
+        },
+        "frag": {
+          "imageSamples": 1,
+          "flatVaryings": 2
+        }
+      },
+      "fragment_light": {
+        "vert": {
+          "imageSamples": 0,
+          "flatVaryings": 3
+        },
+        "frag": {
+          "imageSamples": 2,
+          "flatVaryings": 3
+        }
+      }
+    },
+    "syntheticInterpolations": 400000,
+    "maximumComponentError": 5.960464477539063e-08,
+    "changed8BitComponents": 3,
+    "maximum8BitComponentDifference": 1,
+    "varyingLightNegativeControlMaxError": 0.9471307992935181
+  },
+  "matchingMediumAndHighPresets": {
+    "MEDIUM": {
+      "quadraticBase": 2.0,
+      "distanceUnit": 12,
+      "oneBlockTransitionDistance": 384.0,
+      "verticalCaps": [
+        6,
+        6,
+        6,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        1
+      ]
+    },
+    "HIGH": {
+      "quadraticBase": 2.20000005,
+      "distanceUnit": 16,
+      "oneBlockTransitionDistance": 563.2,
+      "verticalCaps": [
+        16,
+        16,
+        12,
+        12,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        1
+      ]
+    }
+  },
+  "extremeHorizontalByVersion": {
+    "2.4.5-b": {
+      "quadraticBase": 2.4000001,
+      "distanceUnit": 32,
+      "oneBlockTransitionDistance": 1228.8
+    },
+    "3.3.0": {
+      "quadraticBase": 2.20000005,
+      "distanceUnit": 20,
+      "oneBlockTransitionDistance": 704.0
+    }
+  },
+  "extremeVerticalCapsEitherVersion": [
+    64,
+    32,
+    32,
+    32,
+    16,
+    16,
+    16,
+    16,
+    16,
+    16,
+    1
+  ],
+  "iterationRp085F3Readings": {
+    "version": "0.8.15",
+    "display": [
+      2560,
+      1440
+    ],
+    "configuredFootprint": [
+      1706,
+      960
+    ],
+    "sameCameraPositionFromF3": true,
+    "distantVboCountVisible": false,
+    "byQuality": {
+      "MEDIUM": {
+        "reportedApproxFps": 90,
+        "screenshotFps": 89,
+        "screenshot": "2026-11-21_23.04.20.png",
+        "reportedGpuUtilizationPct": 97,
+        "approxFrameIntervalMs": 11.236
+      },
+      "HIGH": {
+        "reportedApproxFps": 75,
+        "screenshotFps": 74,
+        "screenshot": "2026-11-21_23.04.46.png",
+        "reportedGpuUtilizationPct": 97,
+        "approxFrameIntervalMs": 13.514
+      },
+      "EXTREME": {
+        "reportedApproxFps": 60,
+        "screenshotFps": 58,
+        "screenshot": "2026-11-21_23.03.54.png",
+        "reportedGpuUtilizationPct": 99,
+        "approxFrameIntervalMs": 17.241
+      }
+    },
+    "relativeToMediumMs": {
+      "HIGH": 2.278,
+      "EXTREME": 6.005
+    }
+  },
+  "causticaHighMinusMediumFrameTimeMs": 19.545
+}

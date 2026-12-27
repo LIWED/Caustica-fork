@@ -1,0 +1,4 @@
+grazing NoL=9.94922e-44 radiance=0 output=(0,0,0) finite=1
+grazing NoL=9.94922e-44 radiance=1 output=(3.32818e-40,3.32825e-40,3.32831e-40) finite=1
+grazing NoL=9.94922e-44 radiance=24 output=(7.98764e-39,7.9878e-39,7.98794e-39) finite=1
+production solar FP32 PASS: grazing finite, 495 valid-domain estimates preserved, delta diffuse intact

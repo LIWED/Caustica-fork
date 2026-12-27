@@ -1,0 +1,36 @@
+{
+  "sequence": 2985,
+  "guideSupport": {
+    "neither": 2292,
+    "straightOnly": 15162,
+    "refractedOnly": 7112,
+    "both": 10
+  },
+  "center48x48": {
+    "neither": 0,
+    "straightOnly": 1767,
+    "refractedOnly": 537,
+    "both": 0
+  },
+  "supportedGreenStraightTop": 1526,
+  "supportedGreenRefractedTop": 3046,
+  "supportedGreenStraightSide": 11740,
+  "supportedGreenRefractedSide": 3393,
+  "horizontalAdjacentMixedDirection": {
+    "pairs": 1423,
+    "blocksP10P50P90": [
+      2.594812760114062,
+      21.16599849939595,
+      41.30329763426198
+    ]
+  },
+  "horizontalAdjacentSameDirection": {
+    "pairs": 20545,
+    "blocksP10P50P90": [
+      0.11546682031881612,
+      0.1573911942682246,
+      0.3402241606099027
+    ]
+  },
+  "scope": "Assumes flat water. Confirmed point requires saved guide depth and normal to fit a photographed front-facing DH plane within 0.08 blocks. This compares plausible guide directions and does not record the actual ray or secondary radiance."
+}

@@ -1,0 +1,43 @@
+{
+  "runtimePackage": "de8053503d1054eb4dcc6bda0ac9a8371f878579b241f2654cc6448aa1ba8cda",
+  "fullscreenGpuIndirectMs": 16.372,
+  "afterResize": {
+    "display": "2560x1411",
+    "rrQuality": 0,
+    "explicitIntervalUs": 0,
+    "waitSamples": [
+      {
+        "time": "22:19:27",
+        "frames": 12,
+        "meanMs": 60.9,
+        "maxMs": 72.9
+      },
+      {
+        "time": "22:19:28",
+        "frames": 12,
+        "meanMs": 74.2,
+        "maxMs": 80.8
+      }
+    ],
+    "presentedFpsAt221927": 23.1
+  },
+  "geometryReplayFrame": 8388,
+  "geometryLimits": [
+    {
+      "label": "prior",
+      "triangleLimit": 2000000,
+      "actualTriangles": 1996984,
+      "publishedNodes": 53,
+      "requestedNodes": 114
+    },
+    {
+      "label": "bounded",
+      "triangleLimit": 524288,
+      "actualTriangles": 521828,
+      "publishedNodes": 27,
+      "requestedNodes": 88
+    }
+  ],
+  "dhGpuLimitMiB": 192,
+  "scope": "Host sleep and GPU timestamp timings have different measurement windows. Geometry replay bounds publication and is not a runtime benchmark."
+}

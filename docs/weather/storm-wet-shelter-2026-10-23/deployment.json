@@ -1,0 +1,14 @@
+{
+  "configsChanged": false,
+  "otherModsChanged": false,
+  "timestamp": "2026-10-23T19:17:40.5792644+08:00",
+  "package": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-storm-wet-shelter-test.jar",
+  "sha256": "6BF448A6CB87BA64337C32904E02F0C3015C52201EE9A1A4306D54B008810A8B",
+  "previous": [
+    {
+      "disabled": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-continuous-transparent-rain-test.jar.disabled",
+      "from": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-continuous-transparent-rain-test.jar",
+      "sha256": "D412DFAB185BCA5CEEA31E3B1CE8629F05AC9F95BF5E32671268604107C0DA27"
+    }
+  ]
+}

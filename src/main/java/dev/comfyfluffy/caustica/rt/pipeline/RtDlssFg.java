@@ -1,7 +1,7 @@
 package dev.comfyfluffy.caustica.rt.pipeline;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vulkan.VulkanDevice;
+import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
@@ -30,6 +30,10 @@ public final class RtDlssFg {
         return CausticaConfig.Rt.Fg.ENABLED.value();
     }
 
+    public static boolean liteMode() {
+        return CausticaConfig.Rt.Fg.LITE_MODE.value();
+    }
+
     private NgxLibrary lib;
     private MemorySegment feature = MemorySegment.NULL;
     private boolean initialized;
@@ -37,18 +41,28 @@ public final class RtDlssFg {
     private boolean probed;
     private boolean available;
     private int multiFrameCountMax;
+    private final RtFgMemoryRecovery memoryRecovery = new RtFgMemoryRecovery();
 
     private int featureWidth = -1;
     private int featureHeight = -1;
     private int featureRenderWidth = -1;
     private int featureRenderHeight = -1;
     private int featureBackbufferFormat = Integer.MIN_VALUE;
+    private boolean featureLiteMode;
 
     private RtDlssFg() {
     }
 
     public boolean isAvailable() {
         return available;
+    }
+
+    public boolean setupBlockedByMemory() {
+        return isNull(feature) && !memoryRecovery.canCreate();
+    }
+
+    public void outputReconfigured(int width, int height, int renderWidth, int renderHeight) {
+        memoryRecovery.updateOutput(width, height, renderWidth, renderHeight);
     }
 
     /** Driver-reported maximum multi-frame-generation count (1 = 2x only); 0 until probed. */
@@ -66,11 +80,12 @@ public final class RtDlssFg {
         return initialized && !failed && !isNull(feature);
     }
 
-    /** Whether a live feature already matches these dimensions/format (no recreate needed). */
+    /** Whether a live feature already matches these dimensions/format/mode (no recreate needed). */
     public boolean featureReadyFor(int width, int height, int renderWidth, int renderHeight, int backbufferFormat) {
         return isReady() && featureWidth == width && featureHeight == height
                 && featureRenderWidth == renderWidth && featureRenderHeight == renderHeight
-                && featureBackbufferFormat == backbufferFormat;
+                && featureBackbufferFormat == backbufferFormat
+                && featureLiteMode == liteMode();
     }
 
     /**
@@ -91,7 +106,7 @@ public final class RtDlssFg {
         probed = true;
         lib = l;
         if (!l.hasDlssg()) {
-            CausticaMod.LOGGER.warn("DLSS-FG: loaded ngxshim.dll has no DLSSG ABI — rebuild the shim "
+            CausticaMod.LOGGER.warn("DLSS-FG: loaded ngxshim.dll is missing the current DLSSG/jitter ABI — rebuild the shim "
                     + "(cmake --build native/ngx_shim/build --config Release)");
             return;
         }
@@ -102,10 +117,10 @@ public final class RtDlssFg {
 
     /**
      * Ensure a DLSSG feature exists for the given backbuffer/render size + native backbuffer format, creating
-     * it into the supplied recording command buffer. Returns false (and disables itself) on failure.
+     * it into the supplied recording command buffer. A failed allocation permits one much smaller retry.
      */
     public boolean ensureFeature(long cmd, int width, int height, int renderWidth, int renderHeight, int backbufferFormat) {
-        if (!enabled() || failed) {
+        if (!enabled() || failed || setupBlockedByMemory()) {
             return false;
         }
         if (!(((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device)) {
@@ -124,23 +139,33 @@ public final class RtDlssFg {
             if (!available) {
                 throw new IllegalStateException("DLSS Frame Generation is not available on this system");
             }
+            boolean lite = liteMode();
             if (featureWidth != width || featureHeight != height
                     || featureRenderWidth != renderWidth || featureRenderHeight != renderHeight
-                    || featureBackbufferFormat != backbufferFormat || isNull(feature)) {
+                    || featureBackbufferFormat != backbufferFormat || featureLiteMode != lite || isNull(feature)) {
                 releaseFeature(device);
-                feature = lib.createDlssg(cmd, width, height, renderWidth, renderHeight, backbufferFormat);
+                if (!memoryRecovery.beginCreate()) return false;
+                feature = lib.createDlssg(cmd, width, height, renderWidth, renderHeight, backbufferFormat, lite);
                 if (isNull(feature)) {
-                    throw new IllegalStateException("ngxshim_create_dlssg failed: last=0x"
-                            + Integer.toHexString(lib.lastResult()));
+                    int result = lib.lastResult();
+                    if (memoryRecovery.onSetupFailure(result)) {
+                        CausticaMod.LOGGER.warn("DLSS-FG out of GPU memory at {}x{} (render {}x{}). {}",
+                                width, height, renderWidth, renderHeight, memoryRecovery.retryUsed()
+                                        ? "Recovery is exhausted for this client."
+                                        : "One retry is available at less than or equal to half the display pixel count.");
+                        return false;
+                    }
+                    throw new IllegalStateException("ngxshim_create_dlssg failed: last=0x" + Integer.toHexString(result));
                 }
                 featureWidth = width;
                 featureHeight = height;
                 featureRenderWidth = renderWidth;
                 featureRenderHeight = renderHeight;
                 featureBackbufferFormat = backbufferFormat;
+                featureLiteMode = lite;
                 initialized = true;
-                CausticaMod.LOGGER.info("DLSS-FG feature created: {}x{} (render {}x{}, backbuffer format {})",
-                        width, height, renderWidth, renderHeight, backbufferFormat);
+                CausticaMod.LOGGER.info("DLSS-FG feature created: {}x{} (render {}x{}, backbuffer format {}, liteMode={}, shimLiteApi={})",
+                        width, height, renderWidth, renderHeight, backbufferFormat, lite, lib.hasDlssgLiteMode());
             }
             return true;
         } catch (Throwable t) {
@@ -157,7 +182,8 @@ public final class RtDlssFg {
      * (premultiplied combined overlay: RT world overlays, hand/screen effects and GUI) help the driver avoid
      * ghosting/smearing screen-fixed content in the generated frame; both are optional — pass 0 handles
      * (view/image/format) to skip, same as {@code outputReal}. Matrices are jitter-free (NGX left-multiply
-     * layout); pass {@code null} to leave one out. Returns false on failure.
+     * layout); pass {@code null} to leave one out. Jitter is the guide image displacement in clip space,
+     * not the RR pixel offset. Returns false on failure.
      */
     public boolean evaluate(long cmd,
             long backbufferView, long backbufferImage, int backbufferFormat,
@@ -169,6 +195,7 @@ public final class RtDlssFg {
             int width, int height, int mvecDepthWidth, int mvecDepthHeight,
             int multiFrameCount, int multiFrameIndex, float mvScaleX, float mvScaleY,
             boolean depthInverted, boolean colorBuffersHDR, boolean cameraMotionIncluded, boolean reset,
+            float jitterClipX, float jitterClipY,
             Matrix4fc cameraViewToClip, Matrix4fc clipToCameraView,
             Matrix4fc clipToPrevClip, Matrix4fc prevClipToClip) {
         if (!isReady()) {
@@ -179,6 +206,7 @@ public final class RtDlssFg {
             MemorySegment clipToView = matrixSegment(arena, clipToCameraView);
             MemorySegment clipToPrev = matrixSegment(arena, clipToPrevClip);
             MemorySegment prevToClip = matrixSegment(arena, prevClipToClip);
+            lib.setDlssgJitter(feature, jitterClipX, jitterClipY);
             int rc = lib.evaluateDlssg(cmd, feature,
                     backbufferView, backbufferImage, backbufferFormat,
                     depthView, depthImage, depthFormat,
@@ -235,6 +263,7 @@ public final class RtDlssFg {
         }
         initialized = false;
         lib = null;
+        memoryRecovery.reset();
     }
 
     private void releaseFeature(VulkanDevice device) {
@@ -243,6 +272,7 @@ public final class RtDlssFg {
             if (ctx != null && ctx.device() == device) {
                 ctx.waitIdle();
             } else {
+                dev.comfyfluffy.caustica.rt.RtPresentPacer.INSTANCE.releaseAllPending();
                 VK10.vkDeviceWaitIdle(device.vkDevice());
             }
         }
@@ -260,6 +290,7 @@ public final class RtDlssFg {
         featureRenderWidth = -1;
         featureRenderHeight = -1;
         featureBackbufferFormat = Integer.MIN_VALUE;
+        featureLiteMode = false;
     }
 
     private static boolean isNull(MemorySegment segment) {

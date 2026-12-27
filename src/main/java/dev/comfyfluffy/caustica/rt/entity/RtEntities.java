@@ -24,11 +24,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -39,6 +41,7 @@ import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtFrameStats;
 import dev.comfyfluffy.caustica.rt.RtGpuExecutor;
 import dev.comfyfluffy.caustica.rt.RtGpuExecutor.GraphicsUse;
+import dev.comfyfluffy.caustica.rt.terrain.RtAnimatedSprites;
 import dev.comfyfluffy.caustica.rt.RtGpuExecutor.GraphicsUseWaiter;
 import dev.comfyfluffy.caustica.rt.RtGpuExecutor.TrackedGraphicsUse;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
@@ -88,13 +91,20 @@ public final class RtEntities {
     /** Custom-index flag (bit 22) marking a particle billboard instance (shares the entity geom table). */
     public static final int PARTICLE_BIT = 0x400000;
     // TLAS visibility-mask bits, ANDed against the per-ray cull mask in world.rgen. Bit 0 = secondary rays
-    // (shadows / GI / reflections, CULL_SECONDARY); bit 1 = the primary camera ray (CULL_PRIMARY).
+    // (shadows / GI / reflections, CULL_SECONDARY); bit 1 = the primary camera ray (CULL_PRIMARY);
+    // bit 5 = primary weather rain ribbons (CULL_RAIN, isolated from terrain/camera/shadow traversal).
     private static final int MASK_SECONDARY = 0x01;
     private static final int MASK_PRIMARY = 0x02;
+    private static final int MASK_RAIN = 0x20;
+    private static final int MASK_HAND_SHADOW = 0x40;
+    /** Dedicated mask for depth-only floating-boat water-suppression cavities (CULL_WATER_MASK). */
+    public static final int MASK_WATER_MASK = 0x80;
     /** Default mask: visible to every ray (terrain and ordinary entities use this). */
-    private static final int MASK_ALL = 0xFF;
+    private static final int MASK_ALL = MASK_PRIMARY | MASK_SECONDARY | MASK_HAND_SHADOW;
     /** Particles are primary-ray-only: visible/lit by the camera path, invisible to shadows/GI/reflections. */
     public static final int PARTICLE_MASK = MASK_PRIMARY;
+    /** 3D rain ribbons use a dedicated visibility bit so camera/guide rays skip them and rain queries skip terrain. */
+    public static final int RAIN_MASK = MASK_RAIN;
     private static final int WEATHER_ALPHA_FLAG = 1 << 30;
     private static final int WEATHER_RAIN_FLAG = 1 << 29;
     private static final int RAIN_SPLASH_FLAG = 1 << 28;
@@ -194,6 +204,9 @@ public final class RtEntities {
     // Reusable capture pipeline (single-threaded on the render thread).
     private final RtEntityCollector collector = new RtEntityCollector();
     private final RtEntityCapture capture = new RtEntityCapture();
+    private final RtEntityCapture waterMaskCapture = new RtEntityCapture();
+    private EntityPrev firstPersonPrevious;
+    private int firstPersonTopology;
     private final PoseStack entityPoseStack = new PoseStack();
     private final PoseStack blockEntityPoseStack = new PoseStack();
     private CameraRenderState cameraState;
@@ -207,6 +220,7 @@ public final class RtEntities {
     private final FloatArrayList weatherDisp = new FloatArrayList();
     private float previousWeatherTimeSeconds = Float.NaN;
     private long previousWeatherFrameId = -1L;
+    private RtWeatherSnapshot.View previousWeatherView;
     private IdentityHashMap<Particle, ParticlePrev> particlePrev = new IdentityHashMap<>();
     private IdentityHashMap<Particle, ParticlePrev> particleCur = new IdentityHashMap<>();
     private final float[] particleCenterScratch = new float[3];
@@ -215,7 +229,20 @@ public final class RtEntities {
     /** Capture only after the renderer has decided to cancel vanilla world rendering. */
     public void captureWeather(net.minecraft.client.renderer.state.level.WeatherRenderState state) {
         float timeSeconds = (System.nanoTime() - WEATHER_TIME_ORIGIN_NANOS) * 1.0e-9f;
-        weatherSnapshot = RtWeatherSnapshot.capture(state, RtComposite.frameCounter(), timeSeconds);
+        weatherSnapshot = RtWeatherSnapshot.capture(state, RtComposite.frameCounter(), timeSeconds).withThunder(weatherThunder());
+    }
+
+    public void captureWeather(net.minecraft.client.renderer.state.level.WeatherRenderState state,Vec3 camera) {
+        float timeSeconds=(System.nanoTime()-WEATHER_TIME_ORIGIN_NANOS)*1e-9f;
+        RtWeatherSnapshot base=RtWeatherSnapshot.capture(state,RtComposite.frameCounter(),timeSeconds).withThunder(weatherThunder());
+        weatherSnapshot=RtRainField.capture(base,Minecraft.getInstance().level,
+                new RtWeatherSnapshot.View(camera.x,camera.y,camera.z));
+    }
+
+    private static float weatherThunder() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.level == null ? 0.0f
+                : mc.level.getThunderLevel(mc.getDeltaTracker().getGameTimeDeltaPartialTick(false));
     }
 
     /** Previous frame's particle center (rebase-space) + that frame's rebase origin, for the MV diff. */
@@ -374,7 +401,8 @@ public final class RtEntities {
 
     /** This frame's terrain and dynamic instance segments, entity BLAS builds, and geometry-table address. */
     public record FrameEntities(List<RtAccel.Instance> baseInstances, List<RtAccel.Instance> dynamicInstances,
-                                List<RtAccel.PreparedBlas> blas, long geomTableAddr, FrameUse use) {
+                                List<RtAccel.PreparedBlas> blas, long geomTableAddr, FrameUse use,
+                                boolean hasWaterMask) {
     }
 
     private record FrameUse(FrameLists lists, TableSlot table) {
@@ -528,6 +556,9 @@ public final class RtEntities {
         }
     }
 
+    private static final boolean FILTER_BE_CANDIDATES =
+            Boolean.parseBoolean(System.getProperty("caustica.rt.filterBlockEntityCandidates", "true"));
+
     private static final class BeCandidate {
         BlockEntity be;
         double dist2;
@@ -607,6 +638,7 @@ public final class RtEntities {
         TableSlot table;
         int count;        // geometry-table entries / TLAS instances
         int logicalCount; // ordinary entities + block entities + individual particles
+        boolean hasWaterMask;
 
         final GraphicsUseWaiter graphicsUseWaiter;
 
@@ -629,21 +661,23 @@ public final class RtEntities {
      */
     public FrameEntities beginFrame(RtContext ctx, List<RtAccel.Instance> base, int rbx, int rby, int rbz,
                                     double camX, double camY, double camZ, Matrix4f projection, Matrix4f viewRotation) {
+        RtAnimatedSprites.beginFrame();
         boolean dynamicEnabled = enabled();
         RtWeatherSnapshot weather = weatherSnapshot;
-        if (!dynamicEnabled && weather.isEmpty()) {
-            return new FrameEntities(base, List.of(), List.of(), 0L, null);
+        if (!dynamicEnabled && weather.isEmpty() && !Minecraft.getInstance().options.getCameraType().isFirstPerson()) {
+            return new FrameEntities(base, List.of(), List.of(), 0L, null, false);
         }
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         if (level == null) {
-            return new FrameEntities(base, List.of(), List.of(), 0L, null);
+            return new FrameEntities(base, List.of(), List.of(), 0L, null, false);
         }
         float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
         setCamera(camX, camY, camZ, projection, viewRotation);
 
         FrameBuild build = new FrameBuild(base, ctx.gpuExecutor());
         try {
+            captureFirstPerson(ctx, build, mc, projection, viewRotation, rbx, rby, rbz, camX, camY, camZ);
             if (dynamicEnabled) {
                 try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("entity.capture")) {
                     captureEntities(ctx, build, mc, level, partial, rbx, rby, rbz);
@@ -656,7 +690,7 @@ public final class RtEntities {
                 }
             }
             try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("entity.weather")) {
-                captureWeatherMesh(ctx, build, weather, rbx, rby, rbz, camX, camZ);
+                captureWeatherMesh(ctx, build, weather, rbx, rby, rbz, camX, camY, camZ);
             }
         } catch (RuntimeException | Error t) {
             // A partially recorded frame may already have installed unbuilt BLAS into persistent slots.
@@ -670,7 +704,7 @@ public final class RtEntities {
         RtFrameStats.FRAME.count("entityRetainedGeometryBytes", retainedGeometryBytes);
 
         if (build.instances == null) {
-            return new FrameEntities(base, List.of(), List.of(), 0L, null);
+            return new FrameEntities(base, List.of(), List.of(), 0L, null, false);
         }
         try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("entity.uploadFlush")) {
             build.motion.flushWrites();
@@ -680,7 +714,32 @@ public final class RtEntities {
             }
         }
         return new FrameEntities(base, build.instances, build.blas, build.geomTableAddr,
-                new FrameUse(build.lists, build.table));
+                new FrameUse(build.lists, build.table), build.hasWaterMask);
+    }
+
+    private void captureFirstPerson(RtContext ctx, FrameBuild build, Minecraft mc,
+                                    Matrix4f projection, Matrix4f view, int rbx, int rby, int rbz,
+                                    double camX, double camY, double camZ) {
+        if (!RtFirstPerson.INSTANCE.capture(mc, capture, collector, projection, view)) {
+            firstPersonPrevious = null;
+            return;
+        }
+        int topology = 1;
+        for (int i = 0; i < capture.idx.size(); i++) topology = 31 * topology + capture.idx.getInt(i);
+        for (int i = 8; i < capture.prim.size(); i += 12)
+            topology = 31 * topology + Float.floatToRawIntBits(capture.prim.getFloat(i));
+        if (topology != firstPersonTopology) firstPersonPrevious = null;
+        float x = (float) camX, y = (float) camY, z = (float) camZ;
+        Motion motion = uploadVertexMotion(ctx, build, capture.verts, firstPersonPrevious, x, y, z);
+        firstPersonPrevious = storeEntityPrev(firstPersonPrevious, capture.verts, x, y, z);
+        firstPersonTopology = topology;
+        // A reserved ring owner avoids per-frame BLAS allocations; camera-only visibility prevents
+        // a second pair of hands appearing on the full player body in world reflections/shadows.
+        if (!appendRigidReuse(ctx, build, motion, RtFirstPerson.ENTITY_ID, RtFirstPerson.MASK,
+                (float) (camX - rbx), (float) (camY - rby), (float) (camZ - rbz))) {
+            appendCapture(ctx, build, motion, RtFirstPerson.ENTITY_ID, ENTITY_BIT, RtFirstPerson.MASK,
+                    translationTransform((float) (camX - rbx), (float) (camY - rby), (float) (camZ - rbz)));
+        }
     }
 
     /** Associate every resource returned for a successfully enqueued frame with its graphics completion. */
@@ -710,6 +769,7 @@ public final class RtEntities {
         curVerts.clear();
         glowBatches.clear();
         nameTagBatches.clear();
+        waterMaskCapture.reset();
         boolean glow = glowEnabled();
         boolean nameTags = nameTagsEnabled();
         glowCamOffsetX = (float) (cameraState.pos.x - rbx);
@@ -724,8 +784,13 @@ public final class RtEntities {
             if (entity.isInvisible()) {
                 continue;
             }
-            boolean firstPersonSelf = entity == cameraEntity && firstPerson;
-            int mask = firstPersonSelf ? MASK_SECONDARY : MASK_ALL;
+            boolean isCameraSelf = entity == cameraEntity;
+            boolean firstPersonSelf = isCameraSelf && firstPerson;
+            boolean isEmissiveItem = !isCameraSelf && entity instanceof ItemEntity itemEntity
+                    && RtHandLight.INSTANCE.isEmissiveStack(mc, itemEntity.getItem());
+            int mask = isCameraSelf
+                    ? (firstPerson ? MASK_SECONDARY : (MASK_PRIMARY | MASK_SECONDARY))
+                    : (isEmissiveItem ? (MASK_PRIMARY | MASK_SECONDARY) : MASK_ALL);
             float ix;
             float iy;
             float iz;
@@ -757,6 +822,7 @@ public final class RtEntities {
                     captureNameTag(level, state, ix, iy, iz, rbx, rby, rbz);
                 }
                 collector.begin(capture, true);
+                collector.beginWaterMask(waterMaskCapture, ix - rbx, iy - rby, iz - rbz);
                 resetPoseStack(entityPoseStack);
                 // Capture around the entity anchor. Per-frame placement moves into the TLAS instance,
                 // so ordinary world translation no longer changes the mesh or its float precision.
@@ -772,6 +838,7 @@ public final class RtEntities {
                 // Propagate to composite(), which logs the full trace, disables RT, and reverts to vanilla.
                 throw new RuntimeException("RT entity capture failed", t);
             } finally {
+                collector.endWaterMask();
                 collector.begin(null, false);
                 resetPoseStack(entityPoseStack);
             }
@@ -819,6 +886,50 @@ public final class RtEntities {
         Int2ObjectOpenHashMap<EntityPrev> oldPrev = prevVerts;
         prevVerts = curVerts;
         curVerts = oldPrev;
+        if (!waterMaskCapture.isEmpty()) {
+            appendWaterMask(ctx, build);
+        }
+    }
+
+    /**
+     * Build one tiny combined opaque BLAS + TLAS instance (visibility mask {@link #MASK_WATER_MASK})
+     * holding all floating-boat {@code WATER_MASK} cavities captured this frame. Invisible to ordinary
+     * radiance/shadow rays; queried only by hardware-only opaque {@code RayQuery} on water hits.
+     */
+    private void appendWaterMask(RtContext ctx, FrameBuild build) {
+        beginBuildIfNeeded(ctx, build);
+        int asInput = org.lwjgl.vulkan.KHRAccelerationStructure.VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+        int vertCount = waterMaskCapture.verts.size() / 3;
+        RtEntityCapture.PackedGeometry packed = waterMaskCapture.packGeometry();
+        int idxCount = packed.indices().size();
+        if (vertCount == 0 || idxCount == 0) {
+            return;
+        }
+        long positionBytes = Math.multiplyExact((long) waterMaskCapture.verts.size(), Float.BYTES);
+        long indexOffset = alignUp(positionBytes, 16L);
+        long indexBytes = Math.multiplyExact((long) idxCount, Integer.BYTES);
+        long totalBytes = alignUp(Math.addExact(indexOffset, indexBytes), 16L);
+        long required = Math.addExact(totalBytes, 15L);
+        RtBuffer geometry = allocBuffer(ctx, required, asInput, true, "boat water mask geometry");
+        long baseOffset = (-geometry.deviceAddress) & 15L;
+        long posOff = baseOffset;
+        long idxOff = Math.addExact(indexOffset, baseOffset);
+        MemoryUtil.memFloatBuffer(geometry.mapped + posOff, waterMaskCapture.verts.size())
+                .put(waterMaskCapture.verts.elements(), 0, waterMaskCapture.verts.size());
+        MemoryUtil.memIntBuffer(geometry.mapped + idxOff, idxCount)
+                .put(packed.indices().elements(), 0, idxCount);
+        geometry.flush(posOff, totalBytes);
+
+        long positionAddr = Math.addExact(geometry.deviceAddress, posOff);
+        long indexAddr = Math.addExact(geometry.deviceAddress, idxOff);
+        RtAccel.PreparedBlas blas = RtAccel.prepareEntityBlas(ctx, positionAddr, vertCount, indexAddr,
+                packed.bucketTris(), "boat water mask BLAS");
+        build.blas.add(blas);
+        build.pooledBlas.add(blas);
+        build.buffers.add(geometry);
+        build.instances.add(new RtAccel.Instance(IDENTITY, blas.accel.deviceAddress, 0,
+                MASK_WATER_MASK, RtAccel.SBT_ENTITY_OFFSET));
+        build.hasWaterMask = true;
     }
 
     private static void resetPoseStack(PoseStack poseStack) {
@@ -1066,9 +1177,9 @@ public final class RtEntities {
                 -1, PARTICLE_BIT, PARTICLE_MASK, IDENTITY); // one combined mesh, per-particle MV
     }
 
-    /** Convert the immutable vanilla snapshot into one primary-only crossed-quad mesh and transient BLAS. */
+    /** Capture 3D rain ribbons (dedicated CULL_RAIN mask) and snow quads in separate primary-only meshes. */
     private void captureWeatherMesh(RtContext ctx, FrameBuild build, RtWeatherSnapshot snapshot,
-                                    int rbx, int rby, int rbz, double cameraX, double cameraZ) {
+                                    int rbx, int rby, int rbz, double cameraX, double cameraY, double cameraZ) {
         float previousTime = previousWeatherFrameId + 1L == snapshot.frameId()
                 && Float.isFinite(previousWeatherTimeSeconds)
                 && snapshot.timeSeconds() - previousWeatherTimeSeconds <= 0.1f
@@ -1076,28 +1187,47 @@ public final class RtEntities {
                 ? previousWeatherTimeSeconds : snapshot.timeSeconds();
         previousWeatherTimeSeconds = snapshot.timeSeconds();
         previousWeatherFrameId = snapshot.frameId();
-        RtWeatherSnapshot.Mesh weather = snapshot.mesh(rbx, rby, rbz, cameraX, cameraZ, previousTime);
+        RtWeatherSnapshot.View view = new RtWeatherSnapshot.View(cameraX,cameraY,cameraZ,
+                RtComposite.INSTANCE.renderPixelAngle());
+        Frustum rainFrustum=new Frustum(cameraState.viewRotationMatrix,cameraState.projectionMatrix);
+        rainFrustum.prepare(cameraX,cameraY,cameraZ);
+        RtWeatherSnapshot.Mesh weather = snapshot.mesh(rbx, rby, rbz, view,
+                previousTime == snapshot.timeSeconds() ? view : previousWeatherView,previousTime,
+                (x,y,z,a,b,c) -> rainFrustum.isVisible(new AABB(x,y,z,a,b,c)));
+        previousWeatherView = view;
         if (weather.quads().isEmpty()) {
             return;
         }
-        boolean snowPresent = !snapshot.snowColumns().isEmpty();
+        boolean capturedRain = !snapshot.rainColumns().isEmpty()
+                && emitWeatherKind(ctx, build, weather.quads(), RtWeatherSnapshot.Kind.RAIN, RAIN_MASK);
+        boolean capturedSnow = !snapshot.snowColumns().isEmpty()
+                && emitWeatherKind(ctx, build, weather.quads(), RtWeatherSnapshot.Kind.SNOW, PARTICLE_MASK);
+        if (capturedRain || capturedSnow) {
+            int columns = (capturedRain ? snapshot.rainColumns().size() : 0)
+                    + (capturedSnow ? snapshot.snowColumns().size() : 0);
+            build.logicalCount += columns;
+            RtFrameStats.FRAME.count("weatherColumnsCaptured", columns);
+        }
+    }
+
+    private boolean emitWeatherKind(RtContext ctx, FrameBuild build, List<RtWeatherSnapshot.Quad> quads,
+                                    RtWeatherSnapshot.Kind kind, int visibilityMask) {
+        boolean isRain = kind == RtWeatherSnapshot.Kind.RAIN;
+        int textureSlot = RtEntityTextures.INSTANCE.slotForTexture(isRain ? RAIN_TEXTURE : SNOW_TEXTURE);
+        if (textureSlot == 0) {
+            return false; // slot 0 is the block atlas; never render weather with the wrong texture
+        }
         weatherDisp.clear();
-        capture.reset(weather.quads().size() * 4);
+        capture.reset(quads.size() * 4);
         capture.currentAlphaBucket = RtAccel.ENTITY_BUCKET_ANY_HIT;
-        capture.currentMaterialId = RtMaterialRegistry.INSTANCE.entityFallbackId(true);
-        RtWeatherSnapshot.Kind currentKind = null;
-        int textureSlot = 0;
-        for (RtWeatherSnapshot.Quad quad : weather.quads()) {
-            if (quad.kind() != currentKind) {
-                currentKind = quad.kind();
-                capture.currentFlags = WEATHER_ALPHA_FLAG
-                        | (currentKind == RtWeatherSnapshot.Kind.RAIN ? WEATHER_RAIN_FLAG : WEATHER_SNOW_FLAG);
-                textureSlot = RtEntityTextures.INSTANCE.slotForTexture(
-                        currentKind == RtWeatherSnapshot.Kind.RAIN ? RAIN_TEXTURE : SNOW_TEXTURE);
-                capture.currentTexSlot = textureSlot;
-            }
-            if (textureSlot == 0) {
-                continue; // slot 0 is the block atlas; never render weather with the wrong texture
+        // Rain has deterministic soft coverage for the auxiliary transparent-rain query;
+        // snow keeps its stochastic material path.
+        capture.currentMaterialId = RtMaterialRegistry.INSTANCE.entityFallbackId(!isRain);
+        capture.currentFlags = WEATHER_ALPHA_FLAG | (isRain ? WEATHER_RAIN_FLAG : WEATHER_SNOW_FLAG);
+        capture.currentTexSlot = textureSlot;
+        for (RtWeatherSnapshot.Quad quad : quads) {
+            if (quad.kind() != kind) {
+                continue;
             }
             List<RtWeatherSnapshot.Vertex> vertices = quad.vertices();
             capture.currentAux0 = vertices.getFirst().alpha();
@@ -1110,22 +1240,18 @@ public final class RtEntities {
                         | (light << 16) | (light << 8) | light;
                 capture.addVertex(vertex.x(), vertex.y(), vertex.z(), color, vertex.u(), vertex.v(),
                         0, 0, 0.0f, 0.0f, 0.0f);
-                if (snowPresent) {
-                    weatherDisp.add(vertex.motionX());
-                    weatherDisp.add(0.0f);
-                    weatherDisp.add(vertex.motionZ());
-                    weatherDisp.add(0.0f);
-                }
+                weatherDisp.add(vertex.motionX());
+                weatherDisp.add(vertex.motionY());
+                weatherDisp.add(vertex.motionZ());
+                weatherDisp.add(0.0f);
             }
         }
-        if (!capture.isEmpty()) {
-            build.logicalCount += snapshot.rainColumns().size() + snapshot.snowColumns().size();
-            Motion motion = snowPresent ? new Motion(uploadDisp(ctx, build, weatherDisp), 0f, 0f, 0f) : NO_MOTION;
-            appendCapture(ctx, build, motion, -1,
-                    PARTICLE_BIT, PARTICLE_MASK, IDENTITY);
-            RtFrameStats.FRAME.count("weatherColumnsCaptured",
-                    snapshot.rainColumns().size() + snapshot.snowColumns().size());
+        if (capture.isEmpty()) {
+            return false;
         }
+        Motion motion = new Motion(uploadDisp(ctx, build, weatherDisp), 0f, 0f, 0f);
+        appendCapture(ctx, build, motion, -1, PARTICLE_BIT, visibilityMask, IDENTITY);
+        return true;
     }
 
     /** Average (rebase-space) position of a captured particle's verts — approximates the particle center. */
@@ -1191,13 +1317,19 @@ public final class RtEntities {
             beCandidatePool.addLast(candidate);
         }
         candidates.clear();
+        if (build.full() || maxBlockEntities() == 0) return;
         int viewChunks = beViewChunks();
+        int scanned = 0;
         for (int cx = pcx - viewChunks; cx <= pcx + viewChunks; cx++) {
             for (int cz = pcz - viewChunks; cz <= pcz + viewChunks; cz++) {
                 if (!level.getChunkSource().hasChunk(cx, cz) || !(level.getChunk(cx, cz) instanceof LevelChunk chunk)) {
                     continue;
                 }
                 for (BlockEntity be : chunk.getBlockEntities().values()) {
+                    scanned++;
+                    // The dispatcher returns null for these before extracting any render state.
+                    // Use the live registry so custom renderers and resource reloads are respected.
+                    if (FILTER_BE_CANDIDATES && beDispatcher.getRenderer(be) == null) continue;
                     BlockPos p = be.getBlockPos();
                     double dx = p.getX() + 0.5 - cam.x;
                     double dy = p.getY() + 0.5 - cam.y;
@@ -1211,6 +1343,8 @@ public final class RtEntities {
                 }
             }
         }
+        RtFrameStats.FRAME.count("blockEntitiesScanned", scanned);
+        RtFrameStats.FRAME.count("blockEntitiesSorted", candidates.size());
         if (candidates.size() > 1) {
             candidates.sort(BE_CANDIDATE_ORDER);
         }
@@ -1369,7 +1503,7 @@ public final class RtEntities {
         // Block-local mesh placed by a translate-only instance transform (blockPos − rebase), like terrain.
         float[] xform = {1, 0, 0, e.bx - rbx, 0, 1, 0, e.by - rby, 0, 0, 1, e.bz - rbz};
         build.instances.add(new RtAccel.Instance(xform, e.accel.deviceAddress,
-                ENTITY_BIT | (build.count & 0x7FFFFF), 0xFF, RtAccel.SBT_ENTITY_OFFSET));
+                dev.comfyfluffy.caustica.rt.accel.RtInstanceIndex.checked(ENTITY_BIT,build.count), MASK_ALL, RtAccel.SBT_ENTITY_OFFSET));
         build.count++;
         build.lists.usedBlockEntities.add(e);
         build.logicalCount++;
@@ -1520,7 +1654,7 @@ public final class RtEntities {
                 motion.dispAddr, motion.rigidX, motion.rigidY, motion.rigidZ, ea.refBucketTris);
         build.instances.add(new RtAccel.Instance(placeTransform(localTransform, placeX, placeY, placeZ),
                 ea.refAccel.deviceAddress,
-                ENTITY_BIT | (build.count & 0x3FFFFF), mask, RtAccel.SBT_ENTITY_OFFSET));
+                dev.comfyfluffy.caustica.rt.accel.RtInstanceIndex.checked(ENTITY_BIT,build.count), mask, RtAccel.SBT_ENTITY_OFFSET));
         build.count++;
         RtFrameStats.FRAME.count("entityReuse", 1);
         return true;
@@ -1636,7 +1770,7 @@ public final class RtEntities {
     private void appendCapture(RtContext ctx, FrameBuild build, Motion motion, int entityId, int instanceBit, int mask,
                                float[] instanceTransform) {
         beginBuildIfNeeded(ctx, build);
-        if (entityId >= 0) {
+        if (entityId >= 0 || entityId == RtFirstPerson.ENTITY_ID) {
             appendPackedEntity(ctx, build, motion, entityId, instanceBit, mask, instanceTransform);
             return;
         }
@@ -1674,7 +1808,7 @@ public final class RtEntities {
                 motion.rigidX, motion.rigidY, motion.rigidZ, packed.bucketTris());
 
         build.instances.add(new RtAccel.Instance(instanceTransform, blas.accel.deviceAddress,
-                instanceBit | (build.count & 0x3FFFFF), mask, RtAccel.SBT_ENTITY_OFFSET));
+                dev.comfyfluffy.caustica.rt.accel.RtInstanceIndex.checked(instanceBit,build.count), mask, RtAccel.SBT_ENTITY_OFFSET));
         build.buffers.add(geometry);
         build.count++;
     }
@@ -1751,7 +1885,7 @@ public final class RtEntities {
         writeTableEntry(build, primAddr, indexAddr, uvAddr, motion.dispAddr,
                 motion.rigidX, motion.rigidY, motion.rigidZ, packed.bucketTris());
         build.instances.add(new RtAccel.Instance(instanceTransform, accel.deviceAddress,
-                instanceBit | (build.count & 0x3FFFFF), mask, RtAccel.SBT_ENTITY_OFFSET));
+                dev.comfyfluffy.caustica.rt.accel.RtInstanceIndex.checked(instanceBit,build.count), mask, RtAccel.SBT_ENTITY_OFFSET));
 
         EntityAccel ea = slot.owner;
         clearRefGeometry(ea);
@@ -2033,7 +2167,7 @@ public final class RtEntities {
     }
 
     private void ensureResources(RtContext ctx) {
-        int requiredCapacity = Math.max(1, maxEntities() + 1); // one combined weather mesh is independent
+        int requiredCapacity = Math.max(1, maxEntities() + 2); // independent weather mesh and viewmodel
         if (tableRing != null && tableCapacity >= requiredCapacity) {
             return;
         }
@@ -2061,9 +2195,11 @@ public final class RtEntities {
 
     /** Free the geometry-table ring and entity resources (teardown; caller has idled the device). */
     public void shutdown() {
-        for (FrameLists lists : frameLists) {
-            lists.releaseDeferred();
-            lists.destroyPersistent();
+        for (int i = 0; i < frameLists.length; i++) {
+            frameLists[i].releaseDeferred();
+            frameLists[i].destroyPersistent();
+            // The next RT context has a new timeline. Never wait on its predecessor's frame values.
+            frameLists[i] = new FrameLists();
         }
         for (EntityAccel ea : entityAccels.values()) {
             for (EntitySlot slot : ea.ring) {
@@ -2087,6 +2223,8 @@ public final class RtEntities {
             tableCapacity = 0;
         }
         prevVerts.clear();
+        firstPersonPrevious = null;
+        firstPersonTopology = 0;
         curVerts.clear();
         particlePrev.clear();
         particleCur.clear();
@@ -2094,6 +2232,7 @@ public final class RtEntities {
         weatherDisp.clear();
         previousWeatherTimeSeconds = Float.NaN;
         previousWeatherFrameId = -1L;
+        previousWeatherView = null;
         glowBatches.clear();
         nameTagBatches.clear();
         resetPoseStack(blockEntityPoseStack);

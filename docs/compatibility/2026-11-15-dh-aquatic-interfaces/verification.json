@@ -1,0 +1,350 @@
+{
+  "jar": "F:\\mygit\\test\\Caustica_n\\Caustica-pom-relief-publish\\build\\libs\\caustica-0.5-dh-aquatic-interfaces-test.jar",
+  "sha256": "1e879491be45864aa4298a6d95dcf1a9b01ccac033aa3573edd5c192cd7b85e6",
+  "builtJar": "F:\\mygit\\test\\Caustica_n\\Caustica-pom-relief-publish\\build\\dh-aquatic-interfaces\\source\\build\\libs\\caustica-0.5.jar",
+  "version": "0.5",
+  "minecraft": "26.2",
+  "compiledEntries": {
+    ".class": 407,
+    ".spv": 28
+  },
+  "junit": {
+    "tests": 273,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 61
+  },
+  "allCompiledEntriesEqualToBuildOutputs": true,
+  "distantTerrainDescriptorContract": {
+    "7": {
+      "storageClass": 2,
+      "sampledMode": null
+    },
+    "6": {
+      "storageClass": 0,
+      "sampledMode": 1
+    },
+    "5": {
+      "storageClass": 0,
+      "sampledMode": 1
+    },
+    "8": {
+      "storageClass": 0,
+      "sampledMode": 1
+    },
+    "2": {
+      "storageClass": 0,
+      "sampledMode": 2
+    },
+    "4": {
+      "storageClass": 0,
+      "sampledMode": 2
+    },
+    "3": {
+      "storageClass": 0,
+      "sampledMode": 2
+    },
+    "1": {
+      "storageClass": 0,
+      "sampledMode": 2
+    },
+    "0": {
+      "storageClass": 0,
+      "sampledMode": 2
+    }
+  },
+  "shaderEmbeddedSourcesEqualCurrentSnapshot": true,
+  "shaderDebugSourcePaths": [
+    "shaders/display/display.comp",
+    "shaders/display/exposure_hist.comp",
+    "shaders/display/exposure_resolve.comp",
+    "shaders/display/hdr_ui_composite.comp",
+    "shaders/display/sdr_present.comp",
+    "shaders/overlay/block_outline.frag",
+    "shaders/overlay/block_outline.vert",
+    "shaders/overlay/entity_glow.frag",
+    "shaders/overlay/entity_glow.vert",
+    "shaders/overlay/entity_glow_composite.frag",
+    "shaders/overlay/name_tag.frag",
+    "shaders/overlay/name_tag.vert",
+    "shaders/overlay/overlay_fullscreen_triangle.vert",
+    "shaders/overlay/overlay_passthrough_composite.frag",
+    "shaders/world/air_density.slang",
+    "shaders/world/air_field.slang",
+    "shaders/world/air_noise.slang",
+    "shaders/world/air_volume.slang",
+    "shaders/world/cloud_environment.comp.slang",
+    "shaders/world/cloud_nubis.slang",
+    "shaders/world/cloud_nubis_math.slang",
+    "shaders/world/cloud_volume.slang",
+    "shaders/world/distant_terrain.comp.slang",
+    "shaders/world/distant_terrain_math.slang",
+    "shaders/world/guides.slang",
+    "shaders/world/lighting.slang",
+    "shaders/world/lighting_probe.slang",
+    "shaders/world/lighting_probe_math.slang",
+    "shaders/world/lod.slang",
+    "shaders/world/lod_emission_policy.slang",
+    "shaders/world/lod_math.slang",
+    "shaders/world/lod_shadow_math.slang",
+    "shaders/world/lod_surface_payload.slang",
+    "shaders/world/math.slang",
+    "shaders/world/medium.slang",
+    "shaders/world/native_lighting_math.slang",
+    "shaders/world/native_surface.slang",
+    "shaders/world/native_surface_math.slang",
+    "shaders/world/parallax.slang",
+    "shaders/world/radiance_pack.slang",
+    "shaders/world/rain_streak.slang",
+    "shaders/world/rain_surface.slang",
+    "shaders/world/segment.slang",
+    "shaders/world/shadow.rmiss.slang",
+    "shaders/world/sunset_halo.slang",
+    "shaders/world/trace.slang",
+    "shaders/world/trace_ser.slang",
+    "shaders/world/water.slang",
+    "shaders/world/water_volume.slang",
+    "shaders/world/world.rahit.slang",
+    "shaders/world/world.rchit.slang",
+    "shaders/world/world.rgen.slang",
+    "shaders/world/world.rmiss.slang",
+    "shaders/world/world_common.slang",
+    "shaders/world/world_core.slang",
+    "shaders/world/world_guide.rmiss.slang",
+    "shaders/world/world_primary.rgen.slang"
+  ],
+  "shaders": [
+    {
+      "entry": "caustica/rt/block_outline.frag.spv",
+      "sha256": "c70a99d5d2a25c739af7a5f5a9ff9faff505faab7f6997827801708558afbaea",
+      "debugSourceCount": 1
+    },
+    {
+      "entry": "caustica/rt/block_outline.vert.spv",
+      "sha256": "4f0b1d19980637a7b3f2441bea090df36131be5745bbb11c8203c11cafde21d7",
+      "debugSourceCount": 1
+    },
+    {
+      "entry": "caustica/rt/cloud_environment.comp.spv",
+      "sha256": "fb78031c788d93408edb164d697a260c78552b610cd96cb16238e6e5d057a6dd",
+      "debugSourceCount": 4
+    },
+    {
+      "entry": "caustica/rt/display.comp.spv",
+      "sha256": "2efb7eb13120433798f69e3b3e692e1351b1e9aee109b952b1800bc9b3da5c8c",
+      "debugSourceCount": 1
+    },
+    {
+      "entry": "caustica/rt/distant_terrain.comp.spv",
+      "sha256": "41585acb8f0f07d0f025424559f4980882e443753afc593ba55fcefc20b681d0",
+      "debugSourceCount": 5
+    },
+    {
+      "entry": "caustica/rt/entity_glow.frag.spv",
+      "sha256": "7e279bf88f1f0844f1b0f8998f872d9e72dc550403c3fa24c6cc020621e79b78",
+      "debugSourceCount": 1
+    },
+    {
+      "entry": "caustica/rt/entity_glow.vert.spv",
+      "sha256": "067b8a2d95125f97a32591a045ee095bd7e8f9d7920843d97dd886b2e0136400",
+      "debugSourceCount": 1
+    },
+    {
+      "entry": "caustica/rt/entity_glow_composite.frag.spv",
+      "sha256": "98ad79fe66f9a3288cf23d0318edaffb7fcd8df0122a97ef57c608f3df20d9ef",
+      "debugSourceCount": 1
+    },
+    {
+      "entry": "caustica/rt/exposure_hist.comp.spv",
+      "sha256": "da47460896102c6b685bad00869d6b5eb36244321eaa8cc9fc2b8ebd16a5889a",
+      "debugSourceCount": 1
+    },
+    {
+      "entry": "caustica/rt/exposure_resolve.comp.spv",
+      "sha256": "1e0435422ec4119792a9c9e8110e13031f97e69add5fc824f6c2efc45ee702da",
+      "debugSourceCount": 1
+    },
+    {
+      "entry": "caustica/rt/hdr_ui_composite.comp.spv",
+      "sha256": "5a1c96f64cb122377bf28f590d7ae4babb39890777ad4518ac25f51bcd4d0ab9",
+      "debugSourceCount": 1
+    },
+    {
+      "entry": "caustica/rt/name_tag.frag.spv",
+      "sha256": "3173d7c0ecd383f91d3c90465576608d6f8241c75aa3367f8e8ef7b6608d7031",
+      "debugSourceCount": 1
+    },
+    {
+      "entry": "caustica/rt/name_tag.vert.spv",
+      "sha256": "0f0a04117b654630454ca1e785fce62bab0d462a45ced4484bc20379735370f0",
+      "debugSourceCount": 1
+    },
+    {
+      "entry": "caustica/rt/overlay_fullscreen_triangle.vert.spv",
+      "sha256": "a963aa150ac28277b6426f0381ce339193a7b5ac3f564432cb6a62a09b7f333f",
+      "debugSourceCount": 1
+    },
+    {
+      "entry": "caustica/rt/overlay_passthrough_composite.frag.spv",
+      "sha256": "db970fd64e1af86f03c491fd82e6503c9c293e57dca5339cca36b9ed0872fb85",
+      "debugSourceCount": 1
+    },
+    {
+      "entry": "caustica/rt/sdr_present.comp.spv",
+      "sha256": "2f354f672197b1857ab788e773354d9b9f897f718d0f45430217e8a9cbe144a3",
+      "debugSourceCount": 1
+    },
+    {
+      "entry": "caustica/rt/shadow.rmiss.spv",
+      "sha256": "396bbe1be40eee4b5cfd323be38db20d0d28fa941c4dac04e6ada6c8f632bf3e",
+      "debugSourceCount": 2
+    },
+    {
+      "entry": "caustica/rt/world.rahit.spv",
+      "sha256": "d5c154e1edcb65b428036b78221ac4bf7edf97eb598163be8a35f63555c3770b",
+      "debugSourceCount": 12
+    },
+    {
+      "entry": "caustica/rt/world.rchit.spv",
+      "sha256": "941665ff02c2a08e76d23533371e4f8320e94993a877d9e0651a2d9394d18b8a",
+      "debugSourceCount": 11
+    },
+    {
+      "entry": "caustica/rt/world.rgen.spv",
+      "sha256": "fc93c63ef643a9135d724775641e19e77de8e1ecf2e4befed5b90b4bf635b316",
+      "debugSourceCount": 29
+    },
+    {
+      "entry": "caustica/rt/world.rmiss.spv",
+      "sha256": "5cc2c561a77f2bc17900d449308387edbbab895609101af85a00d8116c0c959b",
+      "debugSourceCount": 4
+    },
+    {
+      "entry": "caustica/rt/world_guide.rmiss.spv",
+      "sha256": "b9e7324294e604e605230d089c3cf52eaf1dabae5ab3972c3710e53dd5ac2153",
+      "debugSourceCount": 2
+    },
+    {
+      "entry": "caustica/rt/world_primary.rgen.spv",
+      "sha256": "3bdeb238691a0aa81a06a626b592ad716ba7ceb47e43bf3a113d162c31d8c9b2",
+      "debugSourceCount": 26
+    },
+    {
+      "entry": "caustica/rt/world_ser.rgen.spv",
+      "sha256": "c91fb348e8b7696a795683aa71c7abc26292ca6c0f1655d015318f3b71cfbe80",
+      "debugSourceCount": 30
+    },
+    {
+      "entry": "caustica/rt/world_volume.rgen.spv",
+      "sha256": "7324089d2df09346743fd9e3d8f5e08992478759db3c26ee5aa7dd4f66e94ec5",
+      "debugSourceCount": 30
+    },
+    {
+      "entry": "caustica/rt/world_volume.rmiss.spv",
+      "sha256": "aee2adff2f8c1923615dc95bd26597057a41099b4b34df32b71e1b9c7abe641c",
+      "debugSourceCount": 5
+    },
+    {
+      "entry": "caustica/rt/world_volume_primary.rgen.spv",
+      "sha256": "5c21f9c0b38712783481309f1227cf3905ec0ca956c8a6d0f6c582a371d50f85",
+      "debugSourceCount": 27
+    },
+    {
+      "entry": "caustica/rt/world_volume_ser.rgen.spv",
+      "sha256": "415bf15da6cb193fa5ff714b69012df46b5fe3c065a4d1deafdc01f2881730fb",
+      "debugSourceCount": 31
+    }
+  ],
+  "nativeLibrariesUnchangedFromAcceptedBase": true,
+  "optionalMixins": {
+    "required": false,
+    "minVersion": "0.8",
+    "package": "dev.comfyfluffy.caustica.compat.dh.mixin",
+    "compatibilityLevel": "JAVA_21",
+    "client": [
+      "DhPostProcessGuardMixin",
+      "Dh330LegacyChunkMixin",
+      "DhLodMeshCaptureMixin",
+      "DhLodBuildScopeMixin",
+      "DhLodShadeCaptureMixin",
+      "DhSurfacePassMixin",
+      "DhSurfaceTerrainMixin",
+      "DhSurfaceUniformMixin"
+    ],
+    "injectors": {
+      "defaultRequire": 0
+    },
+    "plugin": "dev.comfyfluffy.caustica.compat.dh.Dh330LegacyChunkPlugin"
+  },
+  "dhClassesOrJarBundled": false,
+  "featureGate": "Existing composite.distant-ray-tracing; settings unchanged",
+  "sourceDelta": [
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/compat/dh/DhSurfaceShaders.java",
+      "change": "modified",
+      "baselineSha256": "9e2a134ee8ec77247a33c112522ee470cbca90c9b9d04efff4bb780684370df5",
+      "candidateSha256": "252c911faa0b7f165d04c132226afa3fc76020684d3301e6507982b16fb84007"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/compat/dh/LodMeshDecoder.java",
+      "change": "modified",
+      "baselineSha256": "fdc2fa546127d63dc9cbe5eec91b6ca5f204239b82d144db6dee271888f2839a",
+      "candidateSha256": "4e9ef5d3d28c3a9215bdff8b4fa66273c8b2d6ac12e26658595a24509f4fb747"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/compat/dh/LodWaterSurface.java",
+      "change": "modified",
+      "baselineSha256": "5ab6f031fabc50fe9926221f481acd3989321a579da3d1e03a5e9ec91d03903d",
+      "candidateSha256": "841baa20df31384d2c7df405804cf1c93a4633354ddfe40f2361ab0a83420f88"
+    },
+    {
+      "path": "src/test/java/dev/comfyfluffy/caustica/compat/dh/DhWaterSurfaceContractTest.java",
+      "change": "modified",
+      "baselineSha256": "1da4a70d8991046462a14be23b15c2ee0fa5263c6bcbc0a83eac0b95569a9eba",
+      "candidateSha256": "5f622990cc278cb3f6fcfaacae1a0cbd99ab1571043b631090b2e08228e8186d"
+    },
+    {
+      "path": "src/test/java/dev/comfyfluffy/caustica/compat/dh/LodMeshDecoderTest.java",
+      "change": "modified",
+      "baselineSha256": "4107d0f0d72e4be176bdb8bdd6cb532d732a284df56d85b08dfcb35d136fa4be",
+      "candidateSha256": "285d5cfa162bd1fd04c5617422f3c69c3daadfaefef9531f00da284c6798d058"
+    }
+  ],
+  "changedArchiveEntries": [
+    "caustica/rt/block_outline.frag.spv",
+    "caustica/rt/block_outline.vert.spv",
+    "caustica/rt/cloud_environment.comp.spv",
+    "caustica/rt/display.comp.spv",
+    "caustica/rt/distant_terrain.comp.spv",
+    "caustica/rt/entity_glow.frag.spv",
+    "caustica/rt/entity_glow.vert.spv",
+    "caustica/rt/entity_glow_composite.frag.spv",
+    "caustica/rt/exposure_hist.comp.spv",
+    "caustica/rt/exposure_resolve.comp.spv",
+    "caustica/rt/hdr_ui_composite.comp.spv",
+    "caustica/rt/name_tag.frag.spv",
+    "caustica/rt/name_tag.vert.spv",
+    "caustica/rt/overlay_fullscreen_triangle.vert.spv",
+    "caustica/rt/overlay_passthrough_composite.frag.spv",
+    "caustica/rt/sdr_present.comp.spv",
+    "caustica/rt/shadow.rmiss.spv",
+    "caustica/rt/world.rahit.spv",
+    "caustica/rt/world.rchit.spv",
+    "caustica/rt/world.rgen.spv",
+    "caustica/rt/world.rmiss.spv",
+    "caustica/rt/world_guide.rmiss.spv",
+    "caustica/rt/world_primary.rgen.spv",
+    "caustica/rt/world_ser.rgen.spv",
+    "caustica/rt/world_volume.rgen.spv",
+    "caustica/rt/world_volume.rmiss.spv",
+    "caustica/rt/world_volume_primary.rgen.spv",
+    "caustica/rt/world_volume_ser.rgen.spv",
+    "dev/comfyfluffy/caustica/compat/dh/DhSurfaceShaders.class",
+    "dev/comfyfluffy/caustica/compat/dh/LodMeshDecoder.class",
+    "dev/comfyfluffy/caustica/compat/dh/LodWaterSurface.class"
+  ],
+  "addedArchiveEntries": [],
+  "packaging": "Unmodified complete isolated build, all 28 fresh shader binaries",
+  "runtimeAcceptance": "Treat DH material 12 with fully opaque alpha as a solid shaded surface in both the native adapter and mesh decoder. Runtime visual checks pending."
+}

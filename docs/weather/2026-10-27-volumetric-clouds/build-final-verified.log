@@ -1,0 +1,52 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.5.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :buildSrc:compileJava NO-SOURCE
+> Task :buildSrc:compileGroovy UP-TO-DATE
+> Task :buildSrc:processResources NO-SOURCE
+> Task :buildSrc:classes UP-TO-DATE
+> Task :buildSrc:jar UP-TO-DATE
+
+> Configure project :
+Fabric Loom: 1.17.21
+
+> Task :generateShaderRecords
+> Task :compileJava UP-TO-DATE
+> Task :bundleNgxNatives
+
+> Task :compileShaders
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\build\volume-clouds\source\shaders\display\display.comp
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\build\volume-clouds\source\shaders\display\exposure_hist.comp
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\build\volume-clouds\source\shaders\display\exposure_resolve.comp
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\build\volume-clouds\source\shaders\display\hdr_ui_composite.comp
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\build\volume-clouds\source\shaders\display\sdr_present.comp
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\build\volume-clouds\source\shaders\overlay\block_outline.frag
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\build\volume-clouds\source\shaders\overlay\block_outline.vert
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\build\volume-clouds\source\shaders\overlay\entity_glow.frag
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\build\volume-clouds\source\shaders\overlay\entity_glow.vert
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\build\volume-clouds\source\shaders\overlay\entity_glow_composite.frag
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\build\volume-clouds\source\shaders\overlay\name_tag.frag
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\build\volume-clouds\source\shaders\overlay\name_tag.vert
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\build\volume-clouds\source\shaders\overlay\overlay_fullscreen_triangle.vert
+F:\mygit\test\Caustica_n\Caustica-pom-relief-publish\build\volume-clouds\source\shaders\overlay\overlay_passthrough_composite.frag
+
+> Task :processResources
+> Task :classes
+> Task :processIncludeJars UP-TO-DATE
+> Task :sourcesJar
+> Task :compileTestJava UP-TO-DATE
+> Task :processTestResources NO-SOURCE
+> Task :testClasses UP-TO-DATE
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.joml.MemUtil$MemUtilUnsafe (file:/C:/Users/akarin/.gradle/caches/modules-2/files-2.1/org.joml/joml/1.10.8/fc0a71dad90a2cf41d82a76156a0e700af8e4f8d/joml-1.10.8.jar)
+WARNING: Please consider reporting this to the maintainers of class org.joml.MemUtil$MemUtilUnsafe
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+> Task :jar
+> Task :test
+> Task :assemble
+> Task :validateAccessWidener NO-SOURCE
+> Task :check
+> Task :build
+
+BUILD SUCCESSFUL in 1m 28s
+12 actionable tasks: 7 executed, 5 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.5.0/userguide/configuration_cache_enabling.html

@@ -78,6 +78,7 @@ public final class RtBlockMaterials {
         int page;
         int x;
         int y;
+        boolean hasAuthoredSss;
         RtMaterialDesc.EmissionSummary emissionSummary = RtMaterialDesc.EmissionSummary.NONE;
         RtEmissionGrid emissionGrid;
 
@@ -241,6 +242,7 @@ public final class RtBlockMaterials {
         authored.parallelStream().forEach(candidate -> {
             try {
                 Decoded decoded = decode(candidate);
+                candidate.hasAuthoredSss = decoded.hasAuthoredSss();
                 candidate.emissionSummary = decoded.emissionSummary();
                 candidate.emissionGrid = decoded.emissionGrid();
                 pagePixels[candidate.page].write(candidate, decoded.levels());
@@ -271,7 +273,9 @@ public final class RtBlockMaterials {
         for (Candidate candidate : authored) {
             if (candidate.page < 0) continue;
             int maxLod = maxLodFor(candidate.width, candidate.height);
-            Entry entry = new Entry(candidate.features, candidate.page, maxLod,
+            int entryFeatures = candidate.features
+                    | (candidate.hasAuthoredSss ? RtMaterialRegistry.FEATURE_SSS_AUTHORED : 0);
+            Entry entry = new Entry(entryFeatures, candidate.page, maxLod,
                     candidate.x / (float) pageSize, candidate.y / (float) pageSize,
                     candidate.width / (float) pageSize, candidate.height / (float) pageSize,
                     candidate.blockSprite() ? candidate.sprite.getU0() : 0.0f,
@@ -326,7 +330,8 @@ public final class RtBlockMaterials {
     }
 
     private record Decoded(List<RtMaterialTextureData.Level> levels,
-                           RtMaterialDesc.EmissionSummary emissionSummary, RtEmissionGrid emissionGrid) {
+                           RtMaterialDesc.EmissionSummary emissionSummary, RtEmissionGrid emissionGrid,
+                           boolean hasAuthoredSss) {
     }
 
     /** Reduce a per-texel emission mask to the light collector's summary grid (premultiplied by albedo). */
@@ -358,6 +363,7 @@ public final class RtBlockMaterials {
             float[] surface1 = new float[surface0.length];
             float[] linearAlbedo = new float[surface0.length];
             float[] authoredEmission = spec != null ? new float[width * height] : null;
+            boolean hasAuthoredSss = false;
             NativeImage albedo = candidate.blockSprite()
                     ? ((SpriteContentsAccessor) candidate.sprite.contents()).caustica$originalImage()
                     : resourceAlbedo;
@@ -383,6 +389,7 @@ public final class RtBlockMaterials {
                         surface0[i + 2] = decoded.emission();
                         authoredEmission[y * width + x] = decoded.emission() * aa;
                         surface0[i + 3] = decoded.sss();
+                        if (decoded.sss() > 0.001f) hasAuthoredSss = true;
                         surface1[i] = decoded.f0r();
                         surface1[i + 1] = decoded.f0g();
                         surface1[i + 2] = decoded.f0b();
@@ -428,7 +435,7 @@ public final class RtBlockMaterials {
             }
             int maxLod = maxLodFor(width, height);
             return new Decoded(RtMaterialTextureData.mipChain(new RtMaterialTextureData.Level(width, height,
-                    surface0, normalAo, surface1), maxLod), emissionSummary, grid);
+                    surface0, normalAo, surface1), maxLod), emissionSummary, grid, hasAuthoredSss);
         } finally {
             if (spec != null) spec.close();
             if (normal != null) normal.close();

@@ -37,6 +37,10 @@ final class RtJitterConventionTest {
                         // A projected image must shift by -sample jitter to land at the storage pixel.
                         assertEquals(centreX, currentX - 2 * jx / renderWidth, 1e-6f);
                         assertEquals(centreY, currentY - 2 * jy / renderHeight, 1e-6f);
+                        // FG's SDK expects that same image displacement in clip space, even when
+                        // guides and display have different resolutions. Adding it recovers storage.
+                        assertEquals(centreX, currentX + RtFgCamera.clipJitter(jx, renderWidth), 1e-6f);
+                        assertEquals(centreY, currentY + RtFgCamera.clipJitter(jy, renderHeight), 1e-6f);
                         // Unjittered previous VP and current ray NDC produce zero static scene motion.
                         assertEquals(0f, (currentX - sampleX) * 0.5f * renderWidth, 0.001f);
                         assertEquals(0f, (currentY - sampleY) * 0.5f * renderHeight, 0.001f);
@@ -44,6 +48,7 @@ final class RtJitterConventionTest {
                 }
             }
         }
+        assertEquals(0f, RtFgCamera.clipJitter(0f, 1280), 0f); // RR off/debug must not retain old jitter.
     }
 
     @Test
@@ -55,5 +60,19 @@ final class RtJitterConventionTest {
         assertTrue(composite.contains("-jitterX, -jitterY, frameViewRotation, frameProjection"));
         assertTrue(primary.contains("(uv + worldPush.jitter / size) * 2.0 - 1.0"));
         assertTrue(guides.contains("(prevClip.xy / prevClip.w - curNdc) * 0.5 * size"));
+    }
+
+    @Test
+    void fgReceivesTheJitterOfItsDepthGuidesInsteadOfAnImplicitZero() throws Exception {
+        String composite = Files.readString(Path.of("src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java"));
+        String backend = Files.readString(Path.of("src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtDlssFg.java"));
+        String shim = Files.readString(Path.of("native/ngx_shim/ngx_shim.cpp"));
+        assertTrue(shim.contains("opt.jitterOffset[0] = f->jitterX;"),
+                "FG is told zero jitter even though its depth and motion textures use jittered rays");
+        assertTrue(shim.contains("opt.jitterOffset[1] = f->jitterY;"));
+        assertTrue(composite.contains("fgGuideJitterX = RtFgCamera.clipJitter(jitterX, renderW)"));
+        assertTrue(composite.contains("fgGuideJitterY = RtFgCamera.clipJitter(jitterY, renderH)"));
+        assertTrue(composite.contains("fgGuideJitterX, fgGuideJitterY,"));
+        assertTrue(backend.contains("lib.setDlssgJitter(feature, jitterClipX, jitterClipY)"));
     }
 }

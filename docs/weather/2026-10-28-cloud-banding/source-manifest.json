@@ -1,0 +1,40 @@
+{
+  "base_jar_sha256": "E0319D68541F5A06FB0D64F366AD2C6B73518CA970257C7C0B88B1E2F0332991",
+  "base_patch": "../2026-10-27-cloud-relief/source-from-volume-v1.patch.gz",
+  "restore_verified": true,
+  "patch_sha256": "B6C2C5DB95AD81295D89B130AEC449D5E707693419C85F464A6FC55DE4BF85CC",
+  "files": [
+    {
+      "path": "shaders/world/cloud_nubis.slang",
+      "sha256_lf": "F90BA71551BA7BA38A21C3AC106107ECB7B7B87AD286891D7AC5DD350C5DF67E"
+    },
+    {
+      "path": "shaders/world/cloud_nubis_math.slang",
+      "sha256_lf": "C47D198BF3E6295FB48CDF04944D780D943BA0DB420110FBD4C014F36C7CF0EA"
+    },
+    {
+      "path": "shaders/world/world.rmiss.slang",
+      "sha256_lf": "29651FCBC5F5DCD3CBC85EFFBEE2471A38F01B6E2C38F8C06203A77D81248E95"
+    },
+    {
+      "path": "shaders/world/world_primary.rgen.slang",
+      "sha256_lf": "72E61AD63C44749FF7E4C3E7AC93E43AC6028A71FE5D994B51D42AFFD8F1D16E"
+    },
+    {
+      "path": "shaders/world/cloud_environment.comp.slang",
+      "sha256_lf": "220D375BF1CA87715638F3A65D1273C4C5823E4D7361214DB889FFFDF1F7552A"
+    },
+    {
+      "path": "scripts/test_cloud_banding.py",
+      "sha256_lf": "CC588D66C4408204351B7BCC8C2229DF0190C12E592B7720899E37416ADDC983"
+    },
+    {
+      "path": "src/test/slang/cloud_banding_test.slang",
+      "sha256_lf": "EC361A7B1876E84EF4B3120089B6D176E2B687C73B26096C8683EFFB73799AB1"
+    },
+    {
+      "path": "src/test/cpp/cloud_banding_runner.cpp",
+      "sha256_lf": "40AD06D033CBAC90CD0E30F3D76509CAC63F8A9EE5741AD5558C4B3DD92B91B6"
+    }
+  ]
+}

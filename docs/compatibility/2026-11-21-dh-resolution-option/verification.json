@@ -1,0 +1,28 @@
+{
+  "sha256": "a7bd78a52e95bdcb96a5667234029140258cce44b252c7214a4e08b8aef0498e",
+  "version": "0.5",
+  "minecraft": "26.2",
+  "junit": {
+    "tests": 290,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 63
+  },
+  "compiledEntries": {
+    ".class": 418,
+    ".spv": 28
+  },
+  "featureGate": "Opt-in composite.distant-low-resolution; false for existing and new configurations",
+  "shaderEmbeddedSourcesEqualCurrentSnapshot": true,
+  "nativeLibrariesUnchangedFromAcceptedBase": true,
+  "allCompiledEntriesEqualToBuildOutputs": true,
+  "defaultDistantLowResolution": false,
+  "localization": [
+    "en_us",
+    "zh_cn"
+  ],
+  "validatedShaderCount": 28,
+  "previousPackage": "caustica-0.5-dh-native-resolution-test.jar.disabled",
+  "activatedAt": "2026-11-21T11:51:26.2694126+08:00"
+}

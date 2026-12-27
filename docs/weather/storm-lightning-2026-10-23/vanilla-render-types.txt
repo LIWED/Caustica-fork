@@ -1,0 +1,1381 @@
+Compiled from "RenderTypes.java"
+public class net.minecraft.client.renderer.rendertype.RenderTypes {
+  static final java.util.function.BiFunction<net.minecraft.resources.Identifier, java.lang.Boolean, net.minecraft.client.renderer.rendertype.RenderType> OUTLINE;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType SOLID_MOVING_BLOCK;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType CUTOUT_MOVING_BLOCK;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType TRANSLUCENT_MOVING_BLOCK;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> ARMOR_CUTOUT_NO_CULL;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> ARMOR_TRANSLUCENT;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> ENTITY_SOLID;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> ENTITY_SOLID_Z_OFFSET_FORWARD;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> ENTITY_CUTOUT_CULL;
+
+  private static final java.util.function.BiFunction<net.minecraft.resources.Identifier, java.lang.Boolean, net.minecraft.client.renderer.rendertype.RenderType> ENTITY_CUTOUT;
+
+  private static final java.util.function.BiFunction<net.minecraft.resources.Identifier, java.lang.Boolean, net.minecraft.client.renderer.rendertype.RenderType> ENTITY_CUTOUT_Z_OFFSET;
+
+  private static final java.util.function.BiFunction<net.minecraft.resources.Identifier, net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> ENTITY_CUTOUT_DISSOLVE;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> ENTITY_TRANSLUCENT_CULL_ITEM_TARGET;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> ITEM_CUTOUT;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> ITEM_TRANSLUCENT;
+
+  private static final java.util.function.BiFunction<net.minecraft.resources.Identifier, java.lang.Boolean, net.minecraft.client.renderer.rendertype.RenderType> ENTITY_TRANSLUCENT;
+
+  private static final java.util.function.BiFunction<net.minecraft.resources.Identifier, java.lang.Boolean, net.minecraft.client.renderer.rendertype.RenderType> ENTITY_TRANSLUCENT_EMISSIVE;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> END_CRYSTAL_BEAM;
+
+  private static final java.util.function.BiFunction<net.minecraft.resources.Identifier, java.lang.Boolean, net.minecraft.client.renderer.rendertype.RenderType> BEACON_BEAM;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> BANNER_PATTERN;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> ENTITY_SHADOW;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> EYES;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType LEASH;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType WATER_MASK;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType ARMOR_ENTITY_GLINT;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType GLINT_TRANSLUCENT;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType GLINT;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType ENTITY_GLINT;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> CRUMBLING;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> TEXT;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType TEXT_BACKGROUND;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> TEXT_GRAYSCALE;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> TEXT_POLYGON_OFFSET;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> TEXT_GRAYSCALE_POLYGON_OFFSET;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> TEXT_SEE_THROUGH;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType TEXT_BACKGROUND_SEE_THROUGH;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> TEXT_GRAYSCALE_SEE_THROUGH;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType LIGHTNING;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType DRAGON_RAYS;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType END_PORTAL;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType END_GATEWAY;
+
+  public static final net.minecraft.client.renderer.rendertype.RenderType LINES;
+
+  public static final net.minecraft.client.renderer.rendertype.RenderType LINES_TRANSLUCENT;
+
+  public static final net.minecraft.client.renderer.rendertype.RenderType SECONDARY_BLOCK_OUTLINE;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType DEBUG_FILLED_BOX;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType DEBUG_POINT;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType DEBUG_QUADS;
+
+  private static final net.minecraft.client.renderer.rendertype.RenderType DEBUG_TRIANGLE_FAN;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> BLOCK_SCREEN_EFFECT;
+
+  private static final java.util.function.Function<net.minecraft.resources.Identifier, net.minecraft.client.renderer.rendertype.RenderType> FIRE_SCREEN_EFFECT;
+
+  public net.minecraft.client.renderer.rendertype.RenderTypes();
+    Code:
+         0: aload_0
+         1: invokespecial #1                  // Method java/lang/Object."<init>":()V
+         4: return
+
+  private static net.minecraft.client.renderer.rendertype.RenderSetup createMovingBlockSetup(com.mojang.blaze3d.pipeline.RenderPipeline, boolean);
+    Code:
+         0: aload_0
+         1: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         4: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         7: ldc           #19                 // String Sampler0
+         9: getstatic     #21                 // Field net/minecraft/client/renderer/texture/TextureAtlas.LOCATION_BLOCKS:Lnet/minecraft/resources/Identifier;
+        12: invokedynamic #27,  0             // InvokeDynamic #0:get:()Ljava/util/function/Supplier;
+        17: invokevirtual #31                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;Ljava/util/function/Supplier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        20: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        23: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        26: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        29: astore_2
+        30: iload_1
+        31: ifeq          47
+        34: aload_2
+        35: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        38: pop
+        39: aload_2
+        40: getstatic     #51                 // Field net/minecraft/client/renderer/rendertype/OutputTarget.ITEM_ENTITY_TARGET:Lnet/minecraft/client/renderer/rendertype/OutputTarget;
+        43: invokevirtual #57                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutputTarget:(Lnet/minecraft/client/renderer/rendertype/OutputTarget;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        46: pop
+        47: aload_2
+        48: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        51: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType solidMovingBlock();
+    Code:
+         0: getstatic     #65                 // Field SOLID_MOVING_BLOCK:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType cutoutMovingBlock();
+    Code:
+         0: getstatic     #71                 // Field CUTOUT_MOVING_BLOCK:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType translucentMovingBlock();
+    Code:
+         0: getstatic     #74                 // Field TRANSLUCENT_MOVING_BLOCK:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType armorCutoutNoCull(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #77                 // Field ARMOR_CUTOUT_NO_CULL:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType createArmorDecalCutoutNoCull(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #89                 // Field net/minecraft/client/renderer/RenderPipelines.ARMOR_DECAL_CUTOUT_NO_CULL:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: getstatic     #101                // Field net/minecraft/client/renderer/rendertype/LayeringTransform.VIEW_OFFSET_Z_LAYERING:Lnet/minecraft/client/renderer/rendertype/LayeringTransform;
+        21: invokevirtual #107                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setLayeringTransform:(Lnet/minecraft/client/renderer/rendertype/LayeringTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        24: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        27: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        30: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        33: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        36: astore_1
+        37: ldc           #111                // String armor_decal_cutout_no_cull
+        39: aload_1
+        40: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        43: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType armorTranslucent(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #117                // Field ARMOR_TRANSLUCENT:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entitySolid(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #120                // Field ENTITY_SOLID:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entitySolidZOffsetForward(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #123                // Field ENTITY_SOLID_Z_OFFSET_FORWARD:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entityCutoutCull(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #126                // Field ENTITY_CUTOUT_CULL:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entityCutout(net.minecraft.resources.Identifier, boolean);
+    Code:
+         0: getstatic     #129                // Field ENTITY_CUTOUT:Ljava/util/function/BiFunction;
+         3: aload_0
+         4: iload_1
+         5: invokestatic  #133                // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+         8: invokeinterface #139,  3          // InterfaceMethod java/util/function/BiFunction.apply:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+        13: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        16: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entityCutout(net.minecraft.resources.Identifier);
+    Code:
+         0: aload_0
+         1: iconst_1
+         2: invokestatic  #144                // Method entityCutout:(Lnet/minecraft/resources/Identifier;Z)Lnet/minecraft/client/renderer/rendertype/RenderType;
+         5: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entityCutoutZOffset(net.minecraft.resources.Identifier, boolean);
+    Code:
+         0: getstatic     #148                // Field ENTITY_CUTOUT_Z_OFFSET:Ljava/util/function/BiFunction;
+         3: aload_0
+         4: iload_1
+         5: invokestatic  #133                // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+         8: invokeinterface #139,  3          // InterfaceMethod java/util/function/BiFunction.apply:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+        13: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        16: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entityCutoutZOffset(net.minecraft.resources.Identifier);
+    Code:
+         0: aload_0
+         1: iconst_1
+         2: invokestatic  #151                // Method entityCutoutZOffset:(Lnet/minecraft/resources/Identifier;Z)Lnet/minecraft/client/renderer/rendertype/RenderType;
+         5: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entityCutoutDissolve(net.minecraft.resources.Identifier, net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #154                // Field ENTITY_CUTOUT_DISSOLVE:Ljava/util/function/BiFunction;
+         3: aload_0
+         4: aload_1
+         5: invokeinterface #139,  3          // InterfaceMethod java/util/function/BiFunction.apply:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+        10: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        13: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entityTranslucentCullItemTarget(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #157                // Field ENTITY_TRANSLUCENT_CULL_ITEM_TARGET:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType itemCutout(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #160                // Field ITEM_CUTOUT:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType itemTranslucent(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #163                // Field ITEM_TRANSLUCENT:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entityTranslucent(net.minecraft.resources.Identifier, boolean);
+    Code:
+         0: getstatic     #166                // Field ENTITY_TRANSLUCENT:Ljava/util/function/BiFunction;
+         3: aload_0
+         4: iload_1
+         5: invokestatic  #133                // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+         8: invokeinterface #139,  3          // InterfaceMethod java/util/function/BiFunction.apply:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+        13: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        16: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entityTranslucent(net.minecraft.resources.Identifier);
+    Code:
+         0: aload_0
+         1: iconst_1
+         2: invokestatic  #169                // Method entityTranslucent:(Lnet/minecraft/resources/Identifier;Z)Lnet/minecraft/client/renderer/rendertype/RenderType;
+         5: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entityTranslucentEmissive(net.minecraft.resources.Identifier, boolean);
+    Code:
+         0: getstatic     #172                // Field ENTITY_TRANSLUCENT_EMISSIVE:Ljava/util/function/BiFunction;
+         3: aload_0
+         4: iload_1
+         5: invokestatic  #133                // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+         8: invokeinterface #139,  3          // InterfaceMethod java/util/function/BiFunction.apply:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+        13: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        16: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entityTranslucentEmissive(net.minecraft.resources.Identifier);
+    Code:
+         0: aload_0
+         1: iconst_1
+         2: invokestatic  #175                // Method entityTranslucentEmissive:(Lnet/minecraft/resources/Identifier;Z)Lnet/minecraft/client/renderer/rendertype/RenderType;
+         5: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType endCrystalBeam(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #178                // Field END_CRYSTAL_BEAM:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType beaconBeam(net.minecraft.resources.Identifier, boolean);
+    Code:
+         0: getstatic     #181                // Field BEACON_BEAM:Ljava/util/function/BiFunction;
+         3: aload_0
+         4: iload_1
+         5: invokestatic  #133                // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+         8: invokeinterface #139,  3          // InterfaceMethod java/util/function/BiFunction.apply:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+        13: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        16: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType bannerPattern(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #184                // Field BANNER_PATTERN:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entityShadow(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #187                // Field ENTITY_SHADOW:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType eyes(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #190                // Field EYES:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType breezeEyes(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #172                // Field ENTITY_TRANSLUCENT_EMISSIVE:Ljava/util/function/BiFunction;
+         3: aload_0
+         4: iconst_0
+         5: invokestatic  #133                // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+         8: invokeinterface #139,  3          // InterfaceMethod java/util/function/BiFunction.apply:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+        13: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        16: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType breezeWind(net.minecraft.resources.Identifier, float, float);
+    Code:
+         0: ldc           #193                // String breeze_wind
+         2: getstatic     #195                // Field net/minecraft/client/renderer/RenderPipelines.BREEZE_WIND:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         5: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         8: ldc           #19                 // String Sampler0
+        10: aload_0
+        11: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        14: new           #198                // class net/minecraft/client/renderer/rendertype/TextureTransform$OffsetTextureTransform
+        17: dup
+        18: fload_1
+        19: fload_2
+        20: invokespecial #200                // Method net/minecraft/client/renderer/rendertype/TextureTransform$OffsetTextureTransform."<init>":(FF)V
+        23: invokevirtual #203                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setTextureTransform:(Lnet/minecraft/client/renderer/rendertype/TextureTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        26: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        29: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        32: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        35: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        38: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType energySwirl(net.minecraft.resources.Identifier, float, float);
+    Code:
+         0: ldc           #207                // String energy_swirl
+         2: getstatic     #209                // Field net/minecraft/client/renderer/RenderPipelines.ENERGY_SWIRL:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         5: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         8: ldc           #19                 // String Sampler0
+        10: aload_0
+        11: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        14: new           #198                // class net/minecraft/client/renderer/rendertype/TextureTransform$OffsetTextureTransform
+        17: dup
+        18: fload_1
+        19: fload_2
+        20: invokespecial #200                // Method net/minecraft/client/renderer/rendertype/TextureTransform$OffsetTextureTransform."<init>":(FF)V
+        23: invokevirtual #203                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setTextureTransform:(Lnet/minecraft/client/renderer/rendertype/TextureTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        26: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        29: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        32: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        35: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        38: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        41: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType leash();
+    Code:
+         0: getstatic     #212                // Field LEASH:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType waterMask();
+    Code:
+         0: getstatic     #215                // Field WATER_MASK:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType outline(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #218                // Field OUTLINE:Ljava/util/function/BiFunction;
+         3: aload_0
+         4: iconst_0
+         5: invokestatic  #133                // Method java/lang/Boolean.valueOf:(Z)Ljava/lang/Boolean;
+         8: invokeinterface #139,  3          // InterfaceMethod java/util/function/BiFunction.apply:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+        13: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        16: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType armorEntityGlint();
+    Code:
+         0: getstatic     #221                // Field ARMOR_ENTITY_GLINT:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType glintTranslucent();
+    Code:
+         0: getstatic     #224                // Field GLINT_TRANSLUCENT:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType glint();
+    Code:
+         0: getstatic     #227                // Field GLINT:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType entityGlint();
+    Code:
+         0: getstatic     #230                // Field ENTITY_GLINT:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType crumbling(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #233                // Field CRUMBLING:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType text(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #236                // Field TEXT:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType textBackground();
+    Code:
+         0: getstatic     #239                // Field TEXT_BACKGROUND:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType textGrayscale(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #242                // Field TEXT_GRAYSCALE:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType textPolygonOffset(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #245                // Field TEXT_POLYGON_OFFSET:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType textGrayscalePolygonOffset(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #248                // Field TEXT_GRAYSCALE_POLYGON_OFFSET:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType textSeeThrough(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #251                // Field TEXT_SEE_THROUGH:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType textBackgroundSeeThrough();
+    Code:
+         0: getstatic     #254                // Field TEXT_BACKGROUND_SEE_THROUGH:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType textGrayscaleSeeThrough(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #257                // Field TEXT_GRAYSCALE_SEE_THROUGH:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType lightning();
+    Code:
+         0: getstatic     #260                // Field LIGHTNING:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType dragonRays();
+    Code:
+         0: getstatic     #263                // Field DRAGON_RAYS:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType endPortal();
+    Code:
+         0: getstatic     #266                // Field END_PORTAL:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType endGateway();
+    Code:
+         0: getstatic     #269                // Field END_GATEWAY:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType lines();
+    Code:
+         0: getstatic     #272                // Field LINES:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType linesTranslucent();
+    Code:
+         0: getstatic     #275                // Field LINES_TRANSLUCENT:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType secondaryBlockOutline();
+    Code:
+         0: getstatic     #278                // Field SECONDARY_BLOCK_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType debugFilledBox();
+    Code:
+         0: getstatic     #281                // Field DEBUG_FILLED_BOX:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType debugPoint();
+    Code:
+         0: getstatic     #284                // Field DEBUG_POINT:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType debugQuads();
+    Code:
+         0: getstatic     #287                // Field DEBUG_QUADS:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType debugTriangleFan();
+    Code:
+         0: getstatic     #290                // Field DEBUG_TRIANGLE_FAN:Lnet/minecraft/client/renderer/rendertype/RenderType;
+         3: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType blockScreenEffect(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #293                // Field BLOCK_SCREEN_EFFECT:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  public static net.minecraft.client.renderer.rendertype.RenderType fireScreenEffect(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #296                // Field FIRE_SCREEN_EFFECT:Ljava/util/function/Function;
+         3: aload_0
+         4: invokeinterface #81,  2           // InterfaceMethod java/util/function/Function.apply:(Ljava/lang/Object;)Ljava/lang/Object;
+         9: checkcast     #87                 // class net/minecraft/client/renderer/rendertype/RenderType
+        12: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$27(net.minecraft.resources.Identifier);
+    Code:
+         0: ldc_w         #299                // String fire_screen_effect
+         3: getstatic     #301                // Field net/minecraft/client/renderer/RenderPipelines.FIRE_SCREEN_EFFECT:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         6: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         9: ldc           #19                 // String Sampler0
+        11: aload_0
+        12: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        18: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        21: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$26(net.minecraft.resources.Identifier);
+    Code:
+         0: ldc_w         #303                // String block_screen_effect
+         3: getstatic     #305                // Field net/minecraft/client/renderer/RenderPipelines.BLOCK_SCREEN_EFFECT:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         6: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         9: ldc           #19                 // String Sampler0
+        11: aload_0
+        12: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        18: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        21: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$25(net.minecraft.resources.Identifier);
+    Code:
+         0: ldc_w         #307                // String text_grayscale_see_through
+         3: getstatic     #309                // Field net/minecraft/client/renderer/RenderPipelines.TEXT_GRAYSCALE_SEE_THROUGH:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         6: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         9: ldc           #19                 // String Sampler0
+        11: aload_0
+        12: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        21: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        24: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        27: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$24(net.minecraft.resources.Identifier);
+    Code:
+         0: ldc_w         #311                // String text_see_through
+         3: getstatic     #313                // Field net/minecraft/client/renderer/RenderPipelines.TEXT_SEE_THROUGH:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         6: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         9: ldc           #19                 // String Sampler0
+        11: aload_0
+        12: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        21: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        24: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$23(net.minecraft.resources.Identifier);
+    Code:
+         0: ldc_w         #315                // String text_grayscale_polygon_offset
+         3: getstatic     #317                // Field net/minecraft/client/renderer/RenderPipelines.TEXT_GRAYSCALE_POLYGON_OFFSET:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         6: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         9: ldc           #19                 // String Sampler0
+        11: aload_0
+        12: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        21: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        24: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        27: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$22(net.minecraft.resources.Identifier);
+    Code:
+         0: ldc_w         #319                // String text_polygon_offset
+         3: getstatic     #321                // Field net/minecraft/client/renderer/RenderPipelines.TEXT_POLYGON_OFFSET:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         6: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         9: ldc           #19                 // String Sampler0
+        11: aload_0
+        12: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        21: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        24: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        27: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$21(net.minecraft.resources.Identifier);
+    Code:
+         0: ldc_w         #323                // String text_grayscale
+         3: getstatic     #325                // Field net/minecraft/client/renderer/RenderPipelines.TEXT_GRAYSCALE:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         6: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         9: ldc           #19                 // String Sampler0
+        11: aload_0
+        12: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        21: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        24: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$20(net.minecraft.resources.Identifier);
+    Code:
+         0: ldc_w         #327                // String text
+         3: getstatic     #329                // Field net/minecraft/client/renderer/RenderPipelines.TEXT:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         6: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         9: ldc           #19                 // String Sampler0
+        11: aload_0
+        12: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        21: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        24: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$19(net.minecraft.resources.Identifier);
+    Code:
+         0: ldc_w         #331                // String crumbling
+         3: getstatic     #333                // Field net/minecraft/client/renderer/RenderPipelines.CRUMBLING:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         6: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         9: ldc           #19                 // String Sampler0
+        11: aload_0
+        12: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        21: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        24: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$18(net.minecraft.resources.Identifier);
+    Code:
+         0: ldc_w         #335                // String eyes
+         3: getstatic     #337                // Field net/minecraft/client/renderer/RenderPipelines.EYES:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         6: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         9: ldc           #19                 // String Sampler0
+        11: aload_0
+        12: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        21: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        24: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$17(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #339                // Field net/minecraft/client/renderer/RenderPipelines.ENTITY_SHADOW:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: getstatic     #101                // Field net/minecraft/client/renderer/rendertype/LayeringTransform.VIEW_OFFSET_Z_LAYERING:Lnet/minecraft/client/renderer/rendertype/LayeringTransform;
+        21: invokevirtual #107                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setLayeringTransform:(Lnet/minecraft/client/renderer/rendertype/LayeringTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        24: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        27: astore_1
+        28: ldc_w         #341                // String entity_shadow
+        31: aload_1
+        32: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        35: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$16(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #343                // Field net/minecraft/client/renderer/RenderPipelines.BANNER_PATTERN:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        21: astore_1
+        22: ldc_w         #345                // String banner_pattern
+        25: aload_1
+        26: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        29: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$15(net.minecraft.resources.Identifier, java.lang.Boolean);
+    Code:
+         0: aload_1
+         1: invokevirtual #347                // Method java/lang/Boolean.booleanValue:()Z
+         4: ifeq          13
+         7: getstatic     #351                // Field net/minecraft/client/renderer/RenderPipelines.BEACON_BEAM_TRANSLUCENT:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+        10: goto          16
+        13: getstatic     #354                // Field net/minecraft/client/renderer/RenderPipelines.BEACON_BEAM_OPAQUE:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+        16: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        19: ldc           #19                 // String Sampler0
+        21: aload_0
+        22: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        25: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        28: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        31: astore_2
+        32: ldc_w         #357                // String beacon_beam
+        35: aload_2
+        36: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        39: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$14(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #359                // Field net/minecraft/client/renderer/RenderPipelines.END_CRYSTAL_BEAM:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: getstatic     #361                // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.NONE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        18: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        21: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        24: astore_1
+        25: ldc_w         #364                // String end_crystal_beam
+        28: aload_1
+        29: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        32: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$13(net.minecraft.resources.Identifier, java.lang.Boolean);
+    Code:
+         0: getstatic     #366                // Field net/minecraft/client/renderer/RenderPipelines.ENTITY_TRANSLUCENT_EMISSIVE:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        21: aload_1
+        22: invokevirtual #347                // Method java/lang/Boolean.booleanValue:()Z
+        25: ifeq          34
+        28: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        31: goto          37
+        34: getstatic     #361                // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.NONE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        37: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        40: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        43: astore_2
+        44: ldc_w         #368                // String entity_translucent_emissive
+        47: aload_2
+        48: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        51: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$12(net.minecraft.resources.Identifier, java.lang.Boolean);
+    Code:
+         0: getstatic     #370                // Field net/minecraft/client/renderer/RenderPipelines.ENTITY_TRANSLUCENT:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        21: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        24: aload_1
+        25: invokevirtual #347                // Method java/lang/Boolean.booleanValue:()Z
+        28: ifeq          37
+        31: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        34: goto          40
+        37: getstatic     #361                // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.NONE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        40: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        43: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        46: astore_2
+        47: ldc_w         #372                // String entity_translucent
+        50: aload_2
+        51: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        54: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$11(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #374                // Field net/minecraft/client/renderer/RenderPipelines.ITEM_TRANSLUCENT:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: getstatic     #51                 // Field net/minecraft/client/renderer/rendertype/OutputTarget.ITEM_ENTITY_TARGET:Lnet/minecraft/client/renderer/rendertype/OutputTarget;
+        15: invokevirtual #57                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutputTarget:(Lnet/minecraft/client/renderer/rendertype/OutputTarget;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        21: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        24: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        27: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        30: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        33: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        36: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        39: astore_1
+        40: ldc_w         #376                // String item_translucent
+        43: aload_1
+        44: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        47: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$10(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #378                // Field net/minecraft/client/renderer/RenderPipelines.ITEM_CUTOUT:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        21: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        24: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        27: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        30: astore_1
+        31: ldc_w         #380                // String item_cutout
+        34: aload_1
+        35: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        38: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$9(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #382                // Field net/minecraft/client/renderer/RenderPipelines.ENTITY_TRANSLUCENT_CULL:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: getstatic     #51                 // Field net/minecraft/client/renderer/rendertype/OutputTarget.ITEM_ENTITY_TARGET:Lnet/minecraft/client/renderer/rendertype/OutputTarget;
+        15: invokevirtual #57                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutputTarget:(Lnet/minecraft/client/renderer/rendertype/OutputTarget;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        21: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        24: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        27: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        30: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        33: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        36: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        39: astore_1
+        40: ldc_w         #385                // String entity_translucent_cull_item_target
+        43: aload_1
+        44: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        47: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$8(net.minecraft.resources.Identifier, net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #387                // Field net/minecraft/client/renderer/RenderPipelines.ENTITY_CUTOUT_DISSOLVE:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: ldc_w         #389                // String DissolveMaskSampler
+        15: aload_1
+        16: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        19: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        22: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        25: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        28: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        31: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        34: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        37: astore_2
+        38: ldc_w         #391                // String entity_cutout_dissolve
+        41: aload_2
+        42: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        45: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$7(net.minecraft.resources.Identifier, java.lang.Boolean);
+    Code:
+         0: getstatic     #393                // Field net/minecraft/client/renderer/RenderPipelines.ENTITY_CUTOUT_Z_OFFSET:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: getstatic     #101                // Field net/minecraft/client/renderer/rendertype/LayeringTransform.VIEW_OFFSET_Z_LAYERING:Lnet/minecraft/client/renderer/rendertype/LayeringTransform;
+        21: invokevirtual #107                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setLayeringTransform:(Lnet/minecraft/client/renderer/rendertype/LayeringTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        24: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        27: aload_1
+        28: invokevirtual #347                // Method java/lang/Boolean.booleanValue:()Z
+        31: ifeq          40
+        34: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        37: goto          43
+        40: getstatic     #361                // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.NONE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        43: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        46: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        49: astore_2
+        50: ldc_w         #395                // String entity_cutout_z_offset
+        53: aload_2
+        54: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        57: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$6(net.minecraft.resources.Identifier, java.lang.Boolean);
+    Code:
+         0: getstatic     #397                // Field net/minecraft/client/renderer/RenderPipelines.ENTITY_CUTOUT:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        21: aload_1
+        22: invokevirtual #347                // Method java/lang/Boolean.booleanValue:()Z
+        25: ifeq          34
+        28: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        31: goto          37
+        34: getstatic     #361                // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.NONE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        37: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        40: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        43: astore_2
+        44: ldc_w         #399                // String entity_cutout
+        47: aload_2
+        48: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        51: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$5(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #401                // Field net/minecraft/client/renderer/RenderPipelines.ENTITY_CUTOUT_CULL:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        21: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        24: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        27: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        30: astore_1
+        31: ldc_w         #403                // String entity_cutout_cull
+        34: aload_1
+        35: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        38: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$4(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #405                // Field net/minecraft/client/renderer/RenderPipelines.ENTITY_SOLID_Z_OFFSET_FORWARD:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: getstatic     #407                // Field net/minecraft/client/renderer/rendertype/LayeringTransform.VIEW_OFFSET_Z_LAYERING_FORWARD:Lnet/minecraft/client/renderer/rendertype/LayeringTransform;
+        21: invokevirtual #107                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setLayeringTransform:(Lnet/minecraft/client/renderer/rendertype/LayeringTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        24: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        27: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        30: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        33: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        36: astore_1
+        37: ldc_w         #410                // String entity_solid_z_offset_forward
+        40: aload_1
+        41: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        44: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$3(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #412                // Field net/minecraft/client/renderer/RenderPipelines.ENTITY_SOLID:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        21: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        24: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        27: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        30: astore_1
+        31: ldc_w         #414                // String entity_solid
+        34: aload_1
+        35: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        38: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$2(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #416                // Field net/minecraft/client/renderer/RenderPipelines.ARMOR_TRANSLUCENT:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: getstatic     #101                // Field net/minecraft/client/renderer/rendertype/LayeringTransform.VIEW_OFFSET_Z_LAYERING:Lnet/minecraft/client/renderer/rendertype/LayeringTransform;
+        21: invokevirtual #107                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setLayeringTransform:(Lnet/minecraft/client/renderer/rendertype/LayeringTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        24: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        27: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        30: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        33: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        36: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        39: astore_1
+        40: ldc_w         #418                // String armor_translucent
+        43: aload_1
+        44: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        47: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$1(net.minecraft.resources.Identifier);
+    Code:
+         0: getstatic     #420                // Field net/minecraft/client/renderer/RenderPipelines.ARMOR_CUTOUT_NO_CULL:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+         3: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+         6: ldc           #19                 // String Sampler0
+         8: aload_0
+         9: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        12: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        15: invokevirtual #98                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useOverlay:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        18: getstatic     #101                // Field net/minecraft/client/renderer/rendertype/LayeringTransform.VIEW_OFFSET_Z_LAYERING:Lnet/minecraft/client/renderer/rendertype/LayeringTransform;
+        21: invokevirtual #107                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setLayeringTransform:(Lnet/minecraft/client/renderer/rendertype/LayeringTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        24: invokevirtual #35                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.affectsCrumbling:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        27: getstatic     #38                 // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.AFFECTS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        30: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        33: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        36: astore_1
+        37: ldc_w         #422                // String armor_cutout_no_cull
+        40: aload_1
+        41: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        44: areturn
+
+  private static com.mojang.blaze3d.textures.GpuSampler lambda$createMovingBlockSetup$0();
+    Code:
+         0: invokestatic  #424                // Method com/mojang/blaze3d/systems/RenderSystem.getSamplerCache:()Lcom/mojang/blaze3d/systems/SamplerCache;
+         3: getstatic     #430                // Field com/mojang/blaze3d/textures/AddressMode.CLAMP_TO_EDGE:Lcom/mojang/blaze3d/textures/AddressMode;
+         6: getstatic     #430                // Field com/mojang/blaze3d/textures/AddressMode.CLAMP_TO_EDGE:Lcom/mojang/blaze3d/textures/AddressMode;
+         9: getstatic     #436                // Field com/mojang/blaze3d/textures/FilterMode.LINEAR:Lcom/mojang/blaze3d/textures/FilterMode;
+        12: getstatic     #442                // Field com/mojang/blaze3d/textures/FilterMode.NEAREST:Lcom/mojang/blaze3d/textures/FilterMode;
+        15: iconst_1
+        16: invokevirtual #445                // Method com/mojang/blaze3d/systems/SamplerCache.getSampler:(Lcom/mojang/blaze3d/textures/AddressMode;Lcom/mojang/blaze3d/textures/AddressMode;Lcom/mojang/blaze3d/textures/FilterMode;Lcom/mojang/blaze3d/textures/FilterMode;Z)Lcom/mojang/blaze3d/textures/GpuSampler;
+        19: areturn
+
+  private static net.minecraft.client.renderer.rendertype.RenderType lambda$static$0(net.minecraft.resources.Identifier, java.lang.Boolean);
+    Code:
+         0: ldc_w         #451                // String outline
+         3: aload_1
+         4: invokevirtual #347                // Method java/lang/Boolean.booleanValue:()Z
+         7: ifeq          16
+        10: getstatic     #453                // Field net/minecraft/client/renderer/RenderPipelines.OUTLINE_CULL:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+        13: goto          19
+        16: getstatic     #456                // Field net/minecraft/client/renderer/RenderPipelines.OUTLINE_NO_CULL:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+        19: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        22: ldc           #19                 // String Sampler0
+        24: aload_0
+        25: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        28: getstatic     #459                // Field net/minecraft/client/renderer/rendertype/OutputTarget.OUTLINE_TARGET:Lnet/minecraft/client/renderer/rendertype/OutputTarget;
+        31: invokevirtual #57                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutputTarget:(Lnet/minecraft/client/renderer/rendertype/OutputTarget;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        34: getstatic     #462                // Field net/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty.IS_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;
+        37: invokevirtual #44                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutline:(Lnet/minecraft/client/renderer/rendertype/RenderSetup$OutlineProperty;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+        40: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        43: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        46: areturn
+
+  static {};
+    Code:
+         0: invokedynamic #465,  0            // InvokeDynamic #1:apply:()Ljava/util/function/BiFunction;
+         5: invokestatic  #468                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/BiFunction;)Ljava/util/function/BiFunction;
+         8: putstatic     #218                // Field OUTLINE:Ljava/util/function/BiFunction;
+        11: ldc_w         #474                // String solid_moving_block
+        14: getstatic     #476                // Field net/minecraft/client/renderer/RenderPipelines.SOLID_BLOCK:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+        17: iconst_0
+        18: invokestatic  #479                // Method createMovingBlockSetup:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;Z)Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        21: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        24: putstatic     #65                 // Field SOLID_MOVING_BLOCK:Lnet/minecraft/client/renderer/rendertype/RenderType;
+        27: ldc_w         #483                // String cutout_moving_block
+        30: getstatic     #485                // Field net/minecraft/client/renderer/RenderPipelines.CUTOUT_BLOCK:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+        33: iconst_0
+        34: invokestatic  #479                // Method createMovingBlockSetup:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;Z)Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        37: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        40: putstatic     #71                 // Field CUTOUT_MOVING_BLOCK:Lnet/minecraft/client/renderer/rendertype/RenderType;
+        43: ldc_w         #488                // String translucent_moving_block
+        46: getstatic     #490                // Field net/minecraft/client/renderer/RenderPipelines.TRANSLUCENT_BLOCK:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+        49: iconst_1
+        50: invokestatic  #479                // Method createMovingBlockSetup:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;Z)Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+        53: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+        56: putstatic     #74                 // Field TRANSLUCENT_MOVING_BLOCK:Lnet/minecraft/client/renderer/rendertype/RenderType;
+        59: invokedynamic #493,  0            // InvokeDynamic #2:apply:()Ljava/util/function/Function;
+        64: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+        67: putstatic     #77                 // Field ARMOR_CUTOUT_NO_CULL:Ljava/util/function/Function;
+        70: invokedynamic #499,  0            // InvokeDynamic #3:apply:()Ljava/util/function/Function;
+        75: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+        78: putstatic     #117                // Field ARMOR_TRANSLUCENT:Ljava/util/function/Function;
+        81: invokedynamic #500,  0            // InvokeDynamic #4:apply:()Ljava/util/function/Function;
+        86: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+        89: putstatic     #120                // Field ENTITY_SOLID:Ljava/util/function/Function;
+        92: invokedynamic #501,  0            // InvokeDynamic #5:apply:()Ljava/util/function/Function;
+        97: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       100: putstatic     #123                // Field ENTITY_SOLID_Z_OFFSET_FORWARD:Ljava/util/function/Function;
+       103: invokedynamic #502,  0            // InvokeDynamic #6:apply:()Ljava/util/function/Function;
+       108: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       111: putstatic     #126                // Field ENTITY_CUTOUT_CULL:Ljava/util/function/Function;
+       114: invokedynamic #503,  0            // InvokeDynamic #7:apply:()Ljava/util/function/BiFunction;
+       119: invokestatic  #468                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/BiFunction;)Ljava/util/function/BiFunction;
+       122: putstatic     #129                // Field ENTITY_CUTOUT:Ljava/util/function/BiFunction;
+       125: invokedynamic #504,  0            // InvokeDynamic #8:apply:()Ljava/util/function/BiFunction;
+       130: invokestatic  #468                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/BiFunction;)Ljava/util/function/BiFunction;
+       133: putstatic     #148                // Field ENTITY_CUTOUT_Z_OFFSET:Ljava/util/function/BiFunction;
+       136: invokedynamic #505,  0            // InvokeDynamic #9:apply:()Ljava/util/function/BiFunction;
+       141: invokestatic  #468                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/BiFunction;)Ljava/util/function/BiFunction;
+       144: putstatic     #154                // Field ENTITY_CUTOUT_DISSOLVE:Ljava/util/function/BiFunction;
+       147: invokedynamic #506,  0            // InvokeDynamic #10:apply:()Ljava/util/function/Function;
+       152: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       155: putstatic     #157                // Field ENTITY_TRANSLUCENT_CULL_ITEM_TARGET:Ljava/util/function/Function;
+       158: invokedynamic #507,  0            // InvokeDynamic #11:apply:()Ljava/util/function/Function;
+       163: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       166: putstatic     #160                // Field ITEM_CUTOUT:Ljava/util/function/Function;
+       169: invokedynamic #508,  0            // InvokeDynamic #12:apply:()Ljava/util/function/Function;
+       174: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       177: putstatic     #163                // Field ITEM_TRANSLUCENT:Ljava/util/function/Function;
+       180: invokedynamic #509,  0            // InvokeDynamic #13:apply:()Ljava/util/function/BiFunction;
+       185: invokestatic  #468                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/BiFunction;)Ljava/util/function/BiFunction;
+       188: putstatic     #166                // Field ENTITY_TRANSLUCENT:Ljava/util/function/BiFunction;
+       191: invokedynamic #510,  0            // InvokeDynamic #14:apply:()Ljava/util/function/BiFunction;
+       196: invokestatic  #468                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/BiFunction;)Ljava/util/function/BiFunction;
+       199: putstatic     #172                // Field ENTITY_TRANSLUCENT_EMISSIVE:Ljava/util/function/BiFunction;
+       202: invokedynamic #511,  0            // InvokeDynamic #15:apply:()Ljava/util/function/Function;
+       207: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       210: putstatic     #178                // Field END_CRYSTAL_BEAM:Ljava/util/function/Function;
+       213: invokedynamic #512,  0            // InvokeDynamic #16:apply:()Ljava/util/function/BiFunction;
+       218: invokestatic  #468                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/BiFunction;)Ljava/util/function/BiFunction;
+       221: putstatic     #181                // Field BEACON_BEAM:Ljava/util/function/BiFunction;
+       224: invokedynamic #513,  0            // InvokeDynamic #17:apply:()Ljava/util/function/Function;
+       229: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       232: putstatic     #184                // Field BANNER_PATTERN:Ljava/util/function/Function;
+       235: invokedynamic #514,  0            // InvokeDynamic #18:apply:()Ljava/util/function/Function;
+       240: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       243: putstatic     #187                // Field ENTITY_SHADOW:Ljava/util/function/Function;
+       246: invokedynamic #515,  0            // InvokeDynamic #19:apply:()Ljava/util/function/Function;
+       251: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       254: putstatic     #190                // Field EYES:Ljava/util/function/Function;
+       257: ldc_w         #516                // String leash
+       260: getstatic     #518                // Field net/minecraft/client/renderer/RenderPipelines.LEASH:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       263: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       266: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       269: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       272: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       275: putstatic     #212                // Field LEASH:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       278: ldc_w         #520                // String water_mask
+       281: getstatic     #522                // Field net/minecraft/client/renderer/RenderPipelines.WATER_MASK:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       284: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       287: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       290: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       293: putstatic     #215                // Field WATER_MASK:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       296: ldc_w         #524                // String armor_entity_glint
+       299: getstatic     #526                // Field net/minecraft/client/renderer/RenderPipelines.GLINT:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       302: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       305: ldc           #19                 // String Sampler0
+       307: getstatic     #528                // Field net/minecraft/client/renderer/feature/ItemFeatureRenderer.ENCHANTED_GLINT_ARMOR:Lnet/minecraft/resources/Identifier;
+       310: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       313: getstatic     #533                // Field net/minecraft/client/renderer/rendertype/TextureTransform.ARMOR_ENTITY_GLINT_TEXTURING:Lnet/minecraft/client/renderer/rendertype/TextureTransform;
+       316: invokevirtual #203                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setTextureTransform:(Lnet/minecraft/client/renderer/rendertype/TextureTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       319: getstatic     #101                // Field net/minecraft/client/renderer/rendertype/LayeringTransform.VIEW_OFFSET_Z_LAYERING:Lnet/minecraft/client/renderer/rendertype/LayeringTransform;
+       322: invokevirtual #107                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setLayeringTransform:(Lnet/minecraft/client/renderer/rendertype/LayeringTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       325: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       328: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       331: putstatic     #221                // Field ARMOR_ENTITY_GLINT:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       334: ldc_w         #539                // String glint_translucent
+       337: getstatic     #526                // Field net/minecraft/client/renderer/RenderPipelines.GLINT:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       340: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       343: ldc           #19                 // String Sampler0
+       345: getstatic     #541                // Field net/minecraft/client/renderer/feature/ItemFeatureRenderer.ENCHANTED_GLINT_ITEM:Lnet/minecraft/resources/Identifier;
+       348: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       351: getstatic     #544                // Field net/minecraft/client/renderer/rendertype/TextureTransform.GLINT_TEXTURING:Lnet/minecraft/client/renderer/rendertype/TextureTransform;
+       354: invokevirtual #203                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setTextureTransform:(Lnet/minecraft/client/renderer/rendertype/TextureTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       357: getstatic     #51                 // Field net/minecraft/client/renderer/rendertype/OutputTarget.ITEM_ENTITY_TARGET:Lnet/minecraft/client/renderer/rendertype/OutputTarget;
+       360: invokevirtual #57                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutputTarget:(Lnet/minecraft/client/renderer/rendertype/OutputTarget;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       363: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       366: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       369: putstatic     #224                // Field GLINT_TRANSLUCENT:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       372: ldc_w         #547                // String glint
+       375: getstatic     #526                // Field net/minecraft/client/renderer/RenderPipelines.GLINT:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       378: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       381: ldc           #19                 // String Sampler0
+       383: getstatic     #541                // Field net/minecraft/client/renderer/feature/ItemFeatureRenderer.ENCHANTED_GLINT_ITEM:Lnet/minecraft/resources/Identifier;
+       386: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       389: getstatic     #544                // Field net/minecraft/client/renderer/rendertype/TextureTransform.GLINT_TEXTURING:Lnet/minecraft/client/renderer/rendertype/TextureTransform;
+       392: invokevirtual #203                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setTextureTransform:(Lnet/minecraft/client/renderer/rendertype/TextureTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       395: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       398: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       401: putstatic     #227                // Field GLINT:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       404: ldc_w         #549                // String entity_glint
+       407: getstatic     #526                // Field net/minecraft/client/renderer/RenderPipelines.GLINT:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       410: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       413: ldc           #19                 // String Sampler0
+       415: getstatic     #541                // Field net/minecraft/client/renderer/feature/ItemFeatureRenderer.ENCHANTED_GLINT_ITEM:Lnet/minecraft/resources/Identifier;
+       418: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       421: getstatic     #551                // Field net/minecraft/client/renderer/rendertype/TextureTransform.ENTITY_GLINT_TEXTURING:Lnet/minecraft/client/renderer/rendertype/TextureTransform;
+       424: invokevirtual #203                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setTextureTransform:(Lnet/minecraft/client/renderer/rendertype/TextureTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       427: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       430: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       433: putstatic     #230                // Field ENTITY_GLINT:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       436: invokedynamic #554,  0            // InvokeDynamic #20:apply:()Ljava/util/function/Function;
+       441: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       444: putstatic     #233                // Field CRUMBLING:Ljava/util/function/Function;
+       447: invokedynamic #555,  0            // InvokeDynamic #21:apply:()Ljava/util/function/Function;
+       452: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       455: putstatic     #236                // Field TEXT:Ljava/util/function/Function;
+       458: ldc_w         #556                // String text_background
+       461: getstatic     #558                // Field net/minecraft/client/renderer/RenderPipelines.TEXT_BACKGROUND:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       464: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       467: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       470: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       473: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       476: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       479: putstatic     #239                // Field TEXT_BACKGROUND:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       482: invokedynamic #560,  0            // InvokeDynamic #22:apply:()Ljava/util/function/Function;
+       487: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       490: putstatic     #242                // Field TEXT_GRAYSCALE:Ljava/util/function/Function;
+       493: invokedynamic #561,  0            // InvokeDynamic #23:apply:()Ljava/util/function/Function;
+       498: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       501: putstatic     #245                // Field TEXT_POLYGON_OFFSET:Ljava/util/function/Function;
+       504: invokedynamic #562,  0            // InvokeDynamic #24:apply:()Ljava/util/function/Function;
+       509: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       512: putstatic     #248                // Field TEXT_GRAYSCALE_POLYGON_OFFSET:Ljava/util/function/Function;
+       515: invokedynamic #563,  0            // InvokeDynamic #25:apply:()Ljava/util/function/Function;
+       520: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       523: putstatic     #251                // Field TEXT_SEE_THROUGH:Ljava/util/function/Function;
+       526: ldc_w         #564                // String text_background_see_through
+       529: getstatic     #566                // Field net/minecraft/client/renderer/RenderPipelines.TEXT_BACKGROUND_SEE_THROUGH:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       532: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       535: invokevirtual #13                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.useLightmap:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       538: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       541: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       544: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       547: putstatic     #254                // Field TEXT_BACKGROUND_SEE_THROUGH:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       550: invokedynamic #568,  0            // InvokeDynamic #26:apply:()Ljava/util/function/Function;
+       555: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       558: putstatic     #257                // Field TEXT_GRAYSCALE_SEE_THROUGH:Ljava/util/function/Function;
+       561: ldc_w         #569                // String lightning
+       564: getstatic     #571                // Field net/minecraft/client/renderer/RenderPipelines.LIGHTNING:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       567: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       570: getstatic     #573                // Field net/minecraft/client/renderer/rendertype/OutputTarget.WEATHER_TARGET:Lnet/minecraft/client/renderer/rendertype/OutputTarget;
+       573: invokevirtual #57                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutputTarget:(Lnet/minecraft/client/renderer/rendertype/OutputTarget;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       576: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       579: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       582: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       585: putstatic     #260                // Field LIGHTNING:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       588: ldc_w         #576                // String dragon_rays
+       591: getstatic     #578                // Field net/minecraft/client/renderer/RenderPipelines.DRAGON_RAYS:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       594: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       597: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       600: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       603: putstatic     #263                // Field DRAGON_RAYS:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       606: ldc_w         #580                // String end_portal
+       609: getstatic     #582                // Field net/minecraft/client/renderer/RenderPipelines.END_PORTAL:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       612: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       615: ldc           #19                 // String Sampler0
+       617: getstatic     #584                // Field net/minecraft/client/renderer/blockentity/AbstractEndPortalRenderer.END_SKY_LOCATION:Lnet/minecraft/resources/Identifier;
+       620: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       623: ldc_w         #589                // String Sampler1
+       626: getstatic     #591                // Field net/minecraft/client/renderer/blockentity/AbstractEndPortalRenderer.END_PORTAL_LOCATION:Lnet/minecraft/resources/Identifier;
+       629: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       632: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       635: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       638: putstatic     #266                // Field END_PORTAL:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       641: ldc_w         #594                // String end_gateway
+       644: getstatic     #596                // Field net/minecraft/client/renderer/RenderPipelines.END_GATEWAY:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       647: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       650: ldc           #19                 // String Sampler0
+       652: getstatic     #584                // Field net/minecraft/client/renderer/blockentity/AbstractEndPortalRenderer.END_SKY_LOCATION:Lnet/minecraft/resources/Identifier;
+       655: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       658: ldc_w         #589                // String Sampler1
+       661: getstatic     #591                // Field net/minecraft/client/renderer/blockentity/AbstractEndPortalRenderer.END_PORTAL_LOCATION:Lnet/minecraft/resources/Identifier;
+       664: invokevirtual #95                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.withTexture:(Ljava/lang/String;Lnet/minecraft/resources/Identifier;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       667: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       670: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       673: putstatic     #269                // Field END_GATEWAY:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       676: ldc_w         #598                // String lines
+       679: getstatic     #600                // Field net/minecraft/client/renderer/RenderPipelines.LINES:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       682: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       685: getstatic     #101                // Field net/minecraft/client/renderer/rendertype/LayeringTransform.VIEW_OFFSET_Z_LAYERING:Lnet/minecraft/client/renderer/rendertype/LayeringTransform;
+       688: invokevirtual #107                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setLayeringTransform:(Lnet/minecraft/client/renderer/rendertype/LayeringTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       691: getstatic     #51                 // Field net/minecraft/client/renderer/rendertype/OutputTarget.ITEM_ENTITY_TARGET:Lnet/minecraft/client/renderer/rendertype/OutputTarget;
+       694: invokevirtual #57                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutputTarget:(Lnet/minecraft/client/renderer/rendertype/OutputTarget;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       697: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       700: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       703: putstatic     #272                // Field LINES:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       706: ldc_w         #602                // String lines_translucent
+       709: getstatic     #604                // Field net/minecraft/client/renderer/RenderPipelines.LINES_TRANSLUCENT:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       712: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       715: getstatic     #101                // Field net/minecraft/client/renderer/rendertype/LayeringTransform.VIEW_OFFSET_Z_LAYERING:Lnet/minecraft/client/renderer/rendertype/LayeringTransform;
+       718: invokevirtual #107                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setLayeringTransform:(Lnet/minecraft/client/renderer/rendertype/LayeringTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       721: getstatic     #51                 // Field net/minecraft/client/renderer/rendertype/OutputTarget.ITEM_ENTITY_TARGET:Lnet/minecraft/client/renderer/rendertype/OutputTarget;
+       724: invokevirtual #57                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutputTarget:(Lnet/minecraft/client/renderer/rendertype/OutputTarget;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       727: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       730: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       733: putstatic     #275                // Field LINES_TRANSLUCENT:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       736: ldc_w         #606                // String secondary_block_outline
+       739: getstatic     #608                // Field net/minecraft/client/renderer/RenderPipelines.SECONDARY_BLOCK_OUTLINE:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       742: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       745: getstatic     #101                // Field net/minecraft/client/renderer/rendertype/LayeringTransform.VIEW_OFFSET_Z_LAYERING:Lnet/minecraft/client/renderer/rendertype/LayeringTransform;
+       748: invokevirtual #107                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setLayeringTransform:(Lnet/minecraft/client/renderer/rendertype/LayeringTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       751: getstatic     #51                 // Field net/minecraft/client/renderer/rendertype/OutputTarget.ITEM_ENTITY_TARGET:Lnet/minecraft/client/renderer/rendertype/OutputTarget;
+       754: invokevirtual #57                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setOutputTarget:(Lnet/minecraft/client/renderer/rendertype/OutputTarget;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       757: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       760: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       763: putstatic     #278                // Field SECONDARY_BLOCK_OUTLINE:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       766: ldc_w         #610                // String debug_filled_box
+       769: getstatic     #612                // Field net/minecraft/client/renderer/RenderPipelines.DEBUG_FILLED_BOX:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       772: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       775: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       778: getstatic     #101                // Field net/minecraft/client/renderer/rendertype/LayeringTransform.VIEW_OFFSET_Z_LAYERING:Lnet/minecraft/client/renderer/rendertype/LayeringTransform;
+       781: invokevirtual #107                // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.setLayeringTransform:(Lnet/minecraft/client/renderer/rendertype/LayeringTransform;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       784: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       787: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       790: putstatic     #281                // Field DEBUG_FILLED_BOX:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       793: ldc_w         #614                // String debug_point
+       796: getstatic     #616                // Field net/minecraft/client/renderer/RenderPipelines.DEBUG_POINTS:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       799: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       802: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       805: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       808: putstatic     #284                // Field DEBUG_POINT:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       811: ldc_w         #619                // String debug_quads
+       814: getstatic     #621                // Field net/minecraft/client/renderer/RenderPipelines.DEBUG_QUADS:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       817: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       820: invokevirtual #48                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.sortOnUpload:()Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       823: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       826: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       829: putstatic     #287                // Field DEBUG_QUADS:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       832: ldc_w         #623                // String debug_triangle_fan
+       835: getstatic     #625                // Field net/minecraft/client/renderer/RenderPipelines.DEBUG_TRIANGLE_FAN:Lcom/mojang/blaze3d/pipeline/RenderPipeline;
+       838: invokestatic  #7                  // Method net/minecraft/client/renderer/rendertype/RenderSetup.builder:(Lcom/mojang/blaze3d/pipeline/RenderPipeline;)Lnet/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder;
+       841: invokevirtual #61                 // Method net/minecraft/client/renderer/rendertype/RenderSetup$RenderSetupBuilder.createRenderSetup:()Lnet/minecraft/client/renderer/rendertype/RenderSetup;
+       844: invokestatic  #113                // Method net/minecraft/client/renderer/rendertype/RenderType.create:(Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
+       847: putstatic     #290                // Field DEBUG_TRIANGLE_FAN:Lnet/minecraft/client/renderer/rendertype/RenderType;
+       850: invokedynamic #627,  0            // InvokeDynamic #27:apply:()Ljava/util/function/Function;
+       855: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       858: putstatic     #293                // Field BLOCK_SCREEN_EFFECT:Ljava/util/function/Function;
+       861: invokedynamic #628,  0            // InvokeDynamic #28:apply:()Ljava/util/function/Function;
+       866: invokestatic  #496                // Method net/minecraft/util/Util.memoize:(Ljava/util/function/Function;)Ljava/util/function/Function;
+       869: putstatic     #296                // Field FIRE_SCREEN_EFFECT:Ljava/util/function/Function;
+       872: return
+}

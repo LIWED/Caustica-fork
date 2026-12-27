@@ -1,0 +1,138 @@
+{
+  "frames": [
+    60135,
+    67193
+  ],
+  "cameraDisplacementBlocks": 5.823171906175494,
+  "sameSun": true,
+  "flatWater": true,
+  "matchingWaterSamples": 7192,
+  "matchingDirectionWithinPointZeroZeroTwo": 0,
+  "distanceBetweenMatchedWaterOriginsP10P50P90": [
+    0.06613774307375477,
+    0.1479927914324886,
+    0.2252977069478902
+  ],
+  "directionDifferenceP10P50P90": [
+    0.01814225986599922,
+    0.018902769312262535,
+    0.01955711990594864
+  ],
+  "transitions": {
+    "miss->miss": 5794,
+    "nativeScreen->miss": 33,
+    "dhTriangle->miss": 1,
+    "dhColumn->miss": 94,
+    "dhColumn->dhColumn": 802,
+    "nativeScreen->dhColumn": 88,
+    "nativeScreen->nativeScreen": 205,
+    "dhColumn->nativeScreen": 134,
+    "miss->nativeScreen": 10,
+    "miss->dhColumn": 31
+  },
+  "loss": {
+    "nativeScreen": {
+      "samples": 33,
+      "outsideOtherNativeViewport": 0
+    },
+    "dhTriangle": {
+      "samples": 1,
+      "footprintAbsentFromOtherCut": 0
+    },
+    "dhColumn": {
+      "samples": 94,
+      "footprintAbsentFromOtherMaterialPages": 0,
+      "sameMaterialPageToken": 94
+    }
+  },
+  "gain": {
+    "nativeScreen": {
+      "samples": 10,
+      "outsideOtherNativeViewport": 0
+    },
+    "dhTriangle": {
+      "samples": 0,
+      "footprintAbsentFromOtherCut": 0
+    },
+    "dhColumn": {
+      "samples": 31,
+      "footprintAbsentFromOtherMaterialPages": 0,
+      "sameMaterialPageToken": 31
+    }
+  },
+  "casterFootprintsRetainedWithSameGeneration": 3,
+  "sharedCasterFootprints": 45,
+  "sharedCasterTokensAtSameFootprint": 3,
+  "casterFootprints": [
+    48,
+    51
+  ],
+  "reflectionMaterialPageCount": [
+    256,
+    252
+  ],
+  "firstMirrorInSecond": {
+    "matchedEndpointCandidates": 1358,
+    "displacementOnPlaneP10P50P90": [
+      0.06526993273317976,
+      0.14614441809473488,
+      0.2121065479574628
+    ],
+    "transitions": {
+      "nativeScreen->miss": 21,
+      "dhTriangle->miss": 1,
+      "dhColumn->miss": 38,
+      "dhColumn->dhColumn": 808,
+      "nativeScreen->dhColumn": 77,
+      "nativeScreen->nativeScreen": 274,
+      "dhColumn->nativeScreen": 139
+    },
+    "lostAvailability": {
+      "nativeScreen": {
+        "samples": 21,
+        "outsideOtherNativeViewport": 0
+      },
+      "dhTriangle": {
+        "samples": 1,
+        "footprintAbsentFromOtherCut": 0
+      },
+      "dhColumn": {
+        "samples": 38,
+        "footprintAbsentFromOtherMaterialPages": 0,
+        "sameMaterialPageToken": 38
+      }
+    }
+  },
+  "secondMirrorInFirst": {
+    "matchedEndpointCandidates": 1297,
+    "displacementOnPlaneP10P50P90": [
+      0.06275416213575684,
+      0.14259150624627695,
+      0.21192764149423843
+    ],
+    "transitions": {
+      "dhColumn->dhColumn": 788,
+      "dhColumn->miss": 35,
+      "dhColumn->nativeScreen": 65,
+      "nativeScreen->dhColumn": 136,
+      "nativeScreen->nativeScreen": 265,
+      "nativeScreen->miss": 8
+    },
+    "lostAvailability": {
+      "nativeScreen": {
+        "samples": 8,
+        "outsideOtherNativeViewport": 0
+      },
+      "dhTriangle": {
+        "samples": 0,
+        "footprintAbsentFromOtherCut": 0
+      },
+      "dhColumn": {
+        "samples": 35,
+        "footprintAbsentFromOtherMaterialPages": 0,
+        "sameMaterialPageToken": 35
+      }
+    }
+  },
+  "scope": "Neighbors on same water plane can have different reflection angles. Mirrored endpoints test visibility of a candidate at the recorded plane, within 0.25 blocks of the original point. Counts describe data availability and actual hits without replaying visibility against the other full scene."
+}

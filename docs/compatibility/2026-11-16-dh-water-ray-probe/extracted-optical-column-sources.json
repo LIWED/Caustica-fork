@@ -1,0 +1,25 @@
+{
+  "captures": [
+    {
+      "sequence": 15268,
+      "pagesInRaySweep": 24,
+      "availableSavedPages": 24,
+      "missingPageCoordinates": [],
+      "dataFormats": {
+        "4": 24
+      },
+      "originY": -64
+    },
+    {
+      "sequence": 21522,
+      "pagesInRaySweep": 15,
+      "availableSavedPages": 15,
+      "missingPageCoordinates": [],
+      "dataFormats": {
+        "4": 15
+      },
+      "originY": -64
+    }
+  ],
+  "scope": "Only published detail-0, one-block shadow pages overlapping the recorded rays. Read-only SQLite snapshot of saved DH FullData."
+}

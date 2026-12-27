@@ -2,9 +2,9 @@ package dev.comfyfluffy.caustica.rt.overlay;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.GpuTextureView;
-import com.mojang.blaze3d.vulkan.VulkanCommandEncoder;
-import com.mojang.blaze3d.vulkan.VulkanGpuTextureView;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.mixin.CommandEncoderAccessor;
 import org.lwjgl.system.MemoryStack;
@@ -124,6 +124,7 @@ public final class RtWorldOverlay {
         }
         if (overlayImage == null || overlayImage.width != width || overlayImage.height != height) {
             if (overlayImage != null) {
+                ctx.waitIdle();
                 overlayImage.destroy();
             }
             overlayImage = ctx.createStorageImage(width, height, TARGET_FORMAT,

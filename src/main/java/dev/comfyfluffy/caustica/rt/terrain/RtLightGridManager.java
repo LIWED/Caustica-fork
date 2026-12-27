@@ -13,6 +13,7 @@ import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -27,6 +28,11 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  * single caller and owns the dirty/throttle coalescing in front of it.
  */
 final class RtLightGridManager {
+    static final int MAX_POOLED_CELLS = 4096;
+    static final int LIGHT_CELL_POOLED_BIT = 0x8000_0000;
+    static final int LIGHT_CELL_SINGLE_BIT = 0x4000_0000;
+    private static final int LIGHT_CELL_VALUE_MASK = 0x3fff_ffff;
+
     private final Object buildLock = new Object();
     private final Object taskLock = new Object();
     private final ConcurrentLinkedQueue<Completion> completions = new ConcurrentLinkedQueue<>();
@@ -163,7 +169,11 @@ final class RtLightGridManager {
     }
 
     private void submitUpload(RtContext ctx, long requestId, RtLightHierarchy.Data data) {
-        Layout layout = Layout.of(data, data.grid() != null);
+        RtLightGrid.Data rawGrid = data.grid();
+        int maxPooled = CausticaConfig.Rt.Lights.PRESAMPLE_POOL.value() ? MAX_POOLED_CELLS : 0;
+        PooledCells pooled = rawGrid != null
+                ? selectPooledCells(rawGrid, maxPooled) : PooledCells.EMPTY;
+        Layout layout = Layout.of(data, rawGrid != null, pooled.poolSpans().length);
 
         RtBuffer arena = null;
         RtBuffer upload = null;
@@ -178,16 +188,15 @@ final class RtLightGridManager {
             MemoryUtil.memFloatBuffer(cursor, data.packedLights().length).put(data.packedLights());
             cursor = upload.mapped + layout.globalAliasOffset;
             writeAliases(cursor, data.globalAliases());
-            RtLightGrid.Data grid = layout.hasGrid ? data.grid() : null;
+            RtLightGrid.Data grid = layout.hasGrid ? rawGrid : null;
             if (grid != null) {
                 cursor = upload.mapped + layout.localAliasOffset;
                 writeAliases(cursor, data.localAliases());
                 cursor = upload.mapped + layout.cellOffset;
                 for (int i = 0; i < grid.cellOffsets().length; i++) {
-                    MemoryUtil.memPutInt(cursor, grid.cellOffsets()[i]);
-                    MemoryUtil.memPutInt(cursor + 4, grid.cellCounts()[i]);
-                    MemoryUtil.memPutFloat(cursor + 8, grid.cellInvWeightSums()[i]);
-                    cursor += 12;
+                    MemoryUtil.memPutInt(cursor, pooled.packedCells[i]);
+                    MemoryUtil.memPutFloat(cursor + 4, grid.cellInvWeightSums()[i]);
+                    cursor += 8;
                 }
                 cursor = upload.mapped + layout.spanOffset;
                 for (int i = 0; i < grid.spanFirstLights().length; i++) {
@@ -197,6 +206,13 @@ final class RtLightGridManager {
                             | (grid.spanAliasLightCounts()[i] << 16));
                     MemoryUtil.memPutFloat(cursor + 12, grid.spanAccept()[i]);
                     cursor += 16;
+                }
+                if (layout.pooledCellCount > 0) {
+                    cursor = upload.mapped + layout.cellPoolSpanOffset;
+                    for (int i = 0; i < pooled.poolSpans.length; i++) {
+                        MemoryUtil.memPutInt(cursor, pooled.poolSpans[i]);
+                        cursor += 4;
+                    }
                 }
             }
             upload.flush();
@@ -382,6 +398,10 @@ final class RtLightGridManager {
         long localAliasAddress() { return layout.hasGrid ? address(layout.localAliasOffset) : 0L; }
         long cellAddress() { return layout.hasGrid ? address(layout.cellOffset) : 0L; }
         long spanAddress() { return layout.hasGrid ? address(layout.spanOffset) : 0L; }
+        int pooledCellCount() { return layout.hasGrid ? layout.pooledCellCount : 0; }
+        long cellPoolSpanAddress() {
+            return layout.hasGrid && layout.pooledCellCount > 0 ? address(layout.cellPoolSpanOffset) : 0L;
+        }
 
         private long address(long offset) {
             return arena != null ? arena.deviceAddress + offset : 0L;
@@ -398,17 +418,73 @@ final class RtLightGridManager {
         }
     }
 
-    record Layout(long lightOffset, long globalAliasOffset, long localAliasOffset,
-                  long cellOffset, long spanOffset, long totalBytes, boolean hasGrid) {
-        private static final Layout EMPTY = new Layout(0, 0, 0, 0, 0, 0, false);
+    static PooledCells selectPooledCells(RtLightGrid.Data grid, int maxPooledCells) {
+        int volume = grid.cellCounts().length;
+        int[] packedCells = new int[volume];
+        int[] multiCells = new int[grid.populatedCells()];
+        int multiCount = 0;
+        for (int cell = 0; cell < volume; cell++) {
+            int count = grid.cellCounts()[cell];
+            if (count == 0) continue;
+            int offset = grid.cellOffsets()[cell];
+            if (count == 1 && grid.spanLightCounts()[offset] == 1) {
+                int firstLight = grid.spanFirstLights()[offset];
+                if (firstLight >= 0 && firstLight <= LIGHT_CELL_VALUE_MASK) {
+                    packedCells[cell] = LIGHT_CELL_POOLED_BIT | LIGHT_CELL_SINGLE_BIT | firstLight;
+                    continue;
+                }
+            }
+            packedCells[cell] = (offset & 0x00ff_ffff) | (count << 24);
+            multiCells[multiCount++] = cell;
+        }
+        int pooledCount = Math.min(multiCount, Math.max(0, maxPooledCells));
+        if (pooledCount == 0) {
+            return new PooledCells(packedCells, new int[0]);
+        }
+        int[] poolSpans = new int[pooledCount];
+        if (multiCount <= pooledCount) {
+            for (int slot = 0; slot < pooledCount; slot++) {
+                int cell = multiCells[slot];
+                poolSpans[slot] = packedCells[cell];
+                packedCells[cell] = LIGHT_CELL_POOLED_BIT | slot;
+            }
+            return new PooledCells(packedCells, poolSpans);
+        }
 
-        static Layout of(RtLightHierarchy.Data data, boolean includeGrid) {
+        // More multi-light cells than pool cap: prioritize cells with highest neighborhood weight
+        // (smallest inverse weight sum; all positive finite floats order identically as unsigned ints).
+        long[] rankKeys = new long[multiCount];
+        for (int i = 0; i < multiCount; i++) {
+            int cell = multiCells[i];
+            int invBits = Float.floatToRawIntBits(grid.cellInvWeightSums()[cell]);
+            rankKeys[i] = (((long) invBits) << 32) | (cell & 0xffff_ffffL);
+        }
+        Arrays.sort(rankKeys, 0, multiCount);
+        for (int slot = 0; slot < pooledCount; slot++) {
+            int cell = (int) rankKeys[slot];
+            poolSpans[slot] = packedCells[cell];
+            packedCells[cell] = LIGHT_CELL_POOLED_BIT | slot;
+        }
+        return new PooledCells(packedCells, poolSpans);
+    }
+
+    record PooledCells(int[] packedCells, int[] poolSpans) {
+        static final PooledCells EMPTY = new PooledCells(new int[0], new int[0]);
+    }
+
+    record Layout(long lightOffset, long globalAliasOffset, long localAliasOffset,
+                  long cellOffset, long spanOffset, long cellPoolSpanOffset,
+                  int pooledCellCount, long totalBytes, boolean hasGrid) {
+        private static final Layout EMPTY = new Layout(0, 0, 0, 0, 0, 0, 0, 0, false);
+
+        static Layout of(RtLightHierarchy.Data data, boolean includeGrid, int pooledCells) {
             long cursor = 0L;
             long lights = cursor;
             cursor = align16(Math.addExact(cursor, data.lightBytes()));
             long globalAliases = cursor;
             cursor = align16(Math.addExact(cursor, data.globalAliases().bytes()));
-            long localAliases = 0L, cells = 0L, spans = 0L;
+            long localAliases = 0L, cells = 0L, spans = 0L, cellPoolSpans = 0L;
+            int actualPooled = includeGrid ? Math.max(0, pooledCells) : 0;
             if (includeGrid) {
                 localAliases = cursor;
                 cursor = align16(Math.addExact(cursor, data.localAliases().bytes()));
@@ -416,8 +492,13 @@ final class RtLightGridManager {
                 cursor = align16(Math.addExact(cursor, data.grid().cellBytes()));
                 spans = cursor;
                 cursor = align16(Math.addExact(cursor, data.grid().spanBytes()));
+                if (actualPooled > 0) {
+                    cellPoolSpans = cursor;
+                    cursor = align16(Math.addExact(cursor, actualPooled * 4L));
+                }
             }
-            return new Layout(lights, globalAliases, localAliases, cells, spans, cursor, includeGrid);
+            return new Layout(lights, globalAliases, localAliases, cells, spans, cellPoolSpans,
+                    actualPooled, cursor, includeGrid);
         }
 
         private static long align16(long value) {

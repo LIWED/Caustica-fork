@@ -1,0 +1,42 @@
+{
+  "version": "0.5",
+  "minecraft": "26.2",
+  "compiledEntries": {
+    ".class": 413,
+    ".spv": 28
+  },
+  "junit": {
+    "tests": 284,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 61
+  },
+  "sourceDelta": [
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtLodCut.java",
+      "change": "modified",
+      "baselineSha256": "5898fd740b93d6eab6b4a8cfd4b3454f529b921f160b6e685a4bd1a10dce2f16",
+      "candidateSha256": "bb9fb7d37b9bece45c108a1c6a3fd2ffefe48e33ef3b601152cc27ce50fd2f6e"
+    },
+    {
+      "path": "src/test/java/dev/comfyfluffy/caustica/rt/RtLodCutTest.java",
+      "change": "modified",
+      "baselineSha256": "8303704916d5f99ce1aa96fdd9837e622099e02c9a9cb2ee646a8f416e793a36",
+      "candidateSha256": "2529d3817ff0d5bb8ad376d556e314ef72ea86cff24c20102a1dfa72ba43aeba"
+    }
+  ],
+  "allCompiledEntriesEqualToBuildOutputs": true,
+  "nativeLibrariesUnchangedFromAcceptedBase": true,
+  "spirvValidationFlags": [
+    "--target-env",
+    "vulkan1.3",
+    "--scalar-block-layout"
+  ],
+  "activeJar": "caustica-0.5-dh-coverage-residency-test.jar",
+  "sha256": "3c8e1d4b32d1c3e80f6b48df583af5ea24d0a5afe19517fd18024b436c674877",
+  "previousJar": "caustica-0.5-dh-region-handoff-test.jar.disabled",
+  "previousSha256": "df1b322abd10f4aa62acb7755693a68a64a5f22988ceff20baf65f4985e5c434",
+  "installedAt": "2026-11-18T20:56:43.9159513+08:00",
+  "runtimeAcceptance": "Pending wide-view in-game comparison."
+}

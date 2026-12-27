@@ -1,0 +1,28 @@
+{
+  "base_jar_sha256": "F5E25DFEAC9517FAF883EC0DF9C2050671B987F2A422474CB68781398DA0E75C",
+  "base_full_patch": "../2026-10-27-volumetric-clouds/source-from-4d2813f.patch.gz",
+  "patch_sha256": "2352E108021DB2E7FB0BBCA23477B2C363300F0E19AFD14D8BF1F561FE982B06",
+  "restore_verified": true,
+  "files": [
+    {
+      "path": "shaders/world/cloud_nubis.slang",
+      "sha256_lf": "3F300654E39C6B37D0584BF867BBC75BE8CCC9B6265EFCC15CE54246F68C16D6"
+    },
+    {
+      "path": "shaders/world/cloud_nubis_math.slang",
+      "sha256_lf": "9C47C789D3D7F71A3724E4A0BDDC2C592BEF72BD7DD5222F06DB6DA048E02185"
+    },
+    {
+      "path": "scripts/test_volume_cloud.py",
+      "sha256_lf": "CAAF78B273B1D98F99BE3FC628E39982F40E6E0FD9F39E1F23BF5D73886EA4FA"
+    },
+    {
+      "path": "scripts/test_cloud_shape.py",
+      "sha256_lf": "8F20FA12452D618BB7743769CFD28E06A1DB6D5C5E539E096751D5F39DA975B1"
+    },
+    {
+      "path": "src/test/slang/cloud_shape_test.slang",
+      "sha256_lf": "E754A7D0B4F7DB21D9FDFA7D6903E16630210FCBA81ADE6376E56990BC4F6095"
+    }
+  ]
+}

@@ -1,14 +1,15 @@
 package dev.comfyfluffy.caustica.rt;
 
-import com.mojang.blaze3d.vulkan.VulkanBackend;
-import com.mojang.blaze3d.vulkan.VulkanPhysicalDevice;
-import com.mojang.blaze3d.vulkan.init.VulkanFeature;
-import com.mojang.blaze3d.vulkan.init.VulkanPNextStruct;
+import com.mojang.renderpearl.backend.vulkan.VulkanFeatureSets;
+import com.mojang.renderpearl.backend.vulkan.VulkanPhysicalDevice;
+import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature;
+import com.mojang.renderpearl.backend.vulkan.init.VulkanPNextStruct;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VKCapabilitiesDevice;
 import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VK11;
 import org.lwjgl.vulkan.VK12;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkDeviceCreateInfo;
@@ -22,43 +23,40 @@ import org.lwjgl.vulkan.VkPhysicalDeviceRayTracingPipelinePropertiesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceRayQueryFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceRayTracingInvocationReorderFeaturesEXT;
+import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
+import org.lwjgl.vulkan.VkPhysicalDeviceMemoryPriorityFeaturesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceOpacityMicromapFeaturesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceOpacityMicromapPropertiesEXT;
+import org.lwjgl.vulkan.VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT;
 import org.lwjgl.vulkan.VkPhysicalDevicePresentIdFeaturesKHR;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
-import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import static org.lwjgl.vulkan.EXTMemoryBudget.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
+import static org.lwjgl.vulkan.EXTMemoryPriority.VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME;
+import static org.lwjgl.vulkan.EXTPageableDeviceLocalMemory.VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME;
-import static org.lwjgl.vulkan.KHRAccelerationStructure.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
 import static org.lwjgl.vulkan.KHRDeferredHostOperations.VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRRayTracingPipeline.VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME;
-import static org.lwjgl.vulkan.KHRRayTracingPipeline.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
 import static org.lwjgl.vulkan.KHRRayTracingPositionFetch.VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME;
-import static org.lwjgl.vulkan.KHRRayTracingPositionFetch.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR;
 import static org.lwjgl.vulkan.KHRRayQuery.VK_KHR_RAY_QUERY_EXTENSION_NAME;
-import static org.lwjgl.vulkan.KHRRayQuery.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
 import static org.lwjgl.vulkan.EXTOpacityMicromap.VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME;
-import static org.lwjgl.vulkan.EXTOpacityMicromap.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT;
 import static org.lwjgl.vulkan.EXTOpacityMicromap.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_PROPERTIES_EXT;
 import static org.lwjgl.vulkan.NVLowLatency2.VK_NV_LOW_LATENCY_2_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRPresentId.VK_KHR_PRESENT_ID_EXTENSION_NAME;
-import static org.lwjgl.vulkan.KHRPresentId.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR;
 import static org.lwjgl.vulkan.EXTRayTracingInvocationReorder.VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME;
-import static org.lwjgl.vulkan.EXTRayTracingInvocationReorder.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_INVOCATION_REORDER_FEATURES_EXT;
 
 /**
  * RT device bring-up. Enables the hardware ray-tracing device extensions and their
  * feature structs on vanilla's Blaze3D device at {@code vkCreateDevice} time.
  *
  * <p>Vanilla assembles a {@code VkPhysicalDeviceFeatures2} pNext chain from the
- * {@code Set<VulkanFeature>} (arg2) via {@code VulkanFeature.set} →
+ * {@code Set<VulkanFeature>} via {@code VulkanFeature.set} →
  * {@code findOrCreateStructInPNextChain} (dedup by sType), so {@code bufferDeviceAddress}
  * merges into the existing {@code VkPhysicalDeviceVulkan12Features} struct and the two
  * KHR structs are created fresh. BDA / descriptor-indexing / SPIR-V 1.4 are core on the
@@ -114,62 +112,61 @@ public final class RtDeviceBringup {
 
     private static volatile boolean rtRequested;
     private static volatile SerBackend serBackend = SerBackend.NONE;
+    private static volatile boolean traceRaysIndirectEnabled; // rayTracingPipelineTraceRaysIndirect + compute subgroup ballot
     private static volatile boolean ommEnabled; // VK_EXT_opacity_micromap actually enabled on the device
     private static volatile boolean reflexEnabled; // VK_NV_low_latency2 actually enabled on the device
     private static volatile boolean presentIdEnabled; // VK_KHR_present_id actually enabled on the device
+    private static volatile boolean memoryBudgetEnabled; // VK_EXT_memory_budget actually enabled on the device
+    private static volatile boolean memoryPriorityEnabled; // VK_EXT_memory_priority actually enabled on the device
+    private static volatile boolean pageableDeviceLocalMemoryEnabled; // VK_EXT_pageable_device_local_memory actually enabled
     private static volatile boolean wideLinesEnabled; // VkPhysicalDeviceFeatures.wideLines actually enabled
     private static volatile float maxLineWidth = 1.0f; // device's lineWidthRange[1]; 1.0 unless wideLinesEnabled
     private static volatile int overlayMsaaSamples = VK10.VK_SAMPLE_COUNT_1_BIT; // capped to the device's framebufferColorSampleCounts
     private static volatile int maxOpacity4StateSubdivisionLevel;
     private static volatile int computeQueueFamilyIndex = -1;
     private static volatile int computeQueueIndex = -1;
+    private static volatile int pacerQueueFamilyIndex = -1;
+    private static volatile int pacerQueueIndex = -1;
+    private static volatile int presentQueueFamilyIndex = -1;
+    private static volatile int presentQueueIndex = -1;
     private static boolean loggedUnavailable;
 
-    private static final VulkanPNextStruct AS_FEATURES_STRUCT = new VulkanPNextStruct(
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR,
-            VkPhysicalDeviceAccelerationStructureFeaturesKHR.SIZEOF);
-    private static final VulkanPNextStruct RT_PIPELINE_FEATURES_STRUCT = new VulkanPNextStruct(
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR,
-            VkPhysicalDeviceRayTracingPipelineFeaturesKHR.SIZEOF);
-    private static final VulkanPNextStruct POSITION_FETCH_FEATURES_STRUCT = new VulkanPNextStruct(
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_POSITION_FETCH_FEATURES_KHR,
-            VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR.SIZEOF);
-    private static final VulkanPNextStruct RAY_QUERY_FEATURES_STRUCT = new VulkanPNextStruct(
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR,
-            VkPhysicalDeviceRayQueryFeaturesKHR.SIZEOF);
-    private static final VulkanPNextStruct SER_EXT_FEATURES_STRUCT = new VulkanPNextStruct(
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_INVOCATION_REORDER_FEATURES_EXT,
-            VkPhysicalDeviceRayTracingInvocationReorderFeaturesEXT.SIZEOF);
-    private static final VulkanPNextStruct OMM_FEATURES_STRUCT = new VulkanPNextStruct(
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT,
-            VkPhysicalDeviceOpacityMicromapFeaturesEXT.SIZEOF);
-    private static final VulkanPNextStruct PRESENT_ID_FEATURES_STRUCT = new VulkanPNextStruct(
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR,
-            VkPhysicalDevicePresentIdFeaturesKHR.SIZEOF);
+    private static final VulkanPNextStruct AS_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDeviceAccelerationStructureFeaturesKHR.class);
+    private static final VulkanPNextStruct RT_PIPELINE_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDeviceRayTracingPipelineFeaturesKHR.class);
+    private static final VulkanPNextStruct POSITION_FETCH_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR.class);
+    private static final VulkanPNextStruct RAY_QUERY_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDeviceRayQueryFeaturesKHR.class);
+    private static final VulkanPNextStruct SER_EXT_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDeviceRayTracingInvocationReorderFeaturesEXT.class);
+    private static final VulkanPNextStruct OMM_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDeviceOpacityMicromapFeaturesEXT.class);
+    private static final VulkanPNextStruct PRESENT_ID_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDevicePresentIdFeaturesKHR.class);
+    private static final VulkanPNextStruct MEMORY_PRIORITY_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDeviceMemoryPriorityFeaturesEXT.class);
+    private static final VulkanPNextStruct PAGEABLE_MEMORY_FEATURES_STRUCT = new VulkanPNextStruct(VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT.class);
 
     private static final VulkanFeature BUFFER_DEVICE_ADDRESS_FEATURE = new VulkanFeature(
-            VulkanBackend.VK12_FEATURES_STRUCT, "bufferDeviceAddress",
+            VulkanFeatureSets.VK12_FEATURES_STRUCT, "bufferDeviceAddress",
             VkPhysicalDeviceVulkan12Features.BUFFERDEVICEADDRESS);
     private static final VulkanFeature RUNTIME_DESCRIPTOR_ARRAY_FEATURE = new VulkanFeature(
-            VulkanBackend.VK12_FEATURES_STRUCT, "runtimeDescriptorArray",
+            VulkanFeatureSets.VK12_FEATURES_STRUCT, "runtimeDescriptorArray",
             VkPhysicalDeviceVulkan12Features.RUNTIMEDESCRIPTORARRAY);
     private static final VulkanFeature SAMPLED_IMAGE_NON_UNIFORM_FEATURE = new VulkanFeature(
-            VulkanBackend.VK12_FEATURES_STRUCT, "shaderSampledImageArrayNonUniformIndexing",
+            VulkanFeatureSets.VK12_FEATURES_STRUCT, "shaderSampledImageArrayNonUniformIndexing",
             VkPhysicalDeviceVulkan12Features.SHADERSAMPLEDIMAGEARRAYNONUNIFORMINDEXING);
     private static final VulkanFeature DESCRIPTOR_PARTIALLY_BOUND_FEATURE = new VulkanFeature(
-            VulkanBackend.VK12_FEATURES_STRUCT, "descriptorBindingPartiallyBound",
+            VulkanFeatureSets.VK12_FEATURES_STRUCT, "descriptorBindingPartiallyBound",
             VkPhysicalDeviceVulkan12Features.DESCRIPTORBINDINGPARTIALLYBOUND);
     private static final VulkanFeature SAMPLED_IMAGE_UPDATE_AFTER_BIND_FEATURE = new VulkanFeature(
-            VulkanBackend.VK12_FEATURES_STRUCT, "descriptorBindingSampledImageUpdateAfterBind",
+            VulkanFeatureSets.VK12_FEATURES_STRUCT, "descriptorBindingSampledImageUpdateAfterBind",
             VkPhysicalDeviceVulkan12Features.DESCRIPTORBINDINGSAMPLEDIMAGEUPDATEAFTERBIND);
     private static final VulkanFeature SHADER_INT64_FEATURE = new VulkanFeature(
-            VulkanBackend.VK10_FEATURES_STRUCT, "shaderInt64", VkPhysicalDeviceFeatures.SHADERINT64);
+            VulkanFeatureSets.VK10_FEATURES_STRUCT, "shaderInt64", VkPhysicalDeviceFeatures.SHADERINT64);
     private static final VulkanFeature ACCELERATION_STRUCTURE_FEATURE = new VulkanFeature(
             AS_FEATURES_STRUCT, "accelerationStructure",
             VkPhysicalDeviceAccelerationStructureFeaturesKHR.ACCELERATIONSTRUCTURE);
     private static final VulkanFeature RAY_TRACING_PIPELINE_FEATURE = new VulkanFeature(
             RT_PIPELINE_FEATURES_STRUCT, "rayTracingPipeline",
             VkPhysicalDeviceRayTracingPipelineFeaturesKHR.RAYTRACINGPIPELINE);
+    private static final VulkanFeature RAY_TRACING_PIPELINE_INDIRECT_FEATURE = new VulkanFeature(
+            RT_PIPELINE_FEATURES_STRUCT, "rayTracingPipelineTraceRaysIndirect",
+            VkPhysicalDeviceRayTracingPipelineFeaturesKHR.RAYTRACINGPIPELINETRACERAYSINDIRECT);
     private static final VulkanFeature POSITION_FETCH_FEATURE = new VulkanFeature(
             POSITION_FETCH_FEATURES_STRUCT, "rayTracingPositionFetch",
             VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR.RAYTRACINGPOSITIONFETCH);
@@ -182,8 +179,13 @@ public final class RtDeviceBringup {
             OMM_FEATURES_STRUCT, "micromap", VkPhysicalDeviceOpacityMicromapFeaturesEXT.MICROMAP);
     private static final VulkanFeature PRESENT_ID_FEATURE = new VulkanFeature(
             PRESENT_ID_FEATURES_STRUCT, "presentId", VkPhysicalDevicePresentIdFeaturesKHR.PRESENTID);
+    private static final VulkanFeature MEMORY_PRIORITY_FEATURE = new VulkanFeature(
+            MEMORY_PRIORITY_FEATURES_STRUCT, "memoryPriority", VkPhysicalDeviceMemoryPriorityFeaturesEXT.MEMORYPRIORITY);
+    private static final VulkanFeature PAGEABLE_MEMORY_FEATURE = new VulkanFeature(
+            PAGEABLE_MEMORY_FEATURES_STRUCT, "pageableDeviceLocalMemory",
+            VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT.PAGEABLEDEVICELOCALMEMORY);
     private static final VulkanFeature WIDE_LINES_FEATURE = new VulkanFeature(
-            VulkanBackend.VK10_FEATURES_STRUCT, "wideLines", VkPhysicalDeviceFeatures.WIDELINES);
+            VulkanFeatureSets.VK10_FEATURES_STRUCT, "wideLines", VkPhysicalDeviceFeatures.WIDELINES);
 
     private static final List<VulkanFeature> REQUIRED_RT_FEATURES = List.of(
             BUFFER_DEVICE_ADDRESS_FEATURE,
@@ -198,26 +200,22 @@ public final class RtDeviceBringup {
             RAY_QUERY_FEATURE);
 
     private enum SerBackend {
-        NONE("none", null, "world_primary.rgen.spv", "world.rgen.spv"),
-        EXT("EXT", VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME,
-                "world_primary.rgen.spv", "world_ser.rgen.spv");
+        NONE("none", null),
+        EXT("EXT", VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME);
 
         final String label;
         final String extensionName;
-        final String worldPrimaryRaygenShader;
-        final String worldRaygenShader;
 
-        SerBackend(String label, String extensionName, String worldPrimaryRaygenShader,
-                   String worldRaygenShader) {
+        SerBackend(String label, String extensionName) {
             this.label = label;
             this.extensionName = extensionName;
-            this.worldPrimaryRaygenShader = worldPrimaryRaygenShader;
-            this.worldRaygenShader = worldRaygenShader;
         }
     }
 
     private record FeatureSupport(List<String> missingRequired, SerBackend serBackend,
-                                  boolean omm, boolean presentId, boolean wideLines) {
+                                  boolean traceRaysIndirect,
+                                  boolean omm, boolean presentId, boolean wideLines,
+                                  boolean memoryBudget, boolean memoryPriority, boolean pageableMemory) {
         boolean supportsRt() {
             return missingRequired.isEmpty();
         }
@@ -231,16 +229,18 @@ public final class RtDeviceBringup {
         return rtRequested;
     }
 
-    public static String worldRaygenShader() {
-        return serBackend.worldRaygenShader;
-    }
-
-    public static String worldPrimaryRaygenShader() {
-        return serBackend.worldPrimaryRaygenShader;
+    /**
+     * True if {@code rayTracingPipelineTraceRaysIndirect} and compute subgroup ballot are both
+     * enabled, allowing Pass B1 stream compaction into {@code vkCmdTraceRaysIndirectKHR} Pass B2.
+     */
+    public static boolean traceRaysIndirectEnabled() {
+        return traceRaysIndirectEnabled && !Boolean.getBoolean("caustica.rt.disableIndirectCompaction");
     }
 
     public static boolean serExtEnabled() {
-        return serBackend == SerBackend.EXT;
+        // The non-reordered raygen is also a diagnostic fallback for
+        // resolution-specific shading corruption on SER-capable devices.
+        return serBackend == SerBackend.EXT && !Boolean.getBoolean("caustica.rt.disableSer");
     }
 
     /** True if {@code VK_EXT_opacity_micromap} was enabled on the device (gate on + device support). */
@@ -256,6 +256,21 @@ public final class RtDeviceBringup {
     /** True if {@code VK_KHR_present_id} was enabled on the device (needed for Reflex marker/present correlation). */
     public static boolean presentIdEnabled() {
         return presentIdEnabled;
+    }
+
+    /** True if {@code VK_EXT_memory_budget} was enabled on the device (real OS/WDDM VRAM budget reporting). */
+    public static boolean memoryBudgetEnabled() {
+        return memoryBudgetEnabled;
+    }
+
+    /** True if {@code VK_EXT_memory_priority} was enabled on the device (WDDM residency priority hints). */
+    public static boolean memoryPriorityEnabled() {
+        return memoryPriorityEnabled;
+    }
+
+    /** True if {@code VK_EXT_pageable_device_local_memory} was enabled on the device. */
+    public static boolean pageableDeviceLocalMemoryEnabled() {
+        return pageableDeviceLocalMemoryEnabled;
     }
 
     /** Hardware limit for 4-state opacity micromaps, populated by {@link #probe(VkDevice)}. */
@@ -301,6 +316,44 @@ public final class RtDeviceBringup {
             throw new IllegalStateException("Caustica compute queue was not reserved");
         }
         return computeQueueIndex;
+    }
+
+    /** Whether device creation reserved a dedicated spare queue for DLSS-FG present semaphore pacing. */
+    public static boolean pacerQueueReserved() {
+        return pacerQueueFamilyIndex >= 0 && pacerQueueIndex >= 0;
+    }
+
+    public static int pacerQueueFamilyIndex() {
+        if (!pacerQueueReserved()) {
+            throw new IllegalStateException("Caustica FG pacer queue was not reserved");
+        }
+        return pacerQueueFamilyIndex;
+    }
+
+    public static int pacerQueueIndex() {
+        if (!pacerQueueReserved()) {
+            throw new IllegalStateException("Caustica FG pacer queue was not reserved");
+        }
+        return pacerQueueIndex;
+    }
+
+    /** Whether device creation reserved an independent graphics-family queue handle for vkQueuePresentKHR. */
+    public static boolean presentQueueReserved() {
+        return presentQueueFamilyIndex >= 0 && presentQueueIndex >= 0;
+    }
+
+    public static int presentQueueFamilyIndex() {
+        if (!presentQueueReserved()) {
+            throw new IllegalStateException("Caustica dedicated present queue was not reserved");
+        }
+        return presentQueueFamilyIndex;
+    }
+
+    public static int presentQueueIndex() {
+        if (!presentQueueReserved()) {
+            throw new IllegalStateException("Caustica dedicated present queue was not reserved");
+        }
+        return presentQueueIndex;
     }
 
     /**
@@ -407,6 +460,192 @@ public final class RtDeviceBringup {
                 selectedFamily, queueIndex, selected.queueCount(), Integer.toHexString(selected.queueFlags()));
     }
 
+    /**
+     * Reserve an independent spare queue exclusively for DLSS-FG present pacing (0-command-buffer
+     * semaphore bridges). Prefers a transfer-only or compute-only family so pacing submits never
+     * contend with Minecraft's graphics/present queue or Caustica's async BLAS compute queue.
+     */
+    public static void reservePacerQueue(VkDeviceCreateInfo deviceCreateInfo,
+                                         VulkanPhysicalDevice physicalDevice, MemoryStack stack) {
+        pacerQueueFamilyIndex = -1;
+        pacerQueueIndex = -1;
+        if (!rtRequested) {
+            return;
+        }
+        VkDeviceQueueCreateInfo.Buffer requestedQueues = deviceCreateInfo.pQueueCreateInfos();
+        if (requestedQueues == null) {
+            return;
+        }
+
+        var count = stack.callocInt(1);
+        VK10.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.vkPhysicalDevice(), count, null);
+        VkQueueFamilyProperties.Buffer families = VkQueueFamilyProperties.calloc(count.get(0), stack);
+        VK10.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.vkPhysicalDevice(), count, families);
+
+        int[] requestedCounts = new int[families.capacity()];
+        for (int i = 0; i < requestedQueues.capacity(); i++) {
+            VkDeviceQueueCreateInfo request = requestedQueues.get(i);
+            int family = request.queueFamilyIndex();
+            if (family >= 0 && family < requestedCounts.length) {
+                requestedCounts[family] = request.queueCount();
+            }
+        }
+
+        int selectedFamily = -1;
+        int selectedScore = Integer.MAX_VALUE;
+        for (int family = 0; family < families.capacity(); family++) {
+            VkQueueFamilyProperties properties = families.get(family);
+            int flags = properties.queueFlags();
+            if (requestedCounts[family] >= properties.queueCount()) {
+                continue;
+            }
+            // Need at least TRANSFER, COMPUTE, or GRAPHICS capability (skip pure video decode/encode/optical-flow).
+            if ((flags & (VK10.VK_QUEUE_TRANSFER_BIT | VK10.VK_QUEUE_COMPUTE_BIT | VK10.VK_QUEUE_GRAPHICS_BIT)) == 0) {
+                continue;
+            }
+            // Prefer transfer-only (score 0), then compute-only (score 100), then graphics (score 1000).
+            boolean hasGraphics = (flags & VK10.VK_QUEUE_GRAPHICS_BIT) != 0;
+            boolean hasCompute = (flags & VK10.VK_QUEUE_COMPUTE_BIT) != 0;
+            int score = (hasGraphics ? 1_000 : (hasCompute ? 100 : 0))
+                    + Integer.bitCount(flags) * 10 + requestedCounts[family];
+            if (score < selectedScore) {
+                selectedFamily = family;
+                selectedScore = score;
+            }
+        }
+
+        if (selectedFamily < 0) {
+            CausticaMod.LOGGER.warn("FG present pacer disabled: no spare Vulkan queue available");
+            return;
+        }
+
+        int queueIndex = requestedCounts[selectedFamily];
+        VkDeviceQueueCreateInfo matchingRequest = null;
+        for (int i = 0; i < requestedQueues.capacity(); i++) {
+            VkDeviceQueueCreateInfo request = requestedQueues.get(i);
+            if (request.queueFamilyIndex() == selectedFamily) {
+                matchingRequest = request;
+                break;
+            }
+        }
+
+        if (matchingRequest != null) {
+            var oldPriorities = matchingRequest.pQueuePriorities();
+            var priorities = stack.callocFloat(queueIndex + 1);
+            if (oldPriorities != null) {
+                for (int i = 0; i < queueIndex; i++) {
+                    priorities.put(i, oldPriorities.get(i));
+                }
+            }
+            priorities.put(queueIndex, 0.5f);
+            matchingRequest.pQueuePriorities(priorities);
+        } else {
+            VkDeviceQueueCreateInfo.Buffer expanded = VkDeviceQueueCreateInfo.calloc(requestedQueues.capacity() + 1, stack);
+            for (int i = 0; i < requestedQueues.capacity(); i++) {
+                VkDeviceQueueCreateInfo source = requestedQueues.get(i);
+                expanded.get(i)
+                        .sType(source.sType())
+                        .pNext(source.pNext())
+                        .flags(source.flags())
+                        .queueFamilyIndex(source.queueFamilyIndex())
+                        .pQueuePriorities(source.pQueuePriorities());
+            }
+            var priorities = stack.callocFloat(1);
+            priorities.put(0, 0.5f);
+            expanded.get(requestedQueues.capacity())
+                    .sType$Default()
+                    .queueFamilyIndex(selectedFamily)
+                    .pQueuePriorities(priorities);
+            deviceCreateInfo.pQueueCreateInfos(expanded);
+        }
+
+        pacerQueueFamilyIndex = selectedFamily;
+        pacerQueueIndex = queueIndex;
+        VkQueueFamilyProperties selected = families.get(selectedFamily);
+        CausticaMod.LOGGER.info(
+                "Reserved Caustica FG pacer queue family={} index={} (family queues={}, flags=0x{})",
+                selectedFamily, queueIndex, selected.queueCount(), Integer.toHexString(selected.queueFlags()));
+    }
+
+    /**
+     * Reserve an independent queue handle in the graphics/present family (e.g. family 0 index 1 on RTX
+     * GPUs, where queueCount = 16) exclusively for {@code vkQueuePresentKHR}. Decoupling presentation
+     * from Minecraft's {@code graphicsQueue} (index 0) prevents a paced real-frame semaphore wait on
+     * {@code vkQueuePresentKHR} from stalling the next frame's {@code vkQueueSubmit} on the same GPFIFO
+     * hardware channel.
+     */
+    public static void reservePresentQueue(VkDeviceCreateInfo deviceCreateInfo,
+                                           VulkanPhysicalDevice physicalDevice, MemoryStack stack) {
+        presentQueueFamilyIndex = -1;
+        presentQueueIndex = -1;
+        if (!rtRequested) {
+            return;
+        }
+        VkDeviceQueueCreateInfo.Buffer requestedQueues = deviceCreateInfo.pQueueCreateInfos();
+        if (requestedQueues == null) {
+            return;
+        }
+
+        var count = stack.callocInt(1);
+        VK10.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.vkPhysicalDevice(), count, null);
+        VkQueueFamilyProperties.Buffer families = VkQueueFamilyProperties.calloc(count.get(0), stack);
+        VK10.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice.vkPhysicalDevice(), count, families);
+
+        int[] requestedCounts = new int[families.capacity()];
+        for (int i = 0; i < requestedQueues.capacity(); i++) {
+            VkDeviceQueueCreateInfo request = requestedQueues.get(i);
+            int family = request.queueFamilyIndex();
+            if (family >= 0 && family < requestedCounts.length) {
+                requestedCounts[family] = request.queueCount();
+            }
+        }
+
+        // Pick the graphics family Minecraft already requested (guaranteed present-capable on the surface)
+        // provided it has a spare hardware queue slot.
+        int selectedFamily = -1;
+        for (int i = 0; i < requestedQueues.capacity(); i++) {
+            int family = requestedQueues.get(i).queueFamilyIndex();
+            if (family < 0 || family >= families.capacity()) {
+                continue;
+            }
+            VkQueueFamilyProperties properties = families.get(family);
+            if ((properties.queueFlags() & VK10.VK_QUEUE_GRAPHICS_BIT) != 0
+                    && requestedCounts[family] < properties.queueCount()) {
+                selectedFamily = family;
+                break;
+            }
+        }
+        if (selectedFamily < 0) {
+            CausticaMod.LOGGER.warn(
+                    "Dedicated FG present queue unavailable (graphics family has no spare slot); semaphore pacing disabled");
+            return;
+        }
+
+        int queueIndex = requestedCounts[selectedFamily];
+        for (int i = 0; i < requestedQueues.capacity(); i++) {
+            VkDeviceQueueCreateInfo request = requestedQueues.get(i);
+            if (request.queueFamilyIndex() == selectedFamily) {
+                var oldPriorities = request.pQueuePriorities();
+                var priorities = stack.callocFloat(queueIndex + 1);
+                if (oldPriorities != null) {
+                    for (int j = 0; j < queueIndex; j++) {
+                        priorities.put(j, oldPriorities.get(j));
+                    }
+                }
+                priorities.put(queueIndex, 0.5f);
+                request.pQueuePriorities(priorities);
+                break;
+            }
+        }
+
+        presentQueueFamilyIndex = selectedFamily;
+        presentQueueIndex = queueIndex;
+        VkQueueFamilyProperties selected = families.get(selectedFamily);
+        CausticaMod.LOGGER.info(
+                "Reserved Caustica dedicated present queue family={} index={} (family queues={}, flags=0x{})",
+                selectedFamily, queueIndex, selected.queueCount(), Integer.toHexString(selected.queueFlags()));
+    }
+
     /** Optional extensions whose extension and feature requirements are both supported. */
     private static List<String> supportedOptionalExtensions(VulkanPhysicalDevice physicalDevice,
                                                              FeatureSupport support) {
@@ -414,10 +653,19 @@ public final class RtDeviceBringup {
         if (support.omm) {
             supported.add(VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME);
         }
-        if (reflexRequested() && physicalDevice.hasDeviceExtension(VK_NV_LOW_LATENCY_2_EXTENSION_NAME)) {
+        if (physicalDevice.hasDeviceExtension(VK_NV_LOW_LATENCY_2_EXTENSION_NAME)) {
             supported.add(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
             if (support.presentId) {
                 supported.add(VK_KHR_PRESENT_ID_EXTENSION_NAME);
+            }
+        }
+        if (support.memoryBudget) {
+            supported.add(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+        }
+        if (support.memoryPriority) {
+            supported.add(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME);
+            if (support.pageableMemory) {
+                supported.add(VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME);
             }
         }
         return supported;
@@ -450,11 +698,22 @@ public final class RtDeviceBringup {
             if (queryOmm) {
                 OMM_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
             }
-            boolean queryPresentId = reflexRequested()
-                    && physicalDevice.hasDeviceExtension(VK_NV_LOW_LATENCY_2_EXTENSION_NAME)
+            // Always probe Reflex / present-id when supported by hardware so the user can toggle
+            // NVIDIA Reflex live from Video Settings without restarting the game.
+            boolean queryPresentId = physicalDevice.hasDeviceExtension(VK_NV_LOW_LATENCY_2_EXTENSION_NAME)
                     && physicalDevice.hasDeviceExtension(VK_KHR_PRESENT_ID_EXTENSION_NAME);
             if (queryPresentId) {
                 PRESENT_ID_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
+            }
+            boolean hasMemoryBudget = physicalDevice.hasDeviceExtension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+            boolean queryMemoryPriority = physicalDevice.hasDeviceExtension(VK_EXT_MEMORY_PRIORITY_EXTENSION_NAME);
+            if (queryMemoryPriority) {
+                MEMORY_PRIORITY_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
+            }
+            boolean queryPageableMemory = queryMemoryPriority
+                    && physicalDevice.hasDeviceExtension(VK_EXT_PAGEABLE_DEVICE_LOCAL_MEMORY_EXTENSION_NAME);
+            if (queryPageableMemory) {
+                PAGEABLE_MEMORY_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
             }
             WIDE_LINES_FEATURE.struct().findOrCreateStructInPNextChain(available, stack);
 
@@ -466,12 +725,23 @@ public final class RtDeviceBringup {
                     missing.add(feature.name());
                 }
             }
-            SerBackend supportedSer = hasSerExt && SER_EXT_FEATURE.get(available) ? SerBackend.EXT
-                    : SerBackend.NONE;
-            return new FeatureSupport(missing, supportedSer,
+            SerBackend supportedSer = hasSerExt && SER_EXT_FEATURE.get(available)
+                    ? SerBackend.EXT : SerBackend.NONE;
+            VkPhysicalDeviceSubgroupProperties subgroupProps =
+                    VkPhysicalDeviceSubgroupProperties.calloc(stack).sType$Default();
+            VkPhysicalDeviceProperties2 props2 = VkPhysicalDeviceProperties2.calloc(stack).sType$Default();
+            props2.pNext(subgroupProps.address());
+            VK12.vkGetPhysicalDeviceProperties2(physicalDevice.vkPhysicalDevice(), props2);
+            boolean computeBallot = (subgroupProps.supportedStages() & VK10.VK_SHADER_STAGE_COMPUTE_BIT) != 0
+                    && (subgroupProps.supportedOperations() & VK11.VK_SUBGROUP_FEATURE_BALLOT_BIT) != 0;
+            boolean supportedIndirect = RAY_TRACING_PIPELINE_INDIRECT_FEATURE.get(available) && computeBallot;
+            boolean memPriority = queryMemoryPriority && MEMORY_PRIORITY_FEATURE.get(available);
+            boolean pageableMem = memPriority && queryPageableMemory && PAGEABLE_MEMORY_FEATURE.get(available);
+            return new FeatureSupport(missing, supportedSer, supportedIndirect,
                     queryOmm && OMM_FEATURE.get(available),
                     queryPresentId && PRESENT_ID_FEATURE.get(available),
-                    WIDE_LINES_FEATURE.get(available));
+                    WIDE_LINES_FEATURE.get(available),
+                    hasMemoryBudget, memPriority, pageableMem);
         }
     }
 
@@ -509,17 +779,20 @@ public final class RtDeviceBringup {
         }
     }
 
-    /** Add the RT VulkanFeatures to arg2 after the matching extension names have been requested. */
-    @SuppressWarnings("unchecked")
-    public static void addFeatures(Args args, VulkanPhysicalDevice physicalDevice) {
+    /** Add the RT VulkanFeatures after the matching extension names have been requested. */
+    public static void addFeatures(Set<VulkanFeature> features, VulkanPhysicalDevice physicalDevice) {
         if (!enabledByProperty()) {
             return;
         }
         rtRequested = false;
         serBackend = SerBackend.NONE;
+        traceRaysIndirectEnabled = false;
         ommEnabled = false;
         reflexEnabled = false;
         presentIdEnabled = false;
+        memoryBudgetEnabled = false;
+        memoryPriorityEnabled = false;
+        pageableDeviceLocalMemoryEnabled = false;
         wideLinesEnabled = false;
         maxLineWidth = 1.0f;
         String missingExtension = firstUnsupportedExtension(physicalDevice);
@@ -542,7 +815,6 @@ public final class RtDeviceBringup {
             return;
         }
 
-        Set<VulkanFeature> features = new HashSet<>((Set<VulkanFeature>) args.get(2));
         // Core features merge into vanilla's VK10/VK12 structs; extension features create their matching
         // pNext structs. Every boolean here was verified by queryFeatureSupport above.
         features.addAll(REQUIRED_RT_FEATURES);
@@ -551,6 +823,10 @@ public final class RtDeviceBringup {
         // VK 1.4 device; just needs enabling alongside bufferDeviceAddress on the same struct.
         if (support.serBackend == SerBackend.EXT) {
             features.add(SER_EXT_FEATURE);
+        }
+        traceRaysIndirectEnabled = support.traceRaysIndirect;
+        if (traceRaysIndirectEnabled) {
+            features.add(RAY_TRACING_PIPELINE_INDIRECT_FEATURE);
         }
 
         // Optional: wideLines (core VK10 feature, no extension). Lets the world-overlay pass (block
@@ -582,7 +858,8 @@ public final class RtDeviceBringup {
         }
 
         // Optional: NVIDIA Reflex (VK_NV_low_latency2). Function-only extension, no feature struct to add.
-        reflexEnabled = reflexRequested() && physicalDevice.hasDeviceExtension(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
+        // Enable on device whenever supported so the user can toggle Reflex live from Video Settings.
+        reflexEnabled = physicalDevice.hasDeviceExtension(VK_NV_LOW_LATENCY_2_EXTENSION_NAME);
 
         // Optional: VK_KHR_present_id (presentID<->present correlation for Reflex markers). Its absence must
         // not disable Reflex sleep/pacing itself — only marker correlation degrades.
@@ -591,15 +868,33 @@ public final class RtDeviceBringup {
             features.add(PRESENT_ID_FEATURE);
         }
 
-        args.set(2, features);
+        // Optional: WDDM/VRAM residency extensions. VK_EXT_memory_budget exposes real OS VRAM budget
+        // to VMA, while VK_EXT_memory_priority + VK_EXT_pageable_device_local_memory let Caustica mark
+        // hot per-frame RT targets/buffers as priority 1.0 and cold material pages as low priority so
+        // window-maximize resizes do not demote DLSS-RR or primary/direct targets into system RAM.
+        memoryBudgetEnabled = support.memoryBudget;
+        memoryPriorityEnabled = support.memoryPriority;
+        if (memoryPriorityEnabled) {
+            features.add(MEMORY_PRIORITY_FEATURE);
+        }
+        pageableDeviceLocalMemoryEnabled = memoryPriorityEnabled && support.pageableMemory;
+        if (pageableDeviceLocalMemoryEnabled) {
+            features.add(PAGEABLE_MEMORY_FEATURE);
+        }
+
 
         rtRequested = true;
         serBackend = support.serBackend;
         List<String> optionalExtensions = supportedOptionalExtensions(physicalDevice, support);
         CausticaMod.LOGGER.info(
                 "Ray tracing: enabling {}{}{} + features [bufferDeviceAddress, accelerationStructure, rayTracingPipeline, rayQuery, SER={}"
+                        + (traceRaysIndirectEnabled ? ", traceRaysIndirect" : "")
                         + (wideLinesEnabled ? ", wideLines(max=" + maxLineWidth + ")" : "")
-                        + (ommEnabled ? ", opacityMicromap" : "") + "] + overlayMsaa=" + overlayMsaaSamples + "x on [{}]",
+                        + (ommEnabled ? ", opacityMicromap" : "")
+                        + (memoryBudgetEnabled ? ", memoryBudget" : "")
+                        + (memoryPriorityEnabled ? ", memoryPriority" : "")
+                        + (pageableDeviceLocalMemoryEnabled ? ", pageableDeviceLocalMemory" : "")
+                        + "] + overlayMsaa=" + overlayMsaaSamples + "x on [{}]",
                 RT_EXTENSIONS, serBackend.extensionName == null ? "" : " + " + serBackend.extensionName,
                 optionalExtensions.isEmpty() ? "" : " + " + optionalExtensions,
                 serBackend.label, physicalDevice.deviceName());
@@ -621,6 +916,10 @@ public final class RtDeviceBringup {
             boolean rtPipeline = caps.vkCreateRayTracingPipelinesKHR != 0L;
             boolean asBuild = caps.vkCmdBuildAccelerationStructuresKHR != 0L;
             boolean traceRays = caps.vkCmdTraceRaysKHR != 0L;
+            if (traceRaysIndirectEnabled && caps.vkCmdTraceRaysIndirectKHR == 0L) {
+                CausticaMod.LOGGER.warn("traceRaysIndirect feature requested but vkCmdTraceRaysIndirectKHR missing; falling back to 2D Pass B2");
+                traceRaysIndirectEnabled = false;
+            }
             if (!(rtPipeline && asBuild && traceRays)) {
                 CausticaMod.LOGGER.error(
                         "RT extensions enabled but entry points missing (rtPipeline={}, asBuild={}, traceRays={}) — RT bring-up FAILED",

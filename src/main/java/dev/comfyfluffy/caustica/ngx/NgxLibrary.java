@@ -30,9 +30,12 @@ public final class NgxLibrary {
 	private final MethodHandle queryOptimalDlssd;
 	private final MethodHandle createDlssd;
 	private final MethodHandle evaluateDlssd;
+	private final boolean disocclusionMaskSupported;
 	private final MethodHandle dlssgAvailable;
 	private final MethodHandle dlssgMultiFrameCountMax;
 	private final MethodHandle createDlssg;
+	private final MethodHandle createDlssgEx;
+	private final MethodHandle setDlssgJitter;
 	private final MethodHandle evaluateDlssg;
 	private final MethodHandle release;
 	private final MethodHandle shutdown;
@@ -96,6 +99,7 @@ public final class NgxLibrary {
 						ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT,
 						ValueLayout.JAVA_INT, ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
 		// DLSS Frame Generation (DLSSG). Optional: a stale shim without these exports still loads (FG off).
+		this.disocclusionMaskSupported = lookup.find("ngxshim_dlssd_disocclusion_mask_v1").isPresent();
 		this.dlssgAvailable = optionalHandle(lookup, "ngxshim_dlssg_available",
 				FunctionDescriptor.of(ValueLayout.JAVA_INT));
 		this.dlssgMultiFrameCountMax = optionalHandle(lookup, "ngxshim_dlssg_multi_frame_count_max",
@@ -104,6 +108,13 @@ public final class NgxLibrary {
 		this.createDlssg = optionalHandle(lookup, "ngxshim_create_dlssg",
 				FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
 						ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+		// void* ngxshim_create_dlssg_ex(cmd, u32 w, u32 h, u32 rw, u32 rh, int nativeBackbufferFormat, int liteMode)
+		this.createDlssgEx = optionalHandle(lookup, "ngxshim_create_dlssg_ex",
+				FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
+						ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT,
+						ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
+		this.setDlssgJitter = optionalHandle(lookup, "ngxshim_set_dlssg_jitter",
+				FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
 		// int ngxshim_evaluate_dlssg(cmd, feature, [backbuffer/depth/mvec/hudless/ui/outInterp/outReal: view,img,fmt]*7,
 		//   w,h, mvecDepthW, mvecDepthH, mfCount, mfIndex, mvScaleX, mvScaleY, depthInv, hdr, camMotion, reset, 4 matrices)
 		this.evaluateDlssg = optionalHandle(lookup, "ngxshim_evaluate_dlssg",
@@ -282,9 +293,13 @@ public final class NgxLibrary {
 		}
 	}
 
-	/** Whether the loaded shim exposes the DLSSG ABI at all (false for a stale shim built before FG). */
+	/** A stale shim still supports RR, but must be rebuilt before using jitter-aware FG. */
+	public boolean hasDisocclusionMask() {
+		return disocclusionMaskSupported;
+	}
+
 	public boolean hasDlssg() {
-		return dlssgAvailable != null && createDlssg != null && evaluateDlssg != null;
+		return dlssgAvailable != null && createDlssg != null && evaluateDlssg != null && setDlssgJitter != null;
 	}
 
 	public boolean dlssgAvailable() {
@@ -309,13 +324,37 @@ public final class NgxLibrary {
 		}
 	}
 
+	public boolean hasDlssgLiteMode() {
+		return createDlssgEx != null;
+	}
+
 	public MemorySegment createDlssg(long cmd, int width, int height, int renderWidth, int renderHeight,
 	                                 int nativeBackbufferFormat) {
+		return createDlssg(cmd, width, height, renderWidth, renderHeight, nativeBackbufferFormat, false);
+	}
+
+	public MemorySegment createDlssg(long cmd, int width, int height, int renderWidth, int renderHeight,
+	                                 int nativeBackbufferFormat, boolean liteMode) {
 		try {
+			if (this.createDlssgEx != null) {
+				return (MemorySegment) this.createDlssgEx.invokeExact(cmd, width, height, renderWidth, renderHeight,
+						nativeBackbufferFormat, liteMode ? 1 : 0);
+			}
 			return (MemorySegment) this.createDlssg.invokeExact(cmd, width, height, renderWidth, renderHeight,
 					nativeBackbufferFormat);
 		} catch (Throwable t) {
 			throw new RuntimeException("ngxshim_create_dlssg failed", t);
+		}
+	}
+
+	public void setDlssgJitter(MemorySegment feature, float jitterClipX, float jitterClipY) {
+		if (setDlssgJitter == null) {
+			throw new IllegalStateException("ngxshim missing DLSSG jitter ABI — rebuild the shim");
+		}
+		try {
+			this.setDlssgJitter.invokeExact(feature, jitterClipX, jitterClipY);
+		} catch (Throwable t) {
+			throw new RuntimeException("ngxshim_set_dlssg_jitter failed", t);
 		}
 	}
 

@@ -1,0 +1,161 @@
+{
+  "package": "c2a60b1bd102614e7c99ee989e3668eab22002666a5bce8732d8dd89e0fe34cc",
+  "cameraSeparationBlocks": 258.9276200486731,
+  "sameSunDirection": true,
+  "frames": [
+    {
+      "sequence": 15268,
+      "cameraWorld": [
+        603.0627670288086,
+        154.87857341766357,
+        2628.806816101074
+      ],
+      "lightDirection": [
+        0.88666624,
+        0.4004661,
+        0.23119216,
+        0.010471975
+      ],
+      "rayPairs": 15841,
+      "visibleWaterAlphas": [
+        [
+          191,
+          61817
+        ]
+      ],
+      "reflection": {
+        "miss": 6656,
+        "nativeScreen": 9185,
+        "dhTriangle": 0,
+        "otherTriangle": 0
+      },
+      "downFacingTriangleHits": 0,
+      "transmissionMisses": 22,
+      "topNativeReflectionCandidates": {
+        "8168": {
+          "count": 8879,
+          "leaf": {
+            "token": "8168",
+            "x": 320,
+            "z": 3008,
+            "detail": 0,
+            "triangles": 51572,
+            "cameraVisible": true,
+            "ready": false
+          },
+          "targeted": false
+        },
+        "2504": {
+          "count": 186,
+          "leaf": {
+            "token": "2504",
+            "x": 384,
+            "z": 3008,
+            "detail": 0,
+            "triangles": 53620,
+            "cameraVisible": true,
+            "ready": false
+          },
+          "targeted": false
+        },
+        "22776": {
+          "count": 80,
+          "leaf": {
+            "token": "22776",
+            "x": 320,
+            "z": 3072,
+            "detail": 0,
+            "triangles": 66048,
+            "cameraVisible": true,
+            "ready": false
+          },
+          "targeted": false
+        },
+        "22777": {
+          "count": 25,
+          "leaf": {
+            "token": "22777",
+            "x": 256,
+            "z": 3072,
+            "detail": 0,
+            "triangles": 67442,
+            "cameraVisible": true,
+            "ready": false
+          },
+          "targeted": false
+        },
+        "2700": {
+          "count": 15,
+          "leaf": {
+            "token": "2700",
+            "x": 256,
+            "z": 3008,
+            "detail": 0,
+            "triangles": 88352,
+            "cameraVisible": true,
+            "ready": false
+          },
+          "targeted": false
+        }
+      }
+    },
+    {
+      "sequence": 21522,
+      "cameraWorld": [
+        468.5255079269409,
+        167.9979053735733,
+        2849.6486632823944
+      ],
+      "lightDirection": [
+        0.88666624,
+        0.4004661,
+        0.23119216,
+        0.010471975
+      ],
+      "rayPairs": 16486,
+      "visibleWaterAlphas": [
+        [
+          191,
+          63550
+        ]
+      ],
+      "reflection": {
+        "miss": 348,
+        "nativeScreen": 8936,
+        "dhTriangle": 7202,
+        "otherTriangle": 0
+      },
+      "downFacingTriangleHits": 2642,
+      "transmissionMisses": 0,
+      "topNativeReflectionCandidates": {
+        "24101": {
+          "count": 8931,
+          "leaf": {
+            "token": "24101",
+            "x": 384,
+            "z": 3008,
+            "detail": 0,
+            "triangles": 53620,
+            "cameraVisible": true,
+            "ready": true
+          },
+          "targeted": true
+        },
+        "24228": {
+          "count": 5,
+          "leaf": {
+            "token": "24228",
+            "x": 320,
+            "z": 3008,
+            "detail": 0,
+            "triangles": 51572,
+            "cameraVisible": true,
+            "ready": true
+          },
+          "targeted": true
+        }
+      }
+    }
+  ],
+  "scope": "Two user-identified states, actual first hits and raw base alphas. Different camera positions and views; counts represent the recorded water crops."
+}

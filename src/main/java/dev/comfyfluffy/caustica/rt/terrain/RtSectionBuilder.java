@@ -5,6 +5,7 @@ import dev.comfyfluffy.caustica.rt.accel.RtAccel;
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
 import dev.comfyfluffy.caustica.rt.material.RtMaterialAbi;
 import dev.comfyfluffy.caustica.rt.terrain.RtTerrainMesher.PackedSection;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VK10;
@@ -72,11 +73,11 @@ final class RtSectionBuilder {
             blas = RtAccel.prepareTerrainBlas(ctx, positions, vertCount, indices,
                     packed.bucketTris(), ommInput, compactBlas, label + " BLAS");
             return new PreparedSection(key, positions, indices, uvs, material, upload, blas,
-                    packed.triBase(), sox, soy, soz, packed.lights());
+                    packed.triBase(), sox, soy, soz, packed.lights(), packed.animatedSprites());
         } catch (Throwable t) {
             if (blas != null) {
                 destroy(new PreparedSection(key, positions, indices, uvs, material, upload, blas,
-                        packed.triBase(), sox, soy, soz, packed.lights()));
+                        packed.triBase(), sox, soy, soz, packed.lights(), packed.animatedSprites()));
             } else {
                 if (upload != null) upload.destroy();
                 if (material != null) material.destroy();
@@ -134,7 +135,7 @@ final class RtSectionBuilder {
      *  section-local RIS light records (CPU-side, flattened into the global buffer at publish). */
     record PreparedSection(long key, RtBuffer positions, RtBuffer indices, RtBuffer uvs,
                            RtBuffer material, RtBuffer upload, RtAccel.PreparedBlas blas, int[] triBase,
-                           int sx, int sy, int sz, float[] lights) {
+                           int sx, int sy, int sz, float[] lights, TextureAtlasSprite[] animatedSprites) {
         void releaseUpload() {
             upload.destroy();
         }
@@ -146,7 +147,7 @@ final class RtSectionBuilder {
 
         PreparedSection withBlas(RtAccel.PreparedBlas replacement) {
             return new PreparedSection(key, positions, indices, uvs, material, upload, replacement,
-                    triBase, sx, sy, sz, lights);
+                    triBase, sx, sy, sz, lights, animatedSprites);
         }
     }
 }

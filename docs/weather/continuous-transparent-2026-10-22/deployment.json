@@ -1,0 +1,14 @@
+{
+  "otherModsChanged": false,
+  "sha256": "D412DFAB185BCA5CEEA31E3B1CE8629F05AC9F95BF5E32671268604107C0DA27",
+  "package": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-continuous-transparent-rain-test.jar",
+  "previous": [
+    {
+      "disabled": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-rain-ripples-night-test.jar.disabled",
+      "sha256": "D01EC1B21AB43AFDDCBBD26DF8EF535E7C46E1DBF99224272F1D9740B327DB28",
+      "from": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-rain-ripples-night-test.jar"
+    }
+  ],
+  "timestamp": "2026-10-22T22:04:27.2216924+08:00",
+  "configsChanged": false
+}

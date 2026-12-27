@@ -1,0 +1,69 @@
+{
+  "sourceJar": "235b6fce0b4908119d2d585166f9a4061039a92c7ffe414d552dbaf93eecbfa5",
+  "scope": "Frame and GPU timings from the user run. RR quality changed before the post-DH period.",
+  "periods": [
+    {
+      "phase": "beforeDH",
+      "begin": "23:05:20",
+      "end": "23:05:29",
+      "rrQuality": 0,
+      "render": "1280x706",
+      "display": "2560x1411",
+      "presentSamples": 10,
+      "realFpsMedian": 41.8,
+      "presentedFpsMedian": 83.55,
+      "dhSceneReports": 0,
+      "gpuStageMediansMs": {
+        "copy": 0.05,
+        "tlas": 0.14,
+        "primary": 3.52,
+        "indirect": 9.9,
+        "rr": 4.82,
+        "exposure": 0.17,
+        "display": 0.12
+      }
+    },
+    {
+      "phase": "withDH",
+      "begin": "23:05:50",
+      "end": "23:05:59",
+      "rrQuality": 0,
+      "render": "1280x706",
+      "display": "2560x1411",
+      "presentSamples": 9,
+      "realFpsMedian": 12.2,
+      "presentedFpsMedian": 24.4,
+      "dhSceneReports": 5,
+      "gpuStageMediansMs": {
+        "tlas": 0.14,
+        "primary": 7.06,
+        "indirect": 26.06,
+        "rr": 4.71,
+        "exposure": 0.1,
+        "display": 0.07,
+        "copy": 0.04
+      }
+    },
+    {
+      "phase": "afterDH",
+      "begin": "23:07:10",
+      "end": "23:07:49",
+      "rrQuality": 1,
+      "render": "1485x818",
+      "display": "2560x1411",
+      "presentSamples": 40,
+      "realFpsMedian": 15.8,
+      "presentedFpsMedian": 31.6,
+      "dhSceneReports": 0,
+      "gpuStageMediansMs": {
+        "tlas": 0.2,
+        "primary": 3.84,
+        "indirect": 6.71,
+        "rr": 14.53,
+        "exposure": 0.14,
+        "display": 0.12,
+        "copy": 0.05
+      }
+    }
+  ]
+}

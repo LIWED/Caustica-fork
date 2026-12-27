@@ -38,6 +38,7 @@ public final class RtFrameStats {
                     "terrain.drainCompletion",
                     "terrain.snapshotDispatch",
                     "terrain.publish",
+                    "terrain.lightGridPublish",
                     "entity.capture",
                     "entity.capture.extract",
                     "entity.capture.submit",
@@ -60,19 +61,30 @@ public final class RtFrameStats {
                     "entity.uploadFlush",
                     "entity.blockEntities",
                     "entity.particles",
+                    "entity.weather",
                     "entity.blasRecord",
                     "frame.prepareTlas",
                     "frame.recordTlas",
                     "frame.trace",
+                    "frame.tracePrimary",
+                    "frame.traceDirect",
+                    "frame.traceIndirect",
                     "frame.exposure",
+                    "frame.bloom",
                     "frame.dlssRr",
+                    "frame.dhNative",
                     "frame.upscale",
                     "frame.displayMap",
                     "frame.copyOutput"
             },
             new String[] {"sectionsSnapshotted", "sectionCopies", "terrainBuildsCompleted",
+                    "terrainAirSkipped", "terrainUploadPasses", "terrainUploadBytes", "terrainUploadPeakPassBytes",
+                    "terrainUploadsPending", "terrainTasksCancelled",
+                    "terrainDirtySignals", "terrainDirtyKeys", "terrainDirtyProcessed", "terrainDirtyRetries",
+                    "rainColumnsScanned", "rainColumnsReused",
+                    "blockEntitiesScanned", "blockEntitiesSorted",
                     "terrainMaterialEpochRejects", "entitiesCaptured", "blockEntitiesCaptured",
-                    "particlesCaptured", "refits", "entityReuse", "entityRigidFitSuccesses",
+                    "particlesCaptured", "weatherColumnsCaptured", "refits", "entityReuse", "entityRigidFitSuccesses",
                     "entityRigidFitFailures", "vmaBufferCreates",
                     "entityModelSubmissions", "entityCuboids",
                     "entityModelQuads", "entityModelVertices", "entityBakedQuads", "entityBakedVertices",
@@ -215,6 +227,13 @@ public final class RtFrameStats {
                 return;
             }
             counters[indexOf(counterIndices, counterName)] += delta;
+        }
+
+        /** Retain a high-water mark across tick fallback passes collected in one render frame. */
+        public void peak(String counterName, long value) {
+            if (!enabled() || !active || value == 0) return;
+            int index = indexOf(counterIndices, counterName);
+            counters[index] = Math.max(counters[index], value);
         }
 
         /** Finish the current frame: record it into the rolling median and log a hitch line if it's slow. */

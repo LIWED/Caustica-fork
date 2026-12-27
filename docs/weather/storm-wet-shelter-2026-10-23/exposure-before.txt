@@ -1,0 +1,37 @@
+> Task :buildSrc:compileJava NO-SOURCE
+> Task :buildSrc:compileGroovy UP-TO-DATE
+> Task :buildSrc:processResources NO-SOURCE
+> Task :buildSrc:classes UP-TO-DATE
+> Task :buildSrc:jar UP-TO-DATE
+
+> Configure project :
+Fabric Loom: 1.17.21
+
+> Task :generateShaderRecords UP-TO-DATE
+> Task :compileJava UP-TO-DATE
+> Task :bundleNgxNatives
+> Task :compileShaders UP-TO-DATE
+> Task :processResources UP-TO-DATE
+> Task :classes UP-TO-DATE
+> Task :compileTestJava
+> Task :processTestResources NO-SOURCE
+> Task :testClasses
+
+> Task :test FAILED
+
+RtRainExposureTest > unobstructedColumnIsNotDriedByHigherNeighbours() FAILED
+    org.opentest4j.AssertionFailedError at RtRainExposureTest.java:14
+
+1 test completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':test'.
+> There were failing tests. See the report at: file:///F:/mygit/test/Caustica_n/Caustica-pom-relief-publish/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 2s
+9 actionable tasks: 3 executed, 6 up-to-date

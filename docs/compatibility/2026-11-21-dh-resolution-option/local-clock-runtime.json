@@ -1,0 +1,52 @@
+{
+  "activeLines": [
+    "[12:23:12] [Render thread/INFO]: DLSS-FG relative display timing: active=true stage=0x4",
+    "[12:23:29] [Render thread/INFO]: DLSS-FG relative display timing: active=true stage=0x4",
+    "[12:24:11] [Render thread/INFO]: DLSS-FG relative display timing: active=true stage=0x4"
+  ],
+  "pacedSamples": [
+    {
+      "localTime": "12:23:37",
+      "realFps": 29.6,
+      "submittedFps": 59.2,
+      "pacedGroups": 30,
+      "targetSpacingMs": 16.18
+    },
+    {
+      "localTime": "12:23:38",
+      "realFps": 20.3,
+      "submittedFps": 40.5,
+      "pacedGroups": 24,
+      "targetSpacingMs": 15.66
+    },
+    {
+      "localTime": "12:23:39",
+      "realFps": 13.6,
+      "submittedFps": 27.2,
+      "pacedGroups": 13,
+      "targetSpacingMs": 17.75
+    },
+    {
+      "localTime": "12:23:40",
+      "realFps": 21.9,
+      "submittedFps": 43.8,
+      "pacedGroups": 22,
+      "targetSpacingMs": 13.96
+    },
+    {
+      "localTime": "12:23:41",
+      "realFps": 20.7,
+      "submittedFps": 41.5,
+      "pacedGroups": 20,
+      "targetSpacingMs": 12.63
+    },
+    {
+      "localTime": "12:23:42",
+      "realFps": 17.7,
+      "submittedFps": 35.5,
+      "pacedGroups": 18,
+      "targetSpacingMs": 14.77
+    }
+  ],
+  "measurementScope": "These application logs confirm timing submission. The target spacing is not a physical display measurement."
+}

@@ -1,0 +1,60 @@
+{
+  "sequence": 15427,
+  "hash": "ce13366a6aea4c1684aedab624d589082ee0812095abab09ccbbd9128ae7ae2a",
+  "camera": [
+    325.70902252197266,
+    159.76487576961517,
+    3087.965305328369
+  ],
+  "source": [
+    1532,
+    822
+  ],
+  "wetFlatRays": 18285,
+  "oldNativeFoundInKnownLayers": 12268,
+  "visibleExactFaceWitnesses": 16972,
+  "visibleWitnessesOutsidePublishedMeshFootprints": 16972,
+  "pixelDistanceToWitnessP10P50P90": [
+    35.1634149643406,
+    171.43453582254006,
+    328.82033387669924
+  ],
+  "rayDistanceToWitnessP10P50P90": [
+    13.355916841298772,
+    61.982940453306576,
+    112.76180967989352
+  ],
+  "boundedTrials": [
+    {
+      "probes": 6,
+      "recovered": 3993,
+      "totalWithLegacy": 16261,
+      "withinPointOneOfFirstWitness": 3533
+    },
+    {
+      "probes": 8,
+      "recovered": 4151,
+      "totalWithLegacy": 16419,
+      "withinPointOneOfFirstWitness": 3714
+    },
+    {
+      "probes": 12,
+      "recovered": 4108,
+      "totalWithLegacy": 16376,
+      "withinPointOneOfFirstWitness": 3667
+    },
+    {
+      "probes": 16,
+      "recovered": 4235,
+      "totalWithLegacy": 16503,
+      "withinPointOneOfFirstWitness": 3819
+    },
+    {
+      "probes": 24,
+      "recovered": 4194,
+      "totalWithLegacy": 16462,
+      "withinPointOneOfFirstWitness": 3761
+    }
+  ],
+  "scope": "Flat normals, actual matrices and native surface metadata. Enumerates plausible projected texels and requires agreement with a front-facing plane. Uses final first-layer non-water depth outside the opaque crop. The hardware test checks coextensive published leaf footprints only, not individual TLAS triangles or near ownership."
+}

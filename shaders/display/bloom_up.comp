@@ -1,0 +1,56 @@
+#version 460
+
+// Progressive energy-conserving bloom tent upsample (9-tap 3x3 tent for Medium/High,
+// 4-tap rotated tent for Low). Blends the upsampled coarser level into the finer level
+// with exact geometric-series normalized weights (fineWeight + coarseWeight == 1.0).
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(binding = 0, set = 0) uniform sampler2D coarseTex;
+layout(binding = 1, set = 0, rgba16f) uniform image2D fineImg;
+
+layout(push_constant) uniform Push {
+    vec2 invCoarseSize;
+    float fineWeight;
+    float coarseWeight;
+    int highQuality;
+} pc;
+
+vec3 fetchCoarse(vec2 uv) {
+    return max(textureLod(coarseTex, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).rgb, vec3(0.0));
+}
+
+void main() {
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 fineSize = imageSize(fineImg);
+    if (pix.x >= fineSize.x || pix.y >= fineSize.y) return;
+
+    vec2 uv = (vec2(pix) + 0.5) / vec2(fineSize);
+    vec2 t = pc.invCoarseSize * 1.15;
+
+    vec3 upsampled;
+    if (pc.highQuality != 0) {
+        // 3x3 tent kernel (1-2-1 / 2-4-2 / 1-2-1) / 16.0
+        vec3 a = fetchCoarse(uv + vec2(-t.x,  t.y));
+        vec3 b = fetchCoarse(uv + vec2( 0.0,  t.y));
+        vec3 c = fetchCoarse(uv + vec2( t.x,  t.y));
+        vec3 d = fetchCoarse(uv + vec2(-t.x,  0.0));
+        vec3 e = fetchCoarse(uv);
+        vec3 f = fetchCoarse(uv + vec2( t.x,  0.0));
+        vec3 g = fetchCoarse(uv + vec2(-t.x, -t.y));
+        vec3 h = fetchCoarse(uv + vec2( 0.0, -t.y));
+        vec3 i = fetchCoarse(uv + vec2( t.x, -t.y));
+        upsampled = (e * 4.0 + (b + d + f + h) * 2.0 + (a + c + g + i)) * (1.0 / 16.0);
+    } else {
+        // Fast 4-tap rotated tent filter for Performance quality
+        vec2 o = pc.invCoarseSize * 0.75;
+        vec3 a = fetchCoarse(uv + vec2(-o.x,  o.y));
+        vec3 b = fetchCoarse(uv + vec2( o.x,  o.y));
+        vec3 c = fetchCoarse(uv + vec2(-o.x, -o.y));
+        vec3 d = fetchCoarse(uv + vec2( o.x, -o.y));
+        upsampled = (a + b + c + d) * 0.25;
+    }
+
+    vec3 fine = max(imageLoad(fineImg, pix).rgb, vec3(0.0));
+    vec3 merged = fine * pc.fineWeight + upsampled * pc.coarseWeight;
+    imageStore(fineImg, pix, vec4(min(merged, vec3(65504.0)), 1.0));
+}

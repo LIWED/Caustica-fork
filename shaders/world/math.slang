@@ -16,6 +16,9 @@ public float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722))
 // single-sample sun estimator explode wherever the lobe is tighter than the disc (~0.0047 rad). The
 // real fix is MIS (or a disc-aware specular light sample), not an epsilon edit — left as-is.
 public float ggxD(float ndh, float alpha) {
+    // Unit-vector dot products can round slightly outside the cosine domain. Half-normal decode
+    // errors must never move d through zero and manufacture a second, non-physical lobe peak.
+    ndh = clamp(ndh, 0.0, 1.0);
     float a2 = alpha * alpha;
     float d = ndh * ndh * (a2 - 1.0) + 1.0;
     return a2 / (PI * d * d + 1.0e-7);
@@ -23,6 +26,7 @@ public float ggxD(float ndh, float alpha) {
 
 // Smith GGX masking term for one direction (separable form; G2 = G1(v) * G1(l)).
 public float ggxG1(float ndx, float alpha) {
+    ndx = clamp(ndx, 0.0, 1.0);
     float a2 = alpha * alpha;
     return 2.0 * ndx / (ndx + sqrt(a2 + (1.0 - a2) * ndx * ndx) + 1.0e-7);
 }
@@ -31,6 +35,72 @@ public float3 fresnelSchlick(float cosT, float3 f0) {
     float m = clamp(1.0 - cosT, 0.0, 1.0);
     float m2 = m * m;
     return f0 + (1.0 - f0) * (m2 * m2 * m);
+}
+
+// Direct surface BRDF times the incident cosine. Cancel NoL before evaluating the GGX term:
+// dividing by a tiny NoL and multiplying it back afterwards can create Inf/NaN in FP32.
+// Keep the existing D/G guards and authored roughness; this does not clamp radiance or highlights.
+// Exact delta reflection is sampled by path continuation, not by a finite-density NEE evaluation.
+public float3 directSurfaceBrdfCosine(float3 n, float3 v, float3 wi, float3 diffAlb,
+                                    float3 F0, float alpha, bool specularLobe) {
+    float ndl = max(0.0, dot(n, wi));
+    float3 result = diffAlb * (INV_PI * ndl);
+    if (!specularLobe || ndl <= 0.0) return result;
+    float3 halfVector = wi + v;
+    float halfLength2 = dot(halfVector, halfVector);
+    if (halfLength2 <= 0.0) return result;
+    float3 h = halfVector / sqrt(halfLength2);
+    float ndh = max(0.0, dot(n, h));
+    float ndv = max(1.0e-4, dot(n, v));
+    float vdh = max(0.0, dot(v, h));
+    float D = ggxD(ndh, alpha);
+    float G = ggxG1(ndv, alpha) * ggxG1(ndl, alpha);
+    return result + (D * G) * fresnelSchlick(vdh, F0) / (4.0 * ndv);
+}
+
+// Specular lobe selection probability shared by continuation sampling and MIS PDF evaluation.
+// View-dependent overload uses Schlick Fresnel at NoV so grazing dielectrics equalize specular and
+// diffuse continuation weights (<= ~1.8x instead of 6-10x), eliminating grazing-angle fireflies
+// without introducing any bias.
+public float bsdfLobeProbability(float3 diffAlb, float3 F0, float ndv, bool exactSpecular) {
+    if (exactSpecular && luminance(diffAlb) <= 1.0e-6) return 1.0;
+    float specWeight = luminance(fresnelSchlick(clamp(ndv, 0.0, 1.0), F0));
+    return clamp(specWeight / (specWeight + luminance(diffAlb) + 1.0e-4), 0.1, 0.9);
+}
+
+public float bsdfLobeProbability(float3 diffAlb, float3 F0, bool exactSpecular) {
+    return exactSpecular && luminance(diffAlb) <= 1.0e-6
+            ? 1.0
+            : clamp(luminance(F0) / (luminance(F0) + luminance(diffAlb) + 1.0e-4), 0.1, 0.9);
+}
+
+// Solid-angle PDF of the mixed cosine-diffuse + GGX VNDF continuation sampler for direction wi.
+// Exact delta specular lobes have zero continuous density and contribute only the diffuse term.
+public float surfaceBsdfPdf(float3 n, float3 v, float3 wi, float alpha, float ps, bool exactSpecular) {
+    float ndl = dot(n, wi);
+    if (ndl <= 0.0) return 0.0;
+    float pdf = (1.0 - ps) * (ndl * INV_PI);
+    if (!exactSpecular) {
+        float3 halfVector = wi + v;
+        float halfLen2 = dot(halfVector, halfVector);
+        if (halfLen2 > 0.0) {
+            float3 h = halfVector * rsqrt(halfLen2);
+            float ndh = max(0.0, dot(n, h));
+            float ndv = max(1.0e-4, dot(n, v));
+            pdf += ps * (ggxD(ndh, alpha) * ggxG1(ndv, alpha)) / (4.0 * ndv);
+        }
+    }
+    return pdf;
+}
+
+// Scale-safe Veach power heuristic (beta = 2): w_A = pdfA^2 / (pdfA^2 + pdfB^2).
+public float misPowerWeight(float pdfA, float pdfB) {
+    float m = max(pdfA, pdfB);
+    if (m <= 0.0) return 0.0;
+    float a = pdfA / m;
+    float b = pdfB / m;
+    float a2 = a * a;
+    return a2 / (a2 + b * b);
 }
 
 // Henyey–Greenstein phase function (with 4π normalisation so it integrates to 1 over the sphere).
@@ -176,8 +246,12 @@ public float3 sampleGGXVNDF(float3 n, float3 ve, float alpha, inout uint s) {
 }
 
 public float3 srgbToLinear(float3 c) {
-    float3 lo = c / 12.92;
-    float3 hi = pow((c + 0.055) / 1.055, float3(2.4, 2.4, 2.4));
+    float3 lo = c * (1.0 / 12.92);
+    float3 t = max((c + 0.055) * (1.0 / 1.055), float3(0.0, 0.0, 0.0));
+    float3 s = sqrt(t);
+    // Minimax t^2-weighted cubic in sqrt(t) for t^2.4 on [0.09, 1.0] (max_err = 1.7e-5, exact at 1.0).
+    float3 p = ((0.061164174 * s - 0.254374342) * s + 1.125957388) * s + 0.067252780;
+    float3 hi = (t * t) * p;
     float3 isHi = step(float3(0.04045, 0.04045, 0.04045), c);
     return lerp(lo, hi, isHi);
 }

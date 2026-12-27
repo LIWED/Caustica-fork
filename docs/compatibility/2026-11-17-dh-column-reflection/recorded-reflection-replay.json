@@ -1,0 +1,21 @@
+{
+  "frames": [
+    {
+      "frame": 15268,
+      "raysPreviouslyMissing": 6656,
+      "supportedColumnHits": 3767,
+      "downwardFaces": 859,
+      "selectedTiles": 24,
+      "controlledAtlasBytes": 390440
+    },
+    {
+      "frame": 21522,
+      "raysPreviouslyMissing": 348,
+      "supportedColumnHits": 0,
+      "downwardFaces": 0,
+      "selectedTiles": 15,
+      "controlledAtlasBytes": 265908
+    }
+  ],
+  "scope": "Actual recorded rays and saved DH shadow intervals, with controlled palette entries and genuine untrimmed underside eligibility. This isolates candidate traversal and is not a runtime colour or appearance comparison."
+}

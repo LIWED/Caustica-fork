@@ -69,6 +69,7 @@ public final class CausticaClient implements ClientModInitializer {
 		InvalidateRenderStateCallback.EVENT.register(() -> {
 			RtTerrain.requestFullClear();
 			RtComposite.INSTANCE.resetFailureLatch(); // F3+A doubles as manual RT recovery after a latched failure
+			VanillaRenderController.INSTANCE.resetFailureLatch();
 		});
 
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {

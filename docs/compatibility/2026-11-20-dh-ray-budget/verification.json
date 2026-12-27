@@ -1,0 +1,61 @@
+{
+  "junit": {
+    "tests": 287,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 62
+  },
+  "rayMaskControls": {
+    "compiledControls": 13,
+    "instanceBits": {
+      "CURRENT_LOD_MASK": 8,
+      "PREDECESSOR_LOD_MASK": 16
+    },
+    "continuationAndPrimaryCallSitesChecked": true
+  },
+  "shaderValidationFlags": [
+    "--target-env",
+    "vulkan1.3",
+    "--scalar-block-layout"
+  ],
+  "shaderBinaries": 28,
+  "sha256": "cb390d60b01112baba1aadb33b2b91cc81c7c674cf5c93f3d186b2cd19a6ba06",
+  "sourceDelta": [
+    {
+      "path": "shaders/world/trace.slang",
+      "change": "modified",
+      "baselineSha256": "dff81c593ae008dedd0feca14ca6f95f27c1bf6b37b4462c40a4061a4fa8a3c5",
+      "candidateSha256": "58ab9f15c7dae29b4e173276165b511fbc88b6e1b6360f7888980548d5beefd4"
+    },
+    {
+      "path": "shaders/world/trace_ser.slang",
+      "change": "modified",
+      "baselineSha256": "ae6a84dd5bcfed79632335f1361f2f9ace19ea377529c4082df962453da1dc0d",
+      "candidateSha256": "2e9e8181323da6e029695527480d2781957a0dcb170b904021ab070fcf2357a8"
+    },
+    {
+      "path": "shaders/world/world.rgen.slang",
+      "change": "modified",
+      "baselineSha256": "921900506f2eb08483e4348bcb78fb0f28256df2683883709f39b30437a3876b",
+      "candidateSha256": "06105295a044457828a6adadd4c2fbea60981751db3c381a6711105d8d6b0023"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java",
+      "change": "modified",
+      "baselineSha256": "e5baa07caaf815782e9a9b3846b710006f0cb2b2fca1c217fcf5bc2bafcd865f",
+      "candidateSha256": "977e48b2f3f78184fdcaee0525500dda2af8f778768c59cd9dbeb9e629f64fb8"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtLodScene.java",
+      "change": "modified",
+      "baselineSha256": "71aab0f35ccefaf817f5e366b11340cd89d9f0fb5bea94553124cde7935a1636",
+      "candidateSha256": "82969a3043335c33be2a07f9bef4004945caef0c019f9b52d185d89791fafd6c"
+    }
+  ],
+  "activeJar": "caustica-0.5-dh-diffuse-budget-test.jar",
+  "backedUpJar": "caustica-0.5-rt-resize-guard-test.jar.disabled",
+  "backedUpSha256": "235b6fce0b4908119d2d585166f9a4061039a92c7ffe414d552dbaf93eecbfa5",
+  "activatedAt": "2026-11-20T20:21:02.5882190+08:00",
+  "runtimeAcceptance": "Pending a same-scene, same-resolution and same-RR-quality toggle comparison."
+}

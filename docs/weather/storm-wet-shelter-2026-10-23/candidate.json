@@ -1,0 +1,22 @@
+{
+  "branch": "codex/caustica-0.5-rain-streaks",
+  "base": "d4d7b6c3dcd75590aaf0be914dfbbde13ba98356",
+  "jar": "F:\\mygit\\test\\Caustica_n\\Caustica-pom-relief-publish\\build\\libs\\caustica-0.5.jar",
+  "sha256": "6bf448a6cb87ba64337c32904e02f0c3015c52201ee9a1a4306d54b008810a8b",
+  "version": "0.5",
+  "classes": 285,
+  "shaders": 22,
+  "native_hashes": {
+    "ngxshim.dll": "a6a5d1d4f28023eaa9c85ad60f9a4fcbed5eb84702e49f8ca26849e94a8bde53",
+    "nvngx_dlssd.dll": "f4e97624f70fbb769acb11ebd751b512ecc9463d4bd6aef04896d3956e6084a0",
+    "nvngx_dlssg.dll": "135eaf0733c1e37381a8c28abcf7a862404a54132b81787c04e35d09efc5e36f"
+  },
+  "diagnostic_duplicate_present": false,
+  "test_totals": {
+    "tests": 96,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "checks": "All packaged classes and shaders match current build; native DLLs match rebuilt shim and SDK; version, locales, licenses and real FG marker checked."
+}

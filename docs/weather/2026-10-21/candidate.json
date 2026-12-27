@@ -1,0 +1,52 @@
+{
+  "package": "caustica-0.5-rain-speed-density-test.jar",
+  "sha256": "6eb60b58e617ae818a0aead3a307f02e4342fa7be2ff59d1a575982eb21308c7",
+  "baseTag": "v0.5",
+  "baseCommit": "54c3adc",
+  "javaTests": {
+    "tests": 73,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "classesVerified": 274,
+  "shadersVerified": 22,
+  "nativesIdenticalToRelease": true,
+  "changedShadersFromRelease": [
+    "caustica/rt/world.rchit.spv",
+    "caustica/rt/world.rgen.spv",
+    "caustica/rt/world.rmiss.spv",
+    "caustica/rt/world_primary.rgen.spv",
+    "caustica/rt/world_ser.rgen.spv"
+  ],
+  "changedEntriesFromRelease": [
+    "META-INF/NVIDIA-DLSS-LICENSE.txt",
+    "assets/caustica/lang/en_us.json",
+    "assets/caustica/lang/zh_cn.json",
+    "caustica/rt/world.rchit.spv",
+    "caustica/rt/world.rgen.spv",
+    "caustica/rt/world.rmiss.spv",
+    "caustica/rt/world_primary.rgen.spv",
+    "caustica/rt/world_ser.rgen.spv",
+    "dev/comfyfluffy/caustica/rt/entity/RtEntities.class",
+    "dev/comfyfluffy/caustica/rt/entity/RtWeatherSnapshot$Column.class",
+    "dev/comfyfluffy/caustica/rt/entity/RtWeatherSnapshot$Drift.class",
+    "dev/comfyfluffy/caustica/rt/entity/RtWeatherSnapshot$Kind.class",
+    "dev/comfyfluffy/caustica/rt/entity/RtWeatherSnapshot$Mesh.class",
+    "dev/comfyfluffy/caustica/rt/entity/RtWeatherSnapshot$Motion.class",
+    "dev/comfyfluffy/caustica/rt/entity/RtWeatherSnapshot$Quad.class",
+    "dev/comfyfluffy/caustica/rt/entity/RtWeatherSnapshot$Vertex.class",
+    "dev/comfyfluffy/caustica/rt/entity/RtWeatherSnapshot.class"
+  ],
+  "addedEntries": [],
+  "removedEntries": [
+    "world.rchit.inspect.spvasm"
+  ],
+  "rainSpeed": "Atlas terminal-speed fit for 1.75-4.5 mm visual drops, about 6.05-8.96 blocks/s",
+  "rainTextureRepeats": "0.45 -> 0.60 per block (+33.3% streak repetition; no additional geometry)",
+  "temporalMotion": "Vertical displacement follows the same calibrated speed; first/discontinuous frame uses zero motion",
+  "status": "built, verified and deployed; old official release retained disabled; visual acceptance pending",
+  "nonDebugShaderInstructionsIdenticalToRelease": true,
+  "localeValuesAndLicenseTextIdenticalToRelease": true,
+  "shaderAuditNote": "17 shaders byte-identical; 5 differ only in classic debug instructions. Raw non-classic-debug instruction streams, including ID numbering, match exactly. Stripped files are audit-only and are not deployed."
+}

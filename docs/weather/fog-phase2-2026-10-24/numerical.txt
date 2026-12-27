@@ -1,0 +1,3 @@
+Production fog patches: 564 cases passed; max optical-depth error 0.00000515
+Java-packed field / production Slang: 564 rays passed; max error 0.00000598; max 208 reads
+Sunset halo: 808 strength/direction/time gate and luminance cases passed

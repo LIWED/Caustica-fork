@@ -10,6 +10,11 @@ final class RtFgCamera {
     final Matrix4f clipToPrev = new Matrix4f();
     final Matrix4f prevToClip = new Matrix4f();
 
+    /** Inverse-projected rays sample at +jitter, so the stored guide image is displaced by -jitter. */
+    static float clipJitter(float samplingPixels, int renderSize) {
+        return -2f * samplingPixels / renderSize;
+    }
+
     void prepare(Matrix4fc projection, Matrix4fc currentVp, Matrix4fc previousVp,
             float cameraDeltaX, float cameraDeltaY, float cameraDeltaZ) {
         viewToClip.set(projection);

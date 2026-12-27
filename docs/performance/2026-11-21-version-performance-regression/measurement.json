@@ -1,0 +1,109 @@
+{
+  "minecraft": "26.2",
+  "vulkanDriver": "1.4.357 NVIDIA 621.24",
+  "commonSettings": {
+    "output": [
+      2560,
+      1411
+    ],
+    "internalRender": [
+      1280,
+      706
+    ],
+    "upscaler": "DLSS performance",
+    "frameGeneration": 2,
+    "distantHorizonsInCurrent": false,
+    "distantRayTracingInCurrent": false
+  },
+  "comparison": [
+    {
+      "phase": "original",
+      "packageSha256": "785b4b3b28a9b13e30a28e846a73050b87b4009af28125e3a262cd3365afdef0",
+      "startedAt": "2026-11-21T16:17:43.550900+08:00",
+      "endedAt": "2026-11-21T16:18:06.580767+08:00",
+      "foregroundChecks": {
+        "game": 88
+      },
+      "realFpsMedian": 62.8,
+      "submittedFpsMedian": 125.5,
+      "medianAppFramePeriodMs": 15.924,
+      "appRateWindows": 22
+    },
+    {
+      "phase": "pre_dh",
+      "packageSha256": "afd17b2e9cbf30f9be43f0f6328a40158138d6d6f1cac5cbe3760ebc358340e7",
+      "startedAt": "2026-11-21T16:20:55.709635+08:00",
+      "endedAt": "2026-11-21T16:21:18.969747+08:00",
+      "foregroundChecks": {
+        "game": 89
+      },
+      "realFpsMedian": 49.5,
+      "submittedFpsMedian": 99.1,
+      "medianAppFramePeriodMs": 20.202,
+      "appRateWindows": 23
+    },
+    {
+      "phase": "current",
+      "packageSha256": "a7bd78a52e95bdcb96a5667234029140258cce44b252c7214a4e08b8aef0498e",
+      "startedAt": "2026-11-21T16:15:02.200622+08:00",
+      "endedAt": "2026-11-21T16:15:25.208573+08:00",
+      "foregroundChecks": {
+        "game": 79,
+        "elsewhere": 9
+      },
+      "realFpsMedian": 38.1,
+      "submittedFpsMedian": 76.15,
+      "medianAppFramePeriodMs": 26.247,
+      "appRateWindows": 22
+    }
+  ],
+  "gpuStageGroupMedianCurrentMs": {
+    "tlas": 0.199,
+    "primary": 3.819,
+    "indirect": 11.8335,
+    "rr": 4.8635,
+    "exposure": 0.104,
+    "display": 0.077,
+    "copy": 0.038
+  },
+  "beforeDhShaderInstructions": {
+    "primary": 10942,
+    "indirectSer": 14291
+  },
+  "offlineShaderProbe": {
+    "sourceCommit": "1164b98",
+    "replaceOptionalDhAddressReads": {
+      "lod.slang": 4,
+      "native_surface.slang": 8,
+      "world.rgen.slang": 1
+    },
+    "cases": {
+      "stock": {
+        "primary": {
+          "validated": true,
+          "debugStrippedBytes": 1619436,
+          "instructionCount": 86529
+        },
+        "indirect_ser": {
+          "validated": true,
+          "debugStrippedBytes": 1670452,
+          "instructionCount": 88015
+        }
+      },
+      "near_only": {
+        "primary": {
+          "validated": true,
+          "debugStrippedBytes": 1302328,
+          "instructionCount": 64462
+        },
+        "indirect_ser": {
+          "validated": true,
+          "debugStrippedBytes": 1373700,
+          "instructionCount": 67410
+        }
+      }
+    }
+  },
+  "comparisonScope": "Same instance and user reproduced stationary view. Frame rates are real application frames and presentation submissions, not physical scan-out. No in-game result for the offline compiler experiment.",
+  "activePackageVerifiedAfterRestore": true
+}

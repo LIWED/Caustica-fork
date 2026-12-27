@@ -1,0 +1,2 @@
+Seam peak: gap=0.000136231; half=0.000068290; quarter=0.000041023; bend=0.000000067
+Seam maxima: gap=0.000136231; half=0.000068290; quarter=0.000041023; bend=0.000003712

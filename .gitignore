@@ -1,4 +1,5 @@
 .gradle/
+/.toolchain/compat/
 .gradle-user-home/
 .superpowers/
 /docs/superpowers/

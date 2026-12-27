@@ -7,9 +7,13 @@
 // through worldPushAddr first would cost an extra global-memory load just to find the address of the
 // load we actually want. The cold WorldPush struct is dereferenced for breaking and eligible POM.
 import world_common;
+import world_push;
 import math;
 import parallax;
 import rain_surface;
+import lod;
+import lod_math;
+import lod_surface_payload;
 
 [[vk::push_constant]] WorldPushConstants pc;
 
@@ -34,6 +38,13 @@ void payloadSetPacked(inout Payload payload, uint material, float roughness, flo
 void payloadSetDielectric(inout Payload payload, uint material, bool entering) {
     if (material != MATERIAL_WATER && material != MATERIAL_DIELECTRIC) return;
     if (entering) payload.flags |= PAYLOAD_DIELECTRIC_ENTERING;
+}
+
+float terrainRainExposure(TerrainPrim pr, float3 bary) {
+    if ((pr.flags & worldPush.rainBiomeMask) == 0u) return 0.0;
+    float3 corners = float3(float(pr.aux0 & 255u), float((pr.aux0 >> 8u) & 255u),
+            float((pr.aux0 >> 16u) & 255u)) * (1.0 / 255.0);
+    return saturate(dot(bary, corners));
 }
 
 uint materialEmissionSource(MaterialHeader header, float emission) {
@@ -62,20 +73,24 @@ float rayConeHitWidth(uint rayCone) {
     return max(cone.x + cone.y * max(RayTCurrent(), 0.0), RAY_CONE_MIN_WIDTH);
 }
 
-float edgeTexelsPerWorld(float3 p0, float3 p1, float2 uv0, float2 uv1, float2 textureSizePx) {
-    float worldLen = length(p1 - p0);
-    if (worldLen <= 1.0e-7) {
+float edgeTexelsPerWorldSq(float3 p0, float3 p1, float2 uv0, float2 uv1, float2 textureSizePx) {
+    float3 dp = p1 - p0;
+    float worldLenSq = dot(dp, dp);
+    if (worldLenSq <= 1.0e-14) {
         return 0.0;
     }
-    return length((uv1 - uv0) * textureSizePx) / worldLen;
+    float2 duv = (uv1 - uv0) * textureSizePx;
+    return dot(duv, duv) / worldLenSq;
 }
 
 float rayConeTextureLod(uint rayCone, float2 textureSizePx, float3 p0, float3 p1, float3 p2, float2 uv0, float2 uv1, float2 uv2) {
-    float texelsPerWorld = max(edgeTexelsPerWorld(p0, p1, uv0, uv1, textureSizePx),
-            max(edgeTexelsPerWorld(p1, p2, uv1, uv2, textureSizePx),
-                edgeTexelsPerWorld(p2, p0, uv2, uv0, textureSizePx)));
-    float footprint = max(rayConeHitWidth(rayCone) * texelsPerWorld, RAY_CONE_MIN_TEXEL_FOOTPRINT);
-    return clamp(log2(footprint), 0.0, RAY_CONE_MAX_LOD);
+    float texelsPerWorldSq = max(edgeTexelsPerWorldSq(p0, p1, uv0, uv1, textureSizePx),
+            max(edgeTexelsPerWorldSq(p1, p2, uv1, uv2, textureSizePx),
+                edgeTexelsPerWorldSq(p2, p0, uv2, uv0, textureSizePx)));
+    float hitWidth = rayConeHitWidth(rayCone);
+    float footprintSq = max(hitWidth * hitWidth * texelsPerWorldSq,
+            RAY_CONE_MIN_TEXEL_FOOTPRINT * RAY_CONE_MIN_TEXEL_FOOTPRINT);
+    return clamp(0.5 * log2(footprintSq), 0.0, RAY_CONE_MAX_LOD);
 }
 
 float rayConeUnitUvLod(uint rayCone, float2 textureSizePx) {
@@ -152,7 +167,7 @@ float2 materialParallaxUv(MaterialHeader header, float2 atlasUv, float lod,
     cavityOcclusion = 1.0;
     reliefNormal = n;
     if ((header.features & MATERIAL_FEATURE_NORMAL) == 0u) return atlasUv;
-    uint flags = ConstPtr<WorldPush>(pc.worldPushAddr)[0].flags;
+    uint flags = worldPush.flags;
     if ((flags & PARALLAX_ENABLED) == 0u) return atlasUv;
     if (any(header.albedoUv.zw <= float2(0.0))) return atlasUv;
 
@@ -175,7 +190,7 @@ float2 materialParallaxUv(MaterialHeader header, float2 atlasUv, float lod,
     field.inset = max(parallaxFootprintInset(materialSize, field.lod),
             parallaxFootprintInset(albedoSize, lod));
     uint steps = parallaxStepCount(ray, heightResolution,
-            uint(lerp(32.0, 8.0, saturate(dot(n, view)))));
+            uint(lerp(24.0, 8.0, saturate(dot(n, view)))));
     float2 displaced = parallaxTrace(field, local, ray, steps);
     if (all(displaced == local)) return atlasUv;
     reliefNormal = parallaxReliefNormal(field, displaced, 1.0 / heightResolution,
@@ -183,13 +198,19 @@ float2 materialParallaxUv(MaterialHeader header, float2 atlasUv, float lod,
             (uv2 - uv0) * uvScale, n, depth);
     float hitDepth = saturate(dot(displaced - local, ray) / dot(ray, ray));
     cavityOcclusion = 1.0 - 0.35 * smoothstep(0.25, 0.9, hitDepth);
-    float3 lightDir = normalize(ConstPtr<WorldPush>(pc.worldPushAddr)[0].lightDir.xyz);
     float cameraFade = (1.0 - smoothstep(1.0, 4.0, lod))
             * smoothstep(0.05, 0.15, dot(n, view));
-    float2 lightRay = parallaxProjectedRay(p0, p1, p2, float2(0.0),
-            (uv1 - uv0) * uvScale, (uv2 - uv0) * uvScale, n, lightDir,
-            0.25 * clamp(strength, 0.0, 2.0) * cameraFade);
-    directShadow = parallaxSelfShadow(field, displaced, hitDepth, lightRay, 16u);
+    if (cameraFade > 0.02 && hitDepth > 0.01) {
+        float3 lightDir = normalize(worldPush.lightDir.xyz);
+        float2 lightRay = parallaxProjectedRay(p0, p1, p2, float2(0.0),
+                (uv1 - uv0) * uvScale, (uv2 - uv0) * uvScale, n, lightDir,
+                0.25 * clamp(strength, 0.0, 2.0) * cameraFade);
+        float lightCrossed = length(lightRay * heightResolution) * hitDepth;
+        if (lightCrossed > 0.25) {
+            uint shadowSteps = uint(clamp(ceil(lightCrossed * 1.25), 4.0, 8.0));
+            directShadow = parallaxSelfShadow(field, displaced, hitDepth, lightRay, shadowSteps);
+        }
+    }
     return header.albedoUv.xy + parallaxWrapUv(displaced, field.inset) / uvScale;
 }
 
@@ -198,7 +219,8 @@ float2 materialParallaxUv(MaterialHeader header, float2 atlasUv, float lod,
 Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float3 albedo,
         float3 geometricNormal, float3 p0, float3 p1, float3 p2,
         float2 uv0, float2 uv1, float2 uv2, float3 vdir,
-        float fallbackRoughness, float fallbackMetalness, float fallbackEmission, bool allowSss) {
+        float fallbackRoughness, float fallbackMetalness, float fallbackEmission,
+        bool allowSss, bool defaultThinSss) {
     Surface surface;
     surface.normal = geometricNormal;
     surface.roughness = fallbackRoughness;
@@ -208,26 +230,47 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
     surface.sss = 0.0;
     surface.ao = 1.0;
 
-    float2 localUv = clamp((atlasUv - header.albedoUv.xy) * header.albedoUv.zw,
-            float2(0.0, 0.0), float2(1.0, 1.0));
-    float2 pageUv = header.materialUv.xy + localUv * header.materialUv.zw;
-    float maxMaterialLod = float((header.features >> MATERIAL_MAX_LOD_SHIFT) & MATERIAL_MAX_LOD_MASK);
-    float materialLod = min(lod, maxMaterialLod);
+    float2 pageUv = float2(0.0, 0.0);
+    float materialLod = 0.0;
     uint page = header.texturePage;
-    if ((header.features & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_HEURISTIC_EMISSION)) != 0u) {
+    float labPbrSss = 0.0;
+    const uint pageFeatures = header.features
+            & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_HEURISTIC_EMISSION | MATERIAL_FEATURE_NORMAL);
+    if (pageFeatures != 0u) {
+        float2 localUv = clamp((atlasUv - header.albedoUv.xy) * header.albedoUv.zw,
+                float2(0.0, 0.0), float2(1.0, 1.0));
+        pageUv = header.materialUv.xy + localUv * header.materialUv.zw;
+        float maxMaterialLod = float((header.features >> MATERIAL_MAX_LOD_SHIFT) & MATERIAL_MAX_LOD_MASK);
+        materialLod = min(lod, maxMaterialLod);
+    }
+    if ((pageFeatures & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_HEURISTIC_EMISSION)) != 0u) {
         float4 surface0 = samplePageSurface0(page, pageUv, materialLod);
         if ((header.features & MATERIAL_FEATURE_SPEC) != 0u) {
             float4 surface1 = samplePageSurface1(page, pageUv, materialLod); // LabPBR F0
             surface.roughness = surface0.r;
             surface.metalness = surface0.g;
             surface.emission = surface0.b;
-            surface.sss = allowSss ? surface0.a : 0.0;
+            labPbrSss = surface0.a;
             surface.f0 = surface1.rgb;
         } else {
             // Eligibility is compiled from block-state semantics; the primitive's exact light level
             // supplies strength, while the page supplies only the normalized spatial mask.
             surface.emission = surface0.b * fallbackEmission;
         }
+    }
+    if (allowSss && surface.metalness < 0.5) {
+        uint sssMeta = header.extensionOffset;
+        float fallbackSss = float(sssMeta & 0xFFu) * (1.0 / 255.0);
+        uint tintMode = (sssMeta >> 16u) & 3u;
+        bool isThin = (header.features & MATERIAL_FEATURE_SSS_THIN) != 0u;
+        float rawSss;
+        if ((header.features & MATERIAL_FEATURE_SSS_AUTHORED) != 0u) {
+            rawSss = labPbrSss;
+            if (!isThin && defaultThinSss) isThin = true;
+        } else {
+            rawSss = fallbackSss;
+        }
+        surface.sss = encodePayloadSss(rawSss, isThin, tintMode);
     }
     // Final HDR emission strength (EMISSIVE_STRENGTH baseline * any JSON multiplier), baked in Java at
     // material-compile time and packed unconditionally — see MATERIAL_EMISSION_STRENGTH_SHIFT. 0 for
@@ -251,15 +294,14 @@ Surface evaluateMaterial(MaterialHeader header, float2 atlasUv, float lod, float
 // SheetedDecalTextureGenerator) and multiply-blends the matching destroy-stage crack texture in,
 // mirroring vanilla's crumbling blend (DST_COLOR*SRC_COLOR, doubled).
 float3 applyBreaking(float3 albedo, uint rayCone, float3 rayOrigin, float3 rayDir, float hitT, float3 n) {
-    ConstPtr<WorldPush> pcRef = ConstPtr<WorldPush>(pc.worldPushAddr);
-    uint breakCount = pcRef[0].breakCount;
+    uint breakCount = worldPush.breakCount;
     if (breakCount == 0u) {
         return albedo;
     }
     float3 hitPos = rayOrigin + rayDir * hitT;
     int3 blockPos = int3(floor(hitPos - n * 0.01));
     for (uint bi = 0u; bi < breakCount; ++bi) {
-        int4 ps = pcRef[0].breaking[bi].posSlot;
+        int4 ps = worldPush.breaking[bi].posSlot;
         if (all(ps.xyz == blockPos)) {
             float3 local = hitPos - float3(blockPos);
             float3 an = abs(n);
@@ -278,6 +320,15 @@ float3 applyBreaking(float3 albedo, uint rayCone, float3 rayOrigin, float3 rayDi
 void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) {
     float2 attribs = attr.barycentrics;
     uint rayCone = payload.rayCone;
+
+    if(isLodInstance(InstanceID())){
+        LodPrimitive prim;
+        if(!lodLoad(worldPush,InstanceID(),PrimitiveIndex(),prim)){payload.hitT=-1.0;return;}
+        float3 bary=float3(1.0-attribs.x-attribs.y,attribs.x,attribs.y);
+        float3 albedo=lodAlbedo(prim,bary);
+        fillLodSurfacePayload(payload,albedo,lodFaceNormal(prim.surface&7u),WorldRayDirection(),RayTCurrent(),lodMaterial(prim.surface));
+        return;
+    }
 
     // Particle billboard: same geom-table/UV/bindless-atlas path as entities. Albedo is atlas texel *
     // per-particle colour; raygen treats material 2 as a primary-visible diffuse receiver with no
@@ -309,7 +360,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         float3 particleColor = rainSplash
                 ? float3(0.50, 0.50, 0.50)
                 : (pr.flags & WEATHER_RAIN_FLAG) != 0u
-                ? float3(0.43, 0.44, 0.45)
+                ? float3(0.34, 0.35, 0.36)
                 : (pr.flags & WEATHER_SNOW_FLAG) != 0u
                 ? float3(0.43, 0.45, 0.47)
                 : srgbToLinear(entityAlbedoTex[NonUniformResourceIndex(pslot)].SampleLevel(puv, particleLod).rgb);
@@ -333,7 +384,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // Dynamic entities: instances with this custom-index flag bit carry real captured ModelPart
     // geometry; the low bits index the entity geometry table, not the section table.
     if ((InstanceID() & ENTITY_BIT) != 0u) {
-        uint eidx = InstanceID() & ~ENTITY_BIT;
+        uint eidx = InstanceID() & IDX_MASK;
         EntityGeom g = ConstPtr<EntityGeom>(pc.entityTableAddr)[eidx];
         uint pid = PrimitiveIndex() + g.triBase[GeometryIndex()];
         Prim pr = ConstPtr<Prim>(g.primAddr)[pid];
@@ -349,6 +400,25 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         bool entering = dot(WorldRayDirection(), n) < 0.0;
         if (dot(n, vdir) < 0.0) {
             n = -n;
+        }
+        if ((pr.flags & ENTITY_LIGHTNING_FLAG) != 0u) {
+            payload.albedo = half3(max(pr.tint.rgb, float3(0.0)));
+            payload.normal = half3(n);
+            payload.hitT = RayTCurrent();
+            payload.motionPrev = half3(g.rigidDisp.xyz);
+            if (g.dispAddr != 0) {
+                ConstPtr<uint> lightningIndices = ConstPtr<uint>(g.idxAddr);
+                ConstPtr<float4> lightningDisp = ConstPtr<float4>(g.dispAddr);
+                uint l0 = lightningIndices[3u * pid], l1 = lightningIndices[3u * pid + 1u];
+                uint l2 = lightningIndices[3u * pid + 2u];
+                float3 b = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
+                payload.motionPrev = half3(b.x * lightningDisp[l0].xyz + b.y * lightningDisp[l1].xyz
+                        + b.z * lightningDisp[l2].xyz);
+            }
+            payload.f0 = half3(0.0h);
+            payloadSetPacked(payload, MATERIAL_OPAQUE, 1.0, 0.0, max(pr.normal.w, 0.0), 0.0,
+                    1.0, 0.0, EMISSION_SOURCE_UNIFORM);
+            return;
         }
         // Interpolate the captured entity-texture UV (same scheme as terrain) and sample the bindless
         // per-type texture; tint.rgb is the model colour multiplier (white for most, tinted for sheep/…).
@@ -371,9 +441,10 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         float3 baseAlbedo = srgbToLinear(entityTexel.rgb) * pr.tint.rgb;
         float3 albedo = material == MATERIAL_DIELECTRIC
                 ? lerp(float3(1.0, 1.0, 1.0), baseAlbedo, entityTexel.a) : baseAlbedo;
+        float3 entityGeoN = n;
         Surface surface = evaluateMaterial(header, euvCoord, entityLod, albedo, n,
                 ep0, ep1, ep2, euv[e0], euv[e1], euv[e2], vdir,
-                header.params.x, header.params.y, pr.normal.w, material == MATERIAL_OPAQUE);
+                header.params.x, header.params.y, pr.normal.w, material == MATERIAL_OPAQUE, false);
         n = surface.normal;
 
         payload.albedo = half3(albedo * surface.ao);
@@ -394,6 +465,11 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
         payloadSetPacked(payload, material, surface.roughness, surface.metalness,
                 emission, sss, header.params.z, header.params.w,
                 materialEmissionSource(header, emission));
+        if (material == MATERIAL_OPAQUE) {
+            payload.iorTransmission = packOpaqueGeoNormal(entityGeoN);
+        }
+        if (emission > 0.0) payload.flags |= PAYLOAD_ENTITY_EMITTER;
+        if ((pr.flags & ENTITY_PRIM_FIRST_PERSON) != 0u) payload.flags |= PAYLOAD_FIRST_PERSON;
         payloadSetDielectric(payload, material, entering);
         return;
     }
@@ -416,6 +492,41 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // orientation instead of toggling parity per crossing (a single missing/extra face no longer
     // desyncs the rest of the path).
     bool entering = dot(WorldRayDirection(), n) < 0.0;
+    float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
+    float3 vdir = -WorldRayDirection(); // toward the viewer
+
+    // Fast path for standard water (no LabPBR _s/_n or heuristic mask): skips UV loads,
+    // HitTriangleVertexPosition(0..2) MIO fetches, blockAlbedoAtlas size query, and ray-cone LOD
+    // while producing bit-identical payload output.
+    if (materialHeader.model == MATERIAL_WATER
+            && (materialHeader.features & (MATERIAL_FEATURE_SPEC | MATERIAL_FEATURE_NORMAL | MATERIAL_FEATURE_HEURISTIC_EMISSION)) == 0u) {
+        if (dot(n, vdir) < 0.0) {
+            n = -n;
+        }
+        float rippleExposure = terrainRainExposure(pr, bary);
+        float ew = pr.normal.w;
+        float fallbackEm = ew >= 1.5 ? (ew - 2.0) : ew;
+        float emStrength = float((materialHeader.features >> MATERIAL_EMISSION_STRENGTH_SHIFT)
+                & MATERIAL_EMISSION_STRENGTH_MASK)
+                * (MATERIAL_MAX_EMISSION_STRENGTH / float(MATERIAL_EMISSION_STRENGTH_MASK));
+        float emission = fallbackEm * emStrength;
+        float rough = materialHeader.params.x;
+        float metal = materialHeader.params.y;
+        payload.albedo = half3(tint);
+        payload.hitT = RayTCurrent();
+        payload.motionPrev = half3(0.0h, 0.0h, 0.0h);
+        payload.normal = half3(n);
+        payload.f0 = half3(lerp(float3(0.04, 0.04, 0.04), tint, metal));
+        payloadSetPacked(payload, MATERIAL_WATER, rough, metal, emission, 0.0,
+                materialHeader.params.z, materialHeader.params.w,
+                materialEmissionSource(materialHeader, emission));
+        payload.flags |= uint(round(rippleExposure * 255.0)) << PAYLOAD_RAIN_EXPOSURE_SHIFT;
+        payloadSetDielectric(payload, MATERIAL_WATER, entering);
+        if ((pr.flags & TERRAIN_PRIM_IN_LIGHT_BUFFER) != 0u) {
+            payload.flags |= PAYLOAD_EMITTER_IN_LIST;
+        }
+        return;
+    }
 
     // Lever B: per-triangle corner UVs in primitive order. uvs[3*pid + k] is a contiguous,
     // directly-addressed load (no index buffer, no scattered vertex-UV gather), so it issues as soon as
@@ -425,7 +536,6 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     float2 uv0 = uvs[3u * pid + 0u];
     float2 uv1 = uvs[3u * pid + 1u];
     float2 uv2 = uvs[3u * pid + 2u];
-    float3 bary = float3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
     float2 uv = bary.x * uv0 + bary.y * uv1 + bary.z * uv2;
     float3 tp0 = HitTriangleVertexPosition(0);
     float3 tp1 = HitTriangleVertexPosition(1);
@@ -436,7 +546,6 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // is built in the correct hemisphere. Doing this before the map — rather than flipping the perturbed
     // normal afterward — is what avoids the grazing-angle black spots: a post-flip could invert a tipped
     // mapped normal through the surface and light the back face.
-    float3 vdir = -WorldRayDirection(); // toward the viewer
     if (dot(n, vdir) < 0.0) {
         n = -n;
     }
@@ -445,18 +554,25 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     // (material 3). albedo carries the transmission tint = texel rgb mixed toward white by (1 − opacity),
     // so a more opaque texel tints transmitted light more strongly.
     if (materialHeader.model == MATERIAL_DIELECTRIC) {
+        float3 glassGeometricNormal = n;
         float4 gtex = blockAlbedoAtlas.SampleLevel(uv, blockLod);
         float3 gtexRgb = srgbToLinear(gtex.rgb);
         float3 glassAlbedo = lerp(float3(1.0, 1.0, 1.0), gtexRgb * tint, gtex.a);
         Surface glassSurface = evaluateMaterial(materialHeader, uv, blockLod, glassAlbedo, n,
                 tp0, tp1, tp2, uv0, uv1, uv2, vdir,
-                materialHeader.params.x, materialHeader.params.y, 0.0, false);
+                materialHeader.params.x, materialHeader.params.y, 0.0, false, false);
         n = glassSurface.normal;
         // Translucent blocks (glass, ice, …) are breakable too — apply the same overlay here, reusing
         // gtex (already sampled above) rather than re-fetching blockAlbedoAtlas.
         payload.albedo = half3(applyBreaking(glassAlbedo * glassSurface.ao,
                 rayCone, WorldRayOrigin(), WorldRayDirection(), RayTCurrent(), n));
-        payload.normal = half3(n);
+        // Isolation experiment: keep texture, tint, AO and roughness, but use the
+        // oriented real triangle normal for BOTH radiance and Guide optics.
+        // Do not smooth only the Guide; that would disagree with the sampled path.
+        bool flatGlassOptics = (uint(worldPush.fogFeatures.w) & 128u) != 0u;
+        float3 opticalNormal = flatGlassOptics ? glassGeometricNormal : n;
+        bool mappedOptics = !flatGlassOptics && (materialHeader.features & MATERIAL_FEATURE_NORMAL) != 0u;
+        payload.normal = half3(opticalNormal);
         payload.hitT = RayTCurrent();
         payload.motionPrev = half3(0.0h, 0.0h, 0.0h);
         payload.f0 = half3(glassSurface.f0);
@@ -464,15 +580,45 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
                 glassSurface.metalness, 0.0, 0.0, materialHeader.params.z,
                 materialHeader.params.w, EMISSION_SOURCE_NONE);
         payloadSetDielectric(payload, MATERIAL_DIELECTRIC, entering);
+        if (!entering) {
+            if ((pr.flags & TERRAIN_PRIM_OUTSIDE_WATER) != 0u) {
+                float waterHeight = float((pr.aux0 >> 24u) & 255u) * (1.0 / 255.0);
+                bool belowWaterSurface = abs(pr.normal.y) > 0.5 || waterHeight >= 0.995;
+                if (!belowWaterSurface) {
+                    float faceMinY = min(tp0.y, min(tp1.y, tp2.y));
+                    float hitY = bary.x * tp0.y + bary.y * tp1.y + bary.z * tp2.y;
+                    float localY = hitY - floor(faceMinY + 0.01);
+                    belowWaterSurface = localY <= waterHeight;
+                }
+                if (belowWaterSurface) {
+                    payload.flags |= PAYLOAD_DIELECTRIC_OUTSIDE_WATER;
+                    float3 waterTint = float3(
+                            float((pr.aux0 >> 16u) & 255u),
+                            float((pr.aux0 >> 8u) & 255u),
+                            float(pr.aux0 & 255u)) * (1.0 / 255.0);
+                    payload.f0 = half3(waterTint);
+                } else {
+                    payload.flags |= PAYLOAD_DIELECTRIC_OUTSIDE_AIR;
+                }
+            } else if ((pr.flags & TERRAIN_PRIM_OUTSIDE_AIR) != 0u) {
+                payload.flags |= PAYLOAD_DIELECTRIC_OUTSIDE_AIR;
+            }
+        }
+        if (mappedOptics) {
+            payload.flags |= PAYLOAD_MAPPED_GLASS;
+            payload.rayCone = packMappedGlassFace(glassGeometricNormal);
+        }
         return;
     }
 
     // Keep cutout alpha tests, transparent interfaces and animated fluids on their geometric UVs.
     // POM changes one shared coordinate before albedo AND the canonical material pages are sampled.
+    float3 terrainGeoN = n;
     float parallaxShadow = 1.0;
     float parallaxCavity = 1.0;
     float3 parallaxNormal = n;
-    if (materialHeader.model == MATERIAL_OPAQUE && pr.normal.w < 1.5) {
+    bool skipParallax = (payload.flags & PAYLOAD_SKIP_PARALLAX) != 0u;
+    if (!skipParallax && materialHeader.model == MATERIAL_OPAQUE && pr.normal.w < 1.5) {
         uv = materialParallaxUv(materialHeader, uv, blockLod, n,
                 tp0, tp1, tp2, uv0, uv1, uv2, vdir,
                 parallaxShadow, parallaxCavity, parallaxNormal);
@@ -486,6 +632,7 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     payload.hitT = RayTCurrent();
     payload.motionPrev = half3(0.0h, 0.0h, 0.0h); // static terrain: camera-only motion vector
     uint material = materialHeader.model == MATERIAL_WATER ? MATERIAL_WATER : MATERIAL_OPAQUE;
+    float rippleExposure = material == MATERIAL_WATER ? terrainRainExposure(pr, bary) : 0.0;
 
     // normal.w packs the 0..1 block-light level plus a +2 offset flag for non-SOLID (cutout /
     // translucent) render layers, set at extraction so the hit can opt SOLID terrain out of SSS below.
@@ -494,28 +641,32 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     float emission = nonSolid ? ew - 2.0 : ew; // heuristic emission source (block light level)
     Surface surface = evaluateMaterial(materialHeader, uv, blockLod, float3(payload.albedo), n,
             tp0, tp1, tp2, uv0, uv1, uv2, vdir,
-            materialHeader.params.x, materialHeader.params.y, emission, nonSolid);
+            materialHeader.params.x, materialHeader.params.y, emission,
+            material == MATERIAL_OPAQUE, nonSolid);
     float wallWeight = smoothstep(0.1, 0.5, 1.0 - saturate(dot(n, parallaxNormal)));
     n = normalize(lerp(surface.normal, parallaxNormal, wallWeight));
     float wallNoV = dot(n, vdir);
     if (wallNoV < 0.02) n = normalize(n + vdir * (0.02 - wallNoV));
-    if (material == MATERIAL_OPAQUE && (pr.flags & TERRAIN_PRIM_RAIN_BIOME) != 0u
+    float wallNoG = dot(n, terrainGeoN);
+    if (wallNoG < 0.04) n = normalize(n + terrainGeoN * (0.04 - wallNoG));
+    if (material == MATERIAL_OPAQUE
+            && (worldPush.waterTuning.z > 0.001 || worldPush.weather.x > 0.02)
+            && (pr.flags & (TERRAIN_PRIM_RAIN_BIOME | TERRAIN_PRIM_DRY_BIOME)) != 0u
             && pr.normal.y >= -0.05 && dot(pr.normal.xyz, vdir) > 0.0
             && surface.emission < 0.01 && surface.metalness < 0.5) {
-        ConstPtr<WorldPush> weatherPush = ConstPtr<WorldPush>(pc.worldPushAddr);
         // Three packed corner samples are interpolated using the hit barycentrics. Neighboring
         // blocks share corner exposure, so the wet film fades across shelter edges without sky rays.
-        float3 rainExposure = float3(float(pr.aux0 & 255u), float((pr.aux0 >> 8u) & 255u),
-                float((pr.aux0 >> 16u) & 255u)) * (1.0 / 255.0);
-        float exposure = saturate(dot(bary, rainExposure));
+        // Match the compact payload exposure used when reconstructing puddle reflection history.
+        float exposure = round(terrainRainExposure(pr, bary) * 255.0) * (1.0 / 255.0);
         // Upright faces collect a thinner film than the horizontal ground; only top faces may
         // form puddles. CUTOUT overlays from solid blocks use the same exposure as their base.
         float faceWetness = lerp(0.65, 1.0, smoothstep(0.0, 0.85, pr.normal.y));
-        float wet = weatherPush[0].waterTuning.z * exposure * faceWetness;
-        float rain = weatherPush[0].weather.x * exposure * faceWetness;
+        float wet = worldPush.waterTuning.z * exposure * faceWetness;
+        float rain = worldPush.weather.x * exposure * faceWetness;
         if (wet > 0.001 || rain > 0.02) {
             float3 hitPos = WorldRayOrigin() + WorldRayDirection() * RayTCurrent();
-            float puddle = rainPuddle(hitPos, pr.normal.xyz, wet, rain, weatherPush[0].cloudAnchor.xy);
+            float puddle = rainPuddle(hitPos, pr.normal.xyz, wet, rain, worldPush.cloudAnchor.xy);
+            if (puddle > 0.0 && rain > 0.0) rippleExposure = exposure;
             float dryRoughness = surface.roughness;
             // Thin wet film darkens porous ground and smooths its microfacets everywhere, while
             // deeper patches flatten the normal enough to reflect the environment as water.
@@ -525,10 +676,12 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
             surface.roughness = lerp(surface.roughness, min(surface.roughness, 0.004), puddle);
             surface.f0 = lerp(surface.f0, float3(0.025, 0.025, 0.025), max(wet, puddle));
             n = normalize(lerp(n, pr.normal.xyz, puddle * 0.9));
-            n = normalize(n + rainRipple(hitPos.xz + weatherPush[0].cloudAnchor.xy,
-                    weatherPush[0].weather.w, puddle * weatherPush[0].weather.x));
-            float runoff = rainRunoff(hitPos, pr.normal.xyz, weatherPush[0].cloudAnchor.xy,
-                    weatherPush[0].weather.w, rain);
+            float rippleFootprint = rayConeHitWidth(rayCone)
+                    / max(abs(vdir.y), 0.2);
+            n = normalize(n + rainRipple(rainImpactDomain(hitPos.xz, worldPush.cloudAnchor.xy),
+                    worldPush.waterParams.w, rain, puddle, rippleFootprint));
+            float runoff = rainRunoff(hitPos, pr.normal.xyz, worldPush.cloudAnchor.xy,
+                    worldPush.weather.w, rain);
             if (runoff > 0.001) {
                 payload.albedo *= half(1.0 - 0.10 * runoff);
                 surface.roughness = lerp(surface.roughness, min(surface.roughness, 0.035), runoff * 0.65);
@@ -548,6 +701,11 @@ void main(inout Payload payload, in BuiltInTriangleIntersectionAttributes attr) 
     payloadSetPacked(payload, material, surface.roughness, surface.metalness,
             surface.emission, surface.sss, materialHeader.params.z, materialHeader.params.w,
             materialEmissionSource(materialHeader, surface.emission));
+    if (material == MATERIAL_OPAQUE) {
+        payload.iorTransmission = packOpaqueGeoNormal(terrainGeoN);
+    }
+    // Packed fields reset flags; attach water/puddle exposure after packing.
+    payload.flags |= uint(round(rippleExposure * 255.0)) << PAYLOAD_RAIN_EXPOSURE_SHIFT;
     payload.flags = (payload.flags & ~(255u << PAYLOAD_PARALLAX_SHADOW_SHIFT))
             | (uint(round(saturate(parallaxShadow) * 255.0)) << PAYLOAD_PARALLAX_SHADOW_SHIFT);
     payloadSetDielectric(payload, material, entering);

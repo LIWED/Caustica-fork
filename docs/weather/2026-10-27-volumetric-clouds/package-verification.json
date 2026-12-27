@@ -1,0 +1,19 @@
+{
+  "jar": "F:\\mygit\\test\\Caustica_n\\Caustica-pom-relief-publish\\build\\libs\\caustica-0.5-volumetric-clouds-test.jar",
+  "sha256": "F5E25DFEAC9517FAF883EC0DF9C2050671B987F2A422474CB68781398DA0E75C",
+  "version": "0.5",
+  "classes": 307,
+  "shader_count": 27,
+  "tests": {
+    "tests": 166,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "all_packaged_shaders_match_current_build": true,
+  "native_libraries_unchanged_from_accepted_base": true,
+  "planar_cloud_source_unchanged": true,
+  "ds_water_not_merged": true,
+  "rejected_cache_not_packaged": true,
+  "runtime_acceptance": "pending"
+}

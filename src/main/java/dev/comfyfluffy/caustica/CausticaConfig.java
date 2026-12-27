@@ -59,10 +59,31 @@ public final class CausticaConfig {
             Rt.ENABLED, Rt.Composite.SPP, Rt.Composite.MAX_BOUNCES, Rt.Terrain.ASYNC_DISPATCH_PER_PASS, Rt.Omm.ENABLED,
             Rt.Entities.ENABLED, Rt.Entities.GLOW_ENABLED, Rt.EntityTextures.MAX_TEXTURES, Rt.DlssRr.ENABLED, Rt.Fg.ENABLED,
             Rt.Reflex.ENABLED, Rt.Exposure.MODE, Rt.FrameStats.ENABLED,
-            Rt.Composite.PLANAR_CLOUDS, Rt.Composite.CLOUD_QUALITY,
+            Rt.Composite.PLANAR_CLOUDS, Rt.Composite.CLOUD_MODE, Rt.Composite.CLOUD_QUALITY,
             Rt.Composite.CLOUD_COVERAGE, Rt.Composite.CLOUD_DENSITY, Rt.Composite.CLOUD_SPEED,
+            Rt.Composite.CLOUD_DISTANCE, Rt.Composite.CLOUD_TYPE, Rt.Composite.CLOUD_HEIGHT_OFFSET,
+            Rt.Composite.CLOUD_TOWERS, Rt.Composite.CLOUD_FRACTUS, Rt.Composite.CLOUD_SHEAR,
+            Rt.Composite.CLOUD_RELIEF, Rt.Composite.CLOUD_MIDDLE, Rt.Composite.CLOUD_CIRRUS,
+            Rt.Composite.CLOUD_PHI_FWD, Rt.Composite.CLOUD_BOUNDARY, Rt.Composite.CLOUD_DIFFUSE, Rt.Composite.CLOUD_SILVER, Rt.Composite.CLOUD_WARMTH, Rt.Composite.SKY_BLUE,
+            Rt.Composite.AMBIENT_LIGHT, Rt.Composite.DIRECT_LIGHT,
+            Rt.Composite.INDIRECT_LIGHT, Rt.Composite.EMISSIVE_LIGHT,
+            Rt.Composite.DRY_BIOME_RAIN, Rt.Composite.VARIABLE_CLOUDS, Rt.Composite.CLEARING_SECONDS,
+            Rt.Composite.PARALLEL_RAIN_COLUMNS, Rt.Composite.RAIN_BREAK_RAYS, Rt.Composite.STORM_FLASH, Rt.Composite.DAY_CONTRAST,
+            Rt.Composite.SUN_GLARE, Rt.Composite.CLOUD_SUNLIGHT,
+            Rt.Composite.CLOUD_WEATHER, Rt.Composite.CLOUD_SOFTNESS, Rt.Composite.CLOUD_MODEL, Rt.Composite.CLOUD_MULTIPLE_TOWERS, Rt.Composite.CLOUD_DISTANCE_SKIP,
+            Rt.Composite.CLOUD_GROUPS, Rt.Composite.CLOUD_VOXEL_TOWER,
+            Rt.Composite.CLOUD_STRATOCUMULUS, Rt.Composite.CLOUD_UPPER, Rt.Composite.CLOUD_LAYER_WEATHER,
+            Rt.Composite.CLOUD_PROFILES, Rt.Composite.CLOUD_SCULPTED_EDGES, Rt.Composite.CLOUD_LIGHT_VOLUME, Rt.Composite.CLOUD_FAR_DETAIL,
+            Rt.Composite.CLOUD_SHADOW_CACHE, Rt.Composite.CLOUD_SHADOW_STRENGTH, Rt.Composite.CLOUD_LAYER_SHADOW, Rt.Composite.CLOUD_GAP_RAYS,
+            Rt.Lights.RIS_CANDIDATES, Rt.Overlay.BLOCK_OUTLINE_ENABLED, Rt.Diagnostics.HEAVY_CRASH_DIAGNOSTICS,
             Rt.Hdr.ENABLED, Ngx.PATH,
         };
+    }
+
+    /** Reset all Caustica settings, including options exposed only at startup. */
+    public static void resetDefaults() {
+        ensureRegistered();
+        for (RuntimeSetting<?> setting : SETTINGS) setting.reset();
     }
 
     /** Writes the default config file if it does not exist yet. */
@@ -90,9 +111,17 @@ public final class CausticaConfig {
         FILE.setComment("terrain",
                 " Render-thread terrain work is bounded by dispatch/result counts per streaming pass.\n"
                         + " Buffer fill and BLAS/OMM preparation run on workers. max-inflight-sections bounds\n"
-                        + " the complete snapshot -> worker -> GPU build -> publication lifecycle.");
+                        + " the complete snapshot -> worker -> GPU build -> publication lifecycle.\n"
+                        + " upload-kib-per-pass limits submitted geometry copies (0 = unlimited).\n"
+                        + " An oversized section runs alone. BLAS scratch and light grids are separate.");
         FILE.setComment("frame-generation",
                 " DLSS Frame Generation. Default off; gated additionally by hardware/driver availability.\n"
+                        + " frame-pacing: spaces generated and real frames evenly via a dedicated-queue timeline\n"
+                        + " semaphore pacer (works on both fixed-Hz and VRR/G-SYNC without VK_EXT_present_timing\n"
+                        + " driver stalls; live toggleable).\n"
+                        + " lite-mode: enables DLSSG.LiteCandidateBlendingEnabled (SDK 310.9.16+) and skips\n"
+                        + " HUDless copy + UI recomposition to reduce FG GPU overhead and raise effective 2x FPS\n"
+                        + " scaling on mid-range GPUs (live toggleable; slight motion/UI stability trade-off).\n"
                         + " multi-frame-count: frames generated per rendered frame (1 = 2x, 2 = 3x, ...), clamped\n"
                         + " at runtime to the driver's reported DLSSG.MultiFrameCountMax.");
         FILE.setComment("reflex",
@@ -158,6 +187,10 @@ public final class CausticaConfig {
         T get();
 
         void set(T value);
+
+        // FloatSetting.set accepts external units (e.g. degrees), whereas
+        // defaultValue() is already transformed. Null selects the stored default.
+        default void reset() { set(null); }
 
         void reloadFromSystemProperties();
 
@@ -533,6 +566,12 @@ public final class CausticaConfig {
         }
 
         public static final class Composite {
+            public static final BooleanSetting DISTANT_HORIZONS =
+                    bool("caustica.rt.distantHorizons", "composite.distant-horizons", true);
+            public static final BooleanSetting DISTANT_RAY_TRACING =
+                    bool("caustica.rt.distantRayTracing", "composite.distant-ray-tracing", false);
+            public static final BooleanSetting DISTANT_LOW_RESOLUTION =
+                    bool("caustica.rt.distantLowResolution", "composite.distant-low-resolution", false);
             public static final BooleanSetting DEPTH_OF_FIELD =
                     bool("caustica.rt.depthOfField", "composite.depth-of-field", false);
             public static final FloatSetting DEPTH_OF_FIELD_STRENGTH =
@@ -545,33 +584,85 @@ public final class CausticaConfig {
                     clampedInt("caustica.rt.depthOfFieldFocusDistance", "composite.depth-of-field-focus-distance", 96, 8, 512);
             public static final IntSetting DEPTH_OF_FIELD_FOREGROUND_QUALITY =
                     clampedInt("caustica.rt.depthOfFieldForegroundQuality", "composite.depth-of-field-foreground-quality", 1, 0, 5);
+            public static final BooleanSetting MOTION_BLUR =
+                    bool("caustica.rt.motionBlur", "composite.motion-blur", false);
+            public static final FloatSetting MOTION_BLUR_STRENGTH =
+                    clampedFloat("caustica.rt.motionBlurStrength", "composite.motion-blur-strength", 1.0f, 0.0f, 2.0f);
+            public static final BooleanSetting BLOOM =
+                    bool("caustica.rt.bloom", "composite.bloom", true);
+            public static final FloatSetting BLOOM_STRENGTH =
+                    clampedFloat("caustica.rt.bloomStrength", "composite.bloom-strength", 1.0f, 0.0f, 2.0f);
+            public static final IntSetting BLOOM_QUALITY =
+                    clampedInt("caustica.rt.bloomQuality", "composite.bloom-quality", 1, 0, 2);
             public static final FloatSetting ZOOM_FACTOR =
                     clampedFloat("caustica.rt.zoomFactor", "composite.zoom-factor", 3.0f, 1.0f, 8.0f);
             public static final BooleanSetting PARALLAX =
                     bool("caustica.rt.parallax", "composite.parallax", true);
             public static final FloatSetting PARALLAX_DEPTH =
                     clampedFloat("caustica.rt.parallaxDepth", "composite.parallax-depth", 1.0f, 0.0f, 2.0f);
+            public static final BooleanSetting SSS =
+                    bool("caustica.rt.sss", "composite.sss", true);
+            public static final FloatSetting SSS_STRENGTH =
+                    clampedFloat("caustica.rt.sssStrength", "composite.sss-strength", 1.0f, 0.0f, 2.0f);
+            public static final IntSetting SSS_QUALITY =
+                    clampedInt("caustica.rt.sssQuality", "composite.sss-quality", 1, 0, 2);
             public static final IntSetting DEBUG_VIEW = intValue("caustica.rt.debugView", "composite.debug-view", 0);
             public static final IntSetting SPP = intAtLeast("caustica.rt.spp", "composite.spp", 1, 1);
             public static final IntSetting MAX_BOUNCES =
-                    clampedInt("caustica.rt.maxBounces", "composite.max-bounces", 4, 2, 8);
+                    clampedInt("caustica.rt.maxBounces", "composite.max-bounces", 4, 1, 8);
             public static final BooleanSetting WATER_WAVES =
                     bool("caustica.rt.waterWaves", "composite.water-waves", true);
+            // Stable IDs shared by the settings menu and world_common.slang.
+            public static final int WATER_CLASSIC = 0;
+            public static final int WATER_HP = 1;
+            public static final int WATER_V05 = 2;
+            public static final IntSetting WATER_SYSTEM =
+                    clampedInt("caustica.rt.waterSystem", "composite.water-system", WATER_HP, WATER_CLASSIC, WATER_V05);
+            public static final BooleanSetting WATER_HEIGHT_CACHE =
+                    bool("caustica.rt.waterHeightCache", "composite.water-height-cache", true);
+            public static final IntSetting WATER_INDIRECT =
+                    clampedInt("caustica.rt.waterIndirect", "composite.water-indirect", 0, 0, 2);
+            public static final BooleanSetting WATER_V05_RIPPLES =
+                    bool("caustica.rt.water05Ripples", "composite.water-05-ripples", false);
+            public static final IntSetting WATER_V05_CAUSTICS =
+                    clampedInt("caustica.rt.water05Caustics", "composite.water-05-caustics", 0, 0, 2);
+            // 0 = Physical RGB 3-wavelength photon splatting, 1 = Fast single-channel normal-driven dispersion.
+            public static final IntSetting HPWATER_CAUSTIC_MODE =
+                    clampedInt("caustica.rt.hpWaterCausticMode", "composite.hpwater-caustic-mode", 0, 0, 1);
+            public static final FloatSetting HPWATER_RIPPLE_STRENGTH =
+                    clampedFloat("caustica.rt.hpWaterRippleStrength", "composite.hpwater-ripple-strength", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting HPWATER_CAUSTIC_STRENGTH =
+                    clampedFloat("caustica.rt.hpWaterCausticStrength", "composite.hpwater-caustic-strength", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting HPWATER_DISPERSION =
+                    clampedFloat("caustica.rt.hpWaterDispersion", "composite.hpwater-dispersion", 1.0f, 0.0f, 2.0f);
+            public static final IntSetting HPWATER_CAUSTIC_DEPTH =
+                    clampedInt("caustica.rt.hpWaterCausticDepth", "composite.hpwater-caustic-depth", 48, 12, 96);
+            public static final FloatSetting HPWATER_FOAM =
+                    clampedFloat("caustica.rt.hpWaterFoam", "composite.hpwater-foam", 0.25f, 0.0f, 2.0f);
             public static final FloatSetting WATER_WAVE_STRENGTH =
                     clampedFloat("caustica.rt.waterWaveStrength", "composite.water-wave-strength", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting WATER_WAVE_DENSITY =
+                    clampedFloat("caustica.rt.waterWaveDensity", "composite.water-wave-density", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting WATER_WAVE_HEAVE =
+                    clampedFloat("caustica.rt.waterWaveHeave", "composite.water-wave-heave", 1.0f, 0.0f, 2.5f);
             public static final BooleanSetting WATER_FOG =
                     bool("caustica.rt.waterFog", "composite.water-fog", true);
             public static final FloatSetting WATER_FOG_STRENGTH =
                     clampedFloat("caustica.rt.waterFogStrength", "composite.water-fog-strength", 1.0f, 0.0f, 2.0f);
+            public static final IntSetting WATER_FOG_QUALITY =
+                    clampedInt("caustica.rt.waterFogQuality", "composite.water-fog-quality", 1, 0, 2);
+            public static final FloatSetting WATER_SHAFT_STRENGTH =
+                    clampedFloat("caustica.rt.waterShaftStrength", "composite.water-shaft-strength", 1.0f, 0.0f, 3.0f);
+            public static final FloatSetting WATER_FOG_TURQUOISE =
+                    clampedFloat("caustica.rt.waterFogTurquoise", "composite.water-fog-turquoise", 0.42f, 0.0f, 1.0f);
             public static final FloatSetting WATER_TRANSPARENCY =
                     clampedFloat("caustica.rt.waterTransparency", "composite.water-transparency", 1.0f, 0.0f, 2.0f);
             public static final BooleanSetting AIR_FOG =
                     bool("caustica.rt.airFog", "composite.air-fog", true);
             public static final FloatSetting AIR_FOG_STRENGTH =
                     clampedFloat("caustica.rt.airFogStrength", "composite.air-fog-strength", 1.0f, 0.0f, 2.0f);
-            // Fog density = strength x base x weather x time of day. These expose the factors that used
-            // to be constants in the shader, so the shape of the haze is tunable in-game rather than by
-            // editing and rebuilding.
+            // Far haze = visibility extinction x strength x base x weather x time. The low layer uses
+            // the same reference extinction and overall multipliers, with its own weather/time shape.
             public static final FloatSetting AIR_FOG_BASE =
                     clampedFloat("caustica.rt.airFogBase", "composite.air-fog-base", 1.0f, 0.0f, 4.0f);
             public static final FloatSetting AIR_FOG_RAIN =
@@ -582,16 +673,71 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.airFogMorning", "composite.air-fog-morning", 1.0f, 0.0f, 3.0f);
             public static final FloatSetting AIR_FOG_NOON =
                     clampedFloat("caustica.rt.airFogNoon", "composite.air-fog-noon", 0.18f, 0.0f, 1.5f);
+            public static final FloatSetting AIR_FOG_EVENING =
+                    clampedFloat("caustica.rt.airFogEvening", "composite.air-fog-evening", 0.65f, 0.0f, 3.0f);
+            public static final FloatSetting AIR_FOG_NIGHT =
+                    clampedFloat("caustica.rt.airFogNight", "composite.air-fog-night", 0.45f, 0.0f, 3.0f);
+            public static final IntSetting AIR_FOG_VISIBILITY =
+                    clampedInt("caustica.rt.airFogVisibility", "composite.air-fog-visibility", 768, 64, 4096);
+            public static final BooleanSetting AIR_FOG_LOW_LAYER =
+                    bool("caustica.rt.airFogLowLayer", "composite.air-fog-low-layer", true);
+            public static final FloatSetting AIR_FOG_LAYER_STRENGTH =
+                    clampedFloat("caustica.rt.airFogLayerStrength", "composite.air-fog-layer-strength", 1.0f, 0.0f, 2.0f);
+            public static final IntSetting AIR_FOG_LAYER_HEIGHT =
+                    clampedInt("caustica.rt.airFogLayerHeight", "composite.air-fog-layer-height", 64, -64, 320);
+            public static final IntSetting AIR_FOG_LAYER_THICKNESS =
+                    clampedInt("caustica.rt.airFogLayerThickness", "composite.air-fog-layer-thickness", 16, 2, 128);
+            public static final BooleanSetting AIR_FOG_PATCHES =
+                    bool("caustica.rt.airFogPatches", "composite.air-fog-patches", true);
+            public static final IntSetting AIR_FOG_INDIRECT_QUALITY =
+                    clampedInt("caustica.rt.airFogIndirectQuality", "composite.air-fog-indirect-quality", 1, 0, 1);
+            public static final FloatSetting AIR_FOG_PATCH_STRENGTH =
+                    clampedFloat("caustica.rt.airFogPatchStrength", "composite.air-fog-patch-strength", 0.55f, 0.0f, 2.0f);
+            public static final IntSetting AIR_FOG_PATCH_SCALE =
+                    clampedInt("caustica.rt.airFogPatchScale", "composite.air-fog-patch-scale", 48, 16, 128);
+            public static final FloatSetting AIR_FOG_PATCH_SPEED =
+                    clampedFloat("caustica.rt.airFogPatchSpeed", "composite.air-fog-patch-speed", 1.0f, 0.0f, 2.0f);
+            public static final BooleanSetting AIR_FOG_SHELTER =
+                    bool("caustica.rt.airFogShelter", "composite.air-fog-shelter", true);
+            public static final FloatSetting SUNSET_HALO =
+                    clampedFloat("caustica.rt.sunsetHalo", "composite.sunset-halo", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting WATER_GLITTER =
+                    clampedFloat("caustica.rt.waterGlitter", "composite.water-glitter", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting MOON_GLOW =
+                    clampedFloat("caustica.rt.moonGlow", "composite.moon-glow", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting STAR_TWINKLE =
+                    clampedFloat("caustica.rt.starTwinkle", "composite.star-twinkle", 1.0f, 0.0f, 2.0f);
+            public static final FloatSetting SUNSET_WIDTH =
+                    clampedFloat("caustica.rt.sunsetWidth", "composite.sunset-width", 0.68f, 0.20f, 1.3f);
+            public static final IntSetting AIR_FOG_QUALITY =
+                    clampedInt("caustica.rt.airFogQuality", "composite.air-fog-quality", 1, 0, 2);
+            public static final FloatSetting SHAFT_STRENGTH =
+                    clampedFloat("caustica.rt.shaftStrength", "composite.shaft-strength", 1.65f, 0.0f, 4.0f);
+            public static final FloatSetting SHAFT_WARMTH =
+                    clampedFloat("caustica.rt.shaftWarmth", "composite.shaft-warmth", 0.60f, 0.0f, 1.0f);
+            public static final IntSetting SHAFT_DISTANCE =
+                    clampedInt("caustica.rt.shaftDistance", "composite.shaft-distance", 256, 32, 512);
+            public static final FloatSetting SHAFT_FOCUS =
+                    clampedFloat("caustica.rt.shaftFocus", "composite.shaft-focus", 0.62f, 0.0f, 0.9f);
+            public static final FloatSetting SHAFT_CLOUD_CONTRAST =
+                    clampedFloat("caustica.rt.shaftCloudContrast", "composite.shaft-cloud-contrast", 1.6f, 0.0f, 3.0f);
+            public static final FloatSetting AIR_FOG_AMBIENT =
+                    clampedFloat("caustica.rt.airFogAmbient", "composite.air-fog-ambient", 0.9f, 0.0f, 2.0f);
+            public static final FloatSetting AIR_FOG_DEPTH =
+                    clampedFloat("caustica.rt.airFogDepth", "composite.air-fog-depth", 1.0f, 0.0f, 3.0f);
             public static final BooleanSetting VOLUMETRIC_LIGHT =
                     bool("caustica.rt.volumetricLight", "composite.volumetric-light", true);
             public static final FloatSetting VOLUMETRIC_ABSORPTION =
                     clampedFloat("caustica.rt.volumetricAbsorption", "composite.volumetric-absorption", 1.0f, 0.0f, 2.0f);
             public static final BooleanSetting PLANAR_CLOUDS =
                     bool("caustica.rt.planarClouds", "composite.planar-clouds", true);
+            // Preserve the historical master switch and opt into the more expensive model separately.
+            public static final StringSetting CLOUD_MODE =
+                    string("caustica.rt.cloudMode", "composite.cloud-mode", "planar", Composite::sanitizeCloudMode);
             public static final IntSetting CLOUD_QUALITY =
                     clampedInt("caustica.rt.cloudQuality", "composite.cloud-quality", 1, 0, 2);
             public static final IntSetting CLOUD_LAYERS =
-                    clampedInt("caustica.rt.cloudLayers", "composite.cloud-layers", 2, 1, 2);
+                    clampedInt("caustica.rt.cloudLayers", "composite.cloud-layers", 2, 1, 3);
             public static final IntSetting CLOUD_SAMPLES =
                     clampedInt("caustica.rt.cloudSamples", "composite.cloud-samples", 24, 8, 64);
             public static final FloatSetting CLOUD_COVERAGE =
@@ -600,6 +746,98 @@ public final class CausticaConfig {
                     clampedFloat("caustica.rt.cloudDensity", "composite.cloud-density", 1.0f, 0.0f, 2.0f);
             public static final FloatSetting CLOUD_SPEED =
                     clampedFloat("caustica.rt.cloudSpeed", "composite.cloud-speed", 1.0f, 0.0f, 2.0f);
+            public static final IntSetting CLOUD_DISTANCE =
+                    clampedInt("caustica.rt.cloudDistance", "composite.cloud-distance", 10240, 512, 16384);
+            public static final IntSetting CLOUD_HEIGHT_OFFSET =
+                    clampedInt("caustica.rt.cloudHeightOffset", "composite.cloud-height-offset", 0, -64, 512);
+            public static final IntSetting CLOUD_TYPE =
+                    clampedInt("caustica.rt.cloudType", "composite.cloud-type", 0, 0, 4);
+            public static final FloatSetting CLOUD_TOWERS =
+                    clampedFloat("caustica.rt.cloudTowers", "composite.cloud-towers", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_FRACTUS =
+                    clampedFloat("caustica.rt.cloudFractus", "composite.cloud-fractus", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_SHEAR =
+                    clampedFloat("caustica.rt.cloudShear", "composite.cloud-shear", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_RELIEF =
+                    clampedFloat("caustica.rt.cloudRelief", "composite.cloud-relief", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_MIDDLE =
+                    clampedFloat("caustica.rt.cloudMiddle", "composite.cloud-middle", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_CIRRUS =
+                    clampedFloat("caustica.rt.cloudCirrus", "composite.cloud-cirrus", 1f, 0f, 2f);
+            public static final BooleanSetting CLOUD_PHI_FWD =
+                    bool("caustica.rt.cloudPhiFwd", "composite.cloud-phi-fwd", true);
+            public static final BooleanSetting CLOUD_BOUNDARY =
+                    bool("caustica.rt.cloudBoundary", "composite.cloud-boundary", true);
+            public static final FloatSetting CLOUD_DIFFUSE =
+                    clampedFloat("caustica.rt.cloudDiffuse", "composite.cloud-diffuse", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_SILVER =
+                    clampedFloat("caustica.rt.cloudSilver", "composite.cloud-silver", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_WARMTH =
+                    clampedFloat("caustica.rt.cloudWarmth", "composite.cloud-warmth", 1f, 0f, 2f);
+            public static final FloatSetting SKY_BLUE =
+                    clampedFloat("caustica.rt.skyBlue", "composite.sky-blue", 1f, 0f, 2f);
+            public static final FloatSetting AMBIENT_LIGHT =
+                    clampedFloat("caustica.rt.ambientLight", "composite.ambient-light", 1f, 0f, 3f);
+            public static final FloatSetting DIRECT_LIGHT =
+                    clampedFloat("caustica.rt.directLight", "composite.direct-light", 1f, 0f, 3f);
+            public static final FloatSetting INDIRECT_LIGHT =
+                    clampedFloat("caustica.rt.indirectLight", "composite.indirect-light", 1f, 0f, 3f);
+            public static final FloatSetting EMISSIVE_LIGHT =
+                    clampedFloat("caustica.rt.emissiveLight", "composite.emissive-light", 1f, 0f, 3f);
+            public static final BooleanSetting VARIABLE_CLOUDS =
+                    bool("caustica.rt.variableClouds", "composite.variable-clouds", true);
+            public static final IntSetting CLEARING_SECONDS =
+                    clampedInt("caustica.rt.clearingSeconds", "composite.clearing-seconds", 120, 0, 360);
+            public static final BooleanSetting PARALLEL_RAIN_COLUMNS =
+                    bool("caustica.rt.parallelRainColumns", "composite.parallel-rain-columns", true);
+            public static final FloatSetting RAIN_BREAK_RAYS =
+                    clampedFloat("caustica.rt.rainBreakRays", "composite.rain-break-rays", 1f, 0f, 2f);
+            public static final FloatSetting STORM_FLASH =
+                    clampedFloat("caustica.rt.stormFlash", "composite.storm-flash", 1f, 0f, 2f);
+            public static final FloatSetting DAY_CONTRAST =
+                    clampedFloat("caustica.rt.dayContrast", "composite.day-contrast", 1f, 0f, 2f);
+            public static final FloatSetting SUN_GLARE =
+                    clampedFloat("caustica.rt.sunGlare", "composite.sun-glare", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_SUNLIGHT =
+                    clampedFloat("caustica.rt.cloudSunlight", "composite.cloud-sunlight", 1f, 0f, 2f);
+            public static final BooleanSetting DRY_BIOME_RAIN =
+                    bool("caustica.rt.dryBiomeRain", "composite.dry-biome-rain", true);
+            public static final BooleanSetting CLOUD_WEATHER =
+                    bool("caustica.rt.cloudWeather", "composite.cloud-weather", true);
+            public static final FloatSetting CLOUD_SOFTNESS =
+                    clampedFloat("caustica.rt.cloudSoftness", "composite.cloud-softness", 1f, 0f, 2f);
+            public static final IntSetting CLOUD_MODEL =
+                    clampedInt("caustica.rt.cloudModel", "composite.cloud-model", 1, 0, 4);
+            public static final BooleanSetting CLOUD_MULTIPLE_TOWERS =
+                    bool("caustica.rt.cloudMultipleTowers", "composite.cloud-multiple-towers", true);
+            public static final BooleanSetting CLOUD_DISTANCE_SKIP =
+                    bool("caustica.rt.cloudDistanceSkip", "composite.cloud-distance-skip", true);
+            public static final BooleanSetting CLOUD_GROUPS =
+                    bool("caustica.rt.cloudGroups", "composite.cloud-groups", true);
+            public static final BooleanSetting CLOUD_VOXEL_TOWER =
+                    bool("caustica.rt.cloudVoxelTower", "composite.cloud-voxel-tower", true);
+            public static final BooleanSetting CLOUD_STRATOCUMULUS =
+                    bool("caustica.rt.cloudStratocumulus", "composite.cloud-stratocumulus", true);
+            public static final BooleanSetting CLOUD_UPPER =
+                    bool("caustica.rt.cloudUpper", "composite.cloud-upper", true);
+            public static final BooleanSetting CLOUD_LAYER_WEATHER =
+                    bool("caustica.rt.cloudLayerWeather", "composite.cloud-layer-weather", true);
+            public static final BooleanSetting CLOUD_PROFILES =
+                    bool("caustica.rt.cloudProfiles", "composite.cloud-profiles", true);
+            public static final BooleanSetting CLOUD_SCULPTED_EDGES =
+                    bool("caustica.rt.cloudSculptedEdges", "composite.cloud-sculpted-edges", true);
+            public static final BooleanSetting CLOUD_LIGHT_VOLUME =
+                    bool("caustica.rt.cloudLightVolume", "composite.cloud-light-volume", true);
+            public static final BooleanSetting CLOUD_FAR_DETAIL =
+                    bool("caustica.rt.cloudFarDetail", "composite.cloud-far-detail", true);
+            public static final BooleanSetting CLOUD_SHADOW_CACHE =
+                    bool("caustica.rt.cloudShadowCache", "composite.cloud-shadow-cache", true);
+            public static final FloatSetting CLOUD_SHADOW_STRENGTH =
+                    clampedFloat("caustica.rt.cloudShadowStrength", "composite.cloud-shadow-strength", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_LAYER_SHADOW =
+                    clampedFloat("caustica.rt.cloudLayerShadow", "composite.cloud-layer-shadow", 1f, 0f, 2f);
+            public static final FloatSetting CLOUD_GAP_RAYS =
+                    clampedFloat("caustica.rt.cloudGapRays", "composite.cloud-gap-rays", 1f, 0f, 2f);
             public static final FloatSetting SUN_ANGULAR_RADIUS =
                     radians("caustica.rt.sunAngularRadius", "composite.sun-angular-radius-deg", 0.6f);
             public static final FloatSetting MOON_ANGULAR_RADIUS =
@@ -610,6 +848,10 @@ public final class CausticaConfig {
                     finiteFloat("caustica.rt.jitterSignX", "composite.jitter-sign-x", 1.0f);
             public static final FloatSetting JITTER_SIGN_Y =
                     finiteFloat("caustica.rt.jitterSignY", "composite.jitter-sign-y", -1.0f);
+
+            private static String sanitizeCloudMode(String value) {
+                return value != null && "volume".equalsIgnoreCase(value.trim()) ? "volume" : "planar";
+            }
 
             private Composite() {
             }
@@ -624,6 +866,8 @@ public final class CausticaConfig {
                     intAtLeast("caustica.rt.sectionResultsPerTick", "terrain.section-results-per-tick", 32, 0);
             public static final IntSetting MAX_INFLIGHT_SECTIONS =
                     intAtLeast("caustica.rt.maxInflightSections", "terrain.max-inflight-sections", 32, 0);
+            public static final IntSetting UPLOAD_KIB_PER_PASS =
+                    intAtLeast("caustica.rt.uploadKiBPerPass", "terrain.upload-kib-per-pass", 2048, 0);
             public static final IntSetting SECTION_TABLE_INITIAL_CAPACITY =
                     intAtLeast("caustica.rt.sectionTableInitialCapacity", "terrain.section-table-initial-capacity", 512, 1);
             public static final IntSetting REBASE_DISTANCE_BLOCKS =
@@ -641,6 +885,18 @@ public final class CausticaConfig {
                     intAtLeast("caustica.rt.risCandidates", "lights.ris-candidates", 8, 0);
             public static final FloatSetting MIN_FILL_RATIO =
                     finiteFloat("caustica.rt.lightMinFillRatio", "lights.min-fill-ratio", 0.25f);
+            // Per-frame shared 256-slot local / 8192-slot global presample pools cause frame-wide
+            // correlated strobing in dense multi-light scenes (e.g. indoor lamps with p < 1/256).
+            // Default off: each pixel draws independently from the O(1) Vose alias tables while
+            // retaining exact single-light cell inline encoding.
+            public static final BooleanSetting PRESAMPLE_POOL =
+                    bool("caustica.rt.lightPresamplePool", "lights.presample-pool", false);
+            public static final BooleanSetting RADIANCE_CACHE =
+                    bool("caustica.rt.radianceCache", "lights.radiance-cache", true);
+            public static final BooleanSetting CHECKERBOARD_DIFFUSE_GI =
+                    bool("caustica.rt.checkerboardDiffuseGi", "lights.checkerboard-diffuse-gi", true);
+            public static final BooleanSetting HANDHELD_LIGHT =
+                    bool("caustica.rt.handheldLight", "lights.handheld-light", true);
             public static final BooleanSetting STATS = bool("caustica.rt.lightStats", "lights.stats", false);
             public static final BooleanSetting DUMP = bool("caustica.rt.lightDump", "lights.dump", false);
             public static final IntSetting DUMP_RADIUS =
@@ -721,6 +977,34 @@ public final class CausticaConfig {
 
         public static final class DlssRr {
             public static final BooleanSetting ENABLED = bool("caustica.rt.dlssRr", "dlss-rr.enabled", true);
+            public static final BooleanSetting MIRROR_PSR =
+                    bool("caustica.rt.mirrorPsr", "dlss-rr.mirror-psr", false);
+            public static final BooleanSetting MULTI_MIRROR_PSR =
+                    bool("caustica.rt.multiMirrorPsr", "dlss-rr.multi-mirror-psr", true);
+            public static final IntSetting PSR_MIRROR_LIMIT =
+                    intAtLeast("caustica.rt.psrMirrorLimit", "dlss-rr.psr-mirror-limit", 4, 1);
+            public static final BooleanSetting EMISSIVE_PSR =
+                    bool("caustica.rt.emissivePsr", "dlss-rr.emissive-psr", false);
+            public static final BooleanSetting GLASS_PSR =
+                    bool("caustica.rt.glassPsr", "dlss-rr.glass-psr", false);
+            public static final BooleanSetting DIRECT_GLASS_PSR =
+                    bool("caustica.rt.directGlassPsr", "dlss-rr.direct-glass-psr", false);
+            public static final BooleanSetting FLAT_GLASS_OPTICS =
+                    bool("caustica.rt.flatGlassOptics", "dlss-rr.flat-glass-optics", false);
+            public static final BooleanSetting TRANSMITTED_MIRROR_PSR =
+                    bool("caustica.rt.transmittedMirrorPsr", "dlss-rr.transmitted-mirror-psr", false);
+            public static final BooleanSetting GLASS_TIR_PSR =
+                    bool("caustica.rt.glassTirPsr", "dlss-rr.glass-tir-psr", false);
+            public static final BooleanSetting GLASS_WEDGE_PSR =
+                    bool("caustica.rt.glassWedgePsr", "dlss-rr.glass-wedge-psr", false);
+            public static final BooleanSetting GLASS_EDGE_FALLBACK =
+                    bool("caustica.rt.glassEdgeFallback", "dlss-rr.glass-edge-fallback", false);
+            public static final BooleanSetting GLASS_DISOCCLUSION_MASK =
+                    bool("caustica.rt.glassDisocclusionMask", "dlss-rr.glass-disocclusion-mask", false);
+            public static final BooleanSetting RESET_HISTORY_EVERY_FRAME =
+                    bool("caustica.rt.rrResetEveryFrame", "dlss-rr.reset-history-every-frame", false);
+            public static final BooleanSetting CUTOUT_COVERAGE =
+                    bool("caustica.rt.cutoutCoverage", "dlss-rr.cutout-coverage", false);
             public static final IntSetting PRESET = intValue("caustica.rt.dlssRr.preset", "dlss-rr.preset", 0);
             public static final IntSetting QUALITY = intValue("caustica.rt.dlssRr.quality", "dlss-rr.quality", 0);
 
@@ -731,6 +1015,10 @@ public final class CausticaConfig {
         /** DLSS Frame Generation. Default off; gated additionally by hardware/driver availability. */
         public static final class Fg {
             public static final BooleanSetting ENABLED = bool("caustica.rt.fg", "frame-generation.enabled", false);
+            public static final BooleanSetting FRAME_PACING =
+                    bool("caustica.rt.fg.framePacing", "frame-generation.frame-pacing", true);
+            public static final BooleanSetting LITE_MODE =
+                    bool("caustica.rt.fg.liteMode", "frame-generation.lite-mode", false);
             public static final IntSetting MULTI_FRAME_COUNT =
                     intAtLeast("caustica.rt.fg.multiFrameCount", "frame-generation.multi-frame-count", 1, 1);
 

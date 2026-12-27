@@ -1,0 +1,475 @@
+Compiled from "LightningBoltRenderer.java"
+public class net.minecraft.client.renderer.entity.LightningBoltRenderer extends net.minecraft.client.renderer.entity.EntityRenderer<net.minecraft.world.entity.LightningBolt, net.minecraft.client.renderer.entity.state.LightningBoltRenderState> {
+  public net.minecraft.client.renderer.entity.LightningBoltRenderer(net.minecraft.client.renderer.entity.EntityRendererProvider$Context);
+    Code:
+         0: aload_0
+         1: aload_1
+         2: invokespecial #1                  // Method net/minecraft/client/renderer/entity/EntityRenderer."<init>":(Lnet/minecraft/client/renderer/entity/EntityRendererProvider$Context;)V
+         5: return
+
+  public void submit(net.minecraft.client.renderer.entity.state.LightningBoltRenderState, com.mojang.blaze3d.vertex.PoseStack, net.minecraft.client.renderer.SubmitNodeCollector, net.minecraft.client.renderer.state.level.CameraRenderState);
+    Code:
+         0: bipush        8
+         2: newarray       float
+         4: astore        5
+         6: bipush        8
+         8: newarray       float
+        10: astore        6
+        12: fconst_0
+        13: fstore        7
+        15: fconst_0
+        16: fstore        8
+        18: aload_1
+        19: getfield      #7                  // Field net/minecraft/client/renderer/entity/state/LightningBoltRenderState.seed:J
+        22: invokestatic  #13                 // InterfaceMethod net/minecraft/util/RandomSource.createThreadLocalInstance:(J)Lnet/minecraft/util/RandomSource;
+        25: astore        9
+        27: bipush        7
+        29: istore        10
+        31: iload         10
+        33: iflt          90
+        36: aload         5
+        38: iload         10
+        40: fload         7
+        42: fastore
+        43: aload         6
+        45: iload         10
+        47: fload         8
+        49: fastore
+        50: fload         7
+        52: aload         9
+        54: bipush        11
+        56: invokeinterface #19,  2           // InterfaceMethod net/minecraft/util/RandomSource.nextInt:(I)I
+        61: iconst_5
+        62: isub
+        63: i2f
+        64: fadd
+        65: fstore        7
+        67: fload         8
+        69: aload         9
+        71: bipush        11
+        73: invokeinterface #19,  2           // InterfaceMethod net/minecraft/util/RandomSource.nextInt:(I)I
+        78: iconst_5
+        79: isub
+        80: i2f
+        81: fadd
+        82: fstore        8
+        84: iinc          10, -1
+        87: goto          31
+        90: fload         7
+        92: fstore        9
+        94: fload         8
+        96: fstore        10
+        98: aload_3
+        99: aload_2
+       100: invokestatic  #23                 // Method net/minecraft/client/renderer/rendertype/RenderTypes.lightning:()Lnet/minecraft/client/renderer/rendertype/RenderType;
+       103: aload_1
+       104: aload         5
+       106: fload         9
+       108: aload         6
+       110: fload         10
+       112: invokedynamic #29,  0             // InvokeDynamic #0:render:(Lnet/minecraft/client/renderer/entity/state/LightningBoltRenderState;[FF[FF)Lnet/minecraft/client/renderer/SubmitNodeCollector$CustomGeometryRenderer;
+       117: invokeinterface #33,  4           // InterfaceMethod net/minecraft/client/renderer/SubmitNodeCollector.submitCustomGeometry:(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/rendertype/RenderType;Lnet/minecraft/client/renderer/SubmitNodeCollector$CustomGeometryRenderer;)V
+       122: return
+
+  private static void quad(org.joml.Matrix4fc, com.mojang.blaze3d.vertex.VertexConsumer, float, float, int, float, float, float, float, float, float, float, boolean, boolean, boolean, boolean);
+    Code:
+         0: aload_1
+         1: aload_0
+         2: fload_2
+         3: iload         12
+         5: ifeq          13
+         8: fload         11
+        10: goto          16
+        13: fload         11
+        15: fneg
+        16: fadd
+        17: iload         4
+        19: bipush        16
+        21: imul
+        22: i2f
+        23: fload_3
+        24: iload         13
+        26: ifeq          34
+        29: fload         11
+        31: goto          37
+        34: fload         11
+        36: fneg
+        37: fadd
+        38: invokeinterface #39,  5           // InterfaceMethod com/mojang/blaze3d/vertex/VertexConsumer.addVertex:(Lorg/joml/Matrix4fc;FFF)Lcom/mojang/blaze3d/vertex/VertexConsumer;
+        43: fload         7
+        45: fload         8
+        47: fload         9
+        49: ldc           #45                 // float 0.3f
+        51: invokeinterface #46,  5           // InterfaceMethod com/mojang/blaze3d/vertex/VertexConsumer.setColor:(FFFF)Lcom/mojang/blaze3d/vertex/VertexConsumer;
+        56: pop
+        57: aload_1
+        58: aload_0
+        59: fload         5
+        61: iload         12
+        63: ifeq          71
+        66: fload         10
+        68: goto          74
+        71: fload         10
+        73: fneg
+        74: fadd
+        75: iload         4
+        77: iconst_1
+        78: iadd
+        79: bipush        16
+        81: imul
+        82: i2f
+        83: fload         6
+        85: iload         13
+        87: ifeq          95
+        90: fload         10
+        92: goto          98
+        95: fload         10
+        97: fneg
+        98: fadd
+        99: invokeinterface #39,  5           // InterfaceMethod com/mojang/blaze3d/vertex/VertexConsumer.addVertex:(Lorg/joml/Matrix4fc;FFF)Lcom/mojang/blaze3d/vertex/VertexConsumer;
+       104: fload         7
+       106: fload         8
+       108: fload         9
+       110: ldc           #45                 // float 0.3f
+       112: invokeinterface #46,  5           // InterfaceMethod com/mojang/blaze3d/vertex/VertexConsumer.setColor:(FFFF)Lcom/mojang/blaze3d/vertex/VertexConsumer;
+       117: pop
+       118: aload_1
+       119: aload_0
+       120: fload         5
+       122: iload         14
+       124: ifeq          132
+       127: fload         10
+       129: goto          135
+       132: fload         10
+       134: fneg
+       135: fadd
+       136: iload         4
+       138: iconst_1
+       139: iadd
+       140: bipush        16
+       142: imul
+       143: i2f
+       144: fload         6
+       146: iload         15
+       148: ifeq          156
+       151: fload         10
+       153: goto          159
+       156: fload         10
+       158: fneg
+       159: fadd
+       160: invokeinterface #39,  5           // InterfaceMethod com/mojang/blaze3d/vertex/VertexConsumer.addVertex:(Lorg/joml/Matrix4fc;FFF)Lcom/mojang/blaze3d/vertex/VertexConsumer;
+       165: fload         7
+       167: fload         8
+       169: fload         9
+       171: ldc           #45                 // float 0.3f
+       173: invokeinterface #46,  5           // InterfaceMethod com/mojang/blaze3d/vertex/VertexConsumer.setColor:(FFFF)Lcom/mojang/blaze3d/vertex/VertexConsumer;
+       178: pop
+       179: aload_1
+       180: aload_0
+       181: fload_2
+       182: iload         14
+       184: ifeq          192
+       187: fload         11
+       189: goto          195
+       192: fload         11
+       194: fneg
+       195: fadd
+       196: iload         4
+       198: bipush        16
+       200: imul
+       201: i2f
+       202: fload_3
+       203: iload         15
+       205: ifeq          213
+       208: fload         11
+       210: goto          216
+       213: fload         11
+       215: fneg
+       216: fadd
+       217: invokeinterface #39,  5           // InterfaceMethod com/mojang/blaze3d/vertex/VertexConsumer.addVertex:(Lorg/joml/Matrix4fc;FFF)Lcom/mojang/blaze3d/vertex/VertexConsumer;
+       222: fload         7
+       224: fload         8
+       226: fload         9
+       228: ldc           #45                 // float 0.3f
+       230: invokeinterface #46,  5           // InterfaceMethod com/mojang/blaze3d/vertex/VertexConsumer.setColor:(FFFF)Lcom/mojang/blaze3d/vertex/VertexConsumer;
+       235: pop
+       236: return
+
+  public net.minecraft.client.renderer.entity.state.LightningBoltRenderState createRenderState();
+    Code:
+         0: new           #8                  // class net/minecraft/client/renderer/entity/state/LightningBoltRenderState
+         3: dup
+         4: invokespecial #50                 // Method net/minecraft/client/renderer/entity/state/LightningBoltRenderState."<init>":()V
+         7: areturn
+
+  public void extractRenderState(net.minecraft.world.entity.LightningBolt, net.minecraft.client.renderer.entity.state.LightningBoltRenderState, float);
+    Code:
+         0: aload_0
+         1: aload_1
+         2: aload_2
+         3: fload_3
+         4: invokespecial #53                 // Method net/minecraft/client/renderer/entity/EntityRenderer.extractRenderState:(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/client/renderer/entity/state/EntityRenderState;F)V
+         7: aload_2
+         8: aload_1
+         9: getfield      #57                 // Field net/minecraft/world/entity/LightningBolt.seed:J
+        12: putfield      #7                  // Field net/minecraft/client/renderer/entity/state/LightningBoltRenderState.seed:J
+        15: return
+
+  protected boolean affectedByCulling(net.minecraft.world.entity.LightningBolt);
+    Code:
+         0: iconst_0
+         1: ireturn
+
+  public void extractRenderState(net.minecraft.world.entity.Entity, net.minecraft.client.renderer.entity.state.EntityRenderState, float);
+    Code:
+         0: aload_0
+         1: aload_1
+         2: checkcast     #58                 // class net/minecraft/world/entity/LightningBolt
+         5: aload_2
+         6: checkcast     #8                  // class net/minecraft/client/renderer/entity/state/LightningBoltRenderState
+         9: fload_3
+        10: invokevirtual #60                 // Method extractRenderState:(Lnet/minecraft/world/entity/LightningBolt;Lnet/minecraft/client/renderer/entity/state/LightningBoltRenderState;F)V
+        13: return
+
+  public net.minecraft.client.renderer.entity.state.EntityRenderState createRenderState();
+    Code:
+         0: aload_0
+         1: invokevirtual #65                 // Method createRenderState:()Lnet/minecraft/client/renderer/entity/state/LightningBoltRenderState;
+         4: areturn
+
+  public void submit(net.minecraft.client.renderer.entity.state.EntityRenderState, com.mojang.blaze3d.vertex.PoseStack, net.minecraft.client.renderer.SubmitNodeCollector, net.minecraft.client.renderer.state.level.CameraRenderState);
+    Code:
+         0: aload_0
+         1: aload_1
+         2: checkcast     #8                  // class net/minecraft/client/renderer/entity/state/LightningBoltRenderState
+         5: aload_2
+         6: aload_3
+         7: aload         4
+         9: invokevirtual #69                 // Method submit:(Lnet/minecraft/client/renderer/entity/state/LightningBoltRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V
+        12: return
+
+  protected boolean affectedByCulling(net.minecraft.world.entity.Entity);
+    Code:
+         0: aload_0
+         1: aload_1
+         2: checkcast     #58                 // class net/minecraft/world/entity/LightningBolt
+         5: invokevirtual #73                 // Method affectedByCulling:(Lnet/minecraft/world/entity/LightningBolt;)Z
+         8: ireturn
+
+  private static void lambda$submit$0(net.minecraft.client.renderer.entity.state.LightningBoltRenderState, float[], float, float[], float, com.mojang.blaze3d.vertex.PoseStack$Pose, com.mojang.blaze3d.vertex.VertexConsumer);
+    Code:
+         0: aload         5
+         2: invokevirtual #77                 // Method com/mojang/blaze3d/vertex/PoseStack$Pose.pose:()Lorg/joml/Matrix4f;
+         5: astore        7
+         7: iconst_0
+         8: istore        8
+        10: iload         8
+        12: iconst_4
+        13: if_icmpge     396
+        16: aload_0
+        17: getfield      #7                  // Field net/minecraft/client/renderer/entity/state/LightningBoltRenderState.seed:J
+        20: invokestatic  #13                 // InterfaceMethod net/minecraft/util/RandomSource.createThreadLocalInstance:(J)Lnet/minecraft/util/RandomSource;
+        23: astore        9
+        25: iconst_0
+        26: istore        10
+        28: iload         10
+        30: iconst_3
+        31: if_icmpge     390
+        34: bipush        7
+        36: istore        11
+        38: iconst_0
+        39: istore        12
+        41: iload         10
+        43: ifle          53
+        46: bipush        7
+        48: iload         10
+        50: isub
+        51: istore        11
+        53: iload         10
+        55: ifle          64
+        58: iload         11
+        60: iconst_2
+        61: isub
+        62: istore        12
+        64: aload_1
+        65: iload         11
+        67: faload
+        68: fload_2
+        69: fsub
+        70: fstore        13
+        72: aload_3
+        73: iload         11
+        75: faload
+        76: fload         4
+        78: fsub
+        79: fstore        14
+        81: iload         11
+        83: istore        15
+        85: iload         15
+        87: iload         12
+        89: if_icmplt     384
+        92: fload         13
+        94: fstore        16
+        96: fload         14
+        98: fstore        17
+       100: iload         10
+       102: ifne          142
+       105: fload         13
+       107: aload         9
+       109: bipush        11
+       111: invokeinterface #19,  2           // InterfaceMethod net/minecraft/util/RandomSource.nextInt:(I)I
+       116: iconst_5
+       117: isub
+       118: i2f
+       119: fadd
+       120: fstore        13
+       122: fload         14
+       124: aload         9
+       126: bipush        11
+       128: invokeinterface #19,  2           // InterfaceMethod net/minecraft/util/RandomSource.nextInt:(I)I
+       133: iconst_5
+       134: isub
+       135: i2f
+       136: fadd
+       137: fstore        14
+       139: goto          178
+       142: fload         13
+       144: aload         9
+       146: bipush        31
+       148: invokeinterface #19,  2           // InterfaceMethod net/minecraft/util/RandomSource.nextInt:(I)I
+       153: bipush        15
+       155: isub
+       156: i2f
+       157: fadd
+       158: fstore        13
+       160: fload         14
+       162: aload         9
+       164: bipush        31
+       166: invokeinterface #19,  2           // InterfaceMethod net/minecraft/util/RandomSource.nextInt:(I)I
+       171: bipush        15
+       173: isub
+       174: i2f
+       175: fadd
+       176: fstore        14
+       178: ldc           #83                 // float 0.5f
+       180: fstore        18
+       182: ldc           #84                 // float 0.45f
+       184: fstore        19
+       186: ldc           #84                 // float 0.45f
+       188: fstore        20
+       190: ldc           #83                 // float 0.5f
+       192: fstore        21
+       194: ldc           #85                 // float 0.1f
+       196: iload         8
+       198: i2f
+       199: ldc           #86                 // float 0.2f
+       201: fmul
+       202: fadd
+       203: fstore        22
+       205: iload         10
+       207: ifne          223
+       210: fload         22
+       212: iload         15
+       214: i2f
+       215: ldc           #85                 // float 0.1f
+       217: fmul
+       218: fconst_1
+       219: fadd
+       220: fmul
+       221: fstore        22
+       223: ldc           #85                 // float 0.1f
+       225: iload         8
+       227: i2f
+       228: ldc           #86                 // float 0.2f
+       230: fmul
+       231: fadd
+       232: fstore        23
+       234: iload         10
+       236: ifne          254
+       239: fload         23
+       241: iload         15
+       243: i2f
+       244: fconst_1
+       245: fsub
+       246: ldc           #85                 // float 0.1f
+       248: fmul
+       249: fconst_1
+       250: fadd
+       251: fmul
+       252: fstore        23
+       254: aload         7
+       256: aload         6
+       258: fload         13
+       260: fload         14
+       262: iload         15
+       264: fload         16
+       266: fload         17
+       268: ldc           #84                 // float 0.45f
+       270: ldc           #84                 // float 0.45f
+       272: ldc           #83                 // float 0.5f
+       274: fload         22
+       276: fload         23
+       278: iconst_0
+       279: iconst_0
+       280: iconst_1
+       281: iconst_0
+       282: invokestatic  #87                 // Method quad:(Lorg/joml/Matrix4fc;Lcom/mojang/blaze3d/vertex/VertexConsumer;FFIFFFFFFFZZZZ)V
+       285: aload         7
+       287: aload         6
+       289: fload         13
+       291: fload         14
+       293: iload         15
+       295: fload         16
+       297: fload         17
+       299: ldc           #84                 // float 0.45f
+       301: ldc           #84                 // float 0.45f
+       303: ldc           #83                 // float 0.5f
+       305: fload         22
+       307: fload         23
+       309: iconst_1
+       310: iconst_0
+       311: iconst_1
+       312: iconst_1
+       313: invokestatic  #87                 // Method quad:(Lorg/joml/Matrix4fc;Lcom/mojang/blaze3d/vertex/VertexConsumer;FFIFFFFFFFZZZZ)V
+       316: aload         7
+       318: aload         6
+       320: fload         13
+       322: fload         14
+       324: iload         15
+       326: fload         16
+       328: fload         17
+       330: ldc           #84                 // float 0.45f
+       332: ldc           #84                 // float 0.45f
+       334: ldc           #83                 // float 0.5f
+       336: fload         22
+       338: fload         23
+       340: iconst_1
+       341: iconst_1
+       342: iconst_0
+       343: iconst_1
+       344: invokestatic  #87                 // Method quad:(Lorg/joml/Matrix4fc;Lcom/mojang/blaze3d/vertex/VertexConsumer;FFIFFFFFFFZZZZ)V
+       347: aload         7
+       349: aload         6
+       351: fload         13
+       353: fload         14
+       355: iload         15
+       357: fload         16
+       359: fload         17
+       361: ldc           #84                 // float 0.45f
+       363: ldc           #84                 // float 0.45f
+       365: ldc           #83                 // float 0.5f
+       367: fload         22
+       369: fload         23
+       371: iconst_0
+       372: iconst_1
+       373: iconst_0
+       374: iconst_0
+       375: invokestatic  #87                 // Method quad:(Lorg/joml/Matrix4fc;Lcom/mojang/blaze3d/vertex/VertexConsumer;FFIFFFFFFFZZZZ)V
+       378: iinc          15, -1
+       381: goto          85
+       384: iinc          10, 1
+       387: goto          28
+       390: iinc          8, 1
+       393: goto          10
+       396: return
+}

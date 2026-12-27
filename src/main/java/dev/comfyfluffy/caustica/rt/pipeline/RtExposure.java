@@ -1,6 +1,6 @@
 package dev.comfyfluffy.caustica.rt.pipeline;
 
-import com.mojang.blaze3d.vulkan.VulkanCommandEncoder;
+import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.rt.RtContext;
@@ -59,11 +59,21 @@ public final class RtExposure {
     }
 
     public void record(RtContext ctx, VkCommandBuffer cmd, MemoryStack stack, RtImage traceColor) {
+        record(ctx, cmd, stack, traceColor, CausticaConfig.Rt.Exposure.maxEv());
+    }
+
+    /** A scene-specific automatic ceiling does not alter the user's settings or manual exposure. */
+    public void record(RtContext ctx, VkCommandBuffer cmd, MemoryStack stack, RtImage traceColor, float maxAutoEv) {
+        record(ctx, cmd, stack, traceColor, maxAutoEv, 0f);
+    }
+
+    public void record(RtContext ctx, VkCommandBuffer cmd, MemoryStack stack, RtImage traceColor,
+                       float maxAutoEv, float meterStops) {
         if (image == null) {
             throw new IllegalStateException("RT exposure image not created");
         }
         if (mode() == Mode.AUTO) {
-            recordAuto(ctx, cmd, stack, traceColor);
+            recordAuto(ctx, cmd, stack, traceColor, maxAutoEv, meterStops);
             return;
         }
         try (RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "exposure manual write")) {
@@ -101,7 +111,8 @@ public final class RtExposure {
         return CausticaConfig.Rt.Exposure.clampScale((float) Math.pow(2.0, manualEv()));
     }
 
-    private void recordAuto(RtContext ctx, VkCommandBuffer cmd, MemoryStack stack, RtImage traceColor) {
+    private void recordAuto(RtContext ctx, VkCommandBuffer cmd, MemoryStack stack, RtImage traceColor,
+                            float maxAutoEv, float meterStops) {
         if (pipeline == null || histogram == null || state == null) {
             throw new IllegalStateException("RT auto exposure resources not created");
         }
@@ -112,7 +123,8 @@ public final class RtExposure {
         VulkanCommandEncoder.memoryBarrier(cmd, stack);
         pipeline.dispatchHistogram(cmd, traceColor.width, traceColor.height);
         VulkanCommandEncoder.memoryBarrier(cmd, stack);
-        pipeline.dispatchResolve(cmd, Math.max(1, traceColor.width * traceColor.height), autoConfig(), frameTimeSeconds());
+        pipeline.dispatchResolve(cmd, Math.max(1, traceColor.width * traceColor.height),
+                autoConfig(maxAutoEv, meterStops), frameTimeSeconds());
     }
 
     private float frameTimeSeconds() {
@@ -150,21 +162,27 @@ public final class RtExposure {
     }
 
     private static Mode mode() {
-        return Mode.parse(CausticaConfig.Rt.Exposure.MODE.get());
+        return Mode.parse(dev.comfyfluffy.caustica.rt.RtIndoorDiag.INSTANCE.resolveExposureMode(
+                CausticaConfig.Rt.Exposure.MODE.get()));
     }
 
     private static float manualEv() {
-        return CausticaConfig.Rt.Exposure.MANUAL_EV.value();
+        return dev.comfyfluffy.caustica.rt.RtIndoorDiag.INSTANCE.resolveManualEv(
+                CausticaConfig.Rt.Exposure.MANUAL_EV.value());
     }
 
     private static AutoConfig autoConfig() {
+        return autoConfig(CausticaConfig.Rt.Exposure.maxEv(), 0f);
+    }
+
+    private static AutoConfig autoConfig(float maxAutoEv, float meterStops) {
         return new AutoConfig(
                 CausticaConfig.Rt.Exposure.KEY.value(),
                 CausticaConfig.Rt.Exposure.minEv(),
-                CausticaConfig.Rt.Exposure.maxEv(),
+                Math.clamp(maxAutoEv, CausticaConfig.Rt.Exposure.minEv(), CausticaConfig.Rt.Exposure.maxEv()),
                 CausticaConfig.Rt.Exposure.ADAPT_UP.value(),
                 CausticaConfig.Rt.Exposure.ADAPT_DOWN.value(),
-                manualEv());
+                manualEv() - meterStops);
     }
 
     record AutoConfig(float key, float minEv, float maxEv, float adaptUp, float adaptDown, float evBias) {

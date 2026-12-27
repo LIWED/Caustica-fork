@@ -2,6 +2,7 @@ package dev.comfyfluffy.caustica.rt.material;
 
 import dev.comfyfluffy.caustica.rt.RtContext;
 import dev.comfyfluffy.caustica.rt.RtDebugLabels;
+import dev.comfyfluffy.caustica.rt.RtDeviceBringup;
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
@@ -47,6 +48,15 @@ final class RtMaterialPageTexture {
             imageInfo.extent().set(width, height, 1);
             VmaAllocationCreateInfo allocationInfo = VmaAllocationCreateInfo.calloc(stack)
                     .usage(Vma.VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE);
+            // Each 2048x2048 canonical page is ~21.3 MiB. Give each page its own WDDM allocation at low
+            // priority (< NGX default 0.5 and << RT targets 1.0) so when an 8 GiB GPU nears budget on
+            // window maximize, WDDM pages untouched cold material pages instead of demoting DLSS-RR or RT guides.
+            if ((long) width * (long) height >= 65_536L) {
+                allocationInfo.flags(Vma.VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT);
+                if (RtDeviceBringup.memoryPriorityEnabled()) {
+                    allocationInfo.priority(RtContext.MEMORY_PRIORITY_LOW);
+                }
+            }
             LongBuffer imageOut = stack.mallocLong(1);
             PointerBuffer allocationOut = stack.mallocPointer(1);
             check(Vma.vmaCreateImage(vma, imageInfo, allocationInfo, imageOut, allocationOut, null),

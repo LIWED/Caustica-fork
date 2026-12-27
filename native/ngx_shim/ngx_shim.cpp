@@ -64,6 +64,8 @@ struct DlssFeature {
     NVSDK_NGX_Handle* handle;
     NVSDK_NGX_Parameter* params;
     bool ownsParams; // false when params is the shared capability block (DLSS-RR), so release leaves it
+    float jitterX; // DLSSG guide displacement in clip space, separate from jitter-free matrices
+    float jitterY;
 };
 
 static NVSDK_NGX_Resource_VK makeImageResource(VkImageView view, VkImage image, int format,
@@ -367,15 +369,17 @@ NGX_SHIM_EXPORT void* ngxshim_create_dlssd(VkCommandBuffer cmd,
     }
     NVSDK_NGX_Result r = NVSDK_NGX_Result_Success;
 
-    if (renderPreset != 0) {
-        unsigned int preset = (unsigned int) renderPreset;
-        NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_DLAA, preset);
-        NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Quality, preset);
-        NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Balanced, preset);
-        NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Performance, preset);
-        NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraPerformance, preset);
-        NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraQuality, preset);
-    }
+    // Always write all per-mode RR render presets onto the shared capability parameter block
+    // (including 0 = NVSDK_NGX_RayReconstruction_Hint_Render_Preset_Default) so switching back
+    // from an explicit preset (D/E/F) to Auto resets the shared block cleanly instead of keeping
+    // the previous preset sticky.
+    unsigned int preset = renderPreset > 0 ? (unsigned int) renderPreset : 0u;
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_DLAA, preset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Quality, preset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Balanced, preset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Performance, preset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraPerformance, preset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraQuality, preset);
 
     NVSDK_NGX_DLSSD_Create_Params createParams;
     std::memset(&createParams, 0, sizeof(createParams));
@@ -412,8 +416,9 @@ NGX_SHIM_EXPORT void* ngxshim_create_dlssd(VkCommandBuffer cmd,
 
 // Records a DLSS Ray Reconstruction evaluation. Guide buffers: HDR color, linear depth, motion
 // vectors, diffuse albedo, specular albedo, world-space normals (roughness packed in normals.w),
-// and reflection motion vectors. Specular hit distance remains in the ABI/resources for debug and
-// easy A/B, but is disabled by leaving pInSpecularHitDistance null.
+// and reflection motion vectors. The formerly unused specular-hit-distance argument triplet
+// carries the optional disocclusion mask only for callers that detect the v1 capability export.
+// Legacy Java passes zeros; pInSpecularHitDistance remains null.
 // Output is the only read-write (storage) resource. All non-output images use the color aspect;
 // depth is a linear value carried in a color image, not a depth-aspect attachment.
 NGX_SHIM_EXPORT int ngxshim_evaluate_dlssd(VkCommandBuffer cmd, void* feature,
@@ -442,9 +447,9 @@ NGX_SHIM_EXPORT int ngxshim_evaluate_dlssd(VkCommandBuffer cmd, void* feature,
     NGX_LOG("evaluate_dlssd: handle=%p params=%p color=%p depth=%p mv=%p diffuse=%p specular=%p normals=%p specMotion=%p output=%p",
             (void*) f->handle, (void*) f->params, (void*) colorView, (void*) depthView, (void*) mvView,
             (void*) diffuseAlbedoView, (void*) specularAlbedoView, (void*) normalsView, (void*) specularMotionView, (void*) outputView);
-    (void) specularHitDistanceView;
-    (void) specularHitDistanceImage;
-    (void) specularHitDistanceFormat;
+    const bool maskEnabled = specularHitDistanceView != VK_NULL_HANDLE
+            && specularHitDistanceImage != VK_NULL_HANDLE
+            && specularHitDistanceFormat == VK_FORMAT_R8_UNORM;
 
     NVSDK_NGX_Resource_VK color = makeImageResource(colorView, colorImage, colorFormat, renderWidth, renderHeight, VK_IMAGE_ASPECT_COLOR_BIT, false);
     NVSDK_NGX_Resource_VK depth = makeImageResource(depthView, depthImage, depthFormat, renderWidth, renderHeight, VK_IMAGE_ASPECT_COLOR_BIT, false);
@@ -466,6 +471,13 @@ NGX_SHIM_EXPORT int ngxshim_evaluate_dlssd(VkCommandBuffer cmd, void* feature,
     eval.pInNormals = &normals;
     eval.pInMotionVectorsReflections = &specularMotion;
     eval.pInSpecularHitDistance = nullptr;
+    // A zeroed eval struct sends null on disabled frames, including after A/B toggles.
+    NVSDK_NGX_Resource_VK disocclusionMask{};
+    if (maskEnabled) {
+        disocclusionMask = makeImageResource(specularHitDistanceView, specularHitDistanceImage,
+                specularHitDistanceFormat, renderWidth, renderHeight, VK_IMAGE_ASPECT_COLOR_BIT, false);
+        eval.pInDisocclusionMask = &disocclusionMask;
+    }
     // HW depth needs the projection so DLSS can linearize it (jitter-free; NGX left-multiply layout).
     eval.pInWorldToViewMatrix = worldToViewMatrix;
     eval.pInViewToClipMatrix = viewToClipMatrix;
@@ -485,6 +497,9 @@ NGX_SHIM_EXPORT int ngxshim_evaluate_dlssd(VkCommandBuffer cmd, void* feature,
     NGX_LOG("evaluate_dlssd: EVALUATE_DLSSD_EXT r=0x%08x", (unsigned) r);
     return (int) r;
 }
+
+// ABI capability only; actual RR runtime acceptance/effect must be measured.
+NGX_SHIM_EXPORT int ngxshim_dlssd_disocclusion_mask_v1() { return 1; }
 
 // 1 if DLSS Frame Generation is available on this system, else 0.
 NGX_SHIM_EXPORT int ngxshim_dlssg_available() {
@@ -506,14 +521,18 @@ NGX_SHIM_EXPORT unsigned int ngxshim_dlssg_multi_frame_count_max() {
     return maxCount;
 }
 
-// Creates a DLSS Frame Generation (DLSSG) feature. Width/Height are the backbuffer (present) size;
-// render size is the upscaled-but-pre-FG size (== backbuffer when no dynamic-res). nativeBackbufferFormat
-// is the VkFormat of the presented swapchain image. Like DLSSD, FG must be created with the shared
-// capability parameter block (it carries the snippet callbacks), so the feature does not own it.
-NGX_SHIM_EXPORT void* ngxshim_create_dlssg(VkCommandBuffer cmd,
-                                           unsigned int width, unsigned int height,
-                                           unsigned int renderWidth, unsigned int renderHeight,
-                                           int nativeBackbufferFormat) {
+// Creates a DLSS Frame Generation (DLSSG) feature with optional FG Lite mode.
+// Width/Height are the backbuffer (present) size; render size is the upscaled-but-pre-FG size
+// (== backbuffer when no dynamic-res). nativeBackbufferFormat is the VkFormat of the presented
+// swapchain image. Like DLSSD, FG must be created with the shared capability parameter block
+// (it carries the snippet callbacks), so the feature does not own it.
+// When liteMode != 0, enables DLSSG.LiteCandidateBlendingEnabled (SDK 310.9.16+) and disables
+// UserInterfaceRecompositionEnabled / marks HUDLess+UI as never provided to minimize FG GPU cost.
+NGX_SHIM_EXPORT void* ngxshim_create_dlssg_ex(VkCommandBuffer cmd,
+                                              unsigned int width, unsigned int height,
+                                              unsigned int renderWidth, unsigned int renderHeight,
+                                              int nativeBackbufferFormat,
+                                              int liteMode) {
     NVSDK_NGX_Parameter* params = g_capabilityParams;
     if (!params) {
         g_lastResult = (int) NVSDK_NGX_Result_FAIL_NotInitialized;
@@ -529,15 +548,27 @@ NGX_SHIM_EXPORT void* ngxshim_create_dlssg(VkCommandBuffer cmd,
     createParams.RenderHeight = renderHeight;
     createParams.DynamicResolutionScaling = false;
 
-    // User Interface Recomposition (UIR): a create-time-only decision (per
-    // nvsdk_ngx_defs_dlssg.h) that must be enabled here for ngxshim_evaluate_dlssg's optional
-    // HUDless/UI resources to actually be used by the algorithm. Without this, feeding HUDless+UI
-    // at eval time with UIR still off produces corrupted/undefined results specifically on fast-
-    // changing UI content (confirmed: F3 debug overlay / inventory tooltips visibly warped) rather
-    // than a clean no-op. Harmless to always enable: when eval doesn't supply HUDless/UI (both
-    // null), the algorithm just behaves like plain frame generation per the header's own docs
-    // ("generate output frames using the HUDless and UI textures if present").
-    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_DLSSG_Parameter_UserInterfaceRecompositionEnabled, 1);
+    const bool lite = liteMode != 0;
+    // Always write create-time flags explicitly on the shared capability parameter block so toggling
+    // FG Lite on/off live never leaves sticky state from a previous feature creation.
+    unsigned int neverProvided =
+            NVSDK_NGX_DLSSG_ResourceFlags_BidirectionalDistortionField
+            | NVSDK_NGX_DLSSG_ResourceFlags_UIAlpha
+            | NVSDK_NGX_DLSSG_ResourceFlags_OutputReal
+            | NVSDK_NGX_DLSSG_ResourceFlags_OutputDisableInterpolation;
+    if (lite) {
+        neverProvided |= NVSDK_NGX_DLSSG_ResourceFlags_HUDLess | NVSDK_NGX_DLSSG_ResourceFlags_UI;
+    }
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_DLSSG_Parameter_ResourceNeverProvided_Flags, neverProvided);
+
+    // User Interface Recomposition (UIR): enabled in normal high-quality FG so HUDless/UI inputs
+    // prevent fast-changing UI ghosting; disabled in FG Lite mode alongside HUDless capture skip.
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_DLSSG_Parameter_UserInterfaceRecompositionEnabled, lite ? 0u : 1u);
+#ifdef NVSDK_NGX_DLSSG_Parameter_LiteCandidateBlendingEnabled
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_DLSSG_Parameter_LiteCandidateBlendingEnabled, lite ? 1u : 0u);
+#else
+    NVSDK_NGX_Parameter_SetUI(params, "DLSSG.LiteCandidateBlendingEnabled", lite ? 1u : 0u);
+#endif
 
     NVSDK_NGX_Handle* handle = nullptr;
     NVSDK_NGX_Result r = NGX_VK_CREATE_DLSSG(cmd, 1, 1, &handle, params, &createParams);
@@ -550,7 +581,27 @@ NGX_SHIM_EXPORT void* ngxshim_create_dlssg(VkCommandBuffer cmd,
     feature->handle = handle;
     feature->params = params;
     feature->ownsParams = false; // shared capability block, freed at shutdown
+    feature->jitterX = 0.0f;
+    feature->jitterY = 0.0f;
     return feature;
+}
+
+// Legacy 6-arg ABI wrapper preserved for callers that have not migrated to ngxshim_create_dlssg_ex.
+NGX_SHIM_EXPORT void* ngxshim_create_dlssg(VkCommandBuffer cmd,
+                                           unsigned int width, unsigned int height,
+                                           unsigned int renderWidth, unsigned int renderHeight,
+                                           int nativeBackbufferFormat) {
+    return ngxshim_create_dlssg_ex(cmd, width, height, renderWidth, renderHeight, nativeBackbufferFormat, 0);
+}
+
+// Keep the existing evaluate ABI compatible with older callers. The render thread sets the current
+// guide jitter immediately before each evaluation; a new feature starts with zero jitter.
+NGX_SHIM_EXPORT void ngxshim_set_dlssg_jitter(void* feature, float jitterX, float jitterY) {
+    DlssFeature* f = (DlssFeature*) feature;
+    if (f) {
+        f->jitterX = jitterX;
+        f->jitterY = jitterY;
+    }
 }
 
 // Records a DLSS Frame Generation evaluation: generate one interpolated frame (index multiFrameIndex of
@@ -606,6 +657,8 @@ NGX_SHIM_EXPORT int ngxshim_evaluate_dlssg(VkCommandBuffer cmd, void* feature,
     opt.multiFrameIndex = multiFrameIndex;
     opt.mvecScale[0] = mvecScaleX;
     opt.mvecScale[1] = mvecScaleY;
+    opt.jitterOffset[0] = f->jitterX;
+    opt.jitterOffset[1] = f->jitterY;
     opt.depthInverted = depthInverted != 0;
     opt.colorBuffersHDR = colorBuffersHDR != 0;
     opt.cameraMotionIncluded = cameraMotionIncluded != 0;

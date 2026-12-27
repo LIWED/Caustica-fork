@@ -1,0 +1,70 @@
+{
+  "version": "0.5",
+  "minecraft": "26.2",
+  "compiledEntries": {
+    ".class": 415,
+    ".spv": 28
+  },
+  "junit": {
+    "tests": 285,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 61
+  },
+  "sourceDelta": [
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/compat/dh/DhCaptureRetryPolicy.java",
+      "change": "modified",
+      "baselineSha256": "16d0c6cafdee8bce8e238ffc7329c31a035622990b6399be111678806d22c2b7",
+      "candidateSha256": "4ae072f10e39b275034e7fdae5e7c3fce102c1f114e131f7f24f6626eeb12cbf"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/compat/dh/DhLodMeshes.java",
+      "change": "modified",
+      "baselineSha256": "7e7de210f72b4d9b997a7cedf961a183ae94c38934cd7092162bdf5ef2486111",
+      "candidateSha256": "1f4ea3199e0cc1acebaab9510ca0de53e10bfdf7ff77aed2d4684c7ae1da0eff"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/compat/dh/LodMeshSource.java",
+      "change": "modified",
+      "baselineSha256": "33aca631370a3c25a20a49959db4b237e2b9da70d1bc82a993488e766f5e734b",
+      "candidateSha256": "f112e265d3a7712d08fc5e59d86ad10cdc0eb67effe5f3f53ce7b08478874b44"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtLodScene.java",
+      "change": "modified",
+      "baselineSha256": "c5f7171c69349d04c5722aa44b7009aa4f67b7373e2531623dcf49ddce60323f",
+      "candidateSha256": "71aab0f35ccefaf817f5e366b11340cd89d9f0fb5bea94553124cde7935a1636"
+    },
+    {
+      "path": "src/test/fixtures/dh-capture/DhCaptureRetryContracts.java",
+      "change": "modified",
+      "baselineSha256": "976c7d07c452b2c820b55013ce9ffb7c77e00e2fbc05e404d695e08177dcd6e6",
+      "candidateSha256": "51bd0bcdda835382b198a8313b63840358106d3757d88c1ca885c156113d2d9d"
+    },
+    {
+      "path": "src/test/java/dev/comfyfluffy/caustica/compat/dh/DhCaptureRetryPolicyTest.java",
+      "change": "modified",
+      "baselineSha256": "d42954bcec7bf65e670ffbf1ed851a82e956ef0c4b9caf576b959ed8d5c7a0de",
+      "candidateSha256": "c8ec3be7f88557810a3a520755cfa5377d93e4f3a7f62b019464bce83b894ab9"
+    }
+  ],
+  "nativeLibrariesUnchangedFromAcceptedBase": true,
+  "testJar": "caustica-0.5-dh-reflection-columns-test.jar",
+  "sha256": "97499a97e0eb950f0f473717d75a3fa6434f1f7b81b3f88568580abd39a31c32",
+  "spirvValidationFlags": [
+    "--target-env",
+    "vulkan1.3",
+    "--scalar-block-layout"
+  ],
+  "providerContractsPassed": true,
+  "recordedFrame": 8388,
+  "runtimeAcceptance": "Awaiting a visual and FPS comparison in the reproduction scene.",
+  "deployment": {
+    "activeJar": "caustica-0.5-dh-reflection-columns-test.jar",
+    "previousJar": "caustica-0.5-dh-coverage-residency-test.jar.disabled",
+    "previousSha256": "3c8e1d4b32d1c3e80f6b48df583af5ea24d0a5afe19517fd18024b436c674877",
+    "installedAt": "2026-11-19T19:22:09.0565254+08:00"
+  }
+}

@@ -1,0 +1,1 @@
+production camera routing: hand foreground/emission preserved; cutout miss falls back; outside bounds pays no extra trace

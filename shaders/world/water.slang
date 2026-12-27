@@ -1,9 +1,8 @@
-// Water surface: the wave spectrum (with its analytic time derivative), the normal perturbation it
-// drives, and the caustic term that differentiates the same field. Depends on core.
+// Water surface: spectral mesh and shading, low-pass refraction and caustics.
 
 
-// Animated surface waves — a non-harmonic directional spectrum, gradient-only (the surface stays
-// geometrically flat; only the normal tilts). Three things make it read as water rather than glass:
+// Base spectrum retained for refraction and caustics. The visible mesh and
+// reflection normals use the filtered Fourier bands in water_packets.
 //  * Sharp-crested profile: each component is h = a·exp(S·(sin φ − 1)) — peaked crests, wide flat
 //    troughs (pure sines look like rolling jelly). Still C∞ smooth with an exact analytic gradient.
 //  * Real deep-water dispersion ω = √(g·k): long swell strides past (λ=14 m → ~4.7 m/s) while short
@@ -15,6 +14,8 @@
 
 import world_common;
 import world_core;
+import rain_surface;
+import water_packets;
 
 public static const float WATER_WAVE_STRENGTH = 0.3;  // slope scale (higher = choppier glints / more broken reflections)
 public static const float WAVE_SPEED = 0.8;           // global time scale; dispersion keeps relative speeds physical
@@ -79,6 +80,7 @@ public void waterWaveSpectrum<let WITH_DT : int>(float2 p, float t, float footpr
     t *= WAVE_SPEED;
     grad = float2(0.0, 0.0);
     gradDt = float2(0.0, 0.0);
+    [loop]
     for (int i = 0; i < componentLimit; i++) {
         float lambda = wavelength[i];
         float lodWeight = waterWaveLodWeight(lambda, footprint);
@@ -157,30 +159,34 @@ public float2 waterBoundRoleGrad(float2 grad, float roleScale, float maxSlope) {
     return slope > maxSlope ? scaledGrad * (maxSlope / slope) : scaledGrad;
 }
 
-public float2 waterSurfaceGrad(float2 p, float t, float footprint, float strength) {
-    float2 grad, gradDt;
-    waterWaveSpectrum<0>(p, t, footprint, WAVE_COMPONENT_COUNT, grad, gradDt);
-    float amplitudeResponse = clamp(strength, 0.0, 2.0);
-    return waterBoundRoleGrad(
-            grad, amplitudeResponse * WATER_SURFACE_GAIN, WATER_SURFACE_MAX_SLOPE);
+// v0.5 uses the same non-harmonic spectrum as refraction, but with all
+// twelve components. Ignore the newer packet-density and mesh-heave controls.
+public float2 waterSurfaceGrad(float2 p, float t, float footprint, float strength,
+                               bool analytic = false, float density = 1.0) {
+    if (strength <= 0.0) return float2(0.0);
+    float gain = clamp(strength, 0.0, 2.0);
+    if (analytic) {
+        return waterBoundRoleGrad(waterWaveGrad(p, t, footprint),
+                gain * WATER_SURFACE_GAIN, WATER_SURFACE_MAX_SLOPE);
+    }
+    return waterBoundRoleGrad(waterPacketSlope(p, t, footprint, density),
+            gain, WATER_SURFACE_MAX_SLOPE);
 }
 
 public void waterSurfaceGradTemporal(float2 p, float currentT, float previousT,
-        float footprint, float strength, out float2 currentGrad, out float2 previousGrad) {
-    float2 rawCurrentGrad, rawGradDt;
-    waterWaveSpectrum<1>(p, currentT, footprint, WAVE_COMPONENT_COUNT,
-            rawCurrentGrad, rawGradDt);
-    float amplitudeResponse = clamp(strength, 0.0, 2.0);
-    currentGrad = waterBoundRoleGrad(
-            rawCurrentGrad, amplitudeResponse * WATER_SURFACE_GAIN, WATER_SURFACE_MAX_SLOPE);
-    float frameDelta = currentT - previousT;
-    if (abs(frameDelta) <= WATER_TEMPORAL_LINEAR_LIMIT) {
-        float2 rawPreviousGrad = rawCurrentGrad - frameDelta * WAVE_SPEED * rawGradDt;
-        previousGrad = waterBoundRoleGrad(
-                rawPreviousGrad, amplitudeResponse * WATER_SURFACE_GAIN, WATER_SURFACE_MAX_SLOPE);
-    } else {
-        previousGrad = waterSurfaceGrad(p, previousT, footprint, strength);
+        float footprint, float strength, out float2 currentGrad, out float2 previousGrad,
+        bool analytic = false, float density = 1.0) {
+    if (analytic && strength > 0.0) {
+        float2 now, prior;
+        waterWaveGradTemporal(p, currentT, previousT, footprint, now, prior);
+        float gain = clamp(strength, 0.0, 2.0) * WATER_SURFACE_GAIN;
+        currentGrad = waterBoundRoleGrad(now, gain, WATER_SURFACE_MAX_SLOPE);
+        previousGrad = waterBoundRoleGrad(prior, gain, WATER_SURFACE_MAX_SLOPE);
+        return;
     }
+    currentGrad = waterSurfaceGrad(p, currentT, footprint, strength, false, density);
+    previousGrad = currentT == previousT ? currentGrad
+            : waterSurfaceGrad(p, previousT, footprint, strength, false, density);
 }
 
 public float2 waterRefractionGrad(float2 p, float t, float footprint, float strength) {
@@ -222,10 +228,23 @@ public float3 waterNormalFromGrad(float3 geometricNormal, float2 boundedGrad) {
             * float3(-boundedGrad.x, 0.0, -boundedGrad.y));
 }
 
+// A crest facing away from a grazing ray must not send a reflected path
+// across the coarse fluid boundary while keeping the same medium stack.
+public float3 waterReflectionNormal(float3 incident, float3 face, float3 n) {
+    float3 r = reflect(incident, n);
+    float above = dot(r, face);
+    if (above > 0.0 && dot(incident, n) < 0.0) return n;
+    if (dot(incident, n) >= 0.0) return face;
+    float3 tangent = r - above * face;
+    float3 safe = normalize(tangent + 0.001 * face);
+    return normalize(safe - incident);
+}
+
 public float3 waterRefractionNormal(float3 geometricNormal, float2 boundedGrad) {
     return waterNormalFromGrad(geometricNormal, boundedGrad);
 }
 
+[noinline]
 public float3 waterRefractionNormal(float3 geometricNormal, float2 worldXZ,
         float t, float footprint, float strength) {
     if (strength <= 0.0) return geometricNormal;
@@ -233,15 +252,68 @@ public float3 waterRefractionNormal(float3 geometricNormal, float2 worldXZ,
             geometricNormal, waterRefractionGrad(worldXZ, t, footprint, strength));
 }
 
+// Keep an exiting refracted ray strictly on the air side of the coarse
+// horizontal water plane when a steep spectral wave crest pushes Snell's law
+// slightly past the flat horizon.
+public float3 waterClampExitDirection(float3 refracted, float3 geometricNormal) {
+    if (dot(refracted, refracted) <= 0.0 || abs(geometricNormal.y) < 0.5) return refracted;
+    float3 airSide = -geometricNormal;
+    float intoAir = dot(refracted, airSide);
+    if (intoAir > 0.002) return refracted;
+    float3 tangent = refracted - intoAir * airSide;
+    float tLen2 = dot(tangent, tangent);
+    if (tLen2 <= 1e-8) return airSide;
+    return normalize(tangent * rsqrt(tLen2) + 0.002 * airSide);
+}
+
 // Perturb a (near-)horizontal water surface normal by the wave field. Flowing side faces (|n.y| small)
 // keep their flat geometric normal. `worldXZ` must be a world-stable coordinate (rebased hit + the pushed
 // anchor) so the ripples stay pinned in the world. `nGeo` is already oriented toward the viewer, so the
 // down-viewed underside (n.y < 0) takes the mirrored slope (-up).
+[noinline]
 public float3 applyWaterWaves(float3 nGeo, float2 worldXZ, float t, float footprint, float strength) {
     if (strength <= 0.0) return nGeo;
     if (abs(nGeo.y) < 0.5) return nGeo;
     float2 grad = waterSurfaceGrad(worldXZ, t, footprint, strength);
     return waterNormalFromGrad(nGeo, grad);
+}
+
+// Rain adds only the short surface-normal role. Refraction's low-pass spectrum and
+// physical caustics retain their established wave field, even when impact rings
+// are visible with the ordinary water-wave strength set to zero.
+public float2 waterRainGrad(float2 worldXZ, float t, float footprint, float rain, float exposure) {
+    // A clear water surface needs more normal contrast than a flat puddle over opaque ground.
+    return -1.35 * rainRipple(worldXZ, t, saturate(rain) * saturate(exposure), 1.0, footprint).xz;
+}
+
+public float2 waterSurfaceGradWithRain(float2 p, float t, float footprint, float strength,
+                                    float rain, float exposure, bool analytic = false, float density = 1.0) {
+    float2 waveGrad = waterSurfaceGrad(p, t, footprint, strength, analytic, density);
+    if (rain <= 0.0 || exposure <= 0.0) return waveGrad;
+    return waterBoundRoleGrad(waveGrad + waterRainGrad(p, t, footprint, rain, exposure),
+            1.0, WATER_SURFACE_MAX_SLOPE);
+}
+
+public void waterSurfaceGradTemporalWithRain(float2 p, float currentT, float previousT,
+        float footprint, float strength, float rain, float exposure,
+        out float2 currentGrad, out float2 previousGrad, bool analytic = false, float density = 1.0) {
+    waterSurfaceGradTemporal(p, currentT, previousT, footprint, strength,
+            currentGrad, previousGrad, analytic, density);
+    if (rain <= 0.0 || exposure <= 0.0) return;
+    // Compact impacts change too quickly for the swell spectrum's derivative rewind.
+    // Evaluate both event ages exactly for reflection motion and reconstruction guides.
+    currentGrad = waterBoundRoleGrad(currentGrad
+            + waterRainGrad(p, currentT, footprint, rain, exposure), 1.0, WATER_SURFACE_MAX_SLOPE);
+    previousGrad = waterBoundRoleGrad(previousGrad
+            + waterRainGrad(p, previousT, footprint, rain, exposure), 1.0, WATER_SURFACE_MAX_SLOPE);
+}
+
+[noinline]
+public float3 applyWaterWaves(float3 nGeo, float2 worldXZ, float t, float footprint,
+                            float strength, float rain, float exposure, bool analytic = false, float density = 1.0) {
+    if (abs(nGeo.y) < 0.5) return nGeo;
+    return waterNormalFromGrad(nGeo,
+            waterSurfaceGradWithRain(worldXZ, t, footprint, strength, rain, exposure, analytic, density));
 }
 
 // ---- Water caustics. Sunlight refracting through the waved surface converges/diverges before it
@@ -305,6 +377,7 @@ public void waterCausticDetailSpectrum(float2 p, float t, float footprint, out f
 
     t *= WAVE_SPEED;
     grad = float2(0.0, 0.0);
+    [loop]
     for (int i = 0; i < CAUSTIC_DETAIL_COMPONENT_COUNT; i++) {
         float lambda = wavelength[i];
         float lodWeight = waterWaveLodWeight(lambda, footprint);
@@ -361,6 +434,7 @@ public float2 causticLanding(float2 xz, float t, float3 inc, float h, float lodF
     return xz + rdw.xz * (h / max(-rdw.y, 0.05));
 }
 
+[noinline]
 public float waterCaustic(float3 receiverPos, float3 stableLightDir, float depth, float strength) {
     float solarCausticWeight = clamp(worldPush.sunDir.w, 0.0, 1.0);
     if (strength <= 0.0 || solarCausticWeight <= 0.0) return 1.0;
@@ -375,9 +449,18 @@ public float waterCaustic(float3 receiverPos, float3 stableLightDir, float depth
     float2 base = receiverPos.xz + stableLightDir.xz * stableLightDistance + worldPush.waterAnchor.xy;
     float depthBlur = smoothstep(0.0, CAUSTIC_FADE_START, h);
     float lodFootprint = lerp(CAUSTIC_LOD_NEAR, CAUSTIC_LOD_FAR, depthBlur);
-    float2 p0 = causticLanding(base, t, inc, h, lodFootprint, strength);
-    float2 px = causticLanding(base + float2(CAUSTIC_JACOBIAN_EPS, 0.0), t, inc, h, lodFootprint, strength);
-    float2 pz = causticLanding(base + float2(0.0, CAUSTIC_JACOBIAN_EPS), t, inc, h, lodFootprint, strength);
+    float2 p0 = float2(0.0, 0.0);
+    float2 px = float2(0.0, 0.0);
+    float2 pz = float2(0.0, 0.0);
+    [loop]
+    for (int k = 0; k < 3; ++k) {
+        float2 offset = k == 0 ? float2(0.0, 0.0)
+                : (k == 1 ? float2(CAUSTIC_JACOBIAN_EPS, 0.0) : float2(0.0, CAUSTIC_JACOBIAN_EPS));
+        float2 landing = causticLanding(base + offset, t, inc, h, lodFootprint, strength);
+        if (k == 0) p0 = landing;
+        else if (k == 1) px = landing;
+        else pz = landing;
+    }
     float det = abs((px.x - p0.x) * (pz.y - p0.y) - (px.y - p0.y) * (pz.x - p0.x));
     // Flat water ⇒ all landings displace identically ⇒ det = eps² ⇒ focus = 1 (energy-neutral); the
     // clamp bounds the fold-line spikes whose energy the surrounding darkening already paid for.

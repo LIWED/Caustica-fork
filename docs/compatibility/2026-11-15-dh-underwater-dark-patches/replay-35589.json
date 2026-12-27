@@ -1,0 +1,17 @@
+{
+  "sequence": 35589,
+  "split": 24576,
+  "missingTransmittedGuide": 16320,
+  "darkQuartile": 6186,
+  "darkQuartileMissing": 6186,
+  "brightQuartileMissing": 3,
+  "zeroNormalAndAlbedoOnMissing": true,
+  "missingButHasProvenOpaqueAlongStraightCameraRay": 16320,
+  "missingButHasProvenOpaqueAlongFlatRefractedRayInCrop": 1,
+  "fallbackDistanceP10P50P90": [
+    8.13353570400744,
+    18.897933499829165,
+    32.36390783889577
+  ],
+  "scope": "Misses come from the actual split-path guides. Ray replay uses the exact current capture projections, opaque crop, and a flat interface for the refracted test. Animated wave slopes and near/TLAS ownership are unavailable. A straight-ray witness is a supported fallback, not the true refracted intersection."
+}

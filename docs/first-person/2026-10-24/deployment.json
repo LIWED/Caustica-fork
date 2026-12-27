@@ -1,0 +1,13 @@
+{
+  "jar": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-hand-rt-restore-test.jar",
+  "sha256": "164b95b163c8d4957df1d9c2b22c861981d0a4b575b88ee87b3acefe6bfa646c",
+  "disabled": [
+    {
+      "from": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-fog-patches-shelter-sunset-test.jar",
+      "to": "E:\\Minecraft\\.minecraft\\versions\\caustica_test\\mods\\caustica-0.5-fog-patches-shelter-sunset-test.jar.disabled"
+    }
+  ],
+  "config_sha256": "6AF9DA628A339055846AB0D32A9240B3D32725F64E35C5AB225C75316DEA5646",
+  "other_mods_unchanged": true,
+  "enabled_caustica": 1
+}

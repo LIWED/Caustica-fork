@@ -1,7 +1,7 @@
 package dev.comfyfluffy.caustica.rt.pipeline;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vulkan.VulkanDevice;
+import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.rt.RtContext;
@@ -24,7 +24,8 @@ import java.lang.foreign.ValueLayout;
 public final class RtDlssRr {
     public static final RtDlssRr INSTANCE = new RtDlssRr();
     public static boolean enabled() {
-        return CausticaConfig.Rt.DlssRr.ENABLED.value();
+        return dev.comfyfluffy.caustica.rt.RtIndoorDiag.INSTANCE.resolveDlssRr(
+                CausticaConfig.Rt.DlssRr.ENABLED.value());
     }
 
     // DLSS feature flags. IsHDR (bit 0): color is linear HDR (rgba16f) — RR requires it ("HDR Color
@@ -52,6 +53,7 @@ public final class RtDlssRr {
     private MemorySegment feature = MemorySegment.NULL;
     private boolean initialized;
     private boolean failed;
+    private boolean sizingUnavailable;
     private boolean loggedAvailable;
 
     private int featureRenderWidth = -1;
@@ -62,6 +64,10 @@ public final class RtDlssRr {
     private int featurePreset = Integer.MIN_VALUE;
 
     private boolean resetHistory;
+    private boolean lastResetEveryFrame;
+    private boolean lastMaskSubmitted;
+    private boolean lastMaskRequested;
+    private boolean loggedEvaluationDiagnostics;
     private long lastFrameNanos;
 
     private RtDlssRr() {
@@ -71,20 +77,45 @@ public final class RtDlssRr {
         return initialized && !failed && !isNull(feature);
     }
 
+    public boolean unavailable() {
+        return failed || sizingUnavailable;
+    }
+    public void requestHistoryReset() { resetHistory = true; }
+    public enum MaskSupport { UNKNOWN, MISSING, PRESENT }
+
+    public enum Evaluation {
+        NOT_ATTEMPTED, UNAVAILABLE, COMPLETE, MASK_SUBMITTED;
+
+        public boolean successful() {
+            return this == COMPLETE || this == MASK_SUBMITTED;
+        }
+
+        static Evaluation completed(boolean maskSubmitted) {
+            return maskSubmitted ? MASK_SUBMITTED : COMPLETE;
+        }
+    }
+
+    public MaskSupport maskSupport() {
+        if (lib == null) return MaskSupport.UNKNOWN;
+        return lib.hasDisocclusionMask() ? MaskSupport.PRESENT : MaskSupport.MISSING;
+    }
+
+    public boolean hasDisocclusionMask() { return maskSupport() == MaskSupport.PRESENT; }
+
     /**
      * Record a DLSS-RR evaluation: denoise + upscale the noisy path-traced color (at render res) using
      * the guide buffers, writing the display-res result into {@code out}. {@code jitterX/jitterY} is the
      * projection/image displacement this frame, in render pixels (X right, Y down), the negative of
-     * the primary ray's sample-location offset. Returns false
-     * (disabling RR) on failure. MVs are already in render-pixel space (scale 1).
+     * the primary ray's sample-location offset. Returns the evaluation result, including whether the
+     * mask was forwarded on success. MVs are already in render-pixel space (scale 1).
      */
-    public boolean evaluate(long cmd, RtImage color, RtImage depth, RtImage motion,
+    public Evaluation evaluate(long cmd, RtImage color, RtImage depth, RtImage motion,
                             RtImage diffuseAlbedo, RtImage specularAlbedo, RtImage normals,
-                            RtImage specularMotion, RtImage out,
+                            RtImage specularMotion, RtImage disocclusionMask, RtImage out,
                             int renderWidth, int renderHeight, int displayWidth, int displayHeight,
                             float jitterX, float jitterY, Matrix4fc worldToView, Matrix4fc viewToClip) {
         if (!isReady()) {
-            return false;
+            return Evaluation.UNAVAILABLE;
         }
         try {
             long now = System.nanoTime();
@@ -92,6 +123,15 @@ public final class RtDlssRr {
                     : Math.clamp((now - lastFrameNanos) / 1_000_000.0f, 0.1f, 200.0f);
             lastFrameNanos = now;
 
+            // Diagnostic only: isolate temporal accumulation at the same feature,
+            // resolution, jitter, guides and radiance. Reset on leaving the mode too.
+            boolean resetEveryFrame = CausticaConfig.Rt.DlssRr.RESET_HISTORY_EVERY_FRAME.value();
+            boolean maskRequested = CausticaConfig.Rt.DlssRr.GLASS_DISOCCLUSION_MASK.value();
+            boolean maskSubmitted = disocclusionMask != null && hasDisocclusionMask();
+            boolean resetThisFrame = resetHistory || resetEveryFrame || lastResetEveryFrame;
+            boolean logDiagnostics = !loggedEvaluationDiagnostics
+                    || resetEveryFrame != lastResetEveryFrame || maskSubmitted != lastMaskSubmitted
+                    || maskRequested != lastMaskRequested;
             int rc;
             try (Arena arena = Arena.ofConfined()) {
                 MemorySegment worldToViewMatrix = arena.allocate(ValueLayout.JAVA_FLOAT, 16);
@@ -106,11 +146,13 @@ public final class RtDlssRr {
                         specularAlbedo.view, specularAlbedo.image, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
                         normals.view, normals.image, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
                         specularMotion.view, specularMotion.image, VK10.VK_FORMAT_R16G16_SFLOAT,
-                        0L, 0L, 0,
+                        maskSubmitted ? disocclusionMask.view : 0L,
+                        maskSubmitted ? disocclusionMask.image : 0L,
+                        maskSubmitted ? VK10.VK_FORMAT_R8_UNORM : 0,
                         out.view, out.image, VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
                         renderWidth, renderHeight, displayWidth, displayHeight,
                         // jitter in render pixels; MVs are already in render-pixel units, so MV scale = 1.
-                        jitterX, jitterY, 1.0f, 1.0f, resetHistory ? 1 : 0, frameMs,
+                        jitterX, jitterY, 1.0f, 1.0f, resetThisFrame ? 1 : 0, frameMs,
                         worldToViewMatrix, viewToClipMatrix);
             }
             resetHistory = false;
@@ -118,11 +160,23 @@ public final class RtDlssRr {
                 throw new IllegalStateException("ngxshim_evaluate_dlssd failed: 0x" + Integer.toHexString(rc)
                         + " last=0x" + Integer.toHexString(lib.lastResult()));
             }
-            return true;
+            // Only report successful evaluations, once per feature or mode transition.
+            // A submitted resource is not evidence of per-pixel model response.
+            if (logDiagnostics) {
+                CausticaMod.LOGGER.info("DLSS-RR evaluation diagnostics: resetEveryFrame={}, resetThisFrame={}, maskRequested={}, maskSubmitted={}, maskBridge={}, render={}x{}, display={}x{}, result=0x{}",
+                        resetEveryFrame, resetThisFrame, maskRequested,
+                        maskSubmitted, hasDisocclusionMask(), renderWidth, renderHeight,
+                        displayWidth, displayHeight, Integer.toHexString(rc));
+                loggedEvaluationDiagnostics = true;
+            }
+            lastResetEveryFrame = resetEveryFrame;
+            lastMaskSubmitted = maskSubmitted;
+            lastMaskRequested = maskRequested;
+            return Evaluation.completed(maskSubmitted);
         } catch (Throwable t) {
             failed = true;
             CausticaMod.LOGGER.error("DLSS-RR evaluate failed; RT composite continues without it", t);
-            return false;
+            return Evaluation.UNAVAILABLE;
         }
     }
 
@@ -138,13 +192,14 @@ public final class RtDlssRr {
             return null;
         }
         if (!(((GpuDeviceAccessor) RenderSystem.getDevice()).caustica$getBackend() instanceof VulkanDevice device)) {
+            sizingUnavailable = true;
             return null;
         }
-        ensureInitialized(device);
-        if (!lib.hasQueryOptimalDlssd()) {
-            throw new IllegalStateException("ngxshim is missing ngxshim_query_optimal_dlssd (stale native shim)");
-        }
         try (Arena arena = Arena.ofConfined()) {
+            ensureInitialized(device);
+            if (!lib.hasQueryOptimalDlssd()) {
+                throw new IllegalStateException("ngxshim is missing ngxshim_query_optimal_dlssd (stale native shim)");
+            }
             MemorySegment outWidth = arena.allocate(ValueLayout.JAVA_INT);
             MemorySegment outHeight = arena.allocate(ValueLayout.JAVA_INT);
             MemorySegment outSharpness = arena.allocate(ValueLayout.JAVA_FLOAT);
@@ -158,7 +213,11 @@ public final class RtDlssRr {
                 throw new IllegalStateException(
                         "ngxshim_query_optimal_dlssd returned invalid render size " + renderWidth + "x" + renderHeight);
             }
+            sizingUnavailable = false;
             return new int[] { renderWidth, renderHeight };
+        } catch (RuntimeException | Error failure) {
+            sizingUnavailable = true;
+            throw failure;
         }
     }
 
@@ -238,6 +297,7 @@ public final class RtDlssRr {
         }
         initialized = false;
         lib = null;
+        sizingUnavailable = false;
     }
 
     private void releaseFeature(VulkanDevice device) {
@@ -246,6 +306,7 @@ public final class RtDlssRr {
             if (ctx != null && ctx.device() == device) {
                 ctx.waitIdle();
             } else {
+                dev.comfyfluffy.caustica.rt.RtPresentPacer.INSTANCE.releaseAllPending();
                 VK10.vkDeviceWaitIdle(device.vkDevice());
             }
         }
@@ -259,6 +320,10 @@ public final class RtDlssRr {
         }
         feature = MemorySegment.NULL;
         featureRenderWidth = -1;
+        loggedEvaluationDiagnostics = false;
+        lastResetEveryFrame = false;
+        lastMaskSubmitted = false;
+        lastMaskRequested = false;
         featureRenderHeight = -1;
         featureDisplayWidth = -1;
         featureDisplayHeight = -1;

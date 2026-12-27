@@ -1,0 +1,85 @@
+{
+  "packageSha256": "b7325e302dc6065d0c9c3ac35b04c5fe02a76a508ee6194f4eb381d6f5d9388a",
+  "driver": "1.4.357 NVIDIA 621.24",
+  "renderShapes": [
+    [
+      0,
+      "1280x706",
+      "2560x1411"
+    ]
+  ],
+  "gpuStageContext": {
+    "rrEnabled": "true",
+    "presenterActive": "true",
+    "fgRequested": "true",
+    "hdr": "false",
+    "candidates": "12",
+    "spp": "1",
+    "bounces": "8",
+    "fogMask": "128"
+  },
+  "publishedLights": 14454,
+  "observations": {
+    "general": {
+      "startedAt": "2026-11-21T21:07:31.620720+08:00",
+      "endedAt": "2026-11-21T21:07:54.860715+08:00",
+      "worldShaderMode": [
+        "GENERAL",
+        "false",
+        "true",
+        "true"
+      ],
+      "foregroundChecks": {
+        "game": 89
+      },
+      "realFps": {
+        "median": 34.4,
+        "min": 34.1,
+        "max": 34.6
+      },
+      "submittedFpsMedian": 68.85,
+      "gpuStageGroupMedianMs": {
+        "tlas": 0.154,
+        "primary": 3.858,
+        "indirect": 14.73,
+        "rr": 4.79,
+        "exposure": 0.104,
+        "display": 0.076,
+        "copy": 0.039
+      },
+      "rateWindowCount": 22
+    },
+    "nearOnly": {
+      "startedAt": "2026-11-21T21:01:40.329158+08:00",
+      "endedAt": "2026-11-21T21:02:03.565533+08:00",
+      "worldShaderMode": [
+        "NEAR_ONLY",
+        "false",
+        "true",
+        "false"
+      ],
+      "foregroundChecks": {
+        "game": 89
+      },
+      "realFps": {
+        "median": 43.2,
+        "min": 42.8,
+        "max": 43.4
+      },
+      "submittedFpsMedian": 86.4,
+      "gpuStageGroupMedianMs": {
+        "tlas": 0.194,
+        "primary": 3.171,
+        "indirect": 9.701,
+        "rr": 4.797,
+        "exposure": 0.102,
+        "display": 0.076,
+        "copy": 0.038
+      },
+      "rateWindowCount": 23
+    }
+  },
+  "realFpsChangePercent": 25.6,
+  "indirectGpuTimeChangeMs": -5.029,
+  "temporaryLauncherOptionRestored": true
+}

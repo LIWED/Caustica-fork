@@ -1,0 +1,74 @@
+{
+  "frames": [
+    {
+      "sequence": 31333,
+      "baseline": {
+        "witnessTargeted": false,
+        "witnessPublished": false,
+        "targetTriangles": 1999258,
+        "publishedTriangles": 1998152,
+        "cameraVisiblePublishedTriangles": 220328,
+        "publishedMeshes": 47,
+        "removedVsLive": [],
+        "addedVsLive": [],
+        "directBlockerSamplesOnMissingLiveMeshes": 0
+      },
+      "candidate": {
+        "witnessTargeted": true,
+        "witnessPublished": true,
+        "targetTriangles": 1997522,
+        "publishedTriangles": 1994628,
+        "cameraVisiblePublishedTriangles": 384004,
+        "publishedMeshes": 47,
+        "removedVsLive": [
+          "25610",
+          "38862",
+          "41778"
+        ],
+        "addedVsLive": [
+          "38796",
+          "38846",
+          "39325"
+        ],
+        "directBlockerSamplesOnMissingLiveMeshes": 0
+      }
+    },
+    {
+      "sequence": 33965,
+      "baseline": {
+        "witnessTargeted": true,
+        "witnessPublished": true,
+        "targetTriangles": 1998632,
+        "publishedTriangles": 1998632,
+        "cameraVisiblePublishedTriangles": 341396,
+        "publishedMeshes": 55,
+        "removedVsLive": [],
+        "addedVsLive": [],
+        "directBlockerSamplesOnMissingLiveMeshes": 0
+      },
+      "candidate": {
+        "witnessTargeted": true,
+        "witnessPublished": true,
+        "targetTriangles": 1998080,
+        "publishedTriangles": 1999582,
+        "cameraVisiblePublishedTriangles": 356724,
+        "publishedMeshes": 57,
+        "removedVsLive": [
+          "45287"
+        ],
+        "addedVsLive": [
+          "23898",
+          "24963",
+          "39324"
+        ],
+        "directBlockerSamplesOnMissingLiveMeshes": 0
+      }
+    }
+  ],
+  "shoreWorldFootprint": [
+    192,
+    2624,
+    0
+  ],
+  "scope": "Recorded current metadata, readiness, capacity and camera anchor. The recorded targets seed the local retention policy. Replays the selection stage and checks displaced sampled blocker IDs. It does not reconstruct GPU ray traversal or predict frame timing."
+}

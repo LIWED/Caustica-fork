@@ -1,0 +1,52 @@
+{
+  "first": 39077,
+  "second": 44294,
+  "eligible": 8910,
+  "columnPagesBefore": 1228,
+  "columnPagesAfter": 1230,
+  "columnPagesShared": 1170,
+  "loss": {
+    "samples": 27,
+    "class": {
+      "sameColumnPage": 27
+    },
+    "blockerDistanceP10P50P90": [
+      0.326008939743042,
+      1.2780097723007202,
+      2.25661039352417
+    ],
+    "casterCounts": []
+  },
+  "gain": {
+    "samples": 144,
+    "class": {
+      "readyMeshOutsidePublishedCut": 137,
+      "sameColumnPage": 7
+    },
+    "blockerDistanceP10P50P90": [
+      0.021202964149415495,
+      6.069417476654053,
+      13.738935947418215
+    ],
+    "casterCounts": [
+      {
+        "token": "40997",
+        "reason": "readyMeshOutsidePublishedCut",
+        "pixels": 137
+      }
+    ]
+  },
+  "surfaceOffsetP10P50P90ForLoss": [
+    0.043017177242367616,
+    0.1159771351408088,
+    0.17671561378370798
+  ],
+  "surfaceOffsetP10P50P90ForGain": [
+    0.028955735910192622,
+    0.1352415976442506,
+    0.17316559028143902
+  ],
+  "samePlaceWithinPointOneBlocksLoss": 11,
+  "samePlaceWithinPointOneBlocksGain": 56,
+  "scope": "Column position uses central directional vector and may differ slightly from per-ray disc jitter. Exact TLAS IDs and resident leaf status come from the same frames."
+}

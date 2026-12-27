@@ -1,0 +1,12 @@
+{
+  "candidate_full_offline_build": "passed",
+  "main_java_test_compile_and_shader_compile": "passed",
+  "source_reconstruction_from_4d2813f": "passed",
+  "math_cpu_and_compute_push_abi": "passed",
+  "original_cloud_temporal_solar_brdf_first_person": "passed",
+  "planar_gpu_check": "no cloud set2 or 3Dnoise in planar SPIR-V; not a binary equivalence or FPS claim",
+  "runtime_visual_and_gpu_performance": "pending",
+  "ds_worktree_modified": false,
+  "main_wip_preserved": true,
+  "codegraph": "index blocked by active MCP reader; sync current"
+}

@@ -1,0 +1,93 @@
+{
+  "sha256": "afaf494285ebd64c8ce40b7c2edf34122d84cbf74000bc9e5d07a1c7c14c7d46",
+  "sampleDate": "2026-11-20",
+  "localTime": [
+    "23:48:16",
+    "23:48:46"
+  ],
+  "output": [
+    2560,
+    1411
+  ],
+  "render": [
+    1280,
+    706
+  ],
+  "distantCapture": [
+    1280,
+    706
+  ],
+  "frameGeneration": true,
+  "distantRayTracing": true,
+  "realFps": {
+    "count": 30,
+    "min": 15.2,
+    "median": 16.6,
+    "max": 16.8
+  },
+  "totalPresentFps": {
+    "count": 30,
+    "min": 30.4,
+    "median": 33.15,
+    "max": 33.7
+  },
+  "gpuStageMs": {
+    "cloudEnvironment": {
+      "count": 15,
+      "min": 0.053,
+      "median": 0.054,
+      "max": 0.243
+    },
+    "tlas": {
+      "count": 15,
+      "min": 0.139,
+      "median": 0.141,
+      "max": 0.145
+    },
+    "primary": {
+      "count": 15,
+      "min": 4.474,
+      "median": 4.671,
+      "max": 5.164
+    },
+    "indirect": {
+      "count": 15,
+      "min": 22.172,
+      "median": 22.986,
+      "max": 24.921
+    },
+    "rr": {
+      "count": 15,
+      "min": 4.672,
+      "median": 4.774,
+      "max": 5.446
+    },
+    "dhComposite": {
+      "count": 15,
+      "min": 0.32,
+      "median": 0.321,
+      "max": 0.403
+    },
+    "exposure": {
+      "count": 15,
+      "min": 0.083,
+      "median": 0.084,
+      "max": 0.098
+    },
+    "display": {
+      "count": 15,
+      "min": 0.073,
+      "median": 0.074,
+      "max": 0.074
+    },
+    "copy": {
+      "count": 15,
+      "min": 0.045,
+      "median": 0.05,
+      "max": 0.051
+    }
+  },
+  "latestGeometry": "[23:48:45] [Render thread/INFO]: [DH RT] Ready 28/955 active meshes; 523138 cut triangles, 62 MiB allocated incl staging/retired; 955 snapshots missing; knownNative=955 requested=28 rawPayloads=0 nativeCameraTriangles=171534 memoryPressure=false nearSkippedNodes=23 nearSkippedTriangles=614004 columnShadowLeaves=154 columnShadowBytes=1780916 columnShadowBudget=12582912 columnShadowBudgetSkipped=0 columnReflectionLeaves=153 columnReflectionBytes=1394872",
+  "modeEvidence": "[23:47:48] [Render thread/INFO]: [DH RT mode] active=true render=1280x706 output=2560x1411 rrQuality=0",
+  "captureEvidence": "[23:47:34] [Render thread/INFO]: [DH] Fresh distant terrain frame 1280x706 (Vulkan, reverse-Z)"
+}

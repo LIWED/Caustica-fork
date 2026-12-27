@@ -1,13 +1,14 @@
 package dev.comfyfluffy.caustica.rt.entity;
 
-import com.mojang.blaze3d.PrimitiveTopology;
-import com.mojang.blaze3d.pipeline.ColorTargetState;
-import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.mixin.ModelPartAccessor;
 import dev.comfyfluffy.caustica.mixin.RenderSetupAccessor;
+import dev.comfyfluffy.caustica.rt.terrain.RtAnimatedSprites;
 import dev.comfyfluffy.caustica.mixin.RenderTypeAccessor;
 import dev.comfyfluffy.caustica.rt.RtFrameStats;
 import dev.comfyfluffy.caustica.rt.accel.RtAccel;
@@ -39,11 +40,14 @@ import net.minecraft.client.renderer.feature.submit.SubmitNode;
 import net.minecraft.client.renderer.gizmos.DrawableGizmoPrimitives;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.QuadParticleRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.client.resources.model.geometry.ItemQuads;
+import net.minecraft.client.renderer.texture.UvMapping;
 import net.minecraft.core.Direction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -84,6 +88,10 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private static final float[] ZERO_UV = new float[4];
 
     private RtEntityCapture capture;
+    private RtEntityCapture waterMaskCapture;
+    private float waterMaskOffsetX, waterMaskOffsetY, waterMaskOffsetZ;
+    private BlockState itemState;
+    private boolean unsupportedGeometry;
     private boolean profileDynamicEntity;
     private final RtEntityCapture parityCapture = new RtEntityCapture();
     private final RtCuboidEmitter cuboidEmitter = new RtCuboidEmitter();
@@ -120,16 +128,42 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     public void begin(RtEntityCapture capture, boolean profileDynamicEntity) {
         this.capture = capture;
         this.profileDynamicEntity = capture != null && profileDynamicEntity;
+        this.itemState = null;
+        if (capture == null) {
+            this.waterMaskCapture = null;
+        }
         if (capture != null) {
+            unsupportedGeometry = false;
             this.outlineColor = 0;
             this.pendingOrder = 0;
         }
+    }
+
+    /** Route vanilla depth-only boat water-mask submissions into a separate world-rebased opaque mask capture. */
+    public void beginWaterMask(RtEntityCapture target, float offsetX, float offsetY, float offsetZ) {
+        this.waterMaskCapture = target;
+        this.waterMaskOffsetX = offsetX;
+        this.waterMaskOffsetY = offsetY;
+        this.waterMaskOffsetZ = offsetZ;
+    }
+
+    public void endWaterMask() {
+        this.waterMaskCapture = null;
     }
 
     /** This entity's Glowing-effect outline colour (opaque ARGB), or 0 if it isn't glowing. */
     public int outlineColor() {
         return outlineColor;
     }
+
+    /** Scoped to the actual first-person ItemStack, including equipment transitions and both hands. */
+    public BlockState itemState(BlockState state) {
+        BlockState previous = itemState;
+        itemState = state;
+        return previous;
+    }
+
+    public boolean hasUnsupportedGeometry() { return unsupportedGeometry; }
 
     /** Release model/resource-pack-owned CPU caches after reload or RT shutdown. */
     public void clearCaches() {
@@ -139,16 +173,21 @@ public final class RtEntityCollector implements SubmitNodeCollector {
 
     @Override
     public <S> void submitModel(Model<? super S> model, S state, PoseStack poseStack, RenderType renderType,
-                                int lightCoords, int overlayCoords, int tintedColor, TextureAtlasSprite sprite,
-                                int outlineColor, ModelFeatureRenderer.CrumblingOverlay crumblingOverlay) {
+                                int lightCoords, int overlayCoords, int tintedColor, UvMapping uvMapping,
+                                int outlineColor) {
         if (capture == null) {
             return;
         }
         // BoatRenderer submits a depth-only water patch with no Sampler0 texture. It suppresses
-        // rasterised water inside the hull; capturing it as visible RT geometry produces purple fill.
-        // Match the actual vanilla render type, before material resolution or model emission.
-        if (renderType == RenderTypes.waterMask()) {
+        // rasterised water inside the hull; never capture it as visible RT geometry, and optionally
+        // route it into the separate opaque water-mask BLAS (TLAS mask 0x80) so RT rays skip water
+        // inside floating boats without affecting the boat's visible mesh, motion, or outline.
+        var pipeline = renderType.pipeline();
+        if (pipeline == RenderPipelines.WATER_MASK || pipeline == RenderPipelines.OIT_WATER_MASK) {
             pendingOrder = 0;
+            if (waterMaskCapture != null && model != null && poseStack != null) {
+                emitWaterMask(model, state, poseStack);
+            }
             return;
         }
         if (outlineColor != 0) {
@@ -165,6 +204,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         long materialStart = profileDynamicEntity ? RtFrameStats.FRAME.startStage() : 0L;
         boolean stochasticAlpha = isTranslucent(renderType);
         capture.currentAlphaBucket = alphaBucket(renderType);
+        TextureAtlasSprite sprite = uvMapping instanceof TextureAtlasSprite atlasSprite ? atlasSprite : null;
         // Resolve this submission's texture to a bindless slot; the capture stamps it on every prim.
         // Block-entity models (chests/signs/beds) texture from an atlas SPRITE: use that atlas + remap
         // the ModelPart 0..1 UVs into the sprite's region. Mobs use a full texture (sprite == null).
@@ -217,14 +257,16 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         int idxStart = capture.idx.size();
         int uvStart = capture.uvList.size();
         int primStart = capture.prim.size();
-        RtCuboidEmitter.ModelTemplate directTemplate = cuboidEmitter.prepare(model);
+        boolean customUv = uvMapping != null && sprite == null;
+        RtCuboidEmitter.ModelTemplate directTemplate = customUv ? null : cuboidEmitter.prepare(model);
         long directCubeCounts = 0L;
         long drawStart = profileDynamicEntity ? RtFrameStats.FRAME.startStage() : 0L;
         try {
             if (directTemplate != null) {
                 directCubeCounts = cuboidEmitter.emit(directTemplate, poseStack, capture, color);
             } else {
-                model.renderToBuffer(poseStack, capture, lightCoords, overlayCoords, color);
+                model.renderToBuffer(poseStack, customUv ? uvMapping.wrap(capture) : capture,
+                        lightCoords, overlayCoords, color);
             }
         } finally {
             RtFrameStats.FRAME.endStage(directTemplate != null
@@ -260,6 +302,40 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             } finally {
                 RtFrameStats.FRAME.endStage("entity.capture.submit.parity", parityStart);
             }
+        }
+    }
+
+    private <S> void emitWaterMask(Model<? super S> model, S state, PoseStack poseStack) {
+        model.setupAnim(state);
+        waterMaskCapture.currentTexSlot = 0;
+        waterMaskCapture.currentMaterialId = 0;
+        waterMaskCapture.currentAlphaBucket = RtAccel.ENTITY_BUCKET_OPAQUE;
+        waterMaskCapture.currentFlags = 0;
+        waterMaskCapture.currentAux0 = 0.0f;
+        waterMaskCapture.currentOrder = 0;
+        waterMaskCapture.clearUvRemap();
+        int vertStart = waterMaskCapture.verts.size();
+        model.renderToBuffer(poseStack, waterMaskCapture, 0, 0, -1);
+        int vertEnd = waterMaskCapture.verts.size();
+        if (vertEnd <= vertStart) {
+            return;
+        }
+        float[] v = waterMaskCapture.verts.elements();
+        int count = (vertEnd - vertStart) / 3;
+        float cx = 0.0f, cz = 0.0f;
+        for (int i = vertStart; i < vertEnd; i += 3) {
+            cx += v[i];
+            cz += v[i + 2];
+        }
+        cx /= count;
+        cz /= count;
+        // Expand XZ by 1% (~0.009 blocks, well inside the 0.125-block-thick hull walls) to seal any
+        // floating-point seam along the inner hull walls while staying strictly inside the outer hull.
+        final float expand = 1.01f;
+        for (int i = vertStart; i < vertEnd; i += 3) {
+            v[i] = cx + (v[i] - cx) * expand + waterMaskOffsetX;
+            v[i + 1] += waterMaskOffsetY;
+            v[i + 2] = cz + (v[i + 2] - cz) * expand + waterMaskOffsetZ;
         }
     }
 
@@ -319,10 +395,15 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         // authoritative semantic available here; glass-model roughness/IOR are profile-independent.
         boolean transmissive = q.materialInfo().layer() == ChunkSectionLayer.TRANSLUCENT;
         capture.currentAlphaBucket = alphaBucket(q.materialInfo().layer(), false);
-        setSpriteMaterial(sprite, transmissive ? RtMaterials.Profile.GLASS : RtMaterials.Profile.DEFAULT,
-                transmissive, false);
+        if (itemState != null) {
+            setBlockSpriteMaterial(sprite, itemState, transmissive, false);
+        } else {
+            setSpriteMaterial(sprite, transmissive ? RtMaterials.Profile.GLASS : RtMaterials.Profile.DEFAULT,
+                    transmissive, false);
+        }
         capture.currentOrder = 0; // baked-quad paths never stack decal layers
-        capture.addBakedQuad(pose, q, tintColor(q.materialInfo().tintIndex(), tintLayers));
+        capture.addBakedQuad(pose, q, tintColor(q.materialInfo().tintIndex(), tintLayers),
+                itemState != null ? itemState.getLightEmission() / 15f : 0f);
     }
 
     /** Resolve block-atlas geometry through the same immutable material snapshot as terrain. */
@@ -333,6 +414,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private void setSpriteMaterial(TextureAtlasSprite sprite, RtMaterials.Profile profile,
                                    boolean transmissive, boolean stochasticAlpha) {
         if (sprite != null && TextureAtlas.LOCATION_BLOCKS.equals(sprite.atlasLocation())) {
+            RtAnimatedSprites.captureBlockSprite(sprite);
             int materialId = RtMaterialRegistry.INSTANCE.requireSnapshot()
                     .resolve(sprite, profile, transmissive, false);
             capture.currentMaterialId = stochasticAlpha
@@ -354,8 +436,13 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         // runtime), mirroring RtEntityTextures#textureLocation.
         Object setup = ((RenderTypeAccessor) renderType).caustica$state();
         RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
-        ColorTargetState cts = pipeline.getColorTargetState();
+        ColorTargetState cts = colorTarget(pipeline);
         return cts != null && cts.blendFunction().isPresent();
+    }
+
+    private static ColorTargetState colorTarget(RenderPipeline pipeline) {
+        var targets = pipeline.getColorTargetStates();
+        return targets.isEmpty() ? null : targets.getFirst();
     }
 
     /** Classify one vanilla submission for the entity BLAS geometry split. */
@@ -365,7 +452,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         }
         Object setup = ((RenderTypeAccessor) renderType).caustica$state();
         RenderPipeline pipeline = ((RenderSetupAccessor) setup).caustica$pipeline();
-        ColorTargetState cts = pipeline.getColorTargetState();
+        ColorTargetState cts = colorTarget(pipeline);
         if (cts != null && cts.blendFunction().isPresent()) {
             return RtAccel.ENTITY_BUCKET_ANY_HIT;
         }
@@ -475,6 +562,16 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         }
     }
 
+    @Override
+    public void submitTextBackground(PoseStack poseStack, float left, float top, float right, float bottom,
+            int color, Font.DisplayMode displayMode, int lightCoords) {
+        if (capture == null) return;
+        textGlyphVisitor.pose = poseStack.last().pose();
+        textGlyphVisitor.lightCoords = lightCoords;
+        textGlyphVisitor.displayMode = displayMode;
+        textGlyphVisitor.acceptRenderable(Minecraft.getInstance().font.prepareBackground(left, top, right, bottom, color));
+    }
+
     /** Resolves each glyph's render type to a bindless slot and renders it into {@link #textVertexConsumer}. */
     private final class TextGlyphVisitor implements Font.GlyphVisitor {
         Matrix4f pose;
@@ -538,6 +635,11 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         @Override
         public VertexConsumer setUv1(int u, int v) {
             return this; // overlay unused by the capture
+        }
+
+        @Override
+        public VertexConsumer setUv3(float u, float v) {
+            return this;
         }
 
         @Override
@@ -694,6 +796,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private void setBlockSpriteMaterial(TextureAtlasSprite sprite, BlockState state,
                                         boolean transmissive, boolean stochasticAlpha) {
         if (sprite != null && TextureAtlas.LOCATION_BLOCKS.equals(sprite.atlasLocation())) {
+            RtAnimatedSprites.captureBlockSprite(sprite);
             int materialId = RtMaterialRegistry.INSTANCE.requireSnapshot().resolve(sprite, state, transmissive);
             capture.currentMaterialId = stochasticAlpha
                     ? RtMaterialRegistry.INSTANCE.withStochasticAlpha(materialId) : materialId;
@@ -750,12 +853,13 @@ public final class RtEntityCollector implements SubmitNodeCollector {
      *  default drops it the same way the block-model overload does. */
     @Override
     public void submitItem(PoseStack poseStack, ItemDisplayContext displayContext, int lightCoords,
-                           int overlayCoords, int outlineColor, int[] tintLayers, List<BakedQuad> quads,
+                           int overlayCoords, int outlineColor, int[] tintLayers, ItemQuads quads,
                            MeshView mesh, ItemStackRenderState.FoilType foilType) {
         if (capture == null) {
             return;
         }
-        addQuads(poseStack.last().pose(), quads, tintLayers);
+        if (foilType != ItemStackRenderState.FoilType.NONE) unsupportedGeometry = true;
+        addQuads(poseStack.last().pose(), quads.all(), tintLayers);
         addMeshQuads(poseStack, mesh, tintLayers, true);
     }
 
@@ -780,6 +884,7 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     private void addMeshQuad(Matrix4f pose, QuadView quad, int[] tintLayers, boolean itemMesh,
                              BlockAndTintGetter view, BlockPos pos, BlockState state,
                              float offsetX, float offsetY, float offsetZ) {
+        if (itemMesh && state == null) state = itemState;
         TextureAtlasSprite sprite = Minecraft.getInstance().getAtlasManager()
                 .getAtlasOrThrow(quad.atlas().getId()).spriteFinder().find(quad);
         capture.currentTexSlot = RtEntityTextures.INSTANCE.slotForAtlas(quad.atlas().getTextureLocation());
@@ -831,7 +936,13 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     }
 
     @Override
-    public void submitBreakingBlockModel(PoseStack poseStack, List<BlockStateModelPart> parts, int progress) {
+    public void submitBreakingBlockModel(PoseStack poseStack, List<BlockStateModelPart> parts, int progress,
+                                         boolean hasTranslucency) {
+    }
+
+    @Override
+    public <S> void submitCrumblingOverlay(Model<? super S> model, S state, PoseStack poseStack, RenderType renderType,
+            int light, int overlay, int tint, ModelFeatureRenderer.CrumblingOverlay crumblingOverlay) {
     }
 
     @Override
@@ -843,11 +954,12 @@ public final class RtEntityCollector implements SubmitNodeCollector {
     // quads on the block atlas. Capture them block-atlas textured (slot 0).
     @Override
     public void submitItem(PoseStack poseStack, ItemDisplayContext displayContext, int lightCoords, int overlayCoords,
-                           int outlineColor, int[] tintLayers, List<BakedQuad> quads, ItemStackRenderState.FoilType foilType) {
+                           int outlineColor, int[] tintLayers, ItemQuads quads, ItemStackRenderState.FoilType foilType) {
         if (capture == null) {
             return;
         }
-        addQuads(poseStack.last().pose(), quads, tintLayers);
+        if (foilType != ItemStackRenderState.FoilType.NONE) unsupportedGeometry = true;
+        addQuads(poseStack.last().pose(), quads.all(), tintLayers);
     }
 
     @Override
@@ -856,10 +968,16 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         if (capture == null) {
             return;
         }
+        // Vanilla lightning has vertex colour but no Sampler0. Do not resolve it to atlas slot0.
+        if (renderType == RenderTypes.lightning()) {
+            captureLightning(poseStack, customGeometryRenderer);
+            return;
+        }
         PrimitiveTopology topology = primitiveTopology(renderType);
         boolean lines = topology == PrimitiveTopology.LINES || topology == PrimitiveTopology.DEBUG_LINES
                 || renderType == RenderTypes.lines() || renderType == RenderTypes.linesTranslucent();
         if (!lines && topology != PrimitiveTopology.QUADS) {
+            unsupportedGeometry = true;
             return;
         }
 
@@ -885,6 +1003,33 @@ public final class RtEntityCollector implements SubmitNodeCollector {
             customGeometryRenderer.render(poseStack.last(), customQuadVertexConsumer);
             customQuadVertexConsumer.finish();
             capture.requireCompleteQuads("custom geometry " + renderType);
+        }
+    }
+
+    private void captureLightning(PoseStack poseStack, SubmitNodeCollector.CustomGeometryRenderer renderer) {
+        int previousFlags = capture.currentFlags, previousTexture = capture.currentTexSlot;
+        int previousMaterial = capture.currentMaterialId, previousBucket = capture.currentAlphaBucket;
+        int previousOrder = capture.currentOrder;
+        float previousAux = capture.currentAux0;
+        capture.currentOrder = pendingOrder;
+        pendingOrder = 0;
+        capture.clearUvRemap();
+        try {
+            capture.currentFlags = previousFlags | RtEntityCapture.LIGHTNING_FLAG;
+            capture.currentTexSlot = 0; // Explicitly untextured; the dedicated shader branch never samples it.
+            capture.currentMaterialId = RtMaterialRegistry.INSTANCE.entityFallbackId(false);
+            capture.currentAlphaBucket = RtAccel.ENTITY_BUCKET_ANY_HIT;
+            customQuadVertexConsumer.begin();
+            renderer.render(poseStack.last(), customQuadVertexConsumer);
+            customQuadVertexConsumer.finish();
+            capture.requireCompleteQuads("lightning");
+        } finally {
+            capture.currentFlags = previousFlags;
+            capture.currentTexSlot = previousTexture;
+            capture.currentMaterialId = previousMaterial;
+            capture.currentAlphaBucket = previousBucket;
+            capture.currentOrder = previousOrder;
+            capture.currentAux0 = previousAux;
         }
     }
 
@@ -950,6 +1095,11 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         }
 
         @Override public VertexConsumer setUv1(int u, int v) { return this; }
+        @Override
+        public VertexConsumer setUv3(float u, float v) {
+            return this;
+        }
+
         @Override public VertexConsumer setUv2(int u, int v) { return this; }
 
         @Override
@@ -1076,6 +1226,11 @@ public final class RtEntityCollector implements SubmitNodeCollector {
         @Override public VertexConsumer setColor(int color) { this.color = color; return this; }
         @Override public VertexConsumer setUv(float u, float v) { return this; }
         @Override public VertexConsumer setUv1(int u, int v) { return this; }
+        @Override
+        public VertexConsumer setUv3(float u, float v) {
+            return this;
+        }
+
         @Override public VertexConsumer setUv2(int u, int v) { return this; }
         @Override public VertexConsumer setNormal(float x, float y, float z) { return this; }
         @Override public VertexConsumer setLineWidth(float width) { this.width = width; return this; }

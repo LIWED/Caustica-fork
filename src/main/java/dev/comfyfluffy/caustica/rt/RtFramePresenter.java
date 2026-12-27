@@ -1,8 +1,9 @@
 package dev.comfyfluffy.caustica.rt;
 
-import com.mojang.blaze3d.vulkan.VulkanCommandEncoder;
-import com.mojang.blaze3d.vulkan.VulkanDevice;
+import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
+import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 
+import dev.comfyfluffy.caustica.CausticaConfig;
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.rt.accel.RtImage;
 import dev.comfyfluffy.caustica.rt.pipeline.RtDlssFg;
@@ -63,6 +64,12 @@ public final class RtFramePresenter {
     private int[] pendingImageIndex = new int[0];
     private long[] pendingPresentSem = new long[0];
     private int pendingCount;
+    private int requestedExtraFrames;
+    private int interpFallbackThisFrame;
+    private long preparedGroupSeq;
+    private long genAcquireTotalNsThisFrame;
+    private long genAcquireMaxNsThisFrame;
+    private volatile boolean lastPacingActive;
 
     // Present-rate diagnostics: real vs generated vkQueuePresentKHR calls per second, independent of MC's own
     // fps counter (which only counts rendered/simulated frames, not our extra presents).
@@ -75,14 +82,26 @@ public final class RtFramePresenter {
     private long interpolateNsInWindow;
     private long acquireNsInWindow;
     private long presentNsInWindow;
+    private long realPresentNsInWindow;
 
     private RtFramePresenter() {
+        if(RtFgPresentDiagnostics.DUPLICATE) {
+            CausticaMod.LOGGER.info("FG DIAGNOSTIC: generated presentation slots show the current real backbuffer; "
+                    + "NGX evaluation and extra presents still run. This package tests content versus presentation cadence.");
+        }
     }
 
     /** Whether FG extra-present should run this frame (enabled, available, in a world). */
     public boolean isActive() {
         return !failed && RtDlssFg.enabled() && RtDlssFg.INSTANCE.isAvailable()
+                && !RtDlssFg.INSTANCE.setupBlockedByMemory()
                 && Minecraft.getInstance().level != null;
+    }
+
+    /** True while the dedicated-queue FG present pacer is actively spacing frame groups. */
+    public boolean isPacerActive() {
+        return lastPacingActive && !failed && CausticaConfig.Rt.Fg.FRAME_PACING.value()
+                && RtPresentPacer.INSTANCE.isAvailable();
     }
 
     /**
@@ -102,6 +121,11 @@ public final class RtFramePresenter {
             long backbufferView, long srcImage, int srcW, int srcH, int generatedCount, boolean hdrBackbuffer) {
         long prepareStart = System.nanoTime();
         pendingCount = 0;
+        requestedExtraFrames = generatedCount;
+        interpFallbackThisFrame = 0;
+        preparedGroupSeq = 0L;
+        genAcquireTotalNsThisFrame = 0L;
+        genAcquireMaxNsThisFrame = 0L;
         if (failed || swapchain == 0L || srcImage == 0L || generatedCount <= 0) {
             return;
         }
@@ -112,17 +136,28 @@ public final class RtFramePresenter {
                 // back to duplicating the real frame for just this one frame. A genuine FG failure instead
                 // throws, caught below, which disables FG for the session.
                 long interpolateStart = System.nanoTime();
+                // NGX sizes every color resource from the backbuffer extent. The swapchain extent
+                // only applies to the presentation blit and can differ in fullscreen.
                 RtImage interp = RtComposite.INSTANCE.fgInterpolate(enc, backbufferView, srcImage,
-                        swapW, swapH, i + 1, generatedCount, hdrBackbuffer);
-                interpolateNsInWindow += System.nanoTime() - interpolateStart;
+                        srcW, srcH, i + 1, generatedCount, hdrBackbuffer);
+                long interpolateEnd = System.nanoTime();
+                interpolateNsInWindow += interpolateEnd - interpolateStart;
+                RtPresentTrace.record(RtPresentTrace.Step.RECORD_GENERATED, interpolateStart, interpolateEnd,
+                        swapchain, 0L, -1, i + 1, interp != null ? 0 : -1);
+                if (RtDlssFg.INSTANCE.setupBlockedByMemory()) return;
                 if (interp != null) {
                     interpOkInWindow++;
                 } else {
                     interpFallbackInWindow++;
+                    interpFallbackThisFrame++;
                 }
-                long blitSrc = interp != null ? interp.image : srcImage;
-                int copyW = Math.min(swapW, interp != null ? interp.width : srcW);
-                int copyH = Math.min(swapH, interp != null ? interp.height : srcH);
+                // Evaluate above even in the diagnostic: skipping it would also change GPU workload
+                // and timing. Only replace the generated slot's image, preserving acquire/present flow.
+                RtFgPresentDiagnostics.Source selected=RtFgPresentDiagnostics.select(RtFgPresentDiagnostics.DUPLICATE,
+                        srcImage,srcW,srcH,interp!=null?interp.image:0L,interp!=null?interp.width:0,
+                        interp!=null?interp.height:0,swapW,swapH);
+                long blitSrc=selected.image();
+                int copyW=selected.width(),copyH=selected.height();
 
                 long acquireSem = acquireSemaphores[acquireCursor];
                 acquireCursor = (acquireCursor + 1) % acquireSemaphores.length;
@@ -132,11 +167,20 @@ public final class RtFramePresenter {
                     IntBuffer pIndex = stack.callocInt(1);
                     long acquireStart = System.nanoTime();
                     int r = KHRSwapchain.vkAcquireNextImageKHR(device.vkDevice(), swapchain, ACQUIRE_TIMEOUT_NS, acquireSem, 0L, pIndex);
-                    acquireNsInWindow += System.nanoTime() - acquireStart;
-                    if (r != VK10.VK_SUCCESS && r != 1000001003 /* SUBOPTIMAL */) {
+                    long acquireEnd = System.nanoTime();
+                    long acquireElapsed = Math.max(0L, acquireEnd - acquireStart);
+                    acquireNsInWindow += acquireElapsed;
+                    genAcquireTotalNsThisFrame += acquireElapsed;
+                    if (acquireElapsed > genAcquireMaxNsThisFrame) {
+                        genAcquireMaxNsThisFrame = acquireElapsed;
+                    }
+                    boolean acquired = r == VK10.VK_SUCCESS || r == KHRSwapchain.VK_SUBOPTIMAL_KHR;
+                    imageIndex = acquired ? pIndex.get(0) : -1;
+                    RtPresentTrace.record(RtPresentTrace.Step.ACQUIRE_GENERATED, acquireStart, acquireEnd,
+                            swapchain, 0L, imageIndex, i + 1, r);
+                    if (!acquired) {
                         return; // out-of-date/timeout: present what we have, let MC recover
                     }
-                    imageIndex = pIndex.get(0);
                 }
                 long dstImage = swapchainImages.getLong(imageIndex);
                 long presentSem = presentSemaphores[imageIndex];
@@ -145,6 +189,13 @@ public final class RtFramePresenter {
                 pendingImageIndex[pendingCount] = imageIndex;
                 pendingPresentSem[pendingCount] = presentSem;
                 pendingCount++;
+            }
+            if (pendingCount == generatedCount
+                    && interpFallbackThisFrame == 0
+                    && swapchainImages.size() >= 4
+                    && CausticaConfig.Rt.Fg.FRAME_PACING.value()
+                    && RtPresentPacer.INSTANCE.isAvailable()) {
+                preparedGroupSeq = RtPresentPacer.INSTANCE.markGpuFrameReady(device, enc, swapchainImages.size());
             }
         } catch (Throwable t) {
             failed = true;
@@ -155,36 +206,126 @@ public final class RtFramePresenter {
         }
     }
 
+    /** Records elapsed CPU time of Minecraft's real {@code vkQueuePresentKHR} for diagnostics. */
+    public void recordRealPresentNs(long elapsedNs) {
+        if (elapsedNs > 0L) {
+            realPresentNsInWindow += elapsedNs;
+        }
+    }
+
     /**
      * Present the frames acquired in {@link #prepareExtraFrames} (call at {@code present()} HEAD, after MC's
      * {@code submit()} has flushed — so the present semaphores are signaled — and before MC presents the real
      * frame, giving generated-then-real order).
+     *
+     * <p>When FG Frame Pacing is enabled and a dedicated pacer queue is available on a 4+-image swapchain,
+     * {@code gen[0]} is presented immediately (zero added latency) while the real frame's (and any extra MFG
+     * generated frames') present wait semaphore is bridged through {@link RtPresentPacer} so the monitor sees
+     * evenly spaced GPU completions without touching {@code VK_EXT_present_timing}.
+     *
+     * @return paced binary wait semaphore for the subsequent real {@code vkQueuePresentKHR}, or {@code 0} to
+     *     keep Minecraft's original {@code presentSemaphores[realImageIndex]}.
      */
-    public void flushPendingPresents(long swapchain, VkQueue presentQueue) {
+    public long flushPendingPresents(long swapchain, VkQueue presentQueue, int swapchainImageCount,
+            int realImageIndex, long rawRealPresentSem, long refreshDurationNs, long realAcquireWaitNs) {
         int presentedThisFrame = 0;
+        boolean pacingEnabled = CausticaConfig.Rt.Fg.FRAME_PACING.value();
+        RtPresentPacer pacer = RtPresentPacer.INSTANCE;
+        int expected = pendingCount;
+        long groupSeq = preparedGroupSeq;
+        boolean eligible = !failed
+                && pacingEnabled
+                && pacer.isAvailable()
+                && groupSeq > 0L
+                && swapchainImageCount >= 4
+                && expected > 0
+                && expected == requestedExtraFrames
+                && interpFallbackThisFrame == 0
+                && realImageIndex >= 0
+                && rawRealPresentSem != 0L;
+        if (!eligible && lastPacingActive) {
+            pacer.releaseAllPending();
+            lastPacingActive = false;
+        }
+        long pacedRealSem = 0L;
+        long firstReleaseSeq = eligible ? pacer.peekNextReleaseSeq() : 0L;
+        int bridgedSlots = 0;
+        boolean outOfDate = false;
         if (!failed && pendingCount != 0) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 for (int i = 0; i < pendingCount; i++) {
+                    long waitSem = pendingPresentSem[i];
+                    if (eligible && i > 0) {
+                        long bridged = pacer.bridgeSlot(waitSem, pendingImageIndex[i], true);
+                        if (bridged != 0L) {
+                            waitSem = bridged;
+                            bridgedSlots++;
+                        } else {
+                            eligible = false;
+                        }
+                    }
                     VkPresentInfoKHR present = VkPresentInfoKHR.calloc(stack).sType$Default();
-                    present.pWaitSemaphores(stack.longs(pendingPresentSem[i]));
+                    present.pWaitSemaphores(stack.longs(waitSem));
                     present.swapchainCount(1);
                     present.pSwapchains(stack.longs(swapchain));
                     present.pImageIndices(stack.ints(pendingImageIndex[i]));
                     long presentStart = System.nanoTime();
-                    KHRSwapchain.vkQueuePresentKHR(presentQueue, present);
-                    presentNsInWindow += System.nanoTime() - presentStart;
-                    presentedThisFrame++;
+                    int result = KHRSwapchain.vkQueuePresentKHR(presentQueue, present);
+                    long presentEnd = System.nanoTime();
+                    presentNsInWindow += presentEnd - presentStart;
+                    RtPresentTrace.record(RtPresentTrace.Step.PRESENT_GENERATED, presentStart, presentEnd,
+                            swapchain, 0L, pendingImageIndex[i], i + 1, result);
+                    if (result == KHRSwapchain.VK_ERROR_OUT_OF_DATE_KHR) {
+                        outOfDate = true;
+                        CausticaMod.LOGGER.debug("DLSS-FG generated present returned VK_ERROR_OUT_OF_DATE_KHR; deferring recovery to real present");
+                        break;
+                    }
+                    if (result == VK10.VK_SUCCESS || result == KHRSwapchain.VK_SUBOPTIMAL_KHR) {
+                        presentedThisFrame++;
+                    } else {
+                        CausticaMod.LOGGER.warn("DLSS-FG generated vkQueuePresentKHR returned {}", result);
+                    }
+                }
+                if (eligible && !outOfDate && presentedThisFrame == expected) {
+                    long bridgedReal = pacer.bridgeSlot(rawRealPresentSem, realImageIndex, false);
+                    if (bridgedReal != 0L) {
+                        bridgedSlots++;
+                        pacedRealSem = bridgedReal;
+                        long totalAcquireWait = Math.max(0L, realAcquireWaitNs) + genAcquireTotalNsThisFrame;
+                        long maxAcquireWait = Math.max(Math.max(0L, realAcquireWaitNs), genAcquireMaxNsThisFrame);
+                        pacer.commitGroup(swapchain, groupSeq, firstReleaseSeq, bridgedSlots,
+                                expected, refreshDurationNs, totalAcquireWait, maxAcquireWait);
+                        lastPacingActive = true;
+                    } else if (bridgedSlots > 0) {
+                        pacer.releaseAllPending();
+                    }
+                } else if (bridgedSlots > 0) {
+                    pacer.releaseAllPending();
                 }
             } catch (Throwable t) {
                 failed = true;
+                pacedRealSem = 0L;
+                pacer.releaseAllPending();
                 CausticaMod.LOGGER.error("DLSS-FG present failed; frame generation disabled", t);
             } finally {
                 pendingCount = 0;
+                requestedExtraFrames = 0;
+                interpFallbackThisFrame = 0;
+                preparedGroupSeq = 0L;
+                genAcquireTotalNsThisFrame = 0L;
+                genAcquireMaxNsThisFrame = 0L;
             }
+        } else {
+            requestedExtraFrames = 0;
+            interpFallbackThisFrame = 0;
+            preparedGroupSeq = 0L;
+            genAcquireTotalNsThisFrame = 0L;
+            genAcquireMaxNsThisFrame = 0L;
         }
         if (RtDlssFg.enabled()) {
-            logPresentRate(presentedThisFrame);
+            logPresentRate(presentedThisFrame, pacingEnabled && pacer.isAvailable(), refreshDurationNs);
         }
+        return pacedRealSem;
     }
 
     /**
@@ -193,7 +334,7 @@ public final class RtFramePresenter {
      * (blitFromTexture calls), so it would NOT show an increase from FG's extra presents even if the display
      * is genuinely receiving more frames. Logged only when {@code caustica.rt.fg} is enabled.
      */
-    private void logPresentRate(int generatedThisFrame) {
+    private void logPresentRate(int generatedThisFrame, boolean pacingAvailable, long refreshDurationNs) {
         realFramesInWindow++;
         generatedFramesInWindow += generatedThisFrame;
         long now = System.nanoTime();
@@ -208,17 +349,30 @@ public final class RtFramePresenter {
         double seconds = elapsed / 1.0e9;
         double realFps = realFramesInWindow / seconds;
         double totalFps = (realFramesInWindow + generatedFramesInWindow) / seconds;
+        double refreshHz = refreshDurationNs > 0L ? 1.0e9 / refreshDurationNs : 0.0;
+        RtPresentPacer.Stats pacerStats = RtPresentPacer.INSTANCE.drainStats();
+        int denom = Math.max(pacerStats.pacedGroups(), 1);
         CausticaMod.LOGGER.info(
                 "[FG present-rate] real={} gen={} realFps={} totalPresentFps={} configuredMultiFrameCount={} "
                         + "interpOk={} interpFallbackDuplicate={} avgPrepareMs={} avgInterpolateMs={} "
-                        + "avgAcquireMs={} avgGeneratedPresentMs={}",
+                        + "avgAcquireMs={} avgGeneratedPresentMs={} avgRealPresentMs={} "
+                        + "pacing={} pacedGroups={} targetSpacingMs={} actualHoldMs={} earlyRel={} "
+                        + "bpSkips={} refreshHz={}",
                 realFramesInWindow, generatedFramesInWindow,
                 String.format("%.1f", realFps), String.format("%.1f", totalFps),
                 RtDlssFg.INSTANCE.effectiveMultiFrameCount(), interpOkInWindow, interpFallbackInWindow,
                 String.format("%.1f", prepareNsInWindow / (1_000_000.0 * realFramesInWindow)),
                 String.format("%.1f", interpolateNsInWindow / (1_000_000.0 * realFramesInWindow)),
                 String.format("%.1f", acquireNsInWindow / (1_000_000.0 * realFramesInWindow)),
-                String.format("%.1f", presentNsInWindow / (1_000_000.0 * realFramesInWindow)));
+                String.format("%.1f", presentNsInWindow / (1_000_000.0 * realFramesInWindow)),
+                String.format("%.1f", realPresentNsInWindow / (1_000_000.0 * realFramesInWindow)),
+                pacingAvailable,
+                pacerStats.pacedGroups(),
+                String.format("%.2f", pacerStats.targetSpacingNs() / (1_000_000.0 * denom)),
+                String.format("%.2f", pacerStats.actualHoldNs() / (1_000_000.0 * denom)),
+                pacerStats.earlyReleases(),
+                pacerStats.backpressureSkips(),
+                String.format("%.1f", refreshHz));
         logWindowStartNs = now;
         realFramesInWindow = 0;
         generatedFramesInWindow = 0;
@@ -228,6 +382,7 @@ public final class RtFramePresenter {
         interpolateNsInWindow = 0L;
         acquireNsInWindow = 0L;
         presentNsInWindow = 0L;
+        realPresentNsInWindow = 0L;
     }
 
     private void recordBlit(VulkanCommandEncoder enc, long srcImage, long dstImage, int copyW, int copyH,
@@ -312,5 +467,12 @@ public final class RtFramePresenter {
         acquireSemaphores = new long[0];
         acquireCursor = 0;
         pendingCount = 0;
+        requestedExtraFrames = 0;
+        interpFallbackThisFrame = 0;
+        preparedGroupSeq = 0L;
+        genAcquireTotalNsThisFrame = 0L;
+        genAcquireMaxNsThisFrame = 0L;
+        lastPacingActive = false;
+        RtPresentPacer.INSTANCE.destroy(device);
     }
 }

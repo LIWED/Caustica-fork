@@ -1,0 +1,9 @@
+{
+  "patch_cases": 564,
+  "patch_max_error": 5.152096040350607e-06,
+  "field_cases": 564,
+  "field_max_error": 5.9776056847704595e-06,
+  "field_max_reads": 208,
+  "sunset_cases": 808,
+  "fixture_bytes": 394752
+}

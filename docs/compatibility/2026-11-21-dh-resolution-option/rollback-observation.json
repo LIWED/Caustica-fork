@@ -1,0 +1,24 @@
+{
+  "userFeedback": "当前版本非常的卡顿，一顿一顿的",
+  "applicationRateEvidence": [
+    "[12:28:35] [Render thread/INFO]: [FG present-rate] real=31 gen=31 realFps=30.4 totalPresentFps=60.7 configuredMultiFrameCount=1 interpOk=31 interpFallbackDuplicate=0 avgPrepareMs=0.3 avgInterpolateMs=0.2 avgAcquireMs=0.0 avgGeneratedPresentMs=0.2 pacedGroups=31 targetSpacingMs=16.19",
+    "[12:28:37] [Render thread/INFO]: DLSS-FG relative display timing: active=true stage=0x4",
+    "[12:28:39] [Render thread/INFO]: [FG present-rate] real=10 gen=10 realFps=3.5 totalPresentFps=7.1 configuredMultiFrameCount=1 interpOk=10 interpFallbackDuplicate=0 avgPrepareMs=176.7 avgInterpolateMs=176.7 avgAcquireMs=0.0 avgGeneratedPresentMs=0.2 pacedGroups=9 targetSpacingMs=15.64",
+    "[12:28:41] [Render thread/INFO]: [FG present-rate] real=64 gen=64 realFps=63.1 totalPresentFps=126.2 configuredMultiFrameCount=1 interpOk=64 interpFallbackDuplicate=0 avgPrepareMs=0.2 avgInterpolateMs=0.2 avgAcquireMs=0.0 avgGeneratedPresentMs=0.2 pacedGroups=64 targetSpacingMs=7.80"
+  ],
+  "rejectedPackageSha256": "56dd64e9f712933a5ff676a4e48e1ef0e3a790b95790c6bb9955291809c78bb3",
+  "restoredPackageSha256": "a7bd78a52e95bdcb96a5667234029140258cce44b252c7214a4e08b8aef0498e",
+  "restoredAt": "2026-11-21T12:29:57.0931262+08:00",
+  "preservedNewerPackage": "caustica-0.5-paced-local-clock-test.jar.disabled",
+  "restoredPackageTests": {
+    "tests": 290,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 63
+  },
+  "restoredPackageShaders": 28,
+  "scope": "User visual regression; logs also contain a swapchain rebuild. These app counters do not measure scanout cadence.",
+  "userRetest": "明显的一顿一顿减轻了",
+  "restoredRuntime": "[12:30:58] [Render thread/INFO]: RT composite active (terrain): 2560x1411, RT output replaces the world target"
+}

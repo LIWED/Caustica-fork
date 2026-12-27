@@ -1,0 +1,47 @@
+{
+  "captureName": "display-on-uac-20261121-120029.csv",
+  "presentCount": 377,
+  "droppedCount": 0,
+  "presentMode": {
+    "Hardware Composed: Independent Flip": 377
+  },
+  "observedSeconds": 15.845,
+  "submitIntervals": {
+    "count": 376,
+    "medianMs": 38.921,
+    "p95Ms": 88.406,
+    "p99Ms": 95.355,
+    "maxMs": 103.503,
+    "under1ms": 0,
+    "over2xMedian": 145,
+    "over33ms": 188
+  },
+  "displayIntervals": {
+    "count": 376,
+    "medianMs": 38.408,
+    "p95Ms": 88.467,
+    "p99Ms": 94.849,
+    "maxMs": 103.539,
+    "under1ms": 0,
+    "over2xMedian": 162,
+    "over33ms": 188
+  },
+  "adjacentDisplayPairs": {
+    "count": 188,
+    "shortMedianMs": 1.472,
+    "longMedianMs": 81.827,
+    "longMoreThan2xShort": 188
+  },
+  "output": [
+    2560,
+    1411
+  ],
+  "render": [
+    1280,
+    706
+  ],
+  "frameGeneration": 2,
+  "distantLowResolution": false,
+  "packageSha256": "a7bd78a52e95bdcb96a5667234029140258cce44b252c7214a4e08b8aef0498e",
+  "captureUntil": "2026-11-21T12:00:52.4691672+08:00"
+}

@@ -3,7 +3,7 @@ import org.gradle.process.ExecOperations
 import dev.comfyfluffy.caustica.build.GenerateShaderRecords
 
 plugins {
-	id "fabric-loom" version "${loom_version}"
+	id "net.fabricmc.fabric-loom" version "${loom_version}"
 	id "maven-publish"
 }
 
@@ -58,6 +58,15 @@ dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	// Optional bridge API only. The official DH mod is installed separately, never bundled.
+	def dhApiJar = providers.environmentVariable("CAUSTICA_DH_JAR")
+			.getOrElse(file(".toolchain/compat/DistantHorizons-3.3.2-26.3-fabric-neoforge.jar").absolutePath)
+	compileOnly files(dhApiJar)
+	// Only Sodium loads the config entry point. Keep the mod off the runtime classpath.
+	def sodiumApiJar = providers.environmentVariable("CAUSTICA_SODIUM_JAR")
+			.getOrElse(file(".toolchain/compat/sodium-fabric-0.9.4+mc26.3.jar").absolutePath)
+	compileOnly files(sodiumApiJar)
+	testImplementation files(sodiumApiJar)
 	testImplementation platform("org.junit:junit-bom:5.12.2")
 	testImplementation "org.junit.jupiter:junit-jupiter"
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
@@ -70,9 +79,13 @@ dependencies {
 
 processResources {
 	inputs.property "version", project.version
+	inputs.property "fgDuplicatePresent", providers.gradleProperty("fgDuplicatePresent").getOrElse("false")
 
 	filesMatching("fabric.mod.json") {
 		expand "version": inputs.properties.version
+	}
+	filesMatching("caustica/fg-present-diagnostics.properties") {
+		expand "duplicatePresent": inputs.properties.fgDuplicatePresent
 	}
 }
 
@@ -98,6 +111,7 @@ abstract class CompileShaders extends DefaultTask {
 	@Input abstract Property<String> getGlslang()
 	@Input abstract Property<String> getSpirvVal()
 	@Input abstract Property<String> getSlangc()
+	@Input abstract Property<Boolean> getLightingProbe()
 
 	@Inject abstract ExecOperations getExecOps()
 
@@ -131,10 +145,11 @@ abstract class CompileShaders extends DefaultTask {
 		}
 		def compileOneSlang = { File src, File spv, List<String> extra ->
 			execOps.exec {
-				// Embed Slang source and line mappings in SPIR-V for RenderDoc/Nsight source debugging.
+				// Embed Slang source and line mappings in SPIR-V for RenderDoc/Nsight source debugging,
+				// while optimizing Slang IR to trim local stack variables and dead ray states.
 				commandLine([slangc.get(), src.absolutePath, "-target", "spirv",
 						"-profile", "spirv_1_5", "-matrix-layout-column-major",
-						"-warnings-as-errors", "all", "-warnings-disable", "41012", "-g"] + extra
+						"-warnings-as-errors", "all", "-warnings-disable", "41012", "-g", "-O3"] + extra
 						+ ["-o", spv.absolutePath])
 			}
 			validate(spv)
@@ -160,16 +175,68 @@ abstract class CompileShaders extends DefaultTask {
 			def base = outBase(src)
 			def spv = new File(scratchDir, "${base}.spv")
 			if (src.name.endsWith(".slang")) {
-				def worldIndirectRaygen = base == "world.rgen"
-				if (worldIndirectRaygen) {
-					// Keep a capability-free TraceRay fallback for devices without EXT SER, and
-					// publish the reordered variant separately when the extension is available.
-					compileOneSlang(src, spv, [])
-					compileOneSlang(src, new File(scratchDir, "world_ser.rgen.spv"),
-							["-DCAUSTICA_ENABLE_EXT_SER", "-capability", "spvShaderInvocationReorderEXT"])
+				def volume = ["-DCAUSTICA_VOLUME_CLOUDS=1"]
+				def probeFlags = lightingProbe.get() ? ["-DCAUSTICA_LIGHTING_PROBE=1"] : []
+				if (base in ["world.rgen", "world_primary.rgen"]) {
+					def near = ["-DCAUSTICA_NEAR_ONLY=1"]
+					def probe = (base == "world.rgen") ? probeFlags : []
+					def variantFlags = [world: [], world_volume: volume, world_near: near, world_near_volume: near + volume]
+					def stage = base.substring("world".length())
+					variantFlags.each { prefix, flags ->
+						def baseFlags = flags + probe + ["-DCAUSTICA_OUTLINE_RAYGEN=1"]
+						[false, true].each { psr ->
+							def stem = psr ? "${prefix}_psr" : prefix
+							def emitFlags = psr ? baseFlags + ["-DCAUSTICA_PSR=1"] : baseFlags
+							compileOneSlang(src, new File(scratchDir, "${stem}${stage}.spv"), emitFlags)
+							// Only the indirect pass has reordered variants; every mode keeps non-SER fallbacks.
+							if (base == "world.rgen") {
+								compileOneSlang(src, new File(scratchDir, "${stem}_ser.rgen.spv"),
+										emitFlags + ["-DCAUSTICA_ENABLE_EXT_SER", "-capability", "spvShaderInvocationReorderEXT"])
+							}
+						}
+					}
+					variantFlags.findAll { prefix, flags -> prefix.startsWith('world_near') }.each { prefix, flags ->
+						def stem = "${prefix}_psr_fg"
+						def emitFlags = flags + probe + ["-DCAUSTICA_OUTLINE_RAYGEN=1", "-DCAUSTICA_PSR=1", "-DCAUSTICA_FG_MIRROR=1"]
+						compileOneSlang(src, new File(scratchDir, "${stem}${stage}.spv"), emitFlags)
+						if (base == "world.rgen") {
+							compileOneSlang(src, new File(scratchDir, "${stem}_ser.rgen.spv"),
+									emitFlags + ["-DCAUSTICA_ENABLE_EXT_SER", "-capability", "spvShaderInvocationReorderEXT"])
+						}
+					}
+				} else if (base == "world_indirect_bounce.rgen") {
+					def near = ["-DCAUSTICA_NEAR_ONLY=1"]
+					def bounceVariants = [
+							world_bounce            : [],
+							world_bounce_volume     : volume,
+							world_bounce_near       : near,
+							world_bounce_near_volume: near + volume
+					]
+					bounceVariants.each { stem, flags ->
+						def emitFlags = flags + ["-DCAUSTICA_OUTLINE_RAYGEN=1"]
+						compileOneSlang(src, new File(scratchDir, "${stem}.rgen.spv"), emitFlags)
+						compileOneSlang(src, new File(scratchDir, "${stem}_ser.rgen.spv"),
+								emitFlags + ["-DCAUSTICA_ENABLE_EXT_SER", "-capability", "spvShaderInvocationReorderEXT"])
+					}
+				} else if (base == "world_sky.rgen") {
+					compileOneSlang(src, new File(scratchDir, "world_sky.rgen.spv"), [])
+					compileOneSlang(src, new File(scratchDir, "world_sky_volume.rgen.spv"), volume)
 				} else {
-					// Pass A intentionally uses ordinary TraceRay.
-					compileOneSlang(src, spv, [])
+					if (base == "world.rmiss") {
+						compileOneSlang(src, new File(scratchDir, "world_volume.rmiss.spv"), volume)
+					} else if (base == "world_direct.comp") {
+						def near = ["-DCAUSTICA_NEAR_ONLY=1"]
+						// Keep world_direct.comp fully inlined (no -DCAUSTICA_OUTLINE_RAYGEN=1):
+						// on NVIDIA Ada, any DontInline call in this compute shader forces ABI stack
+						// frames (96->128 regs, 32 B->272..368 B local mem) and doubled Pass B1 from
+						// 2.007 ms to 4.258 ms in Nsight GPU Trace.
+						compileOneSlang(src, new File(scratchDir, "world_direct_volume.comp.spv"), volume)
+						compileOneSlang(src, new File(scratchDir, "world_direct_near.comp.spv"), near)
+						compileOneSlang(src, new File(scratchDir, "world_direct_near_volume.comp.spv"), near + volume)
+					}
+					def extra = base in ["cloud_environment.comp", "cloud_view.comp", "cloud_weather.comp", "cloud_shadow.comp", "cloud_openings.comp", "cloud_light.comp"] ? ["-DCLOUD_DESCRIPTOR_SET=0"]
+							: (base in ["world_shadow.rahit", "shadow.rmiss"]) ? probeFlags : []
+					compileOneSlang(src, spv, extra)
 				}
 			} else {
 				compileOne(src, spv, [])
@@ -192,6 +259,7 @@ def compileShaders = tasks.register("compileShaders", CompileShaders) {
 	glslang = resolveVulkanTool("glslangValidator")
 	spirvVal = resolveVulkanTool("spirv-val")
 	slangc = resolveVulkanTool("slangc")
+	lightingProbe = Boolean.parseBoolean((findProperty("causticaLightingProbe") ?: "false").toString())
 }
 
 def generateShaderRecords = tasks.register("generateShaderRecords", GenerateShaderRecords) {
@@ -213,6 +281,28 @@ sourceSets.main.java.srcDir(files(layout.buildDirectory.dir("generated/sources/s
 // Emit the .spv into the main resources so they land in the jar / on the runClient classpath at the
 // same /caustica/rt/ path the loader (RtPipeline/RtBlendPipeline) reads. builtBy wires the dependency.
 sourceSets.main.resources.srcDir(files(shaderGenRoot).builtBy(compileShaders))
+
+// Bake the independent cloud detail tile once, without starting Minecraft.
+def cloudDetailRoot = layout.buildDirectory.dir("generated/cloud-detail")
+def bakeCloudDetail = tasks.register("bakeCloudDetail", JavaExec) {
+    classpath = files(tasks.named("compileJava").flatMap { it.destinationDirectory })
+    mainClass = "dev.comfyfluffy.caustica.rt.pipeline.RtCloudNoise"
+    def tile = cloudDetailRoot.get().file("caustica/rt/cloud_detail.rgba").asFile
+    outputs.file(tile)
+    args tile.absolutePath
+}
+sourceSets.main.resources.srcDir(files(cloudDetailRoot).builtBy(bakeCloudDetail))
+
+def towerRoot = layout.buildDirectory.dir("generated/cloud-tower")
+def bakeCloudTower = tasks.register("bakeCloudTower", JavaExec) {
+    classpath = files(tasks.named("compileJava").flatMap { it.destinationDirectory })
+    mainClass = "dev.comfyfluffy.caustica.rt.pipeline.RtCloudTower"
+    def model = towerRoot.get().file("caustica/rt/cloud_tower.rgba").asFile
+    outputs.file(model)
+    outputs.file(towerRoot.get().file("caustica/rt/cloud_clearance.r8"))
+    args model.absolutePath
+}
+sourceSets.main.resources.srcDir(files(towerRoot).builtBy(bakeCloudTower))
 
 def ngxNativeGenRoot = layout.buildDirectory.dir("generated/ngx-natives")
 def requestedTaskNames = gradle.startParameter.taskNames.collect { it.toLowerCase(java.util.Locale.ROOT) }
@@ -255,8 +345,10 @@ def ngxNativePlatforms = [
 			"ngxshim.dll"
 		],
 		vendorRoot: { dlssSdkRoot, vendorConfig -> new File(dlssSdkRoot, "lib/Windows_x86_64/${vendorConfig}") },
-		vendorIncludes: [
-			"nvngx_dlssd.dll",
+		dlssdIncludes: [
+			"nvngx_dlssd.dll"
+		],
+		dlssgIncludes: [
 			"nvngx_dlssg.dll"
 		]
 	],
@@ -266,8 +358,10 @@ def ngxNativePlatforms = [
 			"libngxshim.so"
 		],
 		vendorRoot: { dlssSdkRoot, vendorConfig -> new File(dlssSdkRoot, "lib/Linux_x86_64/${vendorConfig}") },
-		vendorIncludes: [
-			"libnvidia-ngx-dlssd.so*",
+		dlssdIncludes: [
+			"libnvidia-ngx-dlssd.so*"
+		],
+		dlssgIncludes: [
 			"libnvidia-ngx-dlssg.so*"
 		]
 	]
@@ -295,6 +389,8 @@ if (requestedNgxPlatformsRaw.size() == 1 && requestedNgxPlatformsRaw[0].equalsIg
 
 def dlssSdkEnv = providers.environmentVariable("DLSS_SDK")
 def dlssSdkRootProvider = dlssSdkEnv.map { file(it) }
+def dlssgSdkEnv = providers.environmentVariable("DLSSG_SDK")
+def dlssgSdkRootProvider = dlssgSdkEnv.map { file(it) }.orElse(dlssSdkRootProvider)
 
 def bundleNgxNatives = tasks.register("bundleNgxNatives") {
 	group = "build"
@@ -308,8 +404,11 @@ def bundleNgxNatives = tasks.register("bundleNgxNatives") {
 			include platform.shimIncludes
 		}).withPropertyName("ngxNatives.${platform.name}.shim")
 		inputs.files(fileTree(platform.vendorRoot(dlssSdkRootProvider.getOrElse(file("__missing_dlss_sdk__")), ngxVendorConfig)) {
-			include platform.vendorIncludes
-		}).withPropertyName("ngxNatives.${platform.name}.vendor")
+			include platform.dlssdIncludes
+		}).withPropertyName("ngxNatives.${platform.name}.dlssd")
+		inputs.files(fileTree(platform.vendorRoot(dlssgSdkRootProvider.getOrElse(file("__missing_dlss_sdk__")), ngxVendorConfig)) {
+			include platform.dlssgIncludes
+		}).withPropertyName("ngxNatives.${platform.name}.dlssg")
 	}
 	outputs.dir(ngxNativeGenRoot)
 	outputs.upToDateWhen { false }
@@ -321,6 +420,7 @@ def bundleNgxNatives = tasks.register("bundleNgxNatives") {
 		if (dlssSdkRoot == null) {
 			throw new GradleException("DLSS_SDK environment variable is not set.")
 		}
+		def dlssgSdkRoot = dlssgSdkRootProvider.orNull ?: dlssSdkRoot
 		selectedNgxNativePlatforms.each { platform ->
 			def platformShimFiles = fileTree(ngxShimOutDir) {
 				include platform.shimIncludes
@@ -330,14 +430,19 @@ def bundleNgxNatives = tasks.register("bundleNgxNatives") {
 			}
 		}
 		selectedNgxNativePlatforms.each { platform ->
-			def platformVendorRoot = platform.vendorRoot(dlssSdkRoot, ngxVendorConfig)
-			def missingVendorIncludes = platform.vendorIncludes.findAll { vendorInclude ->
-				fileTree(platformVendorRoot) {
-					include vendorInclude
-				}.files.empty
+			def dlssdRoot = platform.vendorRoot(dlssSdkRoot, ngxVendorConfig)
+			def missingDlssd = platform.dlssdIncludes.findAll { vendorInclude ->
+				fileTree(dlssdRoot) { include vendorInclude }.files.empty
 			}
-			if (!missingVendorIncludes.empty) {
-				missing += "${platform.name} vendor libraries ${missingVendorIncludes.join(', ')} in ${platformVendorRoot}"
+			if (!missingDlssd.empty) {
+				missing += "${platform.name} DLSS-RR libraries ${missingDlssd.join(', ')} in ${dlssdRoot}"
+			}
+			def dlssgRoot = platform.vendorRoot(dlssgSdkRoot, ngxVendorConfig)
+			def missingDlssg = platform.dlssgIncludes.findAll { vendorInclude ->
+				fileTree(dlssgRoot) { include vendorInclude }.files.empty
+			}
+			if (!missingDlssg.empty) {
+				missing += "${platform.name} DLSS-FG libraries ${missingDlssg.join(', ')} in ${dlssgRoot}"
 			}
 		}
 		if (!missing.empty) {
@@ -352,7 +457,11 @@ def bundleNgxNatives = tasks.register("bundleNgxNatives") {
 					into "caustica/natives/${platform.name}"
 				}
 				from(fileTree(platform.vendorRoot(dlssSdkRoot, ngxVendorConfig))) {
-					include platform.vendorIncludes
+					include platform.dlssdIncludes
+					into "caustica/natives/${platform.name}"
+				}
+				from(fileTree(platform.vendorRoot(dlssgSdkRoot, ngxVendorConfig))) {
+					include platform.dlssgIncludes
 					into "caustica/natives/${platform.name}"
 				}
 			}

@@ -1,0 +1,170 @@
+[
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.entity.RtBoatWaterMaskTest",
+    "tests": 1,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.entity.RtEntityCaptureTest",
+    "tests": 2,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.entity.RtRainCoverageTest",
+    "tests": 3,
+    "failures": 0,
+    "errors": 0,
+    "stdout": "36 sky/view/time cases: minimum rain population per central quadrant=21\n"
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.entity.RtRainDistanceTest",
+    "tests": 5,
+    "failures": 0,
+    "errors": 0,
+    "stdout": "Expanded rain: 12199 ribbons total, 2677 beyond30m before frustum culling\nFar rain speed range: 8.000305101566411 to 9.976348854397635 blocks/s\n"
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.entity.RtWeatherCaptureTest",
+    "tests": 9,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.material.RtDielectricsTest",
+    "tests": 3,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.material.RtEmissionHeuristicTest",
+    "tests": 3,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.material.RtLabPbrTest",
+    "tests": 3,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.material.RtMaterialAbiTest",
+    "tests": 2,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.material.RtMaterialDescTest",
+    "tests": 2,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.material.RtMaterialLayoutTest",
+    "tests": 2,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.material.RtMaterialOverridesTest",
+    "tests": 7,
+    "failures": 0,
+    "errors": 0,
+    "stdout": "[22:48:25] [Test worker/WARN]: RT material override test:clamp.json: emission.strength 5.1 out of range [0,5], clamping to 5.0\n"
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.material.RtMaterialTextureDataTest",
+    "tests": 5,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.material.RtParallaxTest",
+    "tests": 2,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.RtDescriptorRebindContractTest",
+    "tests": 1,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.RtFgCameraConventionTest",
+    "tests": 3,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.RtFgPresentDiagnosticsTest",
+    "tests": 3,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.RtJitterConventionTest",
+    "tests": 3,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.RtSurfaceWetnessTest",
+    "tests": 3,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.terrain.RtLightGridTest",
+    "tests": 4,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.terrain.RtLightHierarchyTest",
+    "tests": 6,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.terrain.RtRainExposureTest",
+    "tests": 3,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.terrain.RtTerrainLightChangeTest",
+    "tests": 2,
+    "failures": 0,
+    "errors": 0,
+    "stdout": ""
+  },
+  {
+    "suite": "dev.comfyfluffy.caustica.rt.water.WaterCausticStatisticsTest",
+    "tests": 6,
+    "failures": 0,
+    "errors": 0,
+    "stdout": "CAUSTIC_REBASE depth=1.0 time=0.0 mean=8.18086382e-13 max=5.01865216e-12\nCAUSTIC_REBASE depth=1.0 time=1.7 mean=8.15635298e-13 max=5.33439959e-12\nCAUSTIC_REBASE depth=1.0 time=4.3 mean=8.12922087e-13 max=5.46496182e-12\nCAUSTIC_CONTINUITY depth=1.0 mean=0.022332474 max=0.156614654\nCAUSTIC_REBASE depth=3.0 time=0.0 mean=3.84381490e-13 max=4.19264623e-12\nCAUSTIC_REBASE depth=3.0 time=1.7 mean=3.84647639e-13 max=3.89621668e-12\nCAUSTIC_REBASE depth=3.0 time=4.3 mean=3.84501382e-13 max=4.38316050e-12\nCAUSTIC_CONTINUITY depth=3.0 mean=0.015167486 max=0.157455822\nCAUSTIC_REBASE depth=5.0 time=0.0 mean=2.23953702e-13 max=3.05733217e-12\nCAUSTIC_REBASE depth=5.0 time=1.7 mean=2.24969891e-13 max=2.97073477e-12\nCAUSTIC_REBASE depth=5.0 time=4.3 mean=2.23596573e-13 max=3.29070104e-12\nCAUSTIC_CONTINUITY depth=5.0 mean=0.013439275 max=0.215567277\nCAUSTIC_METRIC fixture=candidate depth=1.0 time=0.0 peaks=1376 peak=1.343750000 entropy=0.998288783 axis=1.160307776 autocorr=0.111210222 ridgeValid=1319 ridgeCensored=57 ridgeCoverage=0.958575581 ridgeMedian=0.128167122741 ridgeIqrRatio=0.345927319640 nnMedian=0.450693909433 nnCv=0.437745619799 mean=1.004507609833 min=0.708075116359 max=1.667785394000\nCAUSTIC_METRIC fixture=baseline042 depth=1.0 time=0.0 peaks=0 peak=0.000000000 entropy=0.979683139 axis=1.853965945 autocorr=0.351821865 ridgeValid=0 ridgeCensored=0 ridgeCoverage=NaN ridgeMedian=NaN ridgeIqrRatio=NaN nnMedian=NaN nnCv=NaN mean=1.000271293432 min=0.948257727204 max=1.113016702308\nCAUSTIC_METRIC fixture=unbroadened-detail depth=1.0 time=0.0 peaks=462 peak=0.451171875 entropy=0.996601254 axis=1.263278756 autocorr=0.109216584 ridgeValid=449 ridgeCensored=13 ridgeCoverage=0.971861472 ridgeMedian=0.126621169717 ridgeIqrRatio=0.332600100373 nnMedian=0.637377439199 nnCv=0.534319164762 mean=1.002692542990 min=0.756563216437 max=1.545044162816\nCAUSTIC_METRIC fixture=candidate depth=1.0 time=1.7 peaks=1427 peak=1.393554688 entropy=0.998320629 axis=1.152735224 autocorr=0.110808059 ridgeValid=1372 ridgeCensored=55 ridgeCoverage=0.961457603 ridgeMedian=0.130410722870 ridgeIqrRatio=0.353112082447 nnMedian=0.395284707521 nnCv=0.458997862811 mean=1.004484114691 min=0.710978817982 max=1.645632110502\nCAUSTIC_METRIC fixture=baseline042 depth=1.0 time=1.7 peaks=0 peak=0.000000000 entropy=0.979975798 axis=1.850598478 autocorr=0.352462118 ridgeValid=0 ridgeCensored=0 ridgeCoverage=NaN ridgeMedian=NaN ridgeIqrRatio=NaN nnMedian=NaN nnCv=NaN mean=1.000333426080 min=0.947486186999 max=1.113710564171\nCAUSTIC_METRIC fixture=unbroadened-detail depth=1.0 time=1.7 peaks=440 peak=0.429687500 entropy=0.996450821 axis=1.272263326 autocorr=0.110274382 ridgeValid=420 ridgeCensored=20 ridgeCoverage=0.954545455 ridgeMedian=0.130310727201 ridgeIqrRatio=0.308529255150 nnMedian=0.717987884021 nnCv=0.509073764868 mean=1.002680858866 min=0.756382569257 max=1.494947572022\nCAUSTIC_METRIC fixture=candidate depth=1.0 time=4.3 peaks=1404 peak=1.371093750 entropy=0.997903661 axis=1.173538849 autocorr=0.107307822 ridgeValid=1358 ridgeCensored=46 ridgeCoverage=0.967236467 ridgeMedian=0.131283535453 ridgeIqrRatio=0.327687139749 nnMedian=0.395284707521 nnCv=0.448058737255 mean=1.004718586894 min=0.711961559232 max=1.703028670985\nCAUSTIC_METRIC fixture=baseline042 depth=1.0 time=4.3 peaks=0 peak=0.000000000 entropy=0.980195141 axis=1.845240082 autocorr=0.348534554 ridgeValid=0 ridgeCensored=0 ridgeCoverage=NaN ridgeMedian=NaN ridgeIqrRatio=NaN nnMedian=NaN nnCv=NaN mean=1.000322804168 min=0.950003153674 max=1.102301075070\nCAUSTIC_METRIC fixture=unbroadened-detail depth=1.0 time=4.3 peaks=449 peak=0.438476563 entropy=0.996905477 axis=1.250105062 autocorr=0.110824529 ridgeValid=434 ridgeCensored=15 ridgeCoverage=0.966592428 ridgeMedian=0.131311867443 ridgeIqrRatio=0.310717155885 nnMedian=0.637377439199 nnCv=0.579392006913 mean=1.002874073679 min=0.761005955446 max=1.537088482018\nCAUSTIC_DEPTH fixture=candidate-avg depth=1.0 peak=1.369466145833 entropy=0.998171024397 axis=1.162193949853 autocorr=0.109775367714\nCAUSTIC_DEPTH fixture=baseline042-avg depth=1.0 peak=0.000000000000 entropy=0.979951359196 axis=1.849934835035 autocorr=0.350939512183\nCAUSTIC_DEPTH fixture=unbroadened-detail-avg depth=1.0 peak=0.439778645833 entropy=0.996652517373 axis=1.261882381338 autocorr=0.110105164983\nCAUSTIC_METRIC fixture=candidate depth=3.0 time=0.0 peaks=563 peak=0.549804688 entropy=0.993238897 axis=1.285789121 autocorr=0.110559453 ridgeValid=543 ridgeCensored=20 ridgeCoverage=0.964476021 ridgeMedian=0.138658174475 ridgeIqrRatio=0.249171427060 nnMedian=0.559016994375 nnCv=0.589997336897 mean=1.008696770262 min=0.843927967090 max=1.604387481025\nCAUSTIC_METRIC fixture=baseline042 depth=3.0 time=0.0 peaks=0 peak=0.000000000 entropy=0.978677294 axis=1.665638576 autocorr=0.510476063 ridgeValid=0 ridgeCensored=0 ridgeCoverage=NaN ridgeMedian=NaN ridgeIqrRatio=NaN nnMedian=NaN nnCv=NaN mean=1.000955786874 min=0.929308050038 max=1.179184583579\nCAUSTIC_METRIC fixture=unbroadened-detail depth=3.0 time=0.0 peaks=153 peak=0.149414063 entropy=0.993160908 axis=1.346352856 autocorr=0.117545521 ridgeValid=148 ridgeCensored=5 ridgeCoverage=0.967320261 ridgeMedian=0.131750488620 ridgeIqrRatio=0.258295527016 nnMedian=1.007782218537 nnCv=0.601215667839 mean=1.005631271646 min=0.861879561306 max=1.458227035080\nCAUSTIC_METRIC fixture=candidate depth=3.0 time=1.7 peaks=568 peak=0.554687500 entropy=0.992552445 axis=1.291263272 autocorr=0.106123639 ridgeValid=542 ridgeCensored=26 ridgeCoverage=0.954225352 ridgeMedian=0.137241198526 ridgeIqrRatio=0.246935744595 nnMedian=0.559016994375 nnCv=0.575877051041 mean=1.008521534789 min=0.844890726873 max=1.629547892545\nCAUSTIC_METRIC fixture=baseline042 depth=3.0 time=1.7 peaks=0 peak=0.000000000 entropy=0.978955851 axis=1.652176198 autocorr=0.523390347 ridgeValid=0 ridgeCensored=0 ridgeCoverage=NaN ridgeMedian=NaN ridgeIqrRatio=NaN nnMedian=NaN nnCv=NaN mean=1.000976302560 min=0.926109121152 max=1.188930790321\nCAUSTIC_METRIC fixture=unbroadened-detail depth=3.0 time=1.7 peaks=151 peak=0.147460938 entropy=0.992311949 axis=1.333665740 autocorr=0.117639191 ridgeValid=142 ridgeCensored=9 ridgeCoverage=0.940397351 ridgeMedian=0.132552910527 ridgeIqrRatio=0.214601756711 nnMedian=1.131923142267 nnCv=0.599028650853 mean=1.005488221803 min=0.855595639175 max=1.437932030519\nCAUSTIC_METRIC fixture=candidate depth=3.0 time=4.3 peaks=574 peak=0.560546875 entropy=0.992359963 axis=1.286728740 autocorr=0.112356346 ridgeValid=540 ridgeCensored=34 ridgeCoverage=0.940766551 ridgeMedian=0.136382238898 ridgeIqrRatio=0.239301694985 nnMedian=0.625000000000 nnCv=0.568886250686 mean=1.008806374638 min=0.842304665606 max=1.789144566536\nCAUSTIC_METRIC fixture=baseline042 depth=3.0 time=4.3 peaks=0 peak=0.000000000 entropy=0.978867564 axis=1.655185285 autocorr=0.510293930 ridgeValid=0 ridgeCensored=0 ridgeCoverage=NaN ridgeMedian=NaN ridgeIqrRatio=NaN nnMedian=NaN nnCv=NaN mean=1.001340865064 min=0.925950770972 max=1.172341417371\nCAUSTIC_METRIC fixture=unbroadened-detail depth=3.0 time=4.3 peaks=159 peak=0.155273438 entropy=0.992685467 axis=1.341597776 autocorr=0.125896446 ridgeValid=149 ridgeCensored=10 ridgeCoverage=0.937106918 ridgeMedian=0.130817328352 ridgeIqrRatio=0.239911847071 nnMedian=0.901387818866 nnCv=0.638181923590 mean=1.005788387160 min=0.856617323746 max=1.592603461970\nCAUSTIC_DEPTH fixture=candidate-avg depth=3.0 peak=0.555013020833 entropy=0.992717101944 axis=1.287927044460 autocorr=0.109679812566\nCAUSTIC_DEPTH fixture=baseline042-avg depth=3.0 peak=0.000000000000 entropy=0.978833569796 axis=1.657666686505 autocorr=0.514720113139\nCAUSTIC_DEPTH fixture=unbroadened-detail-avg depth=3.0 peak=0.150716145833 entropy=0.992719441556 axis=1.340538790632 autocorr=0.120360386205\nCAUSTIC_METRIC fixture=candidate depth=5.0 time=0.0 peaks=589 peak=0.575195313 entropy=0.984785362 axis=1.611011811 autocorr=0.131334053 ridgeValid=571 ridgeCensored=18 ridgeCoverage=0.969439728 ridgeMedian=0.139071361523 ridgeIqrRatio=0.233825573035 nnMedian=0.559016994375 nnCv=0.565471569695 mean=1.011292362993 min=0.863260064793 max=2.000418869204\nCAUSTIC_METRIC fixture=baseline042 depth=5.0 time=0.0 peaks=0 peak=0.000000000 entropy=0.961422336 axis=2.275445346 autocorr=0.463149516 ridgeValid=0 ridgeCensored=0 ridgeCoverage=NaN ridgeMedian=NaN ridgeIqrRatio=NaN nnMedian=NaN nnCv=NaN mean=1.001633330494 min=0.916298361460 max=1.215994770886\nCAUSTIC_METRIC fixture=unbroadened-detail depth=5.0 time=0.0 peaks=277 peak=0.270507813 entropy=0.988493930 axis=1.491150799 autocorr=0.117377639 ridgeValid=268 ridgeCensored=9 ridgeCoverage=0.967509025 ridgeMedian=0.133872679191 ridgeIqrRatio=0.194557826138 nnMedian=0.790569415042 nnCv=0.626653787693 mean=1.007936167122 min=0.876982828369 max=1.784142667666\nCAUSTIC_METRIC fixture=candidate depth=5.0 time=1.7 peaks=618 peak=0.603515625 entropy=0.984705380 axis=1.588529144 autocorr=0.127317326 ridgeValid=587 ridgeCensored=31 ridgeCoverage=0.949838188 ridgeMedian=0.138866253321 ridgeIqrRatio=0.269799741565 nnMedian=0.559016994375 nnCv=0.556701074941 mean=1.011360426137 min=0.861389411301 max=2.090163022931\nCAUSTIC_METRIC fixture=baseline042 depth=5.0 time=1.7 peaks=0 peak=0.000000000 entropy=0.960572674 axis=2.301975326 autocorr=0.479555295 ridgeValid=0 ridgeCensored=0 ridgeCoverage=NaN ridgeMedian=NaN ridgeIqrRatio=NaN nnMedian=NaN nnCv=NaN mean=1.001630237735 min=0.913796527985 max=1.235365984077\nCAUSTIC_METRIC fixture=unbroadened-detail depth=5.0 time=1.7 peaks=272 peak=0.265625000 entropy=0.988443722 axis=1.471432179 autocorr=0.129361333 ridgeValid=260 ridgeCensored=12 ridgeCoverage=0.955882353 ridgeMedian=0.135733218760 ridgeIqrRatio=0.248405072393 nnMedian=0.883883476483 nnCv=0.504615001767 mean=1.008006195405 min=0.871793812557 max=1.786805592777\nCAUSTIC_METRIC fixture=candidate depth=5.0 time=4.3 peaks=612 peak=0.597656250 entropy=0.983913329 axis=1.619701382 autocorr=0.129156994 ridgeValid=583 ridgeCensored=29 ridgeCoverage=0.952614379 ridgeMedian=0.138049788611 ridgeIqrRatio=0.238788965069 nnMedian=0.559016994375 nnCv=0.547174099351 mean=1.011677097050 min=0.863945387180 max=1.971056303439\nCAUSTIC_METRIC fixture=baseline042 depth=5.0 time=4.3 peaks=0 peak=0.000000000 entropy=0.960508151 axis=2.291901709 autocorr=0.465365500 ridgeValid=0 ridgeCensored=0 ridgeCoverage=NaN ridgeMedian=NaN ridgeIqrRatio=NaN nnMedian=NaN nnCv=NaN mean=1.002299018445 min=0.913804016307 max=1.214596372801\nCAUSTIC_METRIC fixture=unbroadened-detail depth=5.0 time=4.3 peaks=302 peak=0.294921875 entropy=0.988233223 axis=1.471101736 autocorr=0.131344284 ridgeValid=285 ridgeCensored=17 ridgeCoverage=0.943708609 ridgeMedian=0.135338868342 ridgeIqrRatio=0.199544304473 nnMedian=0.673145600892 nnCv=0.603622180920 mean=1.008334202358 min=0.871526610893 max=1.714954590625\nCAUSTIC_DEPTH fixture=candidate-avg depth=5.0 peak=0.592122395833 entropy=0.984468023747 axis=1.606414112413 autocorr=0.129269457707\nCAUSTIC_DEPTH fixture=baseline042-avg depth=5.0 peak=0.000000000000 entropy=0.960834387168 axis=2.289774127011 autocorr=0.469356770303\nCAUSTIC_DEPTH fixture=unbroadened-detail-avg depth=5.0 peak=0.277018229167 entropy=0.988390291912 axis=1.477894904587 autocorr=0.126027752078\n"
+  }
+]

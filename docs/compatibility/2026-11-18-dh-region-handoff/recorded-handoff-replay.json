@@ -1,0 +1,15 @@
+{
+  "sourceFrames": [
+    60135,
+    67193
+  ],
+  "newTokensMadeTemporarilyUnready": 42,
+  "oldFootprintsRetainedDuringTheGap": 38,
+  "publishedWhileWaitingWithoutHandoff": 9,
+  "publishedWhileWaitingWithHandoff": 47,
+  "trianglesWhileWaitingWithHandoff": 1973646,
+  "triangleLimit": 2000000,
+  "desiredTargetsEqual": true,
+  "finalPublicationMatchesRecordedSecondFrame": true,
+  "scope": "Recorded desired catalogs, with successor readiness delayed to exercise the handoff. Eligibility models same-epoch predecessors that pass the near filter. The original endpoint captures had their selected geometry ready."
+}

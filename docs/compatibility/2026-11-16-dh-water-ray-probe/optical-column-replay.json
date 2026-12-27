@@ -1,0 +1,42 @@
+{
+  "syntheticControlsPassed": 4009,
+  "frames": [
+    {
+      "sequence": 15268,
+      "savedTiles": 24,
+      "atlasSliceBytes": 340808,
+      "reflectionSamples": 15841,
+      "liveMisses": 6656,
+      "liveMissWithColumnIntersection": 3767,
+      "liveMissWithDownFacingColumnEntry": 869,
+      "recoveredMissDistanceP10P50P90": [
+        43.38772125244141,
+        68.79708862304688,
+        96.14696502685547
+      ],
+      "nearerColumnInFrontOfLiveScreenHit": 774,
+      "nearerDownFacingColumnInFrontOfScreenHit": 24,
+      "liveTriangleSamples": 0,
+      "columnWithinPointOneTwoOfTriangle": 0,
+      "liveDownFacingTriangleSamples": 0,
+      "columnWithinPointOneTwoOfDownFacingTriangle": 0
+    },
+    {
+      "sequence": 21522,
+      "savedTiles": 15,
+      "atlasSliceBytes": 234888,
+      "reflectionSamples": 16486,
+      "liveMisses": 348,
+      "liveMissWithColumnIntersection": 0,
+      "liveMissWithDownFacingColumnEntry": 0,
+      "recoveredMissDistanceP10P50P90": [],
+      "nearerColumnInFrontOfLiveScreenHit": 0,
+      "nearerDownFacingColumnInFrontOfScreenHit": 0,
+      "liveTriangleSamples": 7202,
+      "columnWithinPointOneTwoOfTriangle": 5521,
+      "liveDownFacingTriangleSamples": 2642,
+      "columnWithinPointOneTwoOfDownFacingTriangle": 1989
+    }
+  ],
+  "scope": "Uses the current Slang traversal compiled for CPU. Only detail-0 column pages present in each frame are reconstructed from saved FullData using Minecraft solid and leaf states. Uses the current two-span packing, 16-block trim, and shader budgets. The atlas has no material colours and the replay omits the live near-ownership mask."
+}

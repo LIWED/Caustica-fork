@@ -1,0 +1,55 @@
+{
+  "junit": {
+    "tests": 290,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 63
+  },
+  "validatedShaders": 28,
+  "shaderBytesEqualToPrevious": true,
+  "sha256": "3d39a86a0a39a190af865ba5b78e1b788a55d61153516a0ace068001e8dfd1ac",
+  "activeJar": "caustica-0.5-dh-bounded-optics-test.jar",
+  "previousJar": "caustica-0.5-dh-native-shading-test.jar.disabled",
+  "previousSha256": "de8053503d1054eb4dcc6bda0ac9a8371f878579b241f2654cc6448aa1ba8cda",
+  "deployedAt": "2026-11-20T22:35:31.9495625+08:00",
+  "sourceDelta": [
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/mixin/MinecraftMixin.java",
+      "change": "modified",
+      "baselineSha256": "a80b9564b7197dc1f79fade47f23689bcbdf60de1223f4972f4ce1c196b57e0c",
+      "candidateSha256": "f620ed865d8286c27b65a75baa6de5fe496f5b672571266997fc181a187f2ac1"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/mixin/VulkanGpuSurfaceMixin.java",
+      "change": "modified",
+      "baselineSha256": "310e91ba6dc3018b33dc0b13983ef2e7fb34fa4cb23ef015d647ac58deeef4a5",
+      "candidateSha256": "0fdba5c28b4d41a903cb2d51f7891d059adff8c70671e2bc9fd46f9827ae3139"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtLodScene.java",
+      "change": "modified",
+      "baselineSha256": "82969a3043335c33be2a07f9bef4004945caef0c019f9b52d185d89791fafd6c",
+      "candidateSha256": "c9536b376a8824591764404d0113520003cbda265847796d725f49e206d1672b"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtReflex.java",
+      "change": "modified",
+      "baselineSha256": "1801320fc4367388a028c432c11c65fc0073c62f8b652f9ab9e51ce01fe446d2",
+      "candidateSha256": "cc51c90aeb33faeb77cee6bdffe50fc7c3fee57c00fb8c3af574b15a618263f8"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtReflexPacingGuard.java",
+      "change": "added",
+      "baselineSha256": null,
+      "candidateSha256": "302132ba20479889d9490b377c046a3b5ad142989c893cb655778deb9607a3ec"
+    },
+    {
+      "path": "src/test/java/dev/comfyfluffy/caustica/rt/RtReflexPacingGuardTest.java",
+      "change": "added",
+      "baselineSha256": null,
+      "candidateSha256": "04e9dc4ec33128294481e2097fe96ca21b287d3f56a2ecba9f3d6f8d3705a057"
+    }
+  ],
+  "runtimeAcceptance": "Awaiting in-game pacing, FPS and appearance retest."
+}

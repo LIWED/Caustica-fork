@@ -1,0 +1,159 @@
+{
+  "source": "Caustica frame.csv and per-stage GPU timing logs",
+  "packageSha256": "a7bd78a52e95bdcb96a5667234029140258cce44b252c7214a4e08b8aef0498e",
+  "settings": {
+    "display": [
+      2560,
+      1411
+    ],
+    "internal": [
+      1280,
+      706
+    ],
+    "rrQuality": "performance",
+    "frameGeneration": 2,
+    "distantHorizons": false
+  },
+  "scope": "Real completed frame throughput and CPU work inside the render envelope. Physical display intervals were outside this experiment.",
+  "samples": [
+    {
+      "phase": "baseline_clear",
+      "maxBgThreadsOverride": null,
+      "startedAt": "2026-11-21T15:49:35.905195+08:00",
+      "foregroundChecks": 84,
+      "profile": {
+        "frames": 741,
+        "elapsedSeconds": 22.016,
+        "framesPerSecond": 33.66,
+        "medianMs": 2.663,
+        "p95Ms": 3.701,
+        "p99Ms": 4.637,
+        "maxMs": 12.881,
+        "over33ms": 0,
+        "over50ms": 0,
+        "framesWithTerrainBuilds": 78,
+        "workload": {
+          "sectionsSnapshotted": 2346,
+          "sectionCopies": 1508,
+          "terrainBuildsCompleted": 749,
+          "weatherColumnsCaptured": 0,
+          "gcCount": 3,
+          "gcPauseMs": 16
+        },
+        "stages": {
+          "terrain.snapshotDispatchMs": {
+            "p95Ms": 0.085,
+            "maxMs": 0.29
+          },
+          "terrain.drainCompletionMs": {
+            "p95Ms": 0.011,
+            "maxMs": 0.229
+          },
+          "terrain.publishMs": {
+            "p95Ms": 0.044,
+            "maxMs": 0.077
+          },
+          "entity.weatherMs": {
+            "p95Ms": 0.005,
+            "maxMs": 0.013
+          },
+          "frame.dhNativeMs": {
+            "p95Ms": 0.0,
+            "maxMs": 0.001
+          }
+        }
+      },
+      "medianReportedRealFps": 33.9,
+      "medianReportedPresentFps": 67.8,
+      "gpuStageGroupMedianMs": {
+        "cloudEnvironment": 0.051,
+        "tlas": 0.156,
+        "primary": 3.817,
+        "indirect": 14.82,
+        "rr": 4.814,
+        "exposure": 0.104,
+        "display": 0.076,
+        "copy": 0.037
+      }
+    },
+    {
+      "phase": "cap8",
+      "maxBgThreadsOverride": 8,
+      "startedAt": "2026-11-21T15:42:40.876738+08:00",
+      "foregroundChecks": 84,
+      "profile": {
+        "frames": 596,
+        "elapsedSeconds": 22.047,
+        "framesPerSecond": 27.03,
+        "medianMs": 2.724,
+        "p95Ms": 3.413,
+        "p99Ms": 5.239,
+        "maxMs": 10.345,
+        "over33ms": 0,
+        "over50ms": 0,
+        "framesWithTerrainBuilds": 79,
+        "workload": {
+          "sectionsSnapshotted": 2385,
+          "sectionCopies": 1860,
+          "terrainBuildsCompleted": 726,
+          "weatherColumnsCaptured": 0,
+          "gcCount": 1,
+          "gcPauseMs": 7
+        },
+        "stages": {
+          "terrain.snapshotDispatchMs": {
+            "p95Ms": 0.088,
+            "maxMs": 0.349
+          },
+          "terrain.drainCompletionMs": {
+            "p95Ms": 0.01,
+            "maxMs": 0.021
+          },
+          "terrain.publishMs": {
+            "p95Ms": 0.041,
+            "maxMs": 0.096
+          },
+          "entity.weatherMs": {
+            "p95Ms": 0.001,
+            "maxMs": 0.003
+          },
+          "frame.dhNativeMs": {
+            "p95Ms": 0.0,
+            "maxMs": 0.004
+          }
+        }
+      },
+      "medianReportedRealFps": 27.05,
+      "medianReportedPresentFps": 54.15,
+      "gpuStageGroupMedianMs": {
+        "cloudEnvironment": 0.051,
+        "tlas": 0.236,
+        "primary": 4.109,
+        "indirect": 22.035,
+        "rr": 4.846,
+        "exposure": 0.105,
+        "display": 0.076,
+        "copy": 0.04
+      }
+    }
+  ],
+  "excludedComparisons": [
+    {
+      "phase": "baseline",
+      "reason": "Weather geometry was active",
+      "weatherStageP95Ms": 8.539,
+      "weatherStageMaxMs": 51.296,
+      "frameMaxMs": 57.915
+    },
+    {
+      "phase": "baseline_repeat",
+      "reason": "Launcher did not deliver the attempted worker cap and there were no terrain builds"
+    },
+    {
+      "phase": "baseline_focus_mix",
+      "reason": "Foreground window changed during capture"
+    }
+  ],
+  "settingsRestored": true,
+  "decision": "Keep default worker count"
+}

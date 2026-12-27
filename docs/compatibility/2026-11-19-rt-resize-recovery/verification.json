@@ -1,0 +1,67 @@
+{
+  "version": "0.5",
+  "minecraft": "26.2",
+  "compiledEntries": {
+    ".class": 416,
+    ".spv": 28
+  },
+  "junit": {
+    "tests": 287,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 62
+  },
+  "sourceDelta": [
+    {
+      "path": "shaders/display/display.comp",
+      "change": "modified",
+      "baselineSha256": "1ec9616521c0f68e646adfeab69b130538ee67c7a09447c44d41bb8c0f2d6008",
+      "candidateSha256": "8658b6a47b4bcf249e774e892b99483de3a05238c397a989020531bb10fbf955"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtComposite.java",
+      "change": "modified",
+      "baselineSha256": "5cfab792c0a6b87a3a455923b519b03f82baaef8fad246652d29b7affbe4e326",
+      "candidateSha256": "1e3bdbd32dfeee0c5e10c621f0c2aa9fafdab9474f9e6969b990a62de1c241be"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/RtFramePresenter.java",
+      "change": "modified",
+      "baselineSha256": "4c61d8325e9ff34ff96cb873f14d15fc7ba30ded91e4ae42914a00e1a5b628e3",
+      "candidateSha256": "164ac52342816a390f42fec4286285196a52117c97fa70961e1f991df0681c67"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtDlssFg.java",
+      "change": "modified",
+      "baselineSha256": "946d2c78f82327674b843bb73383e2d9c55056856ae4fe1770ace8ea2d1130cd",
+      "candidateSha256": "f8e955853fcf6f3ee7768d9211372ef91c4a362cebd149b117fd5b196ec9e540"
+    },
+    {
+      "path": "src/main/java/dev/comfyfluffy/caustica/rt/pipeline/RtFgMemoryRecovery.java",
+      "change": "added",
+      "baselineSha256": null,
+      "candidateSha256": "f8572d0aaae9403cc3c2f3ba05374f2296cb0c86eea18ec80e9e70fb082de645"
+    },
+    {
+      "path": "src/test/java/dev/comfyfluffy/caustica/rt/pipeline/RtFgMemoryRecoveryTest.java",
+      "change": "added",
+      "baselineSha256": null,
+      "candidateSha256": "64172a035642f3eb7b80f5aa2c0d40494ebf050c236c86894af5751294c91dba"
+    }
+  ],
+  "shaderEmbeddedSourcesEqualCurrentSnapshot": true,
+  "nativeLibrariesUnchangedFromAcceptedBase": true,
+  "sha256": "bf70b5b876936684ce12770818d7b7fddd01504e3143c1b65691321fb1981b49",
+  "activeJar": "caustica-0.5-rt-resize-recovery-test.jar",
+  "previousJar": "caustica-0.5-dh-reflection-columns-test.jar.disabled",
+  "previousSha256": "97499a97e0eb950f0f473717d75a3fa6434f1f7b81b3f88568580abd39a31c32",
+  "activatedAt": "2026-11-19T21:32:19.2239783+08:00",
+  "shaderValidationFlags": [
+    "--target-env",
+    "vulkan1.3",
+    "--scalar-block-layout"
+  ],
+  "expectedOptionalImageBytesSavedAt2560x1411": 86691816,
+  "runtimeAcceptance": "Pending a small-large-small viewport comparison."
+}

@@ -47,6 +47,7 @@ import net.minecraft.data.AtlasIds;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.material.FluidState;
 import org.joml.Vector3fc;
 
@@ -93,6 +94,8 @@ import dev.comfyfluffy.caustica.rt.terrain.RtSectionTable.SectionGeom;
  * are retired against graphics timeline completion (no {@code waitIdle} on the hot path).
  */
 public final class RtTerrain {
+    static final boolean SCHEDULING = Boolean.parseBoolean(System.getProperty("caustica.rt.terrainScheduling", "true"));
+    private static final boolean MERGE_EDITS = Boolean.parseBoolean(System.getProperty("caustica.rt.mergeDirtySections", "true"));
     // The render thread snapshots and publishes; workers mesh, allocate/fill, prepare BLAS/OMM objects,
     // and enqueue builds. The streaming pass is bounded so render-thread bookkeeping stays flat.
     private static int asyncDispatchPerPass() {
@@ -110,7 +113,6 @@ public final class RtTerrain {
     }
 
     private static final int SECTION_ENTRY_BYTES = 32; // {u64 primAddr, u64 uvAddr, u32 triBase[4]}
-    private static final long NO_TESS_TOKEN = Long.MIN_VALUE;
     private static final int NO_MISSING_INDEX = -1;
     private static final long NO_DIRTY_GROUP = 0L;
     // If no render frame has driven a streaming pass for this long, the 20 TPS tick takes over (loading
@@ -128,19 +130,22 @@ public final class RtTerrain {
         return CausticaConfig.Rt.Terrain.REBASE_DISTANCE_BLOCKS.value();
     }
 
+    private static final RtLodCoverage.Coverage EMPTY_LOD_COVERAGE = RtLodCoverage.build(new long[0]);
     private static final RtTerrain INSTANCE = new RtTerrain();
+
+    private long lodCoverageRevision;
+    private long cachedLodCoverageRevision = -1L;
+    private RtLodCoverage.Coverage cachedLodCoverage = EMPTY_LOD_COVERAGE;
 
     private final Long2ObjectOpenHashMap<SectionGeom> resident = new Long2ObjectOpenHashMap<>();
     // Persistent palette snapshots for tessellation regions (render-thread only); invalidated on dirty
     // sections, column unload/window-leave, and full clears.
     private final RtSectionSnapshots snapshots = new RtSectionSnapshots();
-    private LongOpenHashSet published = new LongOpenHashSet();
-    private final LongOpenHashSet empty = new LongOpenHashSet(); // loaded, in-window sections with no geometry
+    private final LongOpenHashSet published = new LodCoverageSet();
+    private final LongOpenHashSet empty = new LodCoverageSet(); // loaded, in-window sections with no geometry
     private final Object dirtyLock = new Object();
-    private final LongOpenHashSet dirty = new LongOpenHashSet(); // edited sections to re-extract
-    private final LongArrayList dirtyDrain = new LongArrayList();
-    private final ArrayList<DirtyEvent> dirtyEvents = new ArrayList<>();
-    private final ArrayList<DirtyEvent> dirtyEventDrain = new ArrayList<>();
+    private DirtySectionBatch dirty = new DirtySectionBatch(MERGE_EDITS);
+    private DirtySectionBatch dirtyDrain = new DirtySectionBatch(MERGE_EDITS);
     // Persistent desired window and queued work. The expensive section window is rebuilt only when the
     // player crosses a section/radius/Y-band boundary; steady ticks poll chunk columns for load changes.
     private final LongOpenHashSet desired = new LongOpenHashSet();
@@ -155,17 +160,18 @@ public final class RtTerrain {
     // frames, so evicted geometry waits here until the next publish pass retires it.
     private final List<SectionGeom> removed = new ArrayList<>();
     private final List<PreparedSection> prepared = new ArrayList<>();
-    // Worker/build bookkeeping. `inFlight` maps a dispatched section key to a monotonic token; a completed
-    // task whose token no longer matches is discarded. The active-task barrier spans worker + GPU lifetime.
-    private final Long2LongOpenHashMap inFlight = new Long2LongOpenHashMap();
+    // Task identity is the publication token. Only the render thread touches the map. Workers and
+    // the GPU executor see invalidation through the task's volatile flag and world epoch.
+    private final Long2ObjectOpenHashMap<SectionTask> inFlight = new Long2ObjectOpenHashMap<>();
+    private final TerrainUploadQueue uploads = new TerrainUploadQueue();
+    // Ownership lasts through the wait for sibling results, even after leaving inFlight.
     private final Long2LongOpenHashMap inFlightDirtyGroup = new Long2LongOpenHashMap();
     private final Long2ObjectOpenHashMap<DirtyGroup> dirtyGroups = new Long2ObjectOpenHashMap<>();
     private final ConcurrentLinkedQueue<SectionResult> completedBuilds = new ConcurrentLinkedQueue<>();
     private final Object activeTaskLock = new Object();
-    private int activeTasks;
+    private volatile int activeTasks;
     /** Invalidates all worker/GPU work from a detached world residency without joining it. */
     private volatile long terrainEpoch = 1L;
-    private long buildToken;
     private long dirtyGroupSeq;
     private final RtSectionTable table = new RtSectionTable();
     private boolean ready;
@@ -194,11 +200,11 @@ public final class RtTerrain {
     // When the last streaming pass ran on a render frame — the tick fallback watches this (see
     // STREAM_FALLBACK_AFTER_NANOS).
     private long lastFrameStreamNanos;
+    private long lastFallbackStreamNanos;
 
     private RtTerrain() {
         missingIndex.defaultReturnValue(NO_MISSING_INDEX);
         queuedDirtyGroup.defaultReturnValue(NO_DIRTY_GROUP);
-        inFlight.defaultReturnValue(NO_TESS_TOKEN);
         inFlightDirtyGroup.defaultReturnValue(NO_DIRTY_GROUP);
     }
 
@@ -230,6 +236,84 @@ public final class RtTerrain {
         return table.instances;
     }
 
+    /** Same authority as isSectionReady, including published empty sections. Render-thread only. */
+    public RtLodCoverage.Coverage lodCoverageSnapshot() {
+        if (!ready) return EMPTY_LOD_COVERAGE;
+        if (cachedLodCoverageRevision == lodCoverageRevision) return cachedLodCoverage;
+        LongArrayList keys = new LongArrayList(published.size() + empty.size());
+        for (LongIterator it = published.iterator(); it.hasNext(); ) {
+            long key = it.nextLong();
+            if (resident.containsKey(key)) keys.add(key);
+        }
+        keys.addAll(empty);
+        cachedLodCoverage = RtLodCoverage.build(keys.toLongArray());
+        cachedLodCoverageRevision = lodCoverageRevision;
+        return cachedLodCoverage;
+    }
+
+    private void invalidateLodCoverage() {
+        lodCoverageRevision++;
+    }
+
+    private void putCoverageResident(long key, SectionGeom geometry) {
+        resident.put(key, geometry);
+        // Replacements are publication events too, even if the ready-key union stays equal.
+        invalidateLodCoverage();
+    }
+
+    private SectionGeom removeCoverageResident(long key) {
+        SectionGeom previous = resident.remove(key);
+        if (previous != null) invalidateLodCoverage();
+        return previous;
+    }
+
+    private void clearCoverageResident() {
+        if (!resident.isEmpty()) {
+            resident.clear();
+            invalidateLodCoverage();
+        }
+    }
+
+    /** Mutations are rare; unchanged frames return above without scanning any section keys. */
+    private final class LodCoverageSet extends LongOpenHashSet {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public boolean add(long key) {
+            boolean changed = super.add(key);
+            if (changed) invalidateLodCoverage();
+            return changed;
+        }
+
+        @Override
+        public boolean remove(long key) {
+            boolean changed = super.remove(key);
+            if (changed) invalidateLodCoverage();
+            return changed;
+        }
+
+        @Override
+        public void clear() {
+            if (!isEmpty()) {
+                super.clear();
+                invalidateLodCoverage();
+            }
+        }
+
+        @Override
+        public LongIterator iterator() {
+            LongIterator iterator = super.iterator();
+            return new LongIterator() {
+                @Override public boolean hasNext() { return iterator.hasNext(); }
+                @Override public long nextLong() { return iterator.nextLong(); }
+                @Override public void remove() {
+                    iterator.remove();
+                    invalidateLodCoverage();
+                }
+            };
+        }
+    }
+
     /** Section table device address: {@code {u64 primAddr, u64 uvAddr, u32 triBase[4]}} per section, indexed by gl_InstanceCustomIndexEXT. */
     public long tableAddress() {
         return table.address();
@@ -259,6 +343,14 @@ public final class RtTerrain {
 
     public long lightGridSpanBufferAddress() {
         return lightGrid.published().spanAddress();
+    }
+
+    public int lightGridPooledCellCount() {
+        return lightGrid.published().pooledCellCount();
+    }
+
+    public long lightGridCellPoolSpanAddress() {
+        return lightGrid.published().cellPoolSpanAddress();
     }
 
     public int lightGridOriginX() {
@@ -336,24 +428,11 @@ public final class RtTerrain {
      * Interior edits stay within one section (±1 doesn't cross a 16-block boundary).
      */
     public static void markBlocksDirty(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        RtFogExposure.INSTANCE.invalidate(minX, minY, minZ, maxX, maxY, maxZ);
         RtTerrain terrain = INSTANCE;
         synchronized (terrain.dirtyLock) {
-            LongArrayList keys = new LongArrayList();
-            for (int scx = (minX - 1) >> 4; scx <= (maxX + 1) >> 4; scx++) {
-                for (int scy = (minY - 1) >> 4; scy <= (maxY + 1) >> 4; scy++) {
-                    for (int scz = (minZ - 1) >> 4; scz <= (maxZ + 1) >> 4; scz++) {
-                        keys.add(sectionKey(scx, scy, scz));
-                    }
-                }
-            }
-            if (!keys.isEmpty()) {
-                long groupId = ++terrain.dirtyGroupSeq;
-                if (groupId == NO_DIRTY_GROUP) {
-                    groupId = ++terrain.dirtyGroupSeq;
-                }
-                terrain.dirtyEvents.add(new DirtyEvent(groupId, keys));
-                terrain.dirtyPending = true;
-            }
+            terrain.dirty.add(minX, minY, minZ, maxX, maxY, maxZ);
+            terrain.dirtyPending = true;
         }
     }
 
@@ -413,23 +492,14 @@ public final class RtTerrain {
         // Re-extract edited sections. Drain under a short lock so concurrent block updates are not lost.
         try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("terrain.dirtyDrain")) {
             drainDirty();
-            if (!dirtyDrain.isEmpty()) {
-                for (LongIterator it = dirtyDrain.iterator(); it.hasNext(); ) {
-                    long key = it.nextLong();
-                    handleDirtySection(key, NO_DIRTY_GROUP);
-                }
-            }
-            if (!dirtyEventDrain.isEmpty()) {
-                for (DirtyEvent event : dirtyEventDrain) {
-                    handleDirtyEvent(event);
-                }
-            }
         }
         // Dispatch/drain/build normally runs per render frame (RtComposite → frame()). If no frame has
-        // streamed recently — loading screen, no world rendering — drive it from here with the bigger
-        // bounded fallback pass so the world still fills.
-        if (System.nanoTime() - lastFrameStreamNanos > STREAM_FALLBACK_AFTER_NANOS) {
-            stream(ctx);
+        // streamed recently (loading screen or hidden window), drive bounded fallback passes here.
+        long now = System.nanoTime();
+        if (now - lastFrameStreamNanos > STREAM_FALLBACK_AFTER_NANOS
+                && (!SCHEDULING || TerrainUploadQueue.fallbackDue(now, lastFallbackStreamNanos))) {
+            lastFallbackStreamNanos = now;
+            stream(ctx, true);
         }
     }
 
@@ -439,8 +509,10 @@ public final class RtTerrain {
         if (mc.level == null || mc.player == null) {
             return;
         }
+        // The first rendered frame after a fallback tick spends the remainder of that pass.
+        boolean refill = !SCHEDULING || lastFallbackStreamNanos <= lastFrameStreamNanos;
         lastFrameStreamNanos = System.nanoTime();
-        stream(ctx);
+        stream(ctx, refill);
     }
 
     /**
@@ -448,11 +520,20 @@ public final class RtTerrain {
      * new section snapshots to the worker pool. Per-pass result and dispatch caps bound render-thread
      * work. Skips silently when there is nothing to do (no stats row).
      */
-    private void stream(RtContext ctx) {
+    private void stream(RtContext ctx, boolean refill) {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         if (level == null || mc.player == null) {
             return;
+        }
+        // Refill even with no new snapshots to dispatch. A deferred upload may be the only work left.
+        if (refill) {
+            long limit = SCHEDULING ? 1024L * CausticaConfig.Rt.Terrain.UPLOAD_KIB_PER_PASS.value() : 0;
+            long submitted = uploads.beginPass(limit);
+            RtFrameStats.FRAME.count("terrainUploadPasses", 1);
+            RtFrameStats.FRAME.count("terrainUploadBytes", submitted);
+            RtFrameStats.FRAME.peak("terrainUploadPeakPassBytes", submitted);
+            RtFrameStats.FRAME.peak("terrainUploadsPending", uploads.pending());
         }
         if (reextract.isEmpty() && missing.isEmpty()
                 && completedBuilds.isEmpty()
@@ -492,7 +573,9 @@ public final class RtTerrain {
         // Snapshot and dispatch a bounded number of new worker-owned section builds.
         try (RtFrameStats.Scope ignored = RtFrameStats.FRAME.stage("terrain.snapshotDispatch")) {
             DispatchContext dispatch = null;
-            int dispatchSlots = Math.min(asyncDispatchPerPass(), Math.max(0, maxInflight() - inFlight.size()));
+            // Cancelled snapshots can still be held by workers after leaving the desired window.
+            int outstanding = SCHEDULING ? Math.max(inFlight.size(), activeTasks) : inFlight.size();
+            int dispatchSlots = Math.min(asyncDispatchPerPass(), Math.max(0, maxInflight() - outstanding));
             if (dispatchSlots > 0 && !reextract.isEmpty()) {
                 if (dispatch == null) {
                     dispatch = dispatchContext(ctx, level);
@@ -637,7 +720,7 @@ public final class RtTerrain {
             clearQueuedWork(key, true);
             invalidateInFlight(key);
             empty.remove(key);
-            SectionGeom g = resident.remove(key);
+            SectionGeom g = removeCoverageResident(key);
             if (g != null) {
                 removed.add(g);
             }
@@ -650,6 +733,7 @@ public final class RtTerrain {
             if (!desired.contains(e.getLongKey())) {
                 removed.add(e.getValue());
                 it.remove();
+                invalidateLodCoverage();
             }
         }
         removeKeysNotIn(empty, desired);
@@ -657,9 +741,9 @@ public final class RtTerrain {
         removeQueuedGroupsNotIn(desired);
     }
 
-    private void handleDirtyEvent(DirtyEvent event) {
+    private void handleDirtyEvent(LongArrayList keys) {
         int groupMembers = 0;
-        for (LongIterator it = event.keys().iterator(); it.hasNext(); ) {
+        for (LongIterator it = keys.iterator(); it.hasNext(); ) {
             if (canGroupDirtySection(it.nextLong())) {
                 groupMembers++;
             }
@@ -667,11 +751,12 @@ public final class RtTerrain {
 
         long groupId = NO_DIRTY_GROUP;
         if (groupMembers > 1) {
-            groupId = event.groupId();
-            dirtyGroups.put(groupId, new DirtyGroup(groupId, groupMembers, event.keys()));
+            groupId = ++dirtyGroupSeq;
+            if (groupId == NO_DIRTY_GROUP) groupId = ++dirtyGroupSeq;
+            dirtyGroups.put(groupId, new DirtyGroup(groupId, groupMembers, keys));
         }
 
-        for (LongIterator it = event.keys().iterator(); it.hasNext(); ) {
+        for (LongIterator it = keys.iterator(); it.hasNext(); ) {
             long key = it.nextLong();
             long memberGroup = groupId != NO_DIRTY_GROUP
                     && dirtyGroups.containsKey(groupId)
@@ -687,14 +772,8 @@ public final class RtTerrain {
     }
 
     private boolean handleDirtySection(long key, long dirtyGroup) {
-        snapshots.invalidate(key); // block data changed — the cached palette snapshot is stale
-        boolean wasEmpty = empty.remove(key);
-        if (wasEmpty && dirtyGroup != NO_DIRTY_GROUP) {
-            DirtyGroup group = dirtyGroups.get(dirtyGroup);
-            if (group != null) {
-                group.restoreEmptyKeys.add(key);
-            }
-        }
+        snapshots.invalidateEdit(key, dirtyDrain);
+        empty.remove(key);
         invalidateInFlight(key); // invalidate any in-flight build of the now-stale section
         if (!desired.contains(key)) {
             clearQueuedWork(key, true);
@@ -715,7 +794,8 @@ public final class RtTerrain {
     }
 
     private boolean enqueueMissingIfNeeded(long key) {
-        if (resident.containsKey(key) || empty.contains(key) || inFlight.containsKey(key)) {
+        if (resident.containsKey(key) || empty.contains(key) || inFlight.containsKey(key)
+                || inFlightDirtyGroup.containsKey(key)) {
             return false;
         }
         if (missingIndex.get(key) != NO_MISSING_INDEX) {
@@ -782,9 +862,10 @@ public final class RtTerrain {
     }
 
     private void invalidateInFlight(long key) {
-        long token = inFlight.remove(key);
+        SectionTask task = inFlight.remove(key);
+        if (task != null) task.cancel();
         long groupId = inFlightDirtyGroup.remove(key);
-        if (token != NO_TESS_TOKEN && groupId != NO_DIRTY_GROUP) {
+        if (groupId != NO_DIRTY_GROUP) {
             cancelDirtyGroup(groupId);
         }
     }
@@ -793,6 +874,7 @@ public final class RtTerrain {
         for (LongIterator it = inFlight.keySet().iterator(); it.hasNext(); ) {
             long key = it.nextLong();
             if (!keep.contains(key)) {
+                inFlight.get(key).cancel();
                 it.remove();
                 long groupId = inFlightDirtyGroup.remove(key);
                 if (groupId != NO_DIRTY_GROUP) {
@@ -804,6 +886,10 @@ public final class RtTerrain {
 
     private void removeQueuedGroupsNotIn(LongOpenHashSet keep) {
         LongArrayList cancelGroups = new LongArrayList();
+        for (LongIterator it = inFlightDirtyGroup.keySet().iterator(); it.hasNext(); ) {
+            long key = it.nextLong();
+            if (!keep.contains(key)) cancelGroups.add(inFlightDirtyGroup.get(key));
+        }
         for (LongIterator it = queuedDirtyGroup.keySet().iterator(); it.hasNext(); ) {
             long key = it.nextLong();
             if (!keep.contains(key)) {
@@ -852,19 +938,22 @@ public final class RtTerrain {
     }
 
     private void drainDirty() {
-        dirtyDrain.clear();
-        dirtyEventDrain.clear();
         if (!dirtyPending) {
             return;
         }
         synchronized (dirtyLock) {
-            for (LongIterator it = dirty.iterator(); it.hasNext(); ) {
-                dirtyDrain.add(it.nextLong());
-            }
-            dirtyEventDrain.addAll(dirtyEvents);
-            dirty.clear();
-            dirtyEvents.clear();
+            DirtySectionBatch next = dirtyDrain;
+            dirtyDrain = dirty;
+            dirty = next;
             dirtyPending = false;
+        }
+        try {
+            RtFrameStats.FRAME.count("terrainDirtySignals", dirtyDrain.signals());
+            RtFrameStats.FRAME.count("terrainDirtyKeys", dirtyDrain.visits());
+            RtFrameStats.FRAME.count("terrainDirtyProcessed", dirtyDrain.sections());
+            dirtyDrain.forEachGroup(this::handleDirtyEvent);
+        } finally {
+            dirtyDrain.clear();
         }
     }
 
@@ -945,8 +1034,19 @@ public final class RtTerrain {
                 continue; // stays queued; dispatched once the neighbours load
             }
             removeMissing(key);
+            int sy = sectionY(key);
+            // A missing, entirely air section cannot emit primitives. Do not bypass dirty groups,
+            // debug-world synthetic blocks or the initial empty-table bring-up.
+            if (SCHEDULING && ready && !dispatch.level().isDebug() && !queuedDirtyGroup.containsKey(key)) {
+                var column = chunkSource.getChunk(sx, sz, ChunkStatus.FULL, false);
+                if (column != null && column.getSections()[column.getSectionIndexFromSectionY(sy)].hasOnlyAir()) {
+                    empty.add(key);
+                    RtFrameStats.FRAME.count("terrainAirSkipped", 1);
+                    continue;
+                }
+            }
             remaining--;
-            dispatchSectionBuild(dispatch, key, sx, sectionY(key), sz);
+            dispatchSectionBuild(dispatch, key, sx, sy, sz, sx == pcx && sz == pcz);
         }
     }
 
@@ -1044,7 +1144,7 @@ public final class RtTerrain {
             SectionGeom g = resident.get(key);
             queuedReextract.remove(key);
             removeUnsorted(reextract, reextract.indexOf(key));
-            dispatchSectionBuild(dispatch, key, g.sx >> 4, g.sy >> 4, g.sz >> 4);
+            dispatchSectionBuild(dispatch, key, g.sx >> 4, g.sy >> 4, g.sz >> 4, true);
             remaining--;
             dispatched++;
         }
@@ -1068,20 +1168,19 @@ public final class RtTerrain {
     }
 
     /** Snapshot one section and dispatch its complete worker → GPU build lifecycle. */
-    private void dispatchSectionBuild(DispatchContext dispatch, long key, int sx, int sy, int sz) {
+    private void dispatchSectionBuild(DispatchContext dispatch, long key, int sx, int sy, int sz, boolean urgent) {
         RtFrameStats.FRAME.count("sectionsSnapshotted", 1);
         RtSectionSnapshots.Region region = snapshots.createRegion(dispatch.level(), sx, sy, sz);
-        long token = ++buildToken;
         long dirtyGroup = queuedDirtyGroup.remove(key);
         if (dirtyGroup != NO_DIRTY_GROUP && !dirtyGroups.containsKey(dirtyGroup)) {
             dirtyGroup = NO_DIRTY_GROUP;
         }
         RtMaterialRegistry.Snapshot materialSnapshot = RtMaterialRegistry.INSTANCE.requireSnapshot();
-        SectionTask task = new SectionTask(key, token, sx << 4, sy << 4, sz << 4, dirtyGroup,
+        SectionTask task = new SectionTask(key, sx << 4, sy << 4, sz << 4,
                 terrainEpoch, materialSnapshot.epoch());
         beginActiveTask();
         try {
-            RtWorkerPool.INSTANCE.submit(() -> {
+            RtWorkerPool.INSTANCE.submit(urgent || dirtyGroup != NO_DIRTY_GROUP, () -> {
                 try {
                     if (!isTaskCurrent(task)) {
                         completeTask(task, null, null, null);
@@ -1104,17 +1203,7 @@ public final class RtTerrain {
                         PreparedSection prepared = RtSectionBuilder.prepare(dispatch.ctx(), packed,
                                 cpu.opacityMicromap(), CausticaConfig.Rt.Terrain.BLAS_COMPACTION.value(),
                                 task.key, task.sox, task.soy, task.soz);
-                        if (!isTaskCurrent(task)) {
-                            destroyPreparedSection(prepared);
-                            completeTask(task, null, null, null);
-                            return;
-                        }
-                        try {
-                            submitTerrainBuild(dispatch.ctx(), task, prepared);
-                        } catch (Throwable t) {
-                            RtSectionBuilder.destroy(prepared);
-                            throw t;
-                        }
+                        uploads.offer(new PendingUpload(dispatch.ctx(), task, prepared));
                     }
                 } catch (Throwable t) {
                     completeTask(task, null, null, t);
@@ -1125,11 +1214,36 @@ public final class RtTerrain {
             finishActiveTask();
             throw t;
         }
-        inFlight.put(key, token);
+        inFlight.put(key, task);
         if (dirtyGroup != NO_DIRTY_GROUP) {
             inFlightDirtyGroup.put(key, dirtyGroup);
         } else {
             inFlightDirtyGroup.remove(key);
+        }
+    }
+
+    /** A deferred entry owns one active-task slot until submitted or discarded. */
+    private final class PendingUpload implements TerrainUploadQueue.Upload {
+        private final RtContext ctx;
+        private final SectionTask task;
+        private final PreparedSection section;
+
+        PendingUpload(RtContext ctx, SectionTask task, PreparedSection section) {
+            this.ctx = ctx;
+            this.task = task;
+            this.section = section;
+        }
+
+        @Override public long bytes() { return section.upload().size; }
+        @Override public boolean current() { return isTaskCurrent(task); }
+        @Override public void discard() { completeTask(task, section, null, null); }
+
+        @Override public void submit() {
+            try {
+                submitTerrainBuild(ctx, task, section);
+            } catch (Throwable failure) {
+                completeTask(task, section, null, failure);
+            }
         }
     }
 
@@ -1220,7 +1334,7 @@ public final class RtTerrain {
     }
 
     private boolean isTaskCurrent(SectionTask task) {
-        return task.terrainEpoch == terrainEpoch;
+        return !task.cancelled && task.terrainEpoch == terrainEpoch;
     }
 
     private void beginActiveTask() {
@@ -1267,8 +1381,7 @@ public final class RtTerrain {
                 break;
             }
             SectionTask task = result.task();
-            long expected = inFlight.get(task.key);
-            boolean tokenValid = expected == task.token;
+            boolean tokenValid = inFlight.get(task.key) == task;
             boolean valid = tokenValid && task.terrainEpoch == terrainEpoch
                     && task.materialEpoch == RtMaterialRegistry.INSTANCE.epoch();
             if (!valid) {
@@ -1283,7 +1396,7 @@ public final class RtTerrain {
                 continue;
             }
             inFlight.remove(task.key);
-            long dirtyGroup = inFlightDirtyGroup.remove(task.key);
+            long dirtyGroup = inFlightDirtyGroup.get(task.key);
             if (result.failure() != null) {
                 if (result.prepared() != null) {
                     destroyPreparedSection(result.prepared());
@@ -1315,8 +1428,6 @@ public final class RtTerrain {
                     SectionGeom prev = resident.get(task.key);
                     if (prev != null) {
                         group.removed.add(prev);
-                    } else {
-                        group.restoreEmptyKeys.add(task.key);
                     }
                     group.emptyKeys.add(task.key);
                 } else {
@@ -1329,7 +1440,7 @@ public final class RtTerrain {
                 if (built == null) {
                     // Legitimately empty (air or fully-enclosed). If this was an in-place re-extract whose new
                     // state is empty, evict the old geom and retire it in this publish pass.
-                    SectionGeom prev = resident.remove(task.key);
+                    SectionGeom prev = removeCoverageResident(task.key);
                     if (prev != null) {
                         removed.add(prev);
                     }
@@ -1356,6 +1467,9 @@ public final class RtTerrain {
             return;
         }
         dirtyGroups.remove(group.id);
+        for (LongIterator it = group.keys.iterator(); it.hasNext(); ) {
+            inFlightDirtyGroup.remove(it.nextLong(), group.id);
+        }
         prepared.addAll(group.prepared);
         removed.addAll(group.removed);
         for (LongIterator it = group.emptyKeys.iterator(); it.hasNext(); ) {
@@ -1368,23 +1482,29 @@ public final class RtTerrain {
         if (group == null) {
             return;
         }
-        for (PreparedSection ps : group.prepared) {
-            destroyPreparedSection(ps);
-        }
-        for (LongIterator it = group.restoreEmptyKeys.iterator(); it.hasNext(); ) {
-            long key = it.nextLong();
-            if (desired.contains(key) && !resident.containsKey(key) && !inFlight.containsKey(key) && !isQueuedAnywhere(key)) {
-                empty.add(key);
-            }
-        }
         for (LongIterator it = group.keys.iterator(); it.hasNext(); ) {
             long key = it.nextLong();
-            if (queuedDirtyGroup.get(key) == groupId) {
-                queuedDirtyGroup.remove(key);
-            }
-            if (inFlightDirtyGroup.get(key) == groupId) {
-                inFlightDirtyGroup.remove(key);
-            }
+            queuedDirtyGroup.remove(key, groupId);
+            inFlightDirtyGroup.remove(key, groupId);
+        }
+        // A finished sibling is no longer queued or in flight. Discarding its result without
+        // rescheduling would leave the old mesh (or a previously empty section) indefinitely.
+        for (PreparedSection ps : group.prepared) {
+            destroyPreparedSection(ps);
+            retryHeldSection(ps.key());
+        }
+        for (LongIterator it = group.emptyKeys.iterator(); it.hasNext(); ) {
+            retryHeldSection(it.nextLong());
+        }
+    }
+
+    private void retryHeldSection(long key) {
+        if (!desired.contains(key) || inFlight.containsKey(key) || isQueuedAnywhere(key)) return;
+        RtFrameStats.FRAME.count("terrainDirtyRetries", 1);
+        if (resident.containsKey(key)) {
+            if (queuedReextract.add(key)) reextract.add(key);
+        } else {
+            enqueueMissingIfNeeded(key);
         }
     }
 
@@ -1417,16 +1537,12 @@ public final class RtTerrain {
                                    SpriteFinder blockSpriteFinder) {
     }
 
-    private record DirtyEvent(long groupId, LongArrayList keys) {
-    }
-
     private static final class DirtyGroup {
         final long id;
         final LongArrayList keys;
         final ArrayList<PreparedSection> prepared = new ArrayList<>();
         final ArrayList<SectionGeom> removed = new ArrayList<>();
         final LongArrayList emptyKeys = new LongArrayList();
-        final LongArrayList restoreEmptyKeys = new LongArrayList();
         int remaining;
 
         DirtyGroup(long id, int remaining, LongArrayList keys) {
@@ -1439,23 +1555,27 @@ public final class RtTerrain {
     /** An outstanding worker/GPU section build; terminal results enter one completion queue. */
     private static final class SectionTask {
         final long key;
-        final long token;
+        volatile boolean cancelled;
         final int sox;
         final int soy;
         final int soz;
-        final long dirtyGroup;
         final long terrainEpoch;
         final long materialEpoch;
-        SectionTask(long key, long token, int sox, int soy, int soz, long dirtyGroup,
+        SectionTask(long key, int sox, int soy, int soz,
                     long terrainEpoch, long materialEpoch) {
             this.key = key;
-            this.token = token;
             this.sox = sox;
             this.soy = soy;
             this.soz = soz;
-            this.dirtyGroup = dirtyGroup;
             this.terrainEpoch = terrainEpoch;
             this.materialEpoch = materialEpoch;
+        }
+
+        void cancel() {
+            if (SCHEDULING) {
+                cancelled = true;
+                RtFrameStats.FRAME.count("terrainTasksCancelled", 1);
+            }
         }
     }
 
@@ -1487,6 +1607,9 @@ public final class RtTerrain {
             boolean removesPublishedLights = current == g && hasLights(g.lights);
             int removedLightSlot = removesPublishedLights ? g.slot : -1;
             table.removePublished(resident, published, g);
+            // RtSectionTable owns this paired resident/published mutation.
+            invalidateLodCoverage();
+            if (current == null || current == g) RtAnimatedSprites.publish(g.key, RtAnimatedSprites.NONE);
             lightsChanged |= removesPublishedLights;
             if (removedLightSlot >= 0) lightSections.remove(removedLightSlot);
         }
@@ -1517,7 +1640,7 @@ public final class RtTerrain {
                 g.slot = prev.slot;
                 g.instanceIndex = prev.instanceIndex;
                 table.slots.set(g.slot, g);
-                resident.put(ps.key(), g);
+                putCoverageResident(ps.key(), g);
                 table.write(g);
                 table.instanceList.set(g.instanceIndex, table.instanceFor(g, baseX, baseY, baseZ));
                 retire(ctx, lastGraphicsUse, List.of(prev));
@@ -1525,12 +1648,13 @@ public final class RtTerrain {
                 g.slot = table.allocateSlot();
                 g.instanceIndex = table.instanceList.size();
                 table.slots.set(g.slot, g);
-                resident.put(ps.key(), g);
+                putCoverageResident(ps.key(), g);
                 table.write(g);
                 table.instanceList.add(table.instanceFor(g, baseX, baseY, baseZ));
             }
             if (sectionLightsChanged || prev == null) updateLightSection(g);
             published.add(ps.key());
+            RtAnimatedSprites.publish(ps.key(), ps.animatedSprites());
         }
         table.flushWrites();
 
@@ -1674,9 +1798,12 @@ public final class RtTerrain {
             return;
         }
 
+        invalidateLodCoverage(); // A new world/teardown generation also invalidates an already-empty grid.
         // Device teardown is the one path that must prove every worker and GPU callback has relinquished
         // its resources before the executor, allocator, and VkDevice disappear.
         terrainEpoch++;
+        RtAnimatedSprites.clear();
+        uploads.clear();
         lightGrid.cancelPending();
         drainTasksForClear(ctx);
         cancelAllDirtyGroups();
@@ -1686,11 +1813,9 @@ public final class RtTerrain {
         snapshots.clear();
         synchronized (dirtyLock) {
             dirty.clear(); // any pending re-extract keys refer to the old world/coords — drop them
-            dirtyEvents.clear();
             dirtyPending = false;
         }
         dirtyDrain.clear();
-        dirtyEventDrain.clear();
         desired.clear();
         desiredColumns.clear();
         loadedColumns.clear();
@@ -1731,7 +1856,7 @@ public final class RtTerrain {
         for (SectionGeom g : resident.values()) {
             g.destroy();
         }
-        resident.clear();
+        clearCoverageResident();
         empty.clear();
         table.instances = null;
         published.clear();
@@ -1757,6 +1882,9 @@ public final class RtTerrain {
     private void clearAsync(RtContext ctx) {
         ctx.gpuExecutor().throwIfFailed();
         terrainEpoch++;
+        RtAnimatedSprites.clear();
+        uploads.clear();
+        invalidateLodCoverage();
 
         // Token maps are render-thread ownership, so clearing them makes every old completion unpublishable
         // even in the narrow race where it observed the previous epoch immediately before this increment.
@@ -1770,7 +1898,7 @@ public final class RtTerrain {
         Set<SectionGeom> oldGeometry = Collections.newSetFromMap(new IdentityHashMap<>());
         oldGeometry.addAll(resident.values());
         oldGeometry.addAll(removed);
-        resident.clear();
+        clearCoverageResident();
         removed.clear();
 
         ArrayList<PreparedSection> oldPrepared = new ArrayList<>(prepared);
@@ -1785,11 +1913,9 @@ public final class RtTerrain {
         snapshots.clear();
         synchronized (dirtyLock) {
             dirty.clear();
-            dirtyEvents.clear();
             dirtyPending = false;
         }
         dirtyDrain.clear();
-        dirtyEventDrain.clear();
         desired.clear();
         desiredColumns.clear();
         loadedColumns.clear();

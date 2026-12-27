@@ -1,12 +1,15 @@
 package dev.comfyfluffy.caustica.mixin;
 
 import dev.comfyfluffy.caustica.CausticaConfig;
-import dev.comfyfluffy.caustica.client.RtVideoOptions;
+import dev.comfyfluffy.caustica.client.RtSettingsScreen;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.OptionsList;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.options.VideoSettingsScreen;
 import net.minecraft.network.chat.Component;
 import org.spongepowered.asm.mixin.Mixin;
@@ -16,26 +19,13 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Surfaces the runtime-tunable RT settings inside the vanilla Video Settings screen when the RT renderer is
- * enabled. Two changes, both gated on {@link CausticaConfig.Rt#ENABLED}:
- *
- * <ul>
- *   <li>The Quality section drops the vanilla options the path tracer supersedes (Ambient Occlusion and
- *       Entity Shadows are computed by RT global illumination / RT shadows).</li>
- *   <li>A trailing "Ray Tracing" section adds the {@link RtVideoOptions} controls.</li>
- * </ul>
- *
- * When RT is disabled the screen is left exactly as vanilla built it.
- */
+/** Keep vanilla settings on their own screen and expose one RT settings directory. */
 @Mixin(VideoSettingsScreen.class)
 public abstract class VideoSettingsScreenMixin {
     @Shadow
     private static OptionInstance<?>[] qualityOptions(Options options) {
         throw new AssertionError("mixin stub");
     }
-
-    private static final Component CAUSTICA$RT_HEADER = Component.translatable("caustica.options.rt.header");
 
     @Redirect(
         method = "addOptions",
@@ -60,23 +50,12 @@ public abstract class VideoSettingsScreenMixin {
 
     @Inject(method = "addOptions", at = @At("HEAD"))
     private void caustica$addRtOptions(CallbackInfo ci) {
-        if (!CausticaConfig.Rt.ENABLED.value()) {
-            return;
-        }
+        if (!CausticaConfig.Rt.ENABLED.value()) return;
         OptionsList list = ((OptionsSubScreenAccessor) (Object) this).getList();
-        if (list == null) {
-            return;
-        }
-        list.addHeader(CAUSTICA$RT_HEADER);
-        for (RtVideoOptions.Section section : RtVideoOptions.runtimeSections()) {
-            list.addHeader(Component.translatable(section.titleKey()));
-            list.addSmall(section.options());
-        }
-    }
-
-    @Inject(method = "removed", at = @At("TAIL"))
-    private void caustica$saveConfig(CallbackInfo ci) {
-        // Persist any RT settings the player changed in this screen to the TOML config.
-        CausticaConfig.save();
+        if (list == null) return;
+        list.addBig(Button.builder(Component.translatable("caustica.options.rt.menu"), button -> {
+            list.applyUnsavedChanges();
+            Minecraft.getInstance().gui.setScreen(new RtSettingsScreen((VideoSettingsScreen) (Object) this));
+        }).width(310).tooltip(Tooltip.create(Component.translatable("caustica.options.rt.menu.tooltip"))).build());
     }
 }
