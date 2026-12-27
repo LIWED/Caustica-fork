@@ -32,6 +32,44 @@ void cloudBandingTest(uint3 tid : SV_DispatchThreadID) {
     push.cloudShadow.x += float(edgeFlag);
     push.cloudTower.w = TEST_CLOUD_GROUPS != 0 ? 1.0 : 0.0;
     const uint decks = (1u << 21u) | (1u << 22u) | (1u << 23u);
+    if (dimensions.w == -37 || dimensions.w == -38) {
+        // Absolute game time, wind phase, translation and rain advance
+        // together. Build the weather map with the same inputs as the ray.
+        float time = float(push.frameIndex);
+        push.camOffset.xz += float2(2.0, -0.75) * time;
+        push.weather.w = 800.0 + 0.125 * time;
+        push.cloudAnchor.w = 2.0;
+        push.cloudAnchor.z = 0.82 + 0.013 * time;
+        push.weather.x = saturate(time / 11.0);
+        push.cloudClimate.x = 0.12 * (1.0 - push.weather.x);
+        if (dimensions.w == -37) {
+            push.cloudShadow.x += float(decks);
+            results[tid.y * uint(dimensions.x) + tid.x] = cloudWeatherTexel(push, int2(tid.xy));
+            return;
+        }
+        camera = push.camOffset;
+    }
+    if (dimensions.w == -36 || dimensions.w == -38) {
+        float2 uv = (float2(tid.xy) + 0.5) / dimensions.xy;
+        float3 dir = normalize(float3((uv.x - 0.5) * 1.8, (0.5 - uv.y) * 1.6, 1.0));
+        push.cloudShadow.x += float(decks | (7u << 18u));
+        push.cloudTuning.x = 1 + float(push.frameIndex % 3u);
+        uint quality = (push.frameIndex / 3u) % 3u;
+        push.flags = (push.flags & ~(3u << 10u)) | (quality << 10u);
+        if (push.frameIndex >= 9u) {
+            push.cloudTower = float4(-420, 0, 1, 1);
+            push.cloudShadow.x += 32;
+        }
+        float phase = volumeCloudRayPhase(tid.xy, push.frameIndex, 0u);
+        VolumeCloudResult ref = integrateVolumetricCloud(push,camera,dir,16384,1,phase);
+        VolumeCloudResult view = integrateCloudGrid(push,camera,dir,16384,1,phase,true);
+        VolumeCloudResult sky = integrateCloudGrid(push,camera,dir,16384,1,phase,false);
+        float a = abs(ref.transmittance-view.transmittance) + abs(ref.transmittance-sky.transmittance);
+        float b = length(ref.radiance-view.radiance) + length(ref.radiance-sky.radiance);
+        float c = length(ref.moments-view.moments) + length(ref.moments-sky.moments);
+        results[tid.y*uint(dimensions.x)+tid.x] = float4(a,b,c,1-ref.transmittance);
+        return;
+    }
     if (dimensions.w == -34) {
         push.cloudShadow.z = config[1].w;
         float2 aperture = cloudOpeningTexel(push,int2(tid.xy));

@@ -1763,7 +1763,7 @@ public final class RtComposite {
             if (volumeClouds) {
                 gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
                 cloudSet = cloudVolume.prepare(ctx, cmd, pushBuf.deviceAddress, (int) frameCounter, cloudFrame.reset(),
-                        renderW, renderH, cloudFeatures, climate.z() < 0.0f);
+                        renderW, renderH, framePush, gpuStageTokens);
                 gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_ENVIRONMENT_STAGE);
             }
             // Upload any entity textures registered this frame into the bindless set before the trace.
@@ -1836,7 +1836,7 @@ public final class RtComposite {
             VulkanCommandEncoder.memoryBarrier(cmd, stack); // continuation/guide writes visible to pass B
             if (volumeClouds) {
                 gpuTimings.beginStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_VIEW_STAGE);
-                cloudVolume.reconstruct(cmd, pushBuf.deviceAddress, renderW, renderH, jitterX, jitterY, sky.weather().w());
+                cloudVolume.reconstruct(cmd, pushBuf.deviceAddress, renderW, renderH, jitterX, jitterY, sky.weather().w(), gpuStageTokens);
                 gpuTimings.endStage(cmd, gpuStageTokens, RtGpuFrameTimings.CLOUD_VIEW_STAGE);
             }
             if (runDirectCompute) {
@@ -2046,6 +2046,7 @@ public final class RtComposite {
             throw new IllegalStateException("vkEndCommandBuffer(rt composite) failed");
         }
         encoder.execute(cmd); // deferred into the frame's submission — correct for per-frame work
+        if (variant.volumeClouds()) cloudVolume.submitted();
         fgFirstInterfaceFrame = firstInterface;
         firstInterfaceInitialized = firstInterface != null;
         if (firstInterface == null && firstInterfaceImages != null) {

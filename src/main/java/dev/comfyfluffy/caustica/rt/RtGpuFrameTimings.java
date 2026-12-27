@@ -30,7 +30,7 @@ import org.lwjgl.vulkan.VkQueueFamilyProperties;
 public final class RtGpuFrameTimings {
     public static final RtGpuFrameTimings INSTANCE = new RtGpuFrameTimings();
     private static final int SLOT_COUNT = 48;
-    private static final int MAX_GROUPS = 32;
+    private static final int MAX_GROUPS = 256;
     private static final long LOG_INTERVAL_NS = 2_000_000_000L;
     static final int CLOUD_ENVIRONMENT_STAGE = 9;
     static final int DH_COMPOSITE_STAGE = 10;
@@ -39,8 +39,18 @@ public final class RtGpuFrameTimings {
     static final int WAVE_STAGE = 13;
     static final int PHOTON_STAGE = 14;
     static final int WATER_HEIGHT_STAGE = 15;
+    // Sub-stages are nested in cloudEnvironment and cloudView. Do not
+    // include both totals and children when summing a frame.
+    public static final int CLOUD_WEATHER_STAGE = 16;
+    public static final int CLOUD_LIGHT_STAGE = 17;
+    public static final int CLOUD_SHADOW_STAGE = 18;
+    public static final int CLOUD_OPENINGS_STAGE = 19;
+    public static final int CLOUD_SKY_STAGE = 20;
+    public static final int CLOUD_MARCH_STAGE = 21;
+    public static final int CLOUD_RESOLVE_STAGE = 22;
     private static final String[] STAGES = {"composite", "dlssg", "tlas", "primary", "indirect", "rr",
-            "exposure", "display", "copy", "cloudEnvironment", "dhComposite", "direct", "cloudView", "waveGrid", "waterPhotons", "waterHeights"};
+            "exposure", "display", "copy", "cloudEnvironment", "dhComposite", "direct", "cloudView", "waveGrid", "waterPhotons", "waterHeights",
+            "cloudWeather", "cloudLight", "cloudShadow", "cloudOpenings", "cloudSky", "cloudMarch", "cloudResolve"};
     public enum DistantStage { CAPTURE, OPAQUE, SSAO, TRANSPARENT, OPAQUE_SNAPSHOT }
     private static final DistantStage[] DISTANT_STAGES = DistantStage.values();
     public interface Scope extends AutoCloseable { @Override void close(); }

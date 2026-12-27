@@ -2,6 +2,8 @@ package dev.comfyfluffy.caustica.rt.pipeline;
 
 import dev.comfyfluffy.caustica.CausticaMod;
 import dev.comfyfluffy.caustica.rt.RtContext;
+import dev.comfyfluffy.caustica.rt.RtGpuFrameTimings;
+import dev.comfyfluffy.caustica.rt.gen.WorldPushData;
 import dev.comfyfluffy.caustica.rt.RtDebugLabels;
 import dev.comfyfluffy.caustica.rt.accel.RtBuffer;
 import dev.comfyfluffy.caustica.rt.accel.RtImage;
@@ -55,6 +57,7 @@ public final class RtCloudVolume {
     private RtImage blocks, distances;
     private float previousJitterX, previousJitterY, previousCloudTime;
     private boolean historyValid;
+    private final RtCloudGridCache grids = new RtCloudGridCache();
     private static final int BINDINGS = 20;
     private static final int SCREEN_PUSH_BYTES = 32;
     private long noiseSampler;
@@ -102,12 +105,15 @@ public final class RtCloudVolume {
      * resetHistory must be true after a world/rebase, teleport, cloud setting or lighting discontinuity.
      */
     public long prepare(RtContext context, VkCommandBuffer cmd, long worldPushAddr, int frameIndex, boolean resetHistory,
-                        int width, int height, int cloudFeatures, boolean parallelColumns) {
+                        int width, int height, WorldPushData frame, int[] timingTokens) {
+        int cloudFeatures = (int) frame.cloudShadow().x();
+        boolean parallelColumns = frame.cloudClimate().z() < 0.0f;
         ensureLayout(context);
         ensureResources();
         ensureScreen(width, height);
         int output = (lastOutput + 1) & 1;
         historyValid = lastOutput >= 0 && !resetHistory && frameIndex == lastFrame + 1;
+        boolean reuse = grids.begin(RtCloudGridCache.Key.from(frame, parallelColumns), historyValid);
         try (MemoryStack stack = MemoryStack.stackPush(); RtDebugLabels.Scope ignored = RtDebugLabels.scope(ctx, cmd, "cloud environment")) {
             VkMemoryBarrier.Buffer before = VkMemoryBarrier.calloc(1, stack);
             before.get(0).sType$Default()
@@ -119,7 +125,6 @@ public final class RtCloudVolume {
                     0, before, null, null);
             // The preceding barrier also orders the previous frame's RT and
             // compute reads before reusing the single weather image.
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, weatherPipeline);
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computeLayout, 0,
                     stack.longs(descriptorSets[output]), null);
             ByteBuffer push = stack.malloc(16);
@@ -127,38 +132,56 @@ public final class RtCloudVolume {
             vkCmdPushConstants(cmd, computeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
             VkMemoryBarrier.Buffer after = VkMemoryBarrier.calloc(1, stack);
             after.get(0).sType$Default().srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
-            vkCmdDispatch(cmd, WEATHER_SIZE / 8, WEATHER_SIZE / 8, 1);
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, after, null, null);
-            // Both passes consume this frame's weather, but write distinct images.
-            if ((cloudFeatures & 2) != 0) {
-                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, lightPipeline);
-                vkCmdDispatch(cmd, LIGHT_WIDTH / 8, LIGHT_WIDTH / 8, LIGHT_DEPTH);
-            }
-            if ((cloudFeatures & 1) != 0) {
-                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shadowPipeline);
-                vkCmdDispatch(cmd, SHADOW_SIZE / 8, SHADOW_SIZE / 8, 1);
-            }
-            if ((cloudFeatures & 3) != 0) {
+            if (!reuse) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, weatherPipeline);
+                RtGpuFrameTimings.INSTANCE.beginStage(cmd, timingTokens, RtGpuFrameTimings.CLOUD_WEATHER_STAGE);
+                vkCmdDispatch(cmd, WEATHER_SIZE / 8, WEATHER_SIZE / 8, 1);
+                RtGpuFrameTimings.INSTANCE.endStage(cmd, timingTokens, RtGpuFrameTimings.CLOUD_WEATHER_STAGE);
                 vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                         VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, after, null, null);
-            }
-            // Read the completed layered shadows, then make the filtered
-            // apertures visible to primary rays. No work outside a rain break.
-            if (parallelColumns && (cloudFeatures & 1) != 0) {
-                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, openingPipeline);
-                vkCmdDispatch(cmd, SHADOW_SIZE / 8, SHADOW_SIZE / 8, 1);
-                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                        VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR, 0, after, null, null);
+                // Both passes consume this frame's weather, but write distinct images.
+                if ((cloudFeatures & 2) != 0) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, lightPipeline);
+                    RtGpuFrameTimings.INSTANCE.beginStage(cmd, timingTokens, RtGpuFrameTimings.CLOUD_LIGHT_STAGE);
+                    vkCmdDispatch(cmd, LIGHT_WIDTH / 8, LIGHT_WIDTH / 8, LIGHT_DEPTH);
+                    RtGpuFrameTimings.INSTANCE.endStage(cmd, timingTokens, RtGpuFrameTimings.CLOUD_LIGHT_STAGE);
+                }
+                if ((cloudFeatures & 1) != 0) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shadowPipeline);
+                    RtGpuFrameTimings.INSTANCE.beginStage(cmd, timingTokens, RtGpuFrameTimings.CLOUD_SHADOW_STAGE);
+                    vkCmdDispatch(cmd, SHADOW_SIZE / 8, SHADOW_SIZE / 8, 1);
+                    RtGpuFrameTimings.INSTANCE.endStage(cmd, timingTokens, RtGpuFrameTimings.CLOUD_SHADOW_STAGE);
+                }
+                if ((cloudFeatures & 3) != 0) {
+                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, after, null, null);
+                }
+                // Read the completed layered shadows, then make the filtered
+                // apertures visible to primary rays. No work outside a rain break.
+                if (parallelColumns && (cloudFeatures & 1) != 0) {
+                    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, openingPipeline);
+                    RtGpuFrameTimings.INSTANCE.beginStage(cmd, timingTokens, RtGpuFrameTimings.CLOUD_OPENINGS_STAGE);
+                    vkCmdDispatch(cmd, SHADOW_SIZE / 8, SHADOW_SIZE / 8, 1);
+                    RtGpuFrameTimings.INSTANCE.endStage(cmd, timingTokens, RtGpuFrameTimings.CLOUD_OPENINGS_STAGE);
+                    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR, 0, after, null, null);
+                }
             }
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, computePipeline);
+            RtGpuFrameTimings.INSTANCE.beginStage(cmd, timingTokens, RtGpuFrameTimings.CLOUD_SKY_STAGE);
             vkCmdDispatch(cmd, (ENV_WIDTH + 7) / 8, (ENV_HEIGHT + 7) / 8, 1);
+            RtGpuFrameTimings.INSTANCE.endStage(cmd, timingTokens, RtGpuFrameTimings.CLOUD_SKY_STAGE);
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, after, null, null);
         }
         lastOutput = output;
         lastFrame = frameIndex;
         return descriptorSets[output];
+    }
+
+    /** Called only after the frame command buffer is accepted by the encoder. */
+    public void submitted() {
+        grids.submitted();
     }
 
     // Only CPU decompression runs in the worker. No Vulkan object escapes
@@ -237,6 +260,7 @@ public final class RtCloudVolume {
     }
 
     private void releaseAtlas() {
+        grids.clear();
         if (tower != null) tower.destroy();
         if (clearance != null) clearance.destroy();
         tower = clearance = null;
@@ -325,6 +349,7 @@ public final class RtCloudVolume {
 
     /** Called during idle resize or teardown. The static noise and pipelines survive resize. */
     public void releaseScreenAfterIdle() {
+        grids.clear();
         for (int i = 0; i < 2; i++) {
             if (screen[i] != null) screen[i].destroy();
             screen[i] = null;
@@ -338,7 +363,7 @@ public final class RtCloudVolume {
 
     /** After the primary visibility write, before B2 reads sky radiance. */
     public void reconstruct(VkCommandBuffer cmd, long worldPushAddr, int width, int height,
-                            float jitterX, float jitterY, float cloudTime) {
+                            float jitterX, float jitterY, float cloudTime, int[] timingTokens) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             ByteBuffer pc = stack.malloc(SCREEN_PUSH_BYTES);
             pc.putLong(worldPushAddr).putInt(width).putInt(height)
@@ -354,11 +379,15 @@ public final class RtCloudVolume {
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, barrier, null, null);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, viewPipeline);
+            RtGpuFrameTimings.INSTANCE.beginStage(cmd, timingTokens, RtGpuFrameTimings.CLOUD_MARCH_STAGE);
             vkCmdDispatch(cmd, (width + 15) / 16, (height + 15) / 16, 1);
+            RtGpuFrameTimings.INSTANCE.endStage(cmd, timingTokens, RtGpuFrameTimings.CLOUD_MARCH_STAGE);
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, barrier, null, null);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, resolvePipeline);
+            RtGpuFrameTimings.INSTANCE.beginStage(cmd, timingTokens, RtGpuFrameTimings.CLOUD_RESOLVE_STAGE);
             vkCmdDispatch(cmd, (width + 7) / 8, (height + 7) / 8, 1);
+            RtGpuFrameTimings.INSTANCE.endStage(cmd, timingTokens, RtGpuFrameTimings.CLOUD_RESOLVE_STAGE);
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR, 0, barrier, null, null);
         }

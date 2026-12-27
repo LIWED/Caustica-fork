@@ -692,6 +692,23 @@ assert np.min(gap - air) >= -1e-5 and np.max(gap - air) > .01
 assert np.allclose(render(90, 5, -16, width=160, height=160)[..., 2], air, atol=1e-6)
 saved = shadows
 shadows = np.ones_like(saved)
+# Exercise the same quadrature with camera and environment compiler specializations.
+nonempty_rays = 0
+for i in range(18):
+    for altitude in (95, 310, 800):
+        diff = render(altitude,i,-36,width=32,height=16)
+        nonempty_rays += np.count_nonzero(diff[...,3] > .01)
+        assert not diff[...,:3].any(), ("grid integrals diverged",i,altitude,diff.max((0,1)))
+assert nonempty_rays > 1000
+print("PASS: 27648 matched grid rays, identical radiance, transmittance and motion moments",flush=True)
+moving_hits = 0
+for i in range(12):
+    grid = field(512,512,-37,100,.74,i,None).astype(np.float16).astype(np.float32)
+    diff = render(100,i,-38,grid,width=48,height=24)
+    assert not diff[...,:3].any(), ("moving cloud integrals diverged",i,diff.max((0,1)))
+    moving_hits += np.count_nonzero(diff[...,3] > .01)
+assert moving_hits > 1000
+print("PASS: 13824 dynamic rays, matching camera, weather, wind and cloud coverage",flush=True)
 # A synthetic white texture has no effect in the outer analytic fallback.
 # Probe the fully cached area separately, then clear real coverage at all distances.
 clear = render(90, 0, -16, width=160, height=160)

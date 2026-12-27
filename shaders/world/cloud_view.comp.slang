@@ -29,8 +29,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     float direct = clamp(1.0 - push.weather.x * 0.72 - push.weather.y * 0.18, 0.10, 1.0);
     float lightning = push.weather.y * smoothstep(0.78, 1.0, push.weather.z);
     float weatherSky = clamp(direct + lightning * (1.0 - direct) * 0.80, 0.10, 1.0);
-    VolumeCloudResult cloud = integrateVolumetricCloud(push, push.camOffset + start, dir,
-            CLOUD_FAR, weatherSky, volumeCloudRayPhase(id.xy, push.frameIndex, 0u));
+    VolumeCloudResult cloud = integrateCloudGrid(push, push.camOffset + start, dir,
+            CLOUD_FAR, weatherSky, volumeCloudRayPhase(id.xy, push.frameIndex, 0u), true);
     cloudBlocks[cell] = float4(cloud.radiance, cloud.transmittance);
     cloudDistances[cell] = cloud.moments / max(1.0 - cloud.transmittance, 0.0001);
 }

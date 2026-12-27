@@ -21,8 +21,8 @@ void main(uint3 index : SV_DispatchThreadID) {
     float direct = clamp(1.0 - push.weather.x * 0.72 - push.weather.y * 0.18, 0.10, 1.0);
     float lightning = push.weather.y * smoothstep(0.78, 1.0, push.weather.z);
     float weatherSky = clamp(direct + lightning * (1.0 - direct) * 0.80, 0.10, 1.0);
-    VolumeCloudResult cloud = integrateVolumetricCloud(push, push.camOffset, direction, CLOUD_FAR, weatherSky,
-            volumeCloudRayPhase(index.xy, cloudPc.frameIndex, 0x3ba52d17u));
+    VolumeCloudResult cloud = integrateCloudGrid(push, push.camOffset, direction, CLOUD_FAR, weatherSky,
+            volumeCloudRayPhase(index.xy, cloudPc.frameIndex, 0x3ba52d17u), false);
     float4 current = float4(cloud.radiance, cloud.transmittance);
     if (cloudPc.historyValid != 0u) {
         // cloudTuning.w = bounded real frame duration. Time-based 0.16 s response

@@ -4,7 +4,7 @@ import java.util.Properties;
 
 /** Independent diagnostic gates: neither gate changes rendering or the frame budget. */
 record RtGpuTimingOptions(boolean raw, boolean stages) {
-    static final int STAGE_COUNT = RtGpuFrameTimings.WATER_HEIGHT_STAGE + 1;
+    static final int STAGE_COUNT = RtGpuFrameTimings.CLOUD_RESOLVE_STAGE + 1;
 
     static RtGpuTimingOptions from(Properties marker, String rawOverride, String stageOverride) {
         return new RtGpuTimingOptions(
